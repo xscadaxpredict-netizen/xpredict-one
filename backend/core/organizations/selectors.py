@@ -2252,6 +2252,71 @@ def _custom_panel_roles(organization: Organization, may_give) -> list[PanelRoleD
     ]
 
 
+def app_roles(organization: Organization, app: str) -> list[PanelRoleData]:
+    """
+    An app's roles as its own settings' Roles list shows them (DMS settings ->
+    Roles, 2026-11-28, "like the Admin panel"): the OWNER (a rule, not a role
+    row -- they hold every one of the app's permissions), the app's BUILT-IN
+    roles (Xpredict's, shared by every organisation, read-only), then THIS
+    organisation's own, oldest first.
+
+    USERS COUNTS THIS ORGANISATION'S PEOPLE ONLY -- a built-in role is shared,
+    its holders are not: members holding it (any status) and pending
+    invitations giving it. Three queries, however many roles.
+    """
+    roles = list(
+        roles_for_organization(organization.id)
+        .filter(app_id=app)
+        .order_by("organization_id", "display_order", "created_at", "name")
+    )
+    members = dict(
+        MembershipAppRole.objects.filter(
+            role__in=roles, app_access__membership__organization=organization
+        )
+        .values("role_id")
+        .annotate(n=Count("app_access__membership", distinct=True))
+        .values_list("role_id", "n")
+    )
+    pending = dict(
+        InvitationAppGrant.objects.filter(
+            role__in=roles,
+            invitation__organization=organization,
+            invitation__accepted_at__isnull=True,
+        )
+        .values("role_id")
+        .annotate(n=Count("invitation", distinct=True))
+        .values_list("role_id", "n")
+    )
+    editor_ids = {
+        r.updated_by_user_id or r.created_by_user_id for r in roles if not r.is_built_in
+    } - {None}
+    editors = {user.id: _owner_data(user).name for user in User.objects.filter(id__in=editor_ids)}
+
+    return [
+        PanelRoleData(
+            code="owner",
+            name="Owner",
+            summary="Every permission, by rule.",
+            built_in=True,
+            users=1,
+            modified_by=None,
+        ),
+        *(
+            PanelRoleData(
+                code=role.code,
+                name=role.name,
+                summary=role.summary,
+                built_in=role.is_built_in,
+                users=members.get(role.id, 0) + pending.get(role.id, 0),
+                modified_by=None
+                if role.is_built_in
+                else editors.get(role.updated_by_user_id or role.created_by_user_id),
+            )
+            for role in roles
+        ),
+    ]
+
+
 # --- The role builder (C72 piece 5): Admins and Roles -> Roles -> Add Role ----
 
 
@@ -2290,10 +2355,11 @@ class RoleBuilderData:
     templates: list[BuilderTemplateData]
 
 
-def role_builder(organization: Organization) -> RoleBuilderData:
+def role_builder(organization: Organization, app: str = AppCode.ADMIN) -> RoleBuilderData:
     """
-    What the New Role grid draws (the owner, 2026-11-20, as Zoho's): the Admin
-    panel's section tree, READ FROM THE TABLES (C79) -- each module a card,
+    What the New Role grid draws (the owner, 2026-11-20, as Zoho's): `app`'s
+    section tree -- the Admin panel's, or DMS's for DMS settings -> Roles
+    (2026-11-28) -- READ FROM THE TABLES (C79) -- each module a card,
     each leaf a row, each of the leaf's permissions an action (basic ones
     become the fixed columns, special ones "More Permissions"). A new page or
     action appears here with its migration; nothing is typed in twice.
@@ -2305,11 +2371,11 @@ def role_builder(organization: Organization) -> RoleBuilderData:
     Three queries.
     """
     sections = list(
-        AppSection.objects.filter(app_id=AppCode.ADMIN).order_by("display_order", "name")
+        AppSection.objects.filter(app_id=app).order_by("display_order", "name")
     )
     by_id = {section.id: section for section in sections}
     linked = (
-        Permission.objects.filter(app_id=AppCode.ADMIN, section__isnull=False)
+        Permission.objects.filter(app_id=app, section__isnull=False)
         .select_related("action")
         .order_by("action__display_order", "code")
     )
@@ -2354,9 +2420,9 @@ def role_builder(organization: Organization) -> RoleBuilderData:
             permissions=sorted(p.code for p in role.permissions.all() if p.code in on_tree),
         )
         for role in roles_for_organization(organization.id)
-        .filter(app_id=AppCode.ADMIN)
+        .filter(app_id=app)
         .prefetch_related("permissions")
-        .order_by("organization_id", "created_at")
+        .order_by("organization_id", "display_order", "created_at")
     ]
     return RoleBuilderData(modules=list(modules.values()), templates=templates)
 

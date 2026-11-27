@@ -2578,7 +2578,25 @@ _BUILT_IN_PANEL_ROLE_NAMES = {
 }
 
 
-@transaction.atomic
+# THE ROLE BUILDER IS PER APP (2026-11-28: DMS settings -> Roles, "like the
+# Admin panel"): one set of functions and ONE set of rules for every app on the
+# section tree. The Admin panel's names below stay, as the same functions with
+# `app=AppCode.ADMIN`.
+
+# What an app's custom role may not be named, beyond the app's own roles (read
+# from the table): the built-in rows people see that are not role rows.
+_EXTRA_BUILT_IN_NAMES = {
+    AppCode.ADMIN: _BUILT_IN_PANEL_ROLE_NAMES,
+    AppCode.DMS: {"owner"},
+}
+_CUSTOM_ROLE_LEVEL = {
+    AppCode.ADMIN: RoleLevel.ORG,
+    # A DMS role says WHAT, the territory WHERE: its level decides nothing
+    # (C82 amended, "only app roles"), so a made role is simply unit-level.
+    AppCode.DMS: RoleLevel.UNIT,
+}
+
+
 def create_admin_role(
     *,
     actor: Membership,
@@ -2587,22 +2605,70 @@ def create_admin_role(
     description: str,
     permissions: list[str],
 ) -> Role:
-    """
-    Make one of this organisation's own Admin panel roles.
+    """New Role on the Admin panel's Roles tab: `create_app_role()` for the Admin panel."""
+    return create_app_role(
+        actor=actor,
+        organization=organization,
+        app=AppCode.ADMIN,
+        name=name,
+        description=description,
+        permissions=permissions,
+    )
 
-    Every rule is `_checked_admin_role()`'s, shared with Edit Role. The role
-    belongs to this organisation only (`organization_id`); its code is
-    generated, so it can never collide with a built-in one.
+
+def update_admin_role(
+    *,
+    actor: Membership,
+    organization: Organization,
+    code: str,
+    name: str,
+    description: str,
+    permissions: list[str],
+) -> Role:
+    """Edit Role on the Admin panel: `update_app_role()` for the Admin panel."""
+    return update_app_role(
+        actor=actor,
+        organization=organization,
+        app=AppCode.ADMIN,
+        code=code,
+        name=name,
+        description=description,
+        permissions=permissions,
+    )
+
+
+def delete_admin_role(*, organization: Organization, code: str) -> None:
+    """Delete Role on the Admin panel: `delete_app_role()` for the Admin panel."""
+    delete_app_role(organization=organization, app=AppCode.ADMIN, code=code)
+
+
+@transaction.atomic
+def create_app_role(
+    *,
+    actor: Membership,
+    organization: Organization,
+    app: str,
+    name: str,
+    description: str,
+    permissions: list[str],
+) -> Role:
     """
-    name, chosen = _checked_admin_role(
-        actor=actor, organization=organization, name=name, permissions=permissions
+    Make one of this organisation's own roles for `app` (the Admin panel's
+    Roles tab, DMS settings -> Roles).
+
+    Every rule is `_checked_app_role()`'s, shared with Edit Role. The role
+    belongs to this organisation only (`organization_id`); its code is
+    generated (`<app>.custom_<hex>`), so it can never collide with a built-in.
+    """
+    name, chosen = _checked_app_role(
+        actor=actor, organization=organization, app=app, name=name, permissions=permissions
     )
 
     role = Role.objects.create(
-        code=f"admin.custom_{uuid.uuid4().hex[:12]}",
+        code=f"{app}.custom_{uuid.uuid4().hex[:12]}",
         name=name,
-        app_id=AppCode.ADMIN,
-        level=RoleLevel.ORG,
+        app_id=app,
+        level=_CUSTOM_ROLE_LEVEL[app],
         summary=description.strip(),
         organization_id=organization.id,
         display_order=100,
@@ -2619,20 +2685,21 @@ def create_admin_role(
 
 
 @transaction.atomic
-def update_admin_role(
+def update_app_role(
     *,
     actor: Membership,
     organization: Organization,
+    app: str,
     code: str,
     name: str,
     description: str,
     permissions: list[str],
 ) -> Role:
     """
-    Edit Role: one of this organisation's own Admin panel roles gets a new
-    name, description and permission list (the list REPLACES the old one).
+    Edit Role: one of this organisation's own roles for `app` gets a new name,
+    description and permission list (the list REPLACES the old one).
 
-    THE SAME RULES AS NEW ROLE (`_checked_admin_role()`), because an edited role
+    THE SAME RULES AS NEW ROLE (`_checked_app_role()`), because an edited role
     is saved exactly like a new one -- an Edit that skipped a rule would be the
     way round it. The name may stay its own.
 
@@ -2643,10 +2710,11 @@ def update_admin_role(
     Whoever holds the role gets the new permissions on their next request --
     permissions are read from the role, never copied onto the person.
     """
-    role = _own_admin_role(organization, code)
-    name, chosen = _checked_admin_role(
+    role = _own_app_role(organization, app, code)
+    name, chosen = _checked_app_role(
         actor=actor,
         organization=organization,
+        app=app,
         name=name,
         permissions=permissions,
         keeping=role,
@@ -2672,9 +2740,9 @@ def update_admin_role(
 
 
 @transaction.atomic
-def delete_admin_role(*, organization: Organization, code: str) -> None:
+def delete_app_role(*, organization: Organization, app: str, code: str) -> None:
     """
-    Delete Role: one of this organisation's own Admin panel roles, REFUSED
+    Delete Role: one of this organisation's own roles for `app`, REFUSED
     WHILE ANYBODY HOLDS IT (409, `RoleInUseError`).
 
     "Holds" is both kinds of person:
@@ -2697,7 +2765,7 @@ def delete_admin_role(*, organization: Organization, code: str) -> None:
     checks its foreign key against that row and waits, so nobody can be given
     the role between the count and the delete.
     """
-    role = _own_admin_role(organization, code)
+    role = _own_app_role(organization, app, code)
 
     members = (
         MembershipAppRole.objects.filter(role=role)
@@ -2723,23 +2791,22 @@ def delete_admin_role(*, organization: Organization, code: str) -> None:
     role.delete()  # its RolePermission rows cascade
 
 
-def _own_admin_role(organization: Organization, code: str) -> Role:
+def _own_app_role(organization: Organization, app: str, code: str) -> Role:
     """
-    The Admin panel role Edit / Delete Role named, LOCKED for the rest of the
-    transaction.
+    The role Edit / Delete Role named, LOCKED for the rest of the transaction.
 
     LOOKED UP THROUGH `roles_for_organization()`: another organisation's role
     is not found (404), however well its code is known. A built-in role IS
-    found -- everybody sees it on the Roles tab -- and refused for what it is
-    (409). Organization Owner is not a role row at all ("owner" is the Roles
-    tab's code for the rule), so it is refused the same way.
+    found -- everybody sees it on the Roles list -- and refused for what it is
+    (409). The owner is not a role row at all ("owner" is the list's code for
+    the rule), so it is refused the same way.
     """
     if code == "owner":
         raise BuiltInRoleUnchangeableError
     role = (
         roles_for_organization(organization.id)
         .select_for_update()
-        .filter(app_id=AppCode.ADMIN, code=code)
+        .filter(app_id=app, code=code)
         .first()
     )
     if role is None:
@@ -2757,19 +2824,41 @@ def _checked_admin_role(
     permissions: list[str],
     keeping: Role | None = None,
 ) -> tuple[str, list[Permission]]:
+    """The Admin panel's: `_checked_app_role()` with `app=AppCode.ADMIN`."""
+    return _checked_app_role(
+        actor=actor,
+        organization=organization,
+        app=AppCode.ADMIN,
+        name=name,
+        permissions=permissions,
+        keeping=keeping,
+    )
+
+
+def _checked_app_role(
+    *,
+    actor: Membership,
+    organization: Organization,
+    app: str,
+    name: str,
+    permissions: list[str],
+    keeping: Role | None = None,
+) -> tuple[str, list[Permission]]:
     """
-    EVERY RULE A SAVED ADMIN PANEL ROLE OBEYS -- New Role's and Edit Role's,
+    EVERY RULE A SAVED ROLE OBEYS -- New Role's and Edit Role's, in every app,
     from one place, so a rule added later binds both. Checked here because a
     request does not have to come from the grid:
 
     - a name;
-    - only the Admin panel's permissions that are on the section tree (C79);
+    - only THIS APP's permissions that are on the section tree (C79) -- for
+      DMS, its held modules' old codes cannot be given;
     - at least one;
     - RULE 5: anything on a page needs that page's View;
     - NEVER BEYOND THE BUILDER'S OWN ACCESS: a role cannot grant what its
       builder does not hold (the owner holds everything by rule);
-    - a name not already used by this organisation's roles, or the built-ins'.
-      `keeping` is the role being edited, which may keep its own name.
+    - a name not already used by this organisation's roles for the app (its
+      own or the built-in ones), nor the owner's row. `keeping` is the role
+      being edited, which may keep its own name.
 
     Returns the cleaned name and the permission rows. Saves nothing.
     """
@@ -2789,16 +2878,14 @@ def _checked_admin_role(
             ]
         )
 
-    chosen = list(
-        Permission.objects.filter(code__in=codes, app_id=AppCode.ADMIN, section__isnull=False)
-    )
+    chosen = list(Permission.objects.filter(code__in=codes, app_id=app, section__isnull=False))
     if len(chosen) != len(codes):
         raise InvalidInputError(
             field_errors=[
                 FieldError(
                     field="permissions",
                     code="invalid",
-                    detail="Only the Admin panel's own permissions can be given.",
+                    detail="Only this app's own permissions can be given.",
                 )
             ]
         )
@@ -2818,12 +2905,11 @@ def _checked_admin_role(
     if not actor.is_owner and not set(codes) <= permissions_for(actor):
         raise RoleBeyondOwnAccessError
 
-    others = roles_for_organization(organization.id).filter(
-        app_id=AppCode.ADMIN, name__iexact=name
-    )
+    others = roles_for_organization(organization.id).filter(app_id=app, name__iexact=name)
     if keeping is not None:
         others = others.exclude(pk=keeping.pk)
-    if name.lower() in _BUILT_IN_PANEL_ROLE_NAMES or others.exists():
+    taken = {n.lower() for n in _EXTRA_BUILT_IN_NAMES.get(app, set())}
+    if name.lower() in taken or others.exists():
         raise RoleNameTakenError
 
     return name, chosen

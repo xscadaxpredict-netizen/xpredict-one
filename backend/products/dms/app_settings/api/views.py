@@ -13,14 +13,21 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.organizations.api.base import OrgScopedAPIView
-from core.organizations.api.serializers import PositionChoiceSerializer
+from core.organizations.api.serializers import (
+    NewPanelRoleSerializer,
+    PanelRoleSerializer,
+    PositionChoiceSerializer,
+    RoleBuilderSerializer,
+)
 from core.organizations.models import GrantStatus, Position, Territory
 from core.organizations.selectors import (
+    app_roles,
     app_users,
     invitable_roles,
     position_chart,
     position_choices,
     position_people,
+    role_builder,
     roles_for_app_person,
     territory_people,
     territory_tree,
@@ -31,6 +38,8 @@ from core.organizations.services import (
     assign_to_territory,
     check_territory_deletion,
     close_territory,
+    create_app_role,
+    delete_app_role,
     delete_position,
     delete_territory,
     edit_position,
@@ -44,6 +53,7 @@ from core.organizations.services import (
     set_app_status,
     set_root_code,
     territories_under,
+    update_app_role,
     update_app_user,
 )
 from core.permissions.models import AppCode
@@ -577,3 +587,87 @@ class DmsPositionChoicesView(OrgScopedAPIView):
                 position_choices(self.organization, AppCode.DMS), many=True
             ).data
         )
+
+
+# ---------------------------------------------------------------------------
+# DMS SETTINGS -> USERS & ROLES -> ROLES (2026-11-28, "like the Admin panel"):
+# DMS's roles -- the Owner, the built-in ones, the organisation's own -- and
+# the role builder, on DMS's section tree (`permissions/0029`). The same
+# services as the Admin panel's Roles tab, with `app=AppCode.DMS`.
+# `dms.role.*`: held by no role, the owner alone, like the rest of the gear.
+# ---------------------------------------------------------------------------
+
+
+def _role_row(organization, code: str):
+    return next(row for row in app_roles(organization, AppCode.DMS) if row.code == code)
+
+
+class DmsRolesView(OrgScopedAPIView):
+    """The Roles list; POST is New Role: `{"name", "description", "permissions"}`."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.role.view"]
+    # A VIEW THAT READS AND WRITES NAMES EVERY WRITE (C81).
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.role.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(
+            PanelRoleSerializer(app_roles(self.organization, AppCode.DMS), many=True).data
+        )
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = NewPanelRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        role = create_app_role(
+            actor=self.membership,
+            organization=self.organization,
+            app=AppCode.DMS,
+            **payload.validated_data,
+        )
+        return Response(
+            PanelRoleSerializer(_role_row(self.organization, role.code)).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class DmsRoleDetailView(OrgScopedAPIView):
+    """
+    One of this organisation's own DMS roles: PUT is Edit Role, DELETE is
+    Delete Role (refused while anybody holds it). WRITE-ONLY, so the list's
+    view sits beside each act (C81). A built-in role or the Owner: 409.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.role.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PUT": ["dms.role.update"],
+        "DELETE": ["dms.role.delete"],
+    }
+
+    def put(self, request: Request, org_slug: str, role_code: str) -> Response:
+        payload = NewPanelRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        role = update_app_role(
+            actor=self.membership,
+            organization=self.organization,
+            app=AppCode.DMS,
+            code=role_code,
+            **payload.validated_data,
+        )
+        return Response(PanelRoleSerializer(_role_row(self.organization, role.code)).data)
+
+    def delete(self, request: Request, org_slug: str, role_code: str) -> Response:
+        delete_app_role(organization=self.organization, app=AppCode.DMS, code=role_code)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DmsRoleBuilderView(OrgScopedAPIView):
+    """
+    What DMS's New Role grid draws: DMS's section tree with each page's actions
+    (the held modules are not on it), and the roles "Copy permissions from"
+    offers -- the built-in DMS roles and this organisation's own.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.role.view"]
+    required_any_permission: ClassVar[list[str]] = ["dms.role.create", "dms.role.update"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(RoleBuilderSerializer(role_builder(self.organization, AppCode.DMS)).data)
