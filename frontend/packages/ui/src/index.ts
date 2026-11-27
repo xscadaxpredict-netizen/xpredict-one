@@ -35,3 +35,9 @@ export { default as recordPanelStyles } from "./RecordPanel.module.css";
 // dialog, a big one its own page with white cards.
 export { default as formDialogStyles } from "./FormDialog.module.css";
 export { default as formPageStyles } from "./FormPage.module.css";
+// THE ROLE BUILDER'S GRID AND A ROLE'S PERMISSIONS (C72 piece 5): born in the
+// Admin panel's New Role and role panel; moved here when DMS settings -> Roles
+// became their second user (2026-11-28).
+export { RolePermissionGrid, rolePermissionCount } from "./RolePermissionGrid";
+export type { RoleGridAction, RoleGridModule, RoleGridRow } from "./RolePermissionGrid";
+export { RolePermissionsList } from "./RolePermissionsList";

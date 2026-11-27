@@ -303,7 +303,7 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "users",
         items: [
           { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
         ],
       },
       {

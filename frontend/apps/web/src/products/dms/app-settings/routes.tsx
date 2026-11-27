@@ -25,6 +25,8 @@ import { BankAccountsPage } from "../settings/BankAccountsPage";
 import { CalculatorConstantsPage } from "../settings/CalculatorConstantsPage";
 import { LibraryPage } from "../settings/LibraryPage";
 import { MarketingKitPage } from "../settings/MarketingKitPage";
+import { DmsRoleFormScreen } from "./DmsRoleFormScreen";
+import { DmsRolesScreen } from "./DmsRolesScreen";
 import { DmsUsersScreen } from "./DmsUsersScreen";
 import { PositionFormScreen } from "./PositionFormScreen";
 import { PositionSharingScreen } from "./PositionSharingScreen";
@@ -37,6 +39,8 @@ import { TerritoryManagementScreen } from "./TerritoryManagementScreen";
  */
 const BUILT: Record<string, ReactElement> = {
   users: <DmsUsersScreen />,
+  // Users & Roles -> Roles (2026-11-28): DMS's own role builder.
+  roles: <DmsRolesScreen />,
   territories: <TerritoryManagementScreen />,
   // Masters (2026-11-25): Load Master Data's old tabs, one page each, in the
   // shared list format.
@@ -76,6 +80,11 @@ export default function DmsSettingsRoutes() {
       ))}
       {/* One person opened beside the list (the Admin panel's Users does the same). */}
       <Route path="users/:userId" element={<DmsUsersScreen />} />
+      {/* Roles (2026-11-28): New and Edit are their own page; a role opens
+          beside the list. `new` is a fixed segment, so it wins over `:roleCode`. */}
+      <Route path="roles/new" element={<DmsRoleFormScreen mode="new" />} />
+      <Route path="roles/:roleCode/edit" element={<DmsRoleFormScreen mode="edit" />} />
+      <Route path="roles/:roleCode" element={<DmsRolesScreen />} />
       {/* Product Catalog became DMS -> Items (2026-11-27): old links land there. */}
       <Route path="product-catalog/*" element={<ToItems />} />
       <Route path="position-sharing/sharing" element={<PositionSharingScreen tab="sharing" />} />

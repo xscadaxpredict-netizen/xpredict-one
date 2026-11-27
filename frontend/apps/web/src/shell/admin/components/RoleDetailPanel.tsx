@@ -29,8 +29,7 @@
  */
 
 import { asProblem } from "@xpredict/api-client";
-import { DetailPanel } from "@xpredict/ui";
-import { SearchIcon } from "lucide-react";
+import { DetailPanel, RolePermissionsList } from "@xpredict/ui";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
@@ -203,7 +202,6 @@ export function RoleDetailPanel({ role, onClose }: RoleDetailPanelProps) {
  */
 function Permissions({ role }: { role: PanelRole }) {
   const { data: builder, isPending, isError } = useRoleBuilder();
-  const [query, setQuery] = useState("");
 
   if (role.code === "owner") {
     return (
@@ -218,74 +216,9 @@ function Permissions({ role }: { role: PanelRole }) {
   }
 
   const held = new Set(builder.templates.find((t) => t.code === role.code)?.permissions ?? []);
-  const needle = query.trim().toLowerCase();
 
-  return (
-    <>
-      <div className={panel.search}>
-        <SearchIcon size={16} className={panel.searchIcon} aria-hidden="true" />
-        <label htmlFor="role-permissions-search" className={panel.visuallyHidden}>
-          Search {role.name}&rsquo;s permissions
-        </label>
-        <input
-          id="role-permissions-search"
-          type="search"
-          placeholder="Search"
-          className={panel.searchInput}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-
-      <div className={panel.scroll}>
-        {builder.modules.map((module) => {
-          const rows = module.rows.filter(
-            (row) =>
-              !needle ||
-              row.name.toLowerCase().includes(needle) ||
-              row.actions.some((action) => action.name.toLowerCase().includes(needle)),
-          );
-          if (rows.length === 0) return null;
-          const count = module.rows
-            .flatMap((row) => row.actions)
-            .filter((action) => held.has(action.permission)).length;
-
-          return (
-            <section key={module.code} aria-label={module.name} className={styles.category}>
-              <h3 className={styles.categoryTitle}>
-                {module.name}
-                {count > 0 && (
-                  <span className={styles.categoryCount} aria-label={`${String(count)} held`}>
-                    {count}
-                  </span>
-                )}
-              </h3>
-              {rows.map((row) => (
-                <div key={row.code} className={styles.page}>
-                  <h4 className={styles.pageTitle}>{row.name}</h4>
-                  <ul className={styles.chips} aria-label={`${row.name} permissions`}>
-                    {row.actions.map((action) => {
-                      const on = held.has(action.permission);
-                      return (
-                        <li
-                          key={action.code}
-                          className={styles.chip}
-                          data-held={on || undefined}
-                          aria-label={`${action.name}: ${on ? "held" : "not held"}`}
-                        >
-                          {action.name}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              ))}
-            </section>
-          );
-        })}
-      </div>
-    </>
-  );
+  // Shared with DMS settings -> Roles (`@xpredict/ui`).
+  return <RolePermissionsList roleName={role.name} modules={builder.modules} held={held} />;
 }
 
 /**
