@@ -22,21 +22,23 @@ function MasterDataMoved() {
 }
 
 /**
- * DMS's own address, and the Welcome Hub's old one, open Home's Dashboard
- * (the owner, 2026-11-25). The query string comes along, so an old
+ * DMS's own address, and the old Welcome Hub and Home ones, open Home's Dashboard
+ * (the owner, 2026-11-25; addresses `/dms/dashboard` and `/dms/getting-started`
+ * since 2026-11-26). The query string comes along, so an old
  * `/dms?view=sales` still lands on the Sales dashboard.
  */
 function ToHome() {
   const { membership } = useShellContext();
   const { search } = useLocation();
-  return <Navigate to={`/${membership.org_slug}/dms/home${search}`} replace />;
+  return <Navigate to={`/${membership.org_slug}/dms/dashboard${search}`} replace />;
 }
 
 const routes: ModuleRoute[] = [
   { path: "", module: null, element: <ToHome /> },
   { path: "welcome", module: null, element: <ToHome /> },
-  { path: "home", module: null, element: <HomeScreen tab="dashboard" /> },
-  { path: "home/getting-started", module: null, element: <HomeScreen tab="getting-started" /> },
+  { path: "home", module: null, element: <ToHome /> },
+  { path: "dashboard", module: null, element: <HomeScreen tab="dashboard" /> },
+  { path: "getting-started", module: null, element: <HomeScreen tab="getting-started" /> },
   { path: "sales/*", module: "sales", element: <SalesRoutes /> },
   { path: "site-services/*", module: "service", element: <SiteServicesRoutes /> },
   { path: "tech-support/*", module: "tech-support", element: <TechSupportRoutes /> },

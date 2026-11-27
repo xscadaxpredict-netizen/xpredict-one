@@ -110,7 +110,9 @@ export interface NavGroup {
   /**
    * A module with exactly one page (DMS's Home): drawn as a plain link to that
    * page with the module's icon and name, not a row that opens and closes. It
-   * counts as "here" on the page and everything below it (its tabs).
+   * links to the FIRST item and counts as "here" on every item: when the
+   * page's tabs have addresses of their own (`/dms/dashboard`,
+   * `/dms/getting-started`, 2026-11-26), each tab is listed as an item.
    */
   single?: boolean;
   items: NavItem[];
@@ -201,11 +203,16 @@ export const APP_CATALOG: AppDefinition[] = [
       {
         // HOME (the owner, 2026-11-25; was "Overview" -> Welcome Hub): a module
         // with one page, so a plain link, not an accordion row. Its page has two
-        // tabs, Dashboard (`home`) and Getting Started (`home/getting-started`).
+        // tabs, each at DMS's top level (the owner, 2026-11-26): Dashboard
+        // (`dashboard`, where the link goes) and Getting Started (`getting-started`).
+        // Both are listed so the link reads "here" on either.
         label: "Home",
         icon: "home",
         single: true,
-        items: [{ label: "Home", path: "home", icon: "home", module: null }],
+        items: [
+          { label: "Home", path: "dashboard", icon: "home", module: null },
+          { label: "Getting Started", path: "getting-started", icon: "home", module: null },
+        ],
       },
       // No "Configuration" group: Load Master Data moved behind the gear as
       // DMS settings -> Masters (the owner, 2026-11-25).
@@ -213,10 +220,12 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Sales",
         icon: "tag",
         items: [
-          { label: "Enquiries", path: "sales/enquiries", icon: "users", module: "sales" },
-          { label: "Confirmed orders", path: "sales/orders", icon: "clipboard-check", module: "sales" },
-          { label: "Quotations", path: "sales/quotations", icon: "file-text", module: "sales" },
-          { label: "Techno-Commercial", path: "sales/techno-commercial", icon: "file-text", module: "sales" },
+          // First (the owner, 2026-11-26): a customer comes before their enquiries.
+          { label: "Customers", path: "sales/customers", icon: "user", module: "sales", search: "customers" },
+          { label: "Enquiries", path: "sales/enquiries", icon: "users", module: "sales", search: "enquiries" },
+          { label: "Quotations", path: "sales/quotations", icon: "file-text", module: "sales", search: "quotations" },
+          { label: "Confirmed orders", path: "sales/orders", icon: "clipboard-check", module: "sales", search: "orders" },
+          { label: "Techno-Commercial", path: "sales/techno-commercial", icon: "file-text", module: "sales", search: "documents" },
           { label: "Commissions", path: "sales/commissions", icon: "percent", module: "sales" },
         ],
       },
@@ -224,7 +233,6 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Site Services",
         icon: "wrench",
         items: [
-          { label: "AMC", path: "site-services/amc", icon: "shield-check", module: "service" },
           { label: "Scheduled Services", path: "site-services/scheduling", icon: "calendar", module: "service" },
           { label: "Service Reports", path: "site-services/reports", icon: "clipboard-check", module: "service" },
           { label: "Water Reports", path: "site-services/water", icon: "droplet", module: "service" },

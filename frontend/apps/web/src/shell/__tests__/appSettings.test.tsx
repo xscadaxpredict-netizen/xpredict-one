@@ -163,7 +163,7 @@ describe("DMS's own sidebar", () => {
     let sidebar = screen.getByRole("navigation", { name: "DMS navigation" });
 
     // Home is a plain link at the top (one page, nothing to open); "Overview" is gone.
-    expect(within(sidebar).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/acme-motors/dms/home");
+    expect(within(sidebar).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/acme-motors/dms/dashboard");
     expect(within(sidebar).queryByRole("button", { name: "Home" })).not.toBeInTheDocument();
     expect(within(sidebar).queryByText("Overview")).not.toBeInTheDocument();
 

@@ -7,7 +7,7 @@ import { MyOrdersScreen } from "./screens/MyOrdersScreen";
 /** Old bookmarks and links: the per-module dashboard now lives in Home -> Dashboard. */
 function ToConsolidatedDashboard({ view }: { view: string }) {
   const { membership } = useShellContext();
-  return <Navigate to={`/${membership.org_slug}/dms/home?view=${view}`} replace />;
+  return <Navigate to={`/${membership.org_slug}/dms/dashboard?view=${view}`} replace />;
 }
 
 export default function EcommerceRoutes() {

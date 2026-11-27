@@ -2,8 +2,10 @@
  * DMS -> HOME (the owner, 2026-11-25; was "Overview" -> Welcome Hub): one page
  * with two tabs, each its own address.
  *
- *   Dashboard        `/dms/home`                   today's dashboard, nothing else
- *   Getting Started  `/dms/home/getting-started`   the welcome, how DMS works, your modules
+ *   Dashboard        `/dms/dashboard`         today's dashboard, nothing else
+ *   Getting Started  `/dms/getting-started`   the welcome, how DMS works, your modules
+ *
+ * (Both were under `/dms/home` until 2026-11-26, the owner; `/dms/home` redirects.)
  *
  * Drawn in the shared list format (`listPageStyles`): title, then the tab row.
  * Designed on the canvas https://claude.ai/artifact/Ds1vv6F1WWwyUu6oKKUhim.
@@ -23,8 +25,8 @@ import styles from "./HomeScreen.module.css";
 export type HomeTab = "dashboard" | "getting-started";
 
 const TABS: { tab: HomeTab; label: string; path: string }[] = [
-  { tab: "dashboard", label: "Dashboard", path: "home" },
-  { tab: "getting-started", label: "Getting Started", path: "home/getting-started" },
+  { tab: "dashboard", label: "Dashboard", path: "dashboard" },
+  { tab: "getting-started", label: "Getting Started", path: "getting-started" },
 ];
 
 export function HomeScreen({ tab }: { tab: HomeTab }) {

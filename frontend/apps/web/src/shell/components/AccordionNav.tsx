@@ -22,7 +22,7 @@
 
 import { ChevronDownIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 
 import type { NavGroup } from "../navigation";
 import { useUiStore } from "../../stores/uiStore";
@@ -117,12 +117,16 @@ export function AccordionNav({
         }
 
         // A module with one page (DMS's Home): a plain link with the module's
-        // icon, and a line under it separating it from the accordion.
+        // icon, and a line under it separating it from the accordion. It goes
+        // to the first item; the others are its page's tabs at addresses of
+        // their own (`/dms/getting-started`). A plain `Link`, not `NavLink`:
+        // NavLink marks itself current only on its own address, and the link
+        // must read "here" on every tab -- which `current` already works out.
         const onlyItem = group.items[0];
         if (group.single && onlyItem) {
           return (
             <li key={label} className={styles.singleItem}>
-              <NavLink
+              <Link
                 to={hrefOf(onlyItem.path)}
                 className={styles.module}
                 data-current={group === current || undefined}
@@ -132,7 +136,7 @@ export function AccordionNav({
               >
                 <span className={styles.icon}>{icon}</span>
                 <span className={styles.label}>{label}</span>
-              </NavLink>
+              </Link>
             </li>
           );
         }

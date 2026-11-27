@@ -1,7 +1,8 @@
 /**
  * DMS -> Home (the owner, 2026-11-25): one page, two tabs. Dashboard holds the
  * dashboard and nothing else; Getting Started holds the rest of what the
- * Welcome Hub showed.
+ * Welcome Hub showed. Since 2026-11-26 (the owner) the tabs live at
+ * `/dms/dashboard` and `/dms/getting-started`.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -49,11 +50,11 @@ describe("DMS Home", () => {
     const { router } = renderRoute({ path: "/acme-motors/dms", children: screens });
 
     expect(await screen.findByRole("heading", { level: 1, name: "Home" })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/acme-motors/dms/home");
+    expect(router.state.location.pathname).toBe("/acme-motors/dms/dashboard");
     expect(screen.getByRole("tab", { name: "Dashboard" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: "Getting Started" })).toHaveAttribute(
       "href",
-      "/acme-motors/dms/home/getting-started",
+      "/acme-motors/dms/getting-started",
     );
     const panel = screen.getByRole("tabpanel");
     expect(within(panel).getByText("The dashboard panels")).toBeInTheDocument();
@@ -64,7 +65,7 @@ describe("DMS Home", () => {
   });
 
   it("keeps the welcome, the stages and the modules on Getting Started", async () => {
-    renderRoute({ path: "/acme-motors/dms/home/getting-started", children: screens });
+    renderRoute({ path: "/acme-motors/dms/getting-started", children: screens });
 
     expect(await screen.findByRole("tab", { name: "Getting Started" })).toHaveAttribute("aria-selected", "true");
     const panel = screen.getByRole("tabpanel");
@@ -82,7 +83,14 @@ describe("DMS Home", () => {
     const { router } = renderRoute({ path: "/acme-motors/dms/welcome?view=sales", children: screens });
 
     await screen.findByRole("heading", { level: 1, name: "Home" });
-    expect(router.state.location.pathname).toBe("/acme-motors/dms/home");
+    expect(router.state.location.pathname).toBe("/acme-motors/dms/dashboard");
     expect(router.state.location.search).toBe("?view=sales");
+  });
+
+  it("sends Home's old address to the Dashboard", async () => {
+    const { router } = renderRoute({ path: "/acme-motors/dms/home", children: screens });
+
+    await screen.findByRole("heading", { level: 1, name: "Home" });
+    expect(router.state.location.pathname).toBe("/acme-motors/dms/dashboard");
   });
 });
