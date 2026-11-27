@@ -13,20 +13,25 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.organizations.api.base import OrgScopedAPIView
-from core.organizations.models import GrantStatus, Territory
+from core.organizations.models import GrantStatus, Position, Territory
 from core.organizations.selectors import (
     app_users,
     invitable_roles,
+    position_chart,
+    position_people,
     roles_for_app_person,
     territory_people,
     territory_tree,
 )
 from core.organizations.services import (
+    add_position,
     add_territory,
     assign_to_territory,
     check_territory_deletion,
     close_territory,
+    delete_position,
     delete_territory,
+    edit_position,
     edit_territory,
     invite_to_app,
     move_to_territory,
@@ -49,12 +54,15 @@ from .serializers import (
     DeleteTerritorySerializer,
     DmsEditSerializer,
     DmsInviteSerializer,
+    DmsPositionSerializer,
+    DmsPositionWriteSerializer,
     DmsRootCodeSerializer,
     DmsTerritoryEditSerializer,
     DmsTerritoryNewSerializer,
     DmsTerritorySerializer,
     InvitableRoleSerializer,
     MovePersonSerializer,
+    PositionPersonSerializer,
     TerritoryPersonSerializer,
 )
 
@@ -456,3 +464,96 @@ class DmsTerritoryPersonMoveView(OrgScopedAPIView):
             to_territory_id=payload.validated_data["to"],
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------
+# Position and Sharing -> Position (2026-11-27, position chart step 3): DMS's
+# reporting chart. Control plane only, like Territory Management.
+# `dms.position.*` is held by no role (`permissions/0027`): the owner alone.
+# ---------------------------------------------------------------------------
+
+
+def _position(organization, position_id: str) -> Position:
+    """
+    A position on THIS organisation's DMS chart, or 404 -- paths are unique
+    across every organisation, so an id alone would reach another's chart. A
+    malformed id is the same 404.
+    """
+    try:
+        return Position.objects.get(id=position_id, organization=organization, app_id=AppCode.DMS)
+    except (Position.DoesNotExist, ValidationError, ValueError):
+        raise not_found("Position") from None
+
+
+def _position_row(organization, position_id) -> dict:
+    """The position as the chart draws it, after a change -- so the two cannot disagree."""
+    box = next(p for p in position_chart(organization) if str(p.pk) == str(position_id))
+    return DmsPositionSerializer(box).data
+
+
+class DmsPositionsView(OrgScopedAPIView):
+    """
+    `GET .../dms/settings/positions/` -- DMS's whole chart, the organisation
+    first, every position with whom it reports to and how many hold it.
+
+    `POST` -- New Position (`add_position()`): name, description, "Share
+    records with peers", Reports to (null = the organisation). 201 with it.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.position.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["dms.position.create"],
+    }
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(DmsPositionSerializer(position_chart(self.organization), many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = DmsPositionWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        position = add_position(organization=self.organization, **payload.validated_data)
+        return Response(
+            _position_row(self.organization, position.pk), status=status.HTTP_201_CREATED
+        )
+
+
+class DmsPositionDetailView(OrgScopedAPIView):
+    """
+    `PUT .../positions/<id>/` -- Edit (`edit_position()`): the details AND
+    Reports to, in one save; a new Reports to moves it and everything under it.
+    Never the top (409). Answers with the position.
+
+    `DELETE` -- refused while positions report to it, people hold it, or a
+    pending invitation gives it (409, named). 204.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.position.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PUT": ["dms.position.update"],
+        "DELETE": ["dms.position.delete"],
+    }
+
+    def put(self, request: Request, org_slug: str, position_id: str) -> Response:
+        position = _position(self.organization, position_id)
+        payload = DmsPositionWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        edit_position(position=position, **payload.validated_data)
+        return Response(_position_row(self.organization, position.pk))
+
+    def delete(self, request: Request, org_slug: str, position_id: str) -> Response:
+        delete_position(position=_position(self.organization, position_id))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DmsPositionPeopleView(OrgScopedAPIView):
+    """`GET .../positions/<id>/people/` -- the position's People tab: who holds it."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.position.view"]
+
+    def get(self, request: Request, org_slug: str, position_id: str) -> Response:
+        position = _position(self.organization, position_id)
+        return Response(
+            PositionPersonSerializer(position_people(self.organization, position), many=True).data
+        )

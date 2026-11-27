@@ -2,6 +2,9 @@ from django.urls import path
 
 from .views import (
     DmsInviteRolesView,
+    DmsPositionDetailView,
+    DmsPositionPeopleView,
+    DmsPositionsView,
     DmsTerritoriesView,
     DmsTerritoryDeletePreviewView,
     DmsTerritoryDetailView,
@@ -29,6 +32,18 @@ urlpatterns = [
         name="dms-settings-user-status",
     ),
     path("invite-roles/", DmsInviteRolesView.as_view(), name="dms-settings-invite-roles"),
+    # Position and Sharing -> Position (2026-11-27, position chart step 3).
+    path("positions/", DmsPositionsView.as_view(), name="dms-settings-positions"),
+    path(
+        "positions/<str:position_id>/",
+        DmsPositionDetailView.as_view(),
+        name="dms-settings-position",
+    ),
+    path(
+        "positions/<str:position_id>/people/",
+        DmsPositionPeopleView.as_view(),
+        name="dms-settings-position-people",
+    ),
     # Security & Controls -> Territory Management (2026-11-24).
     path("territories/", DmsTerritoriesView.as_view(), name="dms-settings-territories"),
     path(

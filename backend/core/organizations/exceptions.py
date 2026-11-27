@@ -665,3 +665,84 @@ class OwnAdminRoleError(ConflictError):
 
     code = "own_admin_role"
     message = "You cannot change your own admin role. Ask another admin."
+
+
+# ---------------------------------------------------------------------------
+# The position chart (C72's WHOSE; step 2, 2026-11-27): DMS settings ->
+# Position and Sharing -> Position. Shaped like the territory errors above.
+# ---------------------------------------------------------------------------
+
+
+class PositionNameTakenError(ConflictError):
+    """Another position on this app's chart has this name (case-insensitively)."""
+
+    code = "position_name_taken"
+    message = "Another position already uses that name."
+
+
+class PositionIsTheTopError(ConflictError):
+    """
+    The chart's top is the organisation, where the owner sits by rule. It is not
+    edited, moved or deleted, and NOBODY IS PLACED AT IT (the owner,
+    2026-11-25): a person holding DMS has a real position under it.
+    """
+
+    code = "position_is_the_top"
+    message = "That is the organisation itself: it cannot be changed, and nobody is placed there."
+
+
+class PositionMoveIntoItselfError(ConflictError):
+    """
+    "Reports to" cannot be the position itself or anything under it: that would
+    make it its own manager and cut the branch off the chart.
+    """
+
+    code = "position_move_into_itself"
+    message = "A position cannot report to itself or to a position under it."
+
+
+class PositionHasChildrenError(ConflictError):
+    """
+    Delete refuses a position with positions reporting to it: move them first
+    (Edit -> Reports to). Nothing moves that the admin did not move.
+    """
+
+    code = "position_has_children"
+    message = "Positions report to this one. Move them to another position first."
+
+
+class PositionHeldError(ConflictError):
+    """
+    Delete refuses a position somebody holds -- or a pending invitation will
+    give (the owner, 2026-11-25). Checked by name BEFORE the PROTECT foreign
+    keys can fire, which would answer a generic 409 and log an error.
+    """
+
+    code = "position_held"
+
+    def __init__(self, *, people: int, invitations: int) -> None:
+        parts = []
+        if people:
+            parts.append(f"{people} {'person holds' if people == 1 else 'people hold'} it")
+        if invitations:
+            parts.append(
+                f"{invitations} pending invitation{'' if invitations == 1 else 's'} "
+                f"{'gives' if invitations == 1 else 'give'} it"
+            )
+        super().__init__(
+            message=f"This position is in use: {' and '.join(parts)}. "
+            "Give them another position first."
+        )
+        self.people = people
+        self.invitations = invitations
+
+
+class PositionOfAnotherAppError(ConflictError):
+    """
+    A grant's position must be on THAT app's chart in THIS organisation (every
+    app has its own chart). A position given for an app with no chart is this
+    too.
+    """
+
+    code = "position_of_another_app"
+    message = "That position is on another app's chart."

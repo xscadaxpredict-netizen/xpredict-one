@@ -61,6 +61,12 @@ from core.organizations.exceptions import (
     OwnerProtectedError,
     PendingPersonCannotBePlacedError,
     PersonEmailTakenError,
+    PositionHasChildrenError,
+    PositionHeldError,
+    PositionIsTheTopError,
+    PositionMoveIntoItselfError,
+    PositionNameTakenError,
+    PositionOfAnotherAppError,
     RoleBeyondOwnAccessError,
     RoleInUseError,
     RoleNameTakenError,
@@ -91,6 +97,7 @@ from core.organizations.models import (
     MembershipRole,
     MembershipStatus,
     Organization,
+    Position,
     Territory,
     TerritoryKind,
     UnitStatus,
@@ -848,6 +855,184 @@ def delete_territory(
 
 
 # ---------------------------------------------------------------------------
+# THE POSITION CHART (C72's WHOSE; C77 amended 2026-11-25), step 2: its rules.
+# DMS settings -> Position and Sharing -> Position (the screens are step 4).
+#
+# Shaped like Territory Management above: the organisation is the top, where
+# the owner sits by rule and NOBODY is placed; "Reports to" is the parent and
+# moving a position takes everything under it along; one name per chart; a
+# position is deleted only when nobody holds it and nothing reports to it. Only
+# DMS has a chart today, so these take the organisation and work on DMS's.
+#
+# Who sees whose records (yours + the positions below yours, peers when the
+# position shares with peers) is C72 piece 4, built after the screens.
+# ---------------------------------------------------------------------------
+
+
+_REPORTS_TO_UNCHANGED = object()
+
+
+def _resolve_reports_to(organization: Organization, reports_to_id) -> Position:
+    """The position to report to: the organisation's top when None, else one on its DMS chart."""
+    if reports_to_id is None:
+        return Position.objects.root_for(organization, AppCode.DMS)
+    try:
+        return Position.objects.of(organization, AppCode.DMS).get(id=reports_to_id)
+    except (Position.DoesNotExist, DjangoValidationError, ValueError):
+        # Another organisation's position is one the caller cannot see (C49).
+        raise not_found("Position") from None
+
+
+def _assert_not_the_top(position: Position) -> None:
+    if position.is_root:
+        raise PositionIsTheTopError
+
+
+def _clean_position_name(name: str) -> str:
+    name = (name or "").strip()
+    if not name:
+        raise InvalidInputError(message="A position needs a name.", code="position_name_missing")
+    return name
+
+
+def _assert_position_name_free(
+    organization: Organization, name: str, excluding: uuid.UUID | None = None
+) -> None:
+    # Case-insensitive, as the column's collation compares (one "Sales Manager").
+    existing = Position.objects.of(organization, AppCode.DMS).filter(name__iexact=name)
+    if excluding is not None:
+        existing = existing.exclude(pk=excluding)
+    if existing.exists():
+        raise PositionNameTakenError
+
+
+@transaction.atomic
+def add_position(
+    *,
+    organization: Organization,
+    name: str,
+    description: str = "",
+    reports_to_id: uuid.UUID | None = None,
+    share_with_peers: bool = False,
+) -> Position:
+    """
+    New Position on DMS's chart, reporting to `reports_to_id` (None = the
+    organisation). "Share records with peers" is off unless asked (the owner).
+    """
+    name = _clean_position_name(name)
+    parent = _resolve_reports_to(organization, reports_to_id)
+    _assert_position_name_free(organization, name)
+    # `add_child` locks the parent first, so two positions added under one
+    # parent at once queue rather than computing the same path.
+    return Position.objects.add_child(
+        parent,
+        {
+            "organization": organization,
+            "app_id": AppCode.DMS,
+            "name": name,
+            "description": (description or "").strip(),
+            "share_with_peers": bool(share_with_peers),
+        },
+    )
+
+
+@transaction.atomic
+def edit_position(
+    *,
+    position: Position,
+    reports_to_id=_REPORTS_TO_UNCHANGED,
+    name: str | None = None,
+    description: str | None = None,
+    share_with_peers: bool | None = None,
+) -> Position:
+    """
+    Edit Position: its name, description, "Share records with peers" AND its
+    REPORTS TO, in one save -- like a territory's Parent territory, there is no
+    separate Move. A new Reports to moves it and everything under it; the
+    people keep their positions, only the chart above them changes.
+
+    Never the top; never under itself or anything under it. `reports_to_id`
+    None is the organisation; left out, it stays where it is.
+    """
+    _assert_not_the_top(position)
+    organization = position.organization
+
+    if name is not None:
+        position.name = _clean_position_name(name)
+        _assert_position_name_free(organization, position.name, excluding=position.pk)
+    if description is not None:
+        position.description = description.strip()
+    if share_with_peers is not None:
+        position.share_with_peers = bool(share_with_peers)
+    # Details first, while the path is still the one it was read with.
+    position.save()
+
+    if reports_to_id is not _REPORTS_TO_UNCHANGED:
+        parent = _resolve_reports_to(organization, reports_to_id)
+        if parent.pk == position.pk or parent.path.startswith(position.path):
+            raise PositionMoveIntoItselfError
+        current_parent_path = position.path[: -Position.steplen]
+        if parent.path != current_parent_path:
+            try:
+                Position.objects.move(position, parent, "last-child")
+            except InvalidMoveToDescendant:
+                raise PositionMoveIntoItselfError from None
+    return Position.objects.get(pk=position.pk)
+
+
+def positions_under(position: Position) -> int:
+    """How many positions report directly to this one (a path query, as for territories)."""
+    return Position.objects.filter(
+        organization_id=position.organization_id,
+        app_id=position.app_id,
+        path__startswith=position.path,
+        depth=position.depth + 1,
+    ).count()
+
+
+@transaction.atomic
+def delete_position(*, position: Position) -> None:
+    """
+    Delete Position: refused while positions report to it, while anybody holds
+    it, or while a pending invitation would give it -- each by name, checked
+    before the PROTECT foreign keys could fire (CLAUDE.md: a PROTECT firing is
+    a generic 409 and an error in the log). Never the top.
+    """
+    _assert_not_the_top(position)
+    if positions_under(position):
+        raise PositionHasChildrenError
+    people = MembershipAppAccess.objects.filter(position=position).count()
+    invitations = InvitationAppGrant.objects.filter(
+        position=position, invitation__accepted_at__isnull=True
+    ).count()
+    if people or invitations:
+        raise PositionHeldError(people=people, invitations=invitations)
+    # Accepted invitations keep a record of the position they gave; let go of
+    # it so the history does not hold the delete up.
+    InvitationAppGrant.objects.filter(position=position).update(position=None)
+    # Through the tree manager's queryset, which keeps the parent's `numchild` right.
+    Position.objects.filter(pk=position.pk).delete()
+
+
+def _checked_position(membership: Membership, app: str, position: Position | None):
+    """
+    A grant's position, if one is given: on THIS app's chart in THIS
+    organisation, and never the top -- nobody is placed at the organisation.
+
+    REQUIRED FOR DMS FROM STEP 5 (the owner, 2026-11-27), when every screen
+    that gives DMS asks for one; until then a DMS grant may still hold none.
+    """
+    if position is None:
+        return None
+    if position.organization_id != membership.organization_id:
+        raise not_found("Position")
+    if position.app_id != app:
+        raise PositionOfAnotherAppError
+    _assert_not_the_top(position)
+    return position
+
+
+# ---------------------------------------------------------------------------
 # Per-app grants (C72 piece 2).
 #
 # `grant_app_access()` IS THE ONLY WRITER of `MembershipAppAccess`,
@@ -859,6 +1044,10 @@ def delete_territory(
 # THE GRANTS ARE THE ONLY RECORD. `AppAccess`, `Membership.role` and
 # `Membership.unit` stopped being written in step 2d-2 and were dropped in 2d-3.
 # ---------------------------------------------------------------------------
+
+
+#: `grant_app_access(position=...)` left out: keep what the grant has.
+_POSITION_UNCHANGED = object()
 
 
 def _is_below_the_organisation(territory: Territory) -> bool:
@@ -888,10 +1077,16 @@ def grant_app_access(
     role: Role,
     territories: list[Territory],
     actor_id: uuid.UUID | None = None,
+    position: Position | object | None = _POSITION_UNCHANGED,
 ) -> MembershipAppAccess:
     """
     Give this membership `app`, as `role`, placed at `territories` -- or replace
     what they had in that app. One user action, one transaction (CLAUDE.md).
+
+    POSITION (2026-11-27): left out, a new grant has none and an existing one
+    keeps its own -- so moving somebody between territories never loses their
+    place on the chart. Given, it must be on this app's chart, never its top;
+    None takes it away.
 
     REPLACES, NEVER MERGES. Calling it again for the same app sets the role and
     the territories to exactly what is passed; a territory left out is a
@@ -943,9 +1138,18 @@ def grant_app_access(
         # grant at a dealership is still refused by the dealership rule.
         raise TerritoryOfAnotherAppError
 
+    if position is not _POSITION_UNCHANGED:
+        position = _checked_position(membership, app, position)
+
     grant, _ = MembershipAppAccess.objects.get_or_create(
         membership=membership, app_id=app, defaults={"created_by_user_id": actor_id}
     )
+    if position is not _POSITION_UNCHANGED and grant.position_id != (
+        position.pk if position else None
+    ):
+        grant.position = position
+        grant.updated_by_user_id = actor_id
+        grant.save(update_fields=["position", "updated_by_user_id", "updated_at"])
     # WHO GAVE IT (Q71): the role row names its maker on creation and whoever
     # last changed it, as the grant and its places already did.
     MembershipAppRole.objects.update_or_create(
@@ -2214,10 +2418,11 @@ def accept_invitation(
     # an admin can see both rows and cancel one.
     _assert_email_free(organization, email, excluding_invitation=invitation.id)
 
-    grants = [
-        (grant.app_id, grant.role)
-        for grant in invitation.app_grants.select_related("role").all()
-    ]
+    invited_grants = list(invitation.app_grants.select_related("role", "position").all())
+    grants = [(grant.app_id, grant.role) for grant in invited_grants]
+    # WHERE ON THE CHART they join (2026-11-25): the invitation carries it, and
+    # the grant takes it at accept time (re-checked by `grant_app_access()`).
+    positions = {grant.app_id: grant.position for grant in invited_grants}
     # Re-checked like the rest. An invitation has no place (C83), so its apps
     # are organisation-wide: an organisation-level role each.
     _assert_grants_are_legal(organization, None, grants)
@@ -2279,6 +2484,7 @@ def accept_invitation(
             role=role,
             territories=_placement(organization, app, None),
             actor_id=invitation.invited_by_id,
+            position=positions.get(app),
         )
     # NO ADMINISTRATION FROM AN INVITATION (C83): an invitation is a person,
     # and being made an admin is done once they have joined.

@@ -14,6 +14,52 @@ class AppRoleSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
 
 
+# ---------------------------------------------------------------------------
+# Position and Sharing -> Position (2026-11-27, position chart step 3).
+# ---------------------------------------------------------------------------
+
+
+class DmsPositionSerializer(serializers.Serializer):
+    """
+    One position of DMS's chart, for the chart and its side panel. A flat list
+    in chart order -- each after the one it reports to -- built into the chart
+    from `parent_id`. The top shows the organisation's name.
+    """
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(source="display_name", read_only=True)
+    description = serializers.CharField(read_only=True)
+    share_with_peers = serializers.BooleanField(read_only=True)
+    parent_id = serializers.UUIDField(read_only=True, allow_null=True)
+    is_root = serializers.SerializerMethodField()
+    people_count = serializers.IntegerField(read_only=True)
+
+    def get_is_root(self, position) -> bool:
+        return bool(position.is_root)
+
+
+class DmsPositionWriteSerializer(serializers.Serializer):
+    """
+    New Position / Edit. `reports_to_id`: null = the organisation; LEFT OUT on
+    Edit, it stays where it is (a new one moves it -- no separate Move).
+    """
+
+    name = serializers.CharField(max_length=200, allow_blank=True)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    share_with_peers = serializers.BooleanField(required=False, default=False)
+    reports_to_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class PositionPersonSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    first_name = serializers.CharField(read_only=True)
+    last_name = serializers.CharField(read_only=True)
+    email = serializers.EmailField(read_only=True)
+    role = AppRoleSerializer(read_only=True, allow_null=True)
+    places = serializers.ListField(child=serializers.CharField(), read_only=True)
+    access_status = serializers.CharField(read_only=True)
+
+
 class PlaceSerializer(serializers.Serializer):
     """A territory somebody works at: id and name."""
 

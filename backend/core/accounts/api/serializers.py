@@ -137,6 +137,13 @@ class ModuleSerializer(serializers.Serializer):
     sub_modules = SubModuleSerializer(many=True, read_only=True)
 
 
+class _PositionSerializer(serializers.Serializer):
+    """A place on an app's reporting chart (2026-11-27). Mirrors `AppPosition` in auth.ts."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
 class _AdminRoleSerializer(serializers.Serializer):
     """
     A role, by code and name: the Admin panel role they hold (C89), and since
@@ -170,6 +177,9 @@ class AppAccessSerializer(serializers.Serializer):
     # The admin app's is their Admin panel role (C89) -- `/me` sends it nowhere else.
     role = _AdminRoleSerializer(read_only=True, allow_null=True)
     places = serializers.ListField(child=serializers.CharField(), read_only=True)
+    # Their place on this app's reporting chart (2026-11-27); null for the
+    # owner, an app with no chart, and a DMS grant given before step 5.
+    position = _PositionSerializer(read_only=True, allow_null=True)
 
 
 class MembershipSerializer(serializers.Serializer):

@@ -66,6 +66,15 @@ export interface AppAccess {
   places: string[];
 
   /**
+   * THEIR PLACE ON THIS APP'S REPORTING CHART (2026-11-27, position chart
+   * step 3). Null for the owner (above the chart), an app with no chart, an
+   * app they cannot open, and a DMS grant given before positions were
+   * required. Optional here only so the test fakes need not all spell it out;
+   * the server always sends it.
+   */
+  position?: AppPosition | null;
+
+  /**
    * WHAT THIS PERSON MAY SEE, AS THE APP'S OWN TREE (C79, the owner
    * 2026-11-19): modules, each with its sub-modules, each with its tabs, in
    * menu order. Anything they may not see is simply absent — a tab is here if
@@ -115,6 +124,13 @@ export interface AdminRole {
   /** The Roles tab row's code: "owner", "admin.org_admin", "admin.custom_…". */
   code: string;
   /** "Organization Owner", "Organization Admin", or the custom role's own name. */
+  name: string;
+}
+
+/** A place on an app's reporting chart (2026-11-27). Mirrors `_PositionSerializer`. */
+export interface AppPosition {
+  id: string;
+  /** "Sales Manager". */
   name: string;
 }
 

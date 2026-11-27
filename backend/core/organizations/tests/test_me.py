@@ -827,6 +827,8 @@ class TestTheMeEndpoint:
             "permissions",
             "role",
             "places",
+            # Their place on the app's reporting chart (2026-11-27); null here.
+            "position",
         }
         assert set(apps["admin"]["role"]) == {"code", "name"}
         assert apps["admin"]["modules"] == WHOLE_ADMIN_PANEL

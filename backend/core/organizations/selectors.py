@@ -37,6 +37,7 @@ from core.organizations.models import (
     MembershipRole,
     MembershipStatus,
     Organization,
+    Position,
     Territory,
     TerritoryKind,
     UnitStatus,
@@ -64,6 +65,9 @@ from shared.exceptions import not_found
 # territory row joined in. Plain lookups ("grants__roles__role") would spend a
 # query on each join, on every request that checks a permission.
 GRANTS_PREFETCH: tuple[str | Prefetch, ...] = (
+    # The grants themselves with their POSITION (2026-11-27, `/me`), first so
+    # the lookups below hang off this queryset.
+    Prefetch("grants", queryset=MembershipAppAccess.objects.select_related("position")),
     Prefetch("grants__roles", queryset=MembershipAppRole.objects.select_related("role")),
     "grants__roles__role__permissions",
     Prefetch("grants__territories",queryset=MembershipAppTerritory.objects.select_related("territory"),),
@@ -373,6 +377,14 @@ class AppAccessData:
     by nature) and for an app they cannot open.
     """
 
+    position: AppPositionData | None = None
+    """
+    THEIR PLACE ON THIS APP'S REPORTING CHART (2026-11-27, position chart step
+    3). None for the owner (above the chart by rule), for an app with no chart,
+    for an app they cannot open, and for a DMS grant given before positions
+    were required (step 5).
+    """
+
 
 @dataclass(frozen=True)
 class MembershipData:
@@ -607,7 +619,9 @@ def _app_data(
 
     # ONLY FOR `/me`, like the tree: `permissions_for()` (sections None) runs on
     # every request and never reads a role, so it is not made to look them up.
-    role, places = _role_in_app(app, membership) if sections is not None else (None, [])
+    role, places, position = (
+        _role_in_app(app, membership) if sections is not None else (None, [], None)
+    )
     return AppAccessData(
         key=app,
         subscribed=subscribed,
@@ -618,15 +632,19 @@ def _app_data(
         permissions=sorted(permission.code for permission in permissions),
         role=role,
         places=places,
+        position=position,
     )
 
 
 OWNER_APP_ROLE = ("owner", "Owner")
 
 
-def _role_in_app(app: str, membership: Membership) -> tuple[AppRoleData | None, list[str]]:
+def _role_in_app(
+    app: str, membership: Membership
+) -> tuple[AppRoleData | None, list[str], AppPositionData | None]:
     """
-    The role this person holds in `app`, and where it places them (2026-11-24).
+    The role this person holds in `app`, where it places them (2026-11-24), and
+    their position on its chart (2026-11-27).
 
     THE ADMIN APP'S IS `admin_role_of()` -- the Admin panel role (C89), which
     `/me` sends nowhere else. Every other app's comes from
@@ -639,9 +657,9 @@ def _role_in_app(app: str, membership: Membership) -> tuple[AppRoleData | None, 
     """
     if app == AppCode.ADMIN:
         admin = admin_role_of(membership)
-        return (AppRoleData(code=admin.code, name=admin.name) if admin else None), []
+        return (AppRoleData(code=admin.code, name=admin.name) if admin else None), [], None
     if membership.is_owner:
-        return AppRoleData(*OWNER_APP_ROLE), []
+        return AppRoleData(*OWNER_APP_ROLE), [], None
 
     for grant in membership.grants.all():
         if grant.app_id != app or not grant.is_active:
@@ -653,8 +671,14 @@ def _role_in_app(app: str, membership: Membership) -> tuple[AppRoleData | None, 
             else placement.territory.name
             for placement in grant.territories.all()
         )
-        return (AppRoleData(code=held.role.code, name=held.role.name) if held else None), places
-    return None, []
+        position = (
+            AppPositionData(id=grant.position.pk, name=grant.position.name)
+            if grant.position
+            else None
+        )
+        role = AppRoleData(code=held.role.code, name=held.role.name) if held else None
+        return role, places, position
+    return None, [], None
 
 
 def module_tree(
@@ -983,6 +1007,92 @@ def territory_people(organization: Organization, territory: Territory) -> list[T
                 ),
                 access_status=str(grant.status),
                 other_apps=sorted(others_of.get(grant.membership_id, [])),
+            )
+        )
+    people.sort(key=lambda p: (f"{p.first_name} {p.last_name}".strip() or p.email).lower())
+    return people
+
+
+# ---------------------------------------------------------------------------
+# The position chart (2026-11-27, step 3): DMS settings -> Position and Sharing
+# -> Position. Shaped like `territory_tree()` / `territory_people()`.
+# ---------------------------------------------------------------------------
+
+
+def position_chart(organization: Organization) -> list[Position]:
+    """
+    DMS's whole chart in chart order, the top first, each position with
+    `parent_id` (whom it reports to) and `people_count` -- the people who hold
+    it. Like the territory tree, the screen builds the chart from `parent_id`.
+
+    THE TOP IS ALWAYS THERE: `root_for()` makes it on first use (nothing at
+    sign-up does), so a new organisation's chart is the organisation alone,
+    never empty.
+    """
+    Position.objects.root_for(organization, AppCode.DMS)
+    positions = list(
+        Position.objects.of(organization, AppCode.DMS)
+        .select_related("organization")
+        .annotate(people_count=Count("holders", distinct=True))
+        .order_by("path")
+    )
+    ids_by_path = dict(
+        Position.objects.of(organization, AppCode.DMS).values_list("path", "id")
+    )
+    for position in positions:
+        parent_path = position.path[: -Position.steplen]
+        position.parent_id = ids_by_path.get(parent_path) if parent_path else None
+    return positions
+
+
+@dataclass(frozen=True)
+class PositionPersonData:
+    """One person holding a position -- its People tab (2026-11-27)."""
+
+    id: uuid.UUID
+    """Their MEMBERSHIP id -- the same id DMS settings -> Users uses."""
+    first_name: str
+    last_name: str
+    email: str
+    role: AppRoleData | None
+    places: list[str]
+    """Where they work in DMS, by name."""
+    access_status: str
+
+
+def position_people(organization: Organization, position: Position) -> list[PositionPersonData]:
+    """
+    The people who hold this position, by name. Joined people only -- an
+    invitation that gives it is counted by Delete, not listed here. Never the
+    owner: above the chart by rule.
+    """
+    grants = (
+        MembershipAppAccess.objects.filter(
+            position=position, membership__organization=organization
+        )
+        .exclude(membership__is_owner=True)
+        .select_related("membership__user")
+        .prefetch_related(
+            Prefetch("roles", queryset=MembershipAppRole.objects.select_related("role")),
+            Prefetch(
+                "territories",
+                queryset=MembershipAppTerritory.objects.select_related("territory__organization"),
+            ),
+        )
+    )
+    people = []
+    for grant in grants:
+        user = grant.membership.user
+        held = next(iter(grant.roles.all()), None)
+        people.append(
+            PositionPersonData(
+                id=grant.membership_id,
+                first_name=user.first_name,
+                last_name=user.last_name,
+                email=user.email,
+                role=AppRoleData(held.role.code, held.role.name) if held else None,
+                places=sorted(p.territory.display_name for p in grant.territories.all()),
+                access_status=str(grant.status),
             )
         )
     people.sort(key=lambda p: (f"{p.first_name} {p.last_name}".strip() or p.email).lower())
@@ -1513,6 +1623,14 @@ def application_members(organization: Organization, app_code: str) -> list[Appli
 @dataclass(frozen=True)
 class AppRoleData:
     code: str
+    name: str
+
+
+@dataclass(frozen=True)
+class AppPositionData:
+    """A place on an app's reporting chart: its id and name (2026-11-27)."""
+
+    id: uuid.UUID
     name: str
 
 
