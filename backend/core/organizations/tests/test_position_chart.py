@@ -54,15 +54,25 @@ class TestTheOrganisationIsTheTop:
         assert first.depth == 1
         assert Position.objects.of(org, AppCode.DMS).count() == 1
 
-    def test_the_top_shows_the_organisations_name_and_stores_none(self):
+    def test_the_top_is_the_owner_position(self):
+        """The owner, 2026-11-27: the top is a position called "Owner" (it showed the
+        organisation's name before)."""
         org = make_org()
-        org.name = "Apex Motors Ltd"
-        org.save()
 
         top = Position.objects.root_for(org, AppCode.DMS)
 
-        assert fresh(top).name == ""
-        assert fresh(top).display_name == "Apex Motors Ltd"
+        assert fresh(top).name == "Owner"
+        assert fresh(top).display_name == "Owner"
+
+    def test_no_second_owner_position(self):
+        """The top's name is stored, so one name per chart keeps a second "Owner" out."""
+        org = make_org()
+        Position.objects.root_for(org, AppCode.DMS)
+
+        with pytest.raises(IntegrityError) as caught, transaction.atomic():
+            Position.objects.create(organization=org, name="owner")
+
+        assert "position_unique_org_app_name" in str(caught.value)
 
     def test_the_database_refuses_a_second_top(self):
         org = make_org()

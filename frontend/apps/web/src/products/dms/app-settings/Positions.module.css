@@ -1,0 +1,87 @@
+/*
+ * DMS settings -> Position and Sharing -> Position (2026-11-27). The chart's
+ * boxes, lines and fold buttons are Territory Management's
+ * (`TerritoryManagement.module.css`); this adds what only positions have.
+ */
+
+/* The Position tab fills what the page has left, like a list page: the chart
+   and the panel scroll inside, never the page. */
+.tabPanel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* "Shares with peers", under a position's name on the chart. */
+.peersTag {
+  margin-top: 2px;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-050);
+  color: var(--color-primary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* The panel's Basic Info: label over value, one fact a row. */
+.facts {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.facts dt {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-3);
+}
+
+.facts dd {
+  margin: 2px 0 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.unset {
+  color: var(--color-text-3);
+}
+
+.error {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-050, var(--color-surface-alt));
+  color: var(--color-danger-text);
+  font-size: var(--text-sm);
+}
+
+/* The New / Edit page's "Share records with peers" tick and its explanation. */
+.peersToggle {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  cursor: pointer;
+}
+
+.peersToggle input {
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+}
+
+.peersToggle strong {
+  font-weight: 600;
+}
+
+/* The organisation's box above the Owner position: a picture only, so it
+   answers no hover or click (2026-11-27). */
+.orgBox {
+  cursor: default;
+}
+
+.orgBox:hover {
+  border-color: var(--color-border-strong);
+}

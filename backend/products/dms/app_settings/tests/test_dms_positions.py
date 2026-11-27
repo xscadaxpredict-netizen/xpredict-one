@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 
 from conftest import TEST_TENANT_ALIAS
 from core.accounts.models import User
+from core.organizations.exceptions import PositionIsTheTopError
 from core.organizations.models import ActivationCode, Membership, Position, Territory
 from core.organizations.services import add_position, grant_app_access, sign_up
 from core.permissions.models import AppCode, Permission, Role, RolePermission
@@ -82,7 +83,9 @@ class TestTheChart:
         rows = chart(client, result)
 
         top = rows[0]
-        assert (top["name"], top["is_root"], top["parent_id"]) == ("Acme Water", True, None)
+        # The top is the Owner position, and the owner holds it (2026-11-27).
+        assert (top["name"], top["is_root"], top["parent_id"]) == ("Owner", True, None)
+        assert top["people_count"] == 1
         by_name = {row["name"]: row for row in rows}
         assert by_name["Sales Manager"]["parent_id"] == top["id"]
         assert by_name["Sales Executive"]["parent_id"] == str(manager.pk)
@@ -105,7 +108,7 @@ class TestTheChart:
 
         names = [row["name"] for row in chart(client, ours)]
 
-        assert names == ["Acme Water"]
+        assert names == ["Owner"]
 
 
 class TestNewPosition:
@@ -363,7 +366,48 @@ class TestMe:
 
         assert self._dms(client, person.user)["position"] is None
 
-    def test_the_owner_has_none_above_the_chart(self, client):
+    def test_the_owner_holds_the_owner_position(self, client):
+        result = found()
+        top = Position.objects.root_for(result.organization, AppCode.DMS)
+
+        assert self._dms(client, result.user)["position"] == {"id": str(top.pk), "name": "Owner"}
+
+
+class TestTheOwnerPosition:
+    """
+    The top of the chart is the OWNER position (the owner, 2026-11-27): made at
+    sign-up like the territory tree's organisation box, held by the owner by
+    rule, and given to nobody else.
+    """
+
+    def test_sign_up_makes_it(self):
         result = found()
 
-        assert self._dms(client, result.user)["position"] is None
+        top = Position.objects.get(
+            organization=result.organization, app_id=AppCode.DMS, is_root=True
+        )
+        assert top.name == "Owner"
+
+    def test_its_people_tab_is_the_owner(self, client):
+        result = found()
+        top = Position.objects.root_for(result.organization, AppCode.DMS)
+
+        people = as_owner(client, result).get(url(result, f"{top.pk}/people/")).json()
+
+        assert [p["email"] for p in people] == ["owner@acme.test"]
+        assert people[0]["role"] == {"code": "owner", "name": "Owner"}
+
+    def test_nobody_else_is_given_it(self):
+        result = found()
+        top = Position.objects.root_for(result.organization, AppCode.DMS)
+
+        with pytest.raises(PositionIsTheTopError):
+            member(result, email="ravi@acme.test", position=top)
+
+    def test_a_new_position_cannot_take_its_name(self, client):
+        result = found()
+
+        response = as_owner(client, result).post(url(result), {"name": "OWNER"}, format="json")
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "position_name_taken"

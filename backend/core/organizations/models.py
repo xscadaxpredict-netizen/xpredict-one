@@ -184,13 +184,23 @@ class TerritoryManager(AppTreeManager):
         return {"kind": TerritoryKind.ORGANISATION, "code": "HO" if app == "dms" else None}
 
 
+#: THE TOP OF EVERY CHART IS THE OWNER POSITION (the owner, 2026-11-27): made
+#: with the chart, like the territory tree's organisation box.
+OWNER_POSITION_NAME = "Owner"
+
+
 class PositionManager(AppTreeManager):
     """
-    The position chart's manager: `AppTreeManager` as it is. `root_for(org,
-    app)` is the top of that app's chart -- the organisation, where the owner
-    sits by rule -- created on first use, so no migration or sign-up step makes
-    it. Nobody is placed AT the root (services, step 2).
+    The position chart's manager: `AppTreeManager`, whose `root_for(org, app)`
+    is the top of that app's chart -- THE OWNER POSITION (the owner,
+    2026-11-27), named "Owner", which the organisation's owner holds BY RULE
+    (no grant row: the owner holds everything by rule, C72 step 2c). DMS's is
+    made at sign-up beside the territory tree's root; any other app's on first
+    use. Nobody else is ever placed at it (services).
     """
+
+    def _root_fields(self, app: str) -> dict:
+        return {"name": OWNER_POSITION_NAME}
 
 
 class MembershipRole(models.TextChoices):
@@ -693,8 +703,11 @@ class Position(MP_Node, BaseModel):
 
     @property
     def display_name(self) -> str:
-        """The top shows the organisation's name; it stores none of its own."""
-        return self.organization.name if self.is_root else self.name
+        """
+        Its name -- the top's is "Owner" (2026-11-27; it showed the
+        organisation's name until then, and stored none).
+        """
+        return self.name or (OWNER_POSITION_NAME if self.is_root else "")
 
     def save(self, *args, **kwargs) -> None:
         """

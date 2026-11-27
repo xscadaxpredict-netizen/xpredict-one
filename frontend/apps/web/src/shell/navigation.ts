@@ -318,7 +318,14 @@ export const APP_CATALOG: AppDefinition[] = [
           // C72's reporting chart (WHOSE) and sharing, one sub-module with two tabs:
           // Position (`position-sharing`) and Sharing (`position-sharing/sharing`).
           // The owner, 2026-11-25; was "Position Hierarchy".
-          { label: "Position and Sharing", path: "position-sharing", icon: "user", module: null },
+          {
+            label: "Position and Sharing",
+            path: "position-sharing",
+            icon: "user",
+            module: null,
+            // The Position tab searches the chart (2026-11-27); Sharing has nothing to search yet.
+            search: (rest) => (rest.startsWith("sharing") ? "" : "positions"),
+          },
         ],
       },
       {

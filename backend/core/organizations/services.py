@@ -218,6 +218,9 @@ def sign_up(
     # root box, kind `organisation`, created with the organisation in the same
     # transaction. Every other app's root is made on first use (`root_for`).
     Territory.objects.root_for(organization, AppCode.DMS)
+    # AND ITS POSITION CHART (2026-11-27): the top is the Owner position, which
+    # the owner about to be made holds by rule.
+    Position.objects.root_for(organization, AppCode.DMS)
 
     membership = Membership.objects.create(
         user=user,

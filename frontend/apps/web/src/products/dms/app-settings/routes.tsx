@@ -26,6 +26,7 @@ import { CalculatorConstantsPage } from "../settings/CalculatorConstantsPage";
 import { LibraryPage } from "../settings/LibraryPage";
 import { MarketingKitPage } from "../settings/MarketingKitPage";
 import { DmsUsersScreen } from "./DmsUsersScreen";
+import { PositionFormScreen } from "./PositionFormScreen";
 import { PositionSharingScreen } from "./PositionSharingScreen";
 import { TerritoryFormScreen } from "./TerritoryFormScreen";
 import { TerritoryManagementScreen } from "./TerritoryManagementScreen";
@@ -78,6 +79,17 @@ export default function DmsSettingsRoutes() {
       {/* Product Catalog became DMS -> Items (2026-11-27): old links land there. */}
       <Route path="product-catalog/*" element={<ToItems />} />
       <Route path="position-sharing/sharing" element={<PositionSharingScreen tab="sharing" />} />
+      {/* The position chart (step 4, 2026-11-27): New and Edit are their own
+          page; a position opens beside the chart. `new` wins over `:positionId`. */}
+      <Route path="position-sharing/positions/new" element={<PositionFormScreen mode="new" />} />
+      <Route
+        path="position-sharing/positions/:positionId/edit"
+        element={<PositionFormScreen mode="edit" />}
+      />
+      <Route
+        path="position-sharing/positions/:positionId"
+        element={<PositionSharingScreen tab="position" />}
+      />
       {/* Territory Management (2026-11-24): New and Edit are their own pages
           (Q78); a box opens beside the tree. `new` is a fixed segment, so it
           wins over `:territoryId`. */}

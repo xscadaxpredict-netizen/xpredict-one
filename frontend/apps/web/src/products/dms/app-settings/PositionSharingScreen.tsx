@@ -7,14 +7,19 @@
  *                                                       whose records a person sees
  *   Sharing   `/dms/settings/position-sharing/sharing`  sharing rules (C72 piece 6, Q58)
  *
- * The page and its tabs first; each tab's content is built in its own step
- * (Position: canvas https://claude.ai/artifact/6LBDCzijEcJV44LHAFu6mr).
+ * POSITION IS BUILT (position chart step 4, 2026-11-27): the chart, a
+ * position opened beside it at `positions/<id>`, New / Edit on their own page
+ * (`PositionChartTab`, `PositionFormScreen`; canvas
+ * https://claude.ai/artifact/6LBDCzijEcJV44LHAFu6mr). Sharing is still being
+ * built (C72 piece 6, Q58).
  */
 
 import { Link } from "react-router-dom";
 import { listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../shell/context";
+import { PositionChartTab } from "./PositionChartTab";
+import styles from "./Positions.module.css";
 
 export type PositionSharingTab = "position" | "sharing";
 
@@ -33,7 +38,11 @@ export function PositionSharingScreen({ tab }: { tab: PositionSharingTab }) {
         <h1 className={listStyles.title}>Position and Sharing</h1>
       </div>
 
-      <div className={listStyles.tabs} role="tablist" aria-label="Position and Sharing">
+      <div
+        className={listStyles.tabs}
+        role="tablist"
+        aria-label="Position and Sharing"
+      >
         {TABS.map((item) => (
           <Link
             key={item.tab}
@@ -47,13 +56,18 @@ export function PositionSharingScreen({ tab }: { tab: PositionSharingTab }) {
         ))}
       </div>
 
-      <div role="tabpanel" aria-label={tab === "position" ? "Position" : "Sharing"}>
-        <p className={listStyles.empty}>
-          {tab === "position"
-            ? "The position chart is being built: who reports to whom in DMS, and so whose records each person sees."
-            : "Sharing is being built: which records are shared beyond the position chart."}
-        </p>
-      </div>
+      {tab === "position" ? (
+        <div role="tabpanel" aria-label="Position" className={styles.tabPanel}>
+          <PositionChartTab />
+        </div>
+      ) : (
+        <div role="tabpanel" aria-label="Sharing">
+          <p className={listStyles.empty}>
+            Sharing is being built: which records are shared beyond the position
+            chart.
+          </p>
+        </div>
+      )}
     </div>
   );
 }

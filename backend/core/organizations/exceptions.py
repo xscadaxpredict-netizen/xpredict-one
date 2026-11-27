@@ -682,13 +682,13 @@ class PositionNameTakenError(ConflictError):
 
 class PositionIsTheTopError(ConflictError):
     """
-    The chart's top is the organisation, where the owner sits by rule. It is not
-    edited, moved or deleted, and NOBODY IS PLACED AT IT (the owner,
-    2026-11-25): a person holding DMS has a real position under it.
+    The chart's top is the OWNER position (2026-11-27), which the owner holds by
+    rule. It is not edited, moved or deleted, and NOBODY ELSE IS PLACED AT IT:
+    a person holding DMS has a real position under it.
     """
 
     code = "position_is_the_top"
-    message = "That is the organisation itself: it cannot be changed, and nobody is placed there."
+    message = "That is the Owner position: it cannot be changed, and only the owner holds it."
 
 
 class PositionMoveIntoItselfError(ConflictError):

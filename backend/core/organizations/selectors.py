@@ -659,7 +659,13 @@ def _role_in_app(
         admin = admin_role_of(membership)
         return (AppRoleData(code=admin.code, name=admin.name) if admin else None), [], None
     if membership.is_owner:
-        return AppRoleData(*OWNER_APP_ROLE), [], None
+        # The owner holds the top of every chart, the Owner position (2026-11-27).
+        # Only DMS has a chart today.
+        position = None
+        if app == AppCode.DMS:
+            top = Position.objects.root_for(membership.organization, app)
+            position = AppPositionData(id=top.pk, name=top.display_name)
+        return AppRoleData(*OWNER_APP_ROLE), [], position
 
     for grant in membership.grants.all():
         if grant.app_id != app or not grant.is_active:
@@ -1042,6 +1048,9 @@ def position_chart(organization: Organization) -> list[Position]:
     for position in positions:
         parent_path = position.path[: -Position.steplen]
         position.parent_id = ids_by_path.get(parent_path) if parent_path else None
+        if position.is_root:
+            # THE OWNER HOLDS THE OWNER POSITION, by rule -- no grant row.
+            position.people_count = 1
     return positions
 
 
@@ -1063,9 +1072,30 @@ class PositionPersonData:
 def position_people(organization: Organization, position: Position) -> list[PositionPersonData]:
     """
     The people who hold this position, by name. Joined people only -- an
-    invitation that gives it is counted by Delete, not listed here. Never the
-    owner: above the chart by rule.
+    invitation that gives it is counted by Delete, not listed here.
+
+    THE OWNER POSITION'S ONE HOLDER IS THE OWNER (2026-11-27), by rule: they
+    have no grant, so they are listed from their membership.
     """
+    if position.is_root:
+        owner = (
+            Membership.objects.filter(organization=organization, is_owner=True)
+            .select_related("user")
+            .first()
+        )
+        if owner is None:
+            return []
+        return [
+            PositionPersonData(
+                id=owner.pk,
+                first_name=owner.user.first_name,
+                last_name=owner.user.last_name,
+                email=owner.user.email,
+                role=AppRoleData(*OWNER_APP_ROLE),
+                places=[],
+                access_status="active",
+            )
+        ]
     grants = (
         MembershipAppAccess.objects.filter(
             position=position, membership__organization=organization
