@@ -31,15 +31,18 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
 
-def list_enquiries(
-    *,
-    actor_user_id: uuid.UUID | None = None,
-    is_manager_or_admin: bool = True,
-) -> QuerySet[Enquiry]:
+def list_enquiries() -> QuerySet[Enquiry]:
     """
-    Enquiries the caller may see, newest first. Already dealer-scoped by TerritoryScopedModel.
-    If the caller is not a manager or admin, only their own assigned or created
-    enquiries are returned (peers cannot see each other's deals).
+    Enquiries the caller may see, newest first, with their quotes and order.
+
+    BOTH WALLS ARE THE MANAGER'S (`PeopleScopedManager`): filed inside the
+    caller's territories AND created by (or assigned to) them or somebody
+    below them on DMS's chart -- peers too when their position shares (C72
+    piece 4). This replaced the stopgap that showed a person without
+    `dms.enquiry.close` / `dms.order.confirm` only their own enquiries.
+
+    The Quotations, Confirmed Orders and Commissions screens are built from
+    this list, so a quote and an order are seen exactly when their enquiry is.
     """
     # Its order too: a quote's order is its enquiry's (`Quotation.order`).
     qs = Enquiry.objects.select_related("customer", "confirmed_site").prefetch_related(
@@ -50,21 +53,21 @@ def list_enquiries(
             .order_by("-created_at"),
         )
     )
-    if not is_manager_or_admin and actor_user_id:
-        qs = qs.filter(Q(created_by_user_id=actor_user_id) | Q(assigned_to_user_id=actor_user_id))
     return qs.order_by("-created_at")
 
 
-def get_enquiry(
-    *,
-    enquiry_id: uuid.UUID | str,
-    actor_user_id: uuid.UUID | None = None,
-    is_manager_or_admin: bool = False,
-) -> Enquiry | None:
-    return list_enquiries(
-        actor_user_id=actor_user_id,
-        is_manager_or_admin=is_manager_or_admin,
-    ).filter(pk=enquiry_id).first()
+def visible_enquiry_ids() -> QuerySet[Enquiry]:
+    """
+    The ids of the enquiries the caller may see, as a SUBQUERY (both walls).
+    For a record that is seen when its enquiry is -- a quote, an order, a
+    payout -- and is read without going through `list_enquiries()`.
+    """
+    return Enquiry.objects.values("pk")
+
+
+def get_enquiry(*, enquiry_id: uuid.UUID | str) -> Enquiry | None:
+    """One enquiry of `list_enquiries()`; None when out of reach (the view 404s)."""
+    return list_enquiries().filter(pk=enquiry_id).first()
 
 
 def list_banks(
@@ -150,8 +153,11 @@ def list_agent_commissions(
     """
     Returns list of all pending / payable / partially paid / paid agent commissions and lead fees.
     """
+    # A QUOTE IS SEEN WHEN ITS ENQUIRY IS (C72 piece 4): `Quotation.objects` is
+    # the territory wall only -- Site Services reads quotes through it -- so the
+    # people test comes from the enquiry's manager here.
     quotes_qs = (
-        Quotation.objects.filter(commission_amount__gt=0)
+        Quotation.objects.filter(commission_amount__gt=0, enquiry__in=visible_enquiry_ids())
         .select_related("enquiry__customer")
         .prefetch_related("payouts__attachments")
         .order_by("-created_at")
@@ -286,13 +292,18 @@ def list_customer_directory() -> QuerySet[Customer]:
     """
     Every customer the caller may see (the territory wall applies through the
     manager), for Sales -> Customers, with how many enquiries and confirmed
-    orders point at each. Not filtered by who created them: a customer is the
-    territory's, not one salesperson's.
+    orders point at each.
+
+    WHOSE (C72 piece 4, the owner, 2026-11-27): a customer is its creator's,
+    seen by them and those above them on the chart (the manager). The counts
+    are of the enquiries the caller may see too -- an annotation joins the
+    table directly and would otherwise count a colleague's hidden enquiries.
     """
+    visible = Q(enquiries__in=visible_enquiry_ids())
     return Customer.objects.annotate(
-        enquiry_count=Count("enquiries", distinct=True),
+        enquiry_count=Count("enquiries", filter=visible, distinct=True),
         # An order is its enquiry's (one-to-one; the order links nothing else).
-        order_count=Count("enquiries__confirmed_site", distinct=True),
+        order_count=Count("enquiries__confirmed_site", filter=visible, distinct=True),
     ).order_by("name")
 
 

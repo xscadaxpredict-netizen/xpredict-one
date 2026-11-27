@@ -13,10 +13,11 @@ from core.organizations.selectors import (
     permissions_for,
     placements_for,
     resolve_allowed_territories,
+    resolve_visible_people,
     standing,
 )
 from core.permissions.models import AppCode
-from shared.base_models import allowed_territories, closed_territories
+from shared.base_models import allowed_territories, closed_territories, visible_people
 from shared.exceptions import ConflictError
 
 
@@ -63,6 +64,11 @@ class TenantAPIView(OrgScopedAPIView):
         # etc.)
         allowed = resolve_allowed_territories(self.membership, self.app_code)
         allowed_territories.set(allowed)
+
+        # WHOSE RECORDS (C72 piece 4, C77): yours and those of everybody below
+        # your position on this app's chart -- and your peers' when your
+        # position shares. AND-ed with the territory wall by the manager.
+        visible_people.set(resolve_visible_people(self.membership, self.app_code))
 
         # A CLOSED TERRITORY'S RECORDS ARE READ-ONLY (C63): its records are
         # read as before and refused on every change (`TerritoryClosedError`,

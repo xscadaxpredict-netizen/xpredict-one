@@ -59,6 +59,10 @@ def _get_or_create_customer(
     existing = Customer.objects.filter(territory_id=territory_id, name__iexact=name).first()
     if existing:
         return existing
+    # A COLLEAGUE'S CUSTOMER OF THIS NAME, which the people test hides (C72
+    # piece 4): still one customer per name per territory (the owner,
+    # 2026-11-28), so refuse -- naming nothing but the name the person typed.
+    _assert_customer_name_free(territory_id=territory_id, name=name)
     try:
         with tenant_atomic():
             return Customer.objects.create(
@@ -82,8 +86,14 @@ def _clean_customer_fields(fields: dict) -> dict:
 def _assert_customer_name_free(
     *, territory_id: uuid.UUID, name: str, except_id: uuid.UUID | None = None
 ) -> None:
-    """One customer per name per territory, ignoring case (the enquiry form's rule too)."""
-    clash = Customer.objects.filter(territory_id=territory_id, name__iexact=name)
+    """
+    One customer per name per territory, ignoring case (the enquiry form's rule too).
+
+    `all_territories`, ON PURPOSE: the clash is with EVERY customer at that
+    territory, including a colleague's the people test hides (C72 piece 4; the
+    owner, 2026-11-28). The refusal says only that the name is taken there.
+    """
+    clash = Customer.all_territories.filter(territory_id=territory_id, name__iexact=name)
     if except_id:
         clash = clash.exclude(id=except_id)
     if clash.exists():
@@ -1710,7 +1720,11 @@ def record_commission_payment(
     from django.utils import timezone
     from django.utils.dateparse import parse_date, parse_datetime
 
-    quote = Quotation.objects.filter(id=quote_id).first()
+    # Seen when its enquiry is (C72 piece 4): `Quotation.objects` is the
+    # territory wall only, so the people test comes from the enquiry.
+    quote = Quotation.objects.filter(
+        id=quote_id, enquiry__in=Enquiry.objects.values("pk")
+    ).first()
     if not quote:
         raise not_found("Quotation")
 

@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 
 from core.api import TenantAPIView
 from core.organizations.selectors import dms_people_for_territory, permissions_for
-from shared.base_models import territory_scope
+from shared.base_models import people_scope, territory_scope
 
 from .. import selectors, services
 from ..models import ServiceReport
@@ -431,8 +431,10 @@ class PublicServiceReportView(APIView):
 
         # The serializer reads `report.attachments`, a reverse relation through
         # the dealership-scoped manager -- confined to THIS report's dealership,
-        # the narrowest scope that shows the page.
-        with territory_scope(frozenset({report.territory_id})):
+        # the narrowest scope that shows the page. Nobody is signed in, so no
+        # reporting chart applies (C72 piece 4): the token is the credential and
+        # the whole report is the holder's to read.
+        with territory_scope(frozenset({report.territory_id})), people_scope(None):
             data = ServiceReportReadSerializer(report, context={"request": request}).data
         return Response(data)
 

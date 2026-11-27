@@ -15,13 +15,14 @@ from core.organizations.models import (
     MembershipStatus,
     Organization,
     OrganizationStatus,
+    Position,
     Territory,
 )
-from core.organizations.services import grant_app_access
+from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Role
 from products.dms.sales import selectors
 from products.dms.sales.models import Enquiry
-from shared.base_models import allowed_territories, territory_scope
+from shared.base_models import allowed_territories, people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
@@ -43,7 +44,22 @@ def create_test_org(slug="test-dealers-org") -> Organization:
     return org
 
 
-def create_dealer_user(org, unit, email, role_code="dms.sales_representative"):
+def _position(org, name):
+    """
+    Sales Manager, with Sales Executive under it (C72 piece 4): made on first
+    use. Everybody here is a Sales Executive unless told; a manager sees the
+    executives' records, an executive only their own (peers do not share).
+    """
+    chart = Position.objects.of(org, AppCode.DMS)
+    if not chart.filter(name="Sales Manager").exists():
+        manager = add_position(organization=org, name="Sales Manager")
+        add_position(organization=org, name="Sales Executive", reports_to_id=manager.pk)
+    return chart.get(name=name)
+
+
+def create_dealer_user(
+    org, unit, email, role_code="dms.sales_representative", position="Sales Executive"
+):
     user = User.objects.create_user(email=email, password="password123")
     membership = Membership.objects.create(
         user=user, organization=org, status=MembershipStatus.ACTIVE
@@ -53,6 +69,7 @@ def create_dealer_user(org, unit, email, role_code="dms.sales_representative"):
         app=AppCode.DMS,
         role=Role.objects.get(app_id=AppCode.DMS, code=role_code),
         territories=[unit],
+        position=_position(org, position),
     )
     return user, membership
 
@@ -69,7 +86,7 @@ class TestDealerAndColleagueIsolation:
         token_db = current_tenant_db.set(TEST_TENANT_ALIAS)
         try:
             # Built at both dealerships, so said on purpose: every dealership.
-            with territory_scope(None):
+            with territory_scope(None), people_scope(None):
                 enq_a = Enquiry.objects.create(
                     territory_id=dealer_a,
                     enquiry_no="ENQ/T1/26-27/0001",
@@ -86,7 +103,8 @@ class TestDealerAndColleagueIsolation:
             # 1. When allowed_territories is scoped to Dealer A
             token_units = allowed_territories.set(frozenset({dealer_a}))
             try:
-                enquiries_a = list(selectors.list_enquiries(is_manager_or_admin=True))
+                with people_scope(None):  # The territory wall alone, here.
+                    enquiries_a = list(selectors.list_enquiries())
                 enquiry_ids_a = [e.id for e in enquiries_a]
                 assert enq_a.id in enquiry_ids_a
                 assert enq_b.id not in enquiry_ids_a
@@ -96,7 +114,8 @@ class TestDealerAndColleagueIsolation:
             # 2. When allowed_territories is scoped to Dealer B
             token_units_b = allowed_territories.set(frozenset({dealer_b}))
             try:
-                enquiries_b = list(selectors.list_enquiries(is_manager_or_admin=True))
+                with people_scope(None):
+                    enquiries_b = list(selectors.list_enquiries())
                 enquiry_ids_b = [e.id for e in enquiries_b]
                 assert enq_b.id in enquiry_ids_b
                 assert enq_a.id not in enquiry_ids_b
@@ -107,7 +126,10 @@ class TestDealerAndColleagueIsolation:
             current_tenant_db.reset(token_db)
 
     def test_colleague_privacy_within_same_dealer(self):
-        """Colleagues in the same dealership only see their own enquiries; managers see all."""
+        """
+        THE PEOPLE TEST (C72 piece 4): a rep sees the enquiries they created;
+        whoever sees both reps' people -- their manager -- sees both.
+        """
         dealer_a = uuid.uuid4()
         user_rep1 = uuid.uuid4()
         user_rep2 = uuid.uuid4()
@@ -115,54 +137,38 @@ class TestDealerAndColleagueIsolation:
         token_db = current_tenant_db.set(TEST_TENANT_ALIAS)
         token_units = allowed_territories.set(frozenset({dealer_a}))
         try:
-            enq1 = Enquiry.objects.create(
-                territory_id=dealer_a,
-                enquiry_no="ENQ/T3/26-27/0001",
-                customer=a_customer(dealer_a),
-                created_by_user_id=user_rep1,
-            )
-            enq2 = Enquiry.objects.create(
-                territory_id=dealer_a,
-                enquiry_no="ENQ/T4/26-27/0002",
-                customer=a_customer(dealer_a),
-                created_by_user_id=user_rep2,
-            )
-
-            # Rep 1 only sees their own enquiry
-            rep1_enquiries = list(
-                selectors.list_enquiries(actor_user_id=user_rep1, is_manager_or_admin=False)
-            )
-            rep1_ids = [e.id for e in rep1_enquiries]
-            assert enq1.id in rep1_ids
-            assert enq2.id not in rep1_ids
-
-            # Rep 2 only sees their own enquiry
-            rep2_enquiries = list(
-                selectors.list_enquiries(actor_user_id=user_rep2, is_manager_or_admin=False)
-            )
-            rep2_ids = [e.id for e in rep2_enquiries]
-            assert enq2.id in rep2_ids
-            assert enq1.id not in rep2_ids
-
-            # get_enquiry for Rep 1 on Rep 2's lead returns None (404)
-            assert (
-                selectors.get_enquiry(
-                    enquiry_id=enq2.id, actor_user_id=user_rep1, is_manager_or_admin=False
+            with people_scope(None):  # Built for both reps, on purpose.
+                enq1 = Enquiry.objects.create(
+                    territory_id=dealer_a,
+                    enquiry_no="ENQ/T3/26-27/0001",
+                    customer=a_customer(dealer_a),
+                    created_by_user_id=user_rep1,
                 )
-                is None
-            )
-            assert (
-                selectors.get_enquiry(
-                    enquiry_id=enq1.id, actor_user_id=user_rep1, is_manager_or_admin=False
+                enq2 = Enquiry.objects.create(
+                    territory_id=dealer_a,
+                    enquiry_no="ENQ/T4/26-27/0002",
+                    customer=a_customer(dealer_a),
+                    created_by_user_id=user_rep2,
                 )
-                is not None
-            )
 
-            # Manager sees both
-            mgr_enquiries = list(selectors.list_enquiries(is_manager_or_admin=True))
-            mgr_ids = [e.id for e in mgr_enquiries]
-            assert enq1.id in mgr_ids
-            assert enq2.id in mgr_ids
+            with people_scope(frozenset({user_rep1})):
+                rep1_ids = [e.id for e in selectors.list_enquiries()]
+                assert enq1.id in rep1_ids
+                assert enq2.id not in rep1_ids
+                # Rep 2's lead is "not found" for rep 1 (the view 404s).
+                assert selectors.get_enquiry(enquiry_id=enq2.id) is None
+                assert selectors.get_enquiry(enquiry_id=enq1.id) is not None
+
+            with people_scope(frozenset({user_rep2})):
+                rep2_ids = [e.id for e in selectors.list_enquiries()]
+                assert enq2.id in rep2_ids
+                assert enq1.id not in rep2_ids
+
+            # Their manager: themselves and both reps below them.
+            with people_scope(frozenset({uuid.uuid4(), user_rep1, user_rep2})):
+                mgr_ids = [e.id for e in selectors.list_enquiries()]
+                assert enq1.id in mgr_ids
+                assert enq2.id in mgr_ids
 
         finally:
             allowed_territories.reset(token_units)
@@ -187,7 +193,9 @@ class TestDealerAndColleagueIsolation:
             "rep2@unit-a.test",
             "dms.sales_representative",
         )
-        user_mgr, _ = create_dealer_user(org, unit_a, "mgr@unit-a.test", "dms.manager")
+        user_mgr, _ = create_dealer_user(
+            org, unit_a, "mgr@unit-a.test", "dms.manager", position="Sales Manager"
+        )
         user_rep_b, _ = create_dealer_user(
             org,
             unit_b,
@@ -301,8 +309,14 @@ class TestDealerAndColleagueIsolation:
         unit_b = Territory.objects.create(organization=org, name="Unit B", code="UNITB")
 
         rep_a, _ = create_dealer_user(org, unit_a, "rep@unit-a-cross.test")
+        # ABOVE rep_a ON THE CHART (C72 piece 4), so the people test lets
+        # the enquiry through and only the territory wall can hide it.
         manager_b, _ = create_dealer_user(
-            org, unit_b, "manager@unit-b-cross.test", role_code="dms.manager"
+            org,
+            unit_b,
+            "manager@unit-b-cross.test",
+            role_code="dms.manager",
+            position="Sales Manager",
         )
 
         url = f"/api/v1/orgs/{org.slug}/dms/sales/enquiries/"

@@ -26,7 +26,7 @@ from products.dms.sales.models import (
     QuoteReferenceType,
     QuoteType,
 )
-from shared.base_models import territory_scope
+from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
@@ -46,7 +46,7 @@ def delhi():
     )
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             yield Territory.objects.create(organization=org, name="Delhi Motors", code="DLM")
     finally:
         current_tenant_db.reset(token)

@@ -32,7 +32,7 @@ from core.permissions.models import AppCode, Role
 from products.dms.sales.models import ConfirmedSite, Customer, Enquiry, Quotation
 from products.dms.site_services import selectors, services
 from products.dms.site_services.models import ServiceReport, SiteServiceProfile
-from shared.base_models import territory_scope
+from shared.base_models import people_scope, territory_scope
 from shared.exceptions import AuthorizationError, ConflictError, InvalidInputError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -110,6 +110,9 @@ def world():
     # nobody decided (`NOT_SET`); `main`'s treated that as "everything".
     scope = territory_scope(None)
     scope.__enter__()
+    # And everybody's records (C72 piece 4): the same "on purpose" for the people test.
+    everybody = people_scope(None)
+    everybody.__enter__()
     customer = _make(Customer, territory_id=dealer_a.id, name="Dell technologies")
     enquiry = _make(Enquiry, territory_id=dealer_a.id, customer=customer, status="CONFIRMED")
     site = _make(
@@ -132,6 +135,7 @@ def world():
             **people,
         }
     finally:
+        everybody.__exit__(None, None, None)
         scope.__exit__(None, None, None)
         current_tenant_db.reset(token)
 

@@ -104,6 +104,48 @@ def territory_scope(territories: frozenset[uuid.UUID] | None) -> Iterator[None]:
         allowed_territories.reset(token)
 
 
+# ---------------------------------------------------------------------------
+# WHOSE RECORDS -- THE PEOPLE TEST (C72 piece 4, C77; built for Sales
+# 2026-11-28). The territory wall asks "is this record filed somewhere you
+# cover?"; this asks "is it yours, or somebody's below you on the reporting
+# chart?". A record is seen only when BOTH say yes.
+#
+# THE SAME THREE STATES AS `allowed_territories`, for the same reason:
+# - a frozenset of user ids: these people's records (yourself included);
+# - None: everybody's, on purpose (the owner; an app with no chart);
+# - NOT_SET: nobody decided, and `PeopleScopedManager` REFUSES to query.
+#
+# `TenantAPIView` decides per request from `resolve_visible_people()`; the
+# tenant middleware resets it to NOT_SET around every request. Anything else
+# (a test, a script) says so with `people_scope(...)`.
+# ---------------------------------------------------------------------------
+
+visible_people: ContextVar[frozenset[uuid.UUID] | _NotSet | None] = ContextVar(
+    "visible_people", default=NOT_SET
+)
+
+
+class PeopleScopeMissingError(RuntimeError):
+    """
+    A people-scoped model was queried with `visible_people` never set. The
+    sibling of `TerritoryScopeMissingError`: a programming error, so a 500 --
+    never a guess at whose records to show.
+    """
+
+
+@contextmanager
+def people_scope(people: frozenset[uuid.UUID] | None) -> Iterator[None]:
+    """
+    Decide whose records the code inside may see, then put it back.
+    `people_scope(None)` is "everybody's, on purpose", like `territory_scope(None)`.
+    """
+    token = visible_people.set(people)
+    try:
+        yield
+    finally:
+        visible_people.reset(token)
+
+
 class TimestampMixin(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -164,6 +206,43 @@ class TerritoryScopedManager(models.Manager):
         if allowed is None:
             return qs
         return qs.filter(territory_id__in=allowed)
+
+
+class PeopleScopedManager(TerritoryScopedManager):
+    """
+    The territory wall AND the people test (C77): the records filed inside
+    your places whose person -- any of the model's `people_fields` -- is
+    somebody in `visible_people`.
+
+    `people_fields` names the user-id columns that make a record somebody's:
+    an enquiry is its creator's and its assignee's. Since `visible_people` is
+    you and everybody below you, "the assignee is in it" means you are the
+    assignee or above them -- C77's "above any of them".
+
+    Like the territory manager, this is behind `.objects.create()` and reverse
+    relations too; following a ForeignKey upwards (`enquiry.customer`) uses the
+    plain base manager and is not filtered. `all_territories` skips both tests.
+    """
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        people = visible_people.get()
+        if people is NOT_SET:
+            raise PeopleScopeMissingError(
+                f"{self.model.__name__} was queried with nobody deciding whose records "
+                "it may show. Inside a DMS request `TenantAPIView` sets it; anywhere else "
+                "wrap the code in `people_scope(...)` -- `people_scope(None)` for everybody's, "
+                "on purpose."
+            )
+        if people is None:
+            return qs
+        fields = self.model.people_fields
+        if not fields:
+            raise PeopleScopeMissingError(f"{self.model.__name__} names no `people_fields`.")
+        test = models.Q()
+        for field in fields:
+            test |= models.Q(**{f"{field}__in": people})
+        return qs.filter(test)
 
 
 class TerritoryScopedModel(BaseModel):

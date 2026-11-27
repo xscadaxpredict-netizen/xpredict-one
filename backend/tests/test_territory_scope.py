@@ -42,6 +42,7 @@ from shared.base_models import (
     NOT_SET,
     TerritoryScopeMissingError,
     allowed_territories,
+    people_scope,
     territory_scope,
 )
 
@@ -116,7 +117,7 @@ def make_member(organization) -> User:
 
 
 def enquiry_at(territory_id: uuid.UUID) -> Enquiry:
-    with territory_scope(None):
+    with territory_scope(None), people_scope(None):
         return Enquiry.objects.create(
             enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
             territory_id=territory_id,
@@ -161,7 +162,7 @@ class TestADecisionIsHonoured:
     def test_none_is_every_dealership(self, tenant_db):
         a, b = enquiry_at(uuid.uuid4()), enquiry_at(uuid.uuid4())
 
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             ids = set(Enquiry.objects.values_list("pk", flat=True))
 
         assert {a.pk, b.pk} <= ids
@@ -170,7 +171,7 @@ class TestADecisionIsHonoured:
         delhi, jaipur = uuid.uuid4(), uuid.uuid4()
         a, b = enquiry_at(delhi), enquiry_at(jaipur)
 
-        with territory_scope(frozenset({delhi})):
+        with territory_scope(frozenset({delhi})), people_scope(None):
             ids = set(Enquiry.objects.values_list("pk", flat=True))
 
         assert a.pk in ids
@@ -179,19 +180,19 @@ class TestADecisionIsHonoured:
     def test_an_empty_set_is_nothing(self, tenant_db):
         enquiry_at(uuid.uuid4())
 
-        with territory_scope(frozenset()):
+        with territory_scope(frozenset()), people_scope(None):
             assert Enquiry.objects.count() == 0
 
 
 class TestUnitScopePutsItBack:
     def test_restored_on_the_way_out(self):
-        with territory_scope(frozenset()):
+        with territory_scope(frozenset()), people_scope(None):
             pass
 
         assert allowed_territories.get() is NOT_SET
 
     def test_restored_when_the_code_inside_raises(self):
-        with pytest.raises(ValueError), territory_scope(None):
+        with pytest.raises(ValueError), territory_scope(None), people_scope(None):
             raise ValueError
 
         assert allowed_territories.get() is NOT_SET
@@ -199,8 +200,8 @@ class TestUnitScopePutsItBack:
     def test_a_nested_scope_does_not_leak_outwards(self):
         delhi = frozenset({uuid.uuid4()})
 
-        with territory_scope(delhi):
-            with territory_scope(None):
+        with territory_scope(delhi), people_scope(None):
+            with territory_scope(None), people_scope(None):
                 pass
             assert allowed_territories.get() == delhi
 
@@ -228,7 +229,7 @@ class TestARequestStartsUndecided:
         client = APIClient()
         client.force_authenticate(user=make_member(organization))
 
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             response = client.get(f"/api/v1/orgs/{organization.slug}/forgetful/")
             assert allowed_territories.get() is None
 
@@ -242,7 +243,7 @@ class TestARequestStartsUndecided:
 
 
 def report_at(territory_id: uuid.UUID) -> ServiceReport:
-    with territory_scope(None):
+    with territory_scope(None), people_scope(None):
         customer = Customer.objects.create(territory_id=territory_id, name="Customer")
         enquiry = Enquiry.objects.create(
             enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
@@ -298,5 +299,5 @@ class TestThePublicSignLink:
         )
 
         assert response.status_code == 200
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             assert ServiceReport.objects.get(pk=report.pk).client_name == "Customer"

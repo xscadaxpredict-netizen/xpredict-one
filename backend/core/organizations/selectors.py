@@ -150,6 +150,56 @@ def with_subtrees(
     )
 
 
+def resolve_visible_people(membership: Membership, app: str) -> frozenset[uuid.UUID] | None:
+    """
+    WHOSE RECORDS this membership sees in this app -- the people test (C72
+    piece 4, C77; the owner's rules for Sales, 2026-11-27). User ids:
+
+    - yourself;
+    - everybody holding a position BELOW yours on the app's reporting chart
+      (the whole subtree, not one level);
+    - the others holding YOUR position, when it shares records with peers.
+
+    `None` means everybody's, and is NOT the same as an empty set, exactly as
+    in `resolve_allowed_territories()`: the owner (by rule), and an app with
+    no chart. No active grant for the app is an empty set: fails closed.
+
+    WHO IS ON THE CHART IS WHO HOLDS A GRANT THERE, active or disabled: a
+    manager keeps seeing a deactivated rep's records. Somebody REMOVED from the
+    organisation holds no grant, so their records are the owner's to see only
+    (until reassigning exists -- the owner, 2026-11-28).
+
+    Read on every request, never stored: moving a position, or a person to
+    another, changes who sees what on the very next request. One query.
+    """
+    if app != AppCode.DMS:
+        return None  # Only DMS has a reporting chart (Position) today.
+    if membership.is_owner:
+        return None
+    grant = next((g for g in membership.grants.all() if g.app_id == app and g.is_active), None)
+    if grant is None:
+        return frozenset()
+    people = {membership.user_id}
+    position = grant.position
+    if position is None:
+        # Nobody holds DMS without one after `organizations/0031`; if somebody
+        # does, they see their own records and nobody else's.
+        return frozenset(people)
+    below = Q(position__path__startswith=position.path) & ~Q(position_id=position.id)
+    if position.share_with_peers:
+        below |= Q(position_id=position.id)
+    people.update(
+        MembershipAppAccess.objects.filter(
+            app_id=app,
+            membership__organization_id=membership.organization_id,
+            position__organization_id=membership.organization_id,
+        )
+        .filter(below)
+        .values_list("membership__user_id", flat=True)
+    )
+    return frozenset(people)
+
+
 # ---------------------------------------------------------------------------
 # Where a person sits, ACROSS ALL THEIR GRANTS (C72 step 2c, commit 3).
 #

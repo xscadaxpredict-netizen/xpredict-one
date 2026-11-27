@@ -20,7 +20,7 @@ from conftest import TEST_TENANT_ALIAS
 from core.organizations.models import Organization, Territory, TerritoryKind
 from core.permissions.models import AppCode
 from products.dms.sales.models import Customer
-from shared.base_models import territory_scope
+from shared.base_models import people_scope, territory_scope
 from tests.test_subtrees import build_tree, found, person
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
@@ -46,7 +46,7 @@ def head_office(organization) -> Territory:
 def customers_at(territory_id) -> list[str]:
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             return sorted(
                 Customer.objects.filter(territory_id=territory_id).values_list("name", flat=True)
             )
@@ -57,7 +57,7 @@ def customers_at(territory_id) -> list[str]:
 def file_customer(name, territory_id) -> None:
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             Customer.objects.create(name=name, territory_id=territory_id)
     finally:
         current_tenant_db.reset(token)

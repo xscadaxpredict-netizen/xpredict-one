@@ -17,7 +17,7 @@ from core.permissions.models import AppCode
 from products.dms.sales import services
 from products.dms.sales.exceptions import TerritoryNeedsACodeError
 from products.dms.sales.models import Enquiry, Quotation
-from shared.base_models import territory_scope
+from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
@@ -36,7 +36,7 @@ def tenant():
     )
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             yield org
     finally:
         current_tenant_db.reset(token)

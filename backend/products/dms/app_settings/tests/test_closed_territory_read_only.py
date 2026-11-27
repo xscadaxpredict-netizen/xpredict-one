@@ -31,7 +31,12 @@ from core.organizations.services import (
 )
 from core.permissions.models import AppCode, Role
 from products.dms.sales.models import Enquiry
-from shared.base_models import TerritoryClosedError, closed_territories, territory_scope
+from shared.base_models import (
+    TerritoryClosedError,
+    closed_territories,
+    people_scope,
+    territory_scope,
+)
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS]),
@@ -60,19 +65,20 @@ def found():
 def tenant():
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             yield
     finally:
         current_tenant_db.reset(token)
 
 
-def enquiry_at(territory, name="Sharma Farms"):
+def enquiry_at(territory, name="Sharma Farms", by=None):
+    """`by`: whose it is (C72 piece 4) -- a reader who is not the owner sees only theirs."""
     with tenant():
         return Enquiry.objects.create(
             enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
             territory_id=territory.pk,
             customer=a_customer(territory.pk, name),
-            created_by_user_id=uuid.uuid4(),
+            created_by_user_id=by.user_id if by else uuid.uuid4(),
         )
 
 
@@ -116,7 +122,7 @@ def setting():
 class TestThroughTheDmsEndpoints:
     def test_a_regional_manager_reads_a_closed_dealer_s_record_but_cannot_change_it(self, client):
         result, _north, delhi, priya = setting()
-        enquiry = enquiry_at(delhi)
+        enquiry = enquiry_at(delhi, by=priya)
         close_territory(territory=delhi)
         client.force_authenticate(user=priya.user)
 
@@ -152,7 +158,7 @@ class TestThroughTheDmsEndpoints:
 
     def test_an_open_territory_s_records_are_untouched_by_another_closing(self, client):
         result, north, delhi, priya = setting()
-        at_north = enquiry_at(north, name="North Customer")
+        at_north = enquiry_at(north, name="North Customer", by=priya)
         close_territory(territory=delhi)
         client.force_authenticate(user=priya.user)
 

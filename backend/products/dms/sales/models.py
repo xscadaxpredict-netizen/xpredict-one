@@ -24,6 +24,7 @@ from products.dms.homes import DEALERSHIP_RECORD
 from shared.base_models import (
     NOT_SET,
     BaseModel,
+    PeopleScopedManager,
     TerritoryScopedManager,
     TerritoryScopedModel,
     TerritoryScopeMissingError,
@@ -54,6 +55,14 @@ class Customer(TerritoryScopedModel):
     email = models.EmailField(blank=True, default="")
     address = models.TextField(blank=True, default="")
     pincode = models.CharField(max_length=10, blank=True, default="")
+
+    # WHOSE IT IS (C72 piece 4, the owner, 2026-11-27): its creator's. Seen by
+    # them and everybody above them on DMS's chart, inside the territory wall.
+    people_fields = ("created_by_user_id",)
+    objects = PeopleScopedManager()
+    # Redeclared AFTER `objects` so `objects` stays the default manager (Django
+    # picks the first one declared, and the inherited one would come first).
+    all_territories = models.Manager()
 
     class Meta:
         indexes = [
@@ -145,7 +154,9 @@ class Enquiry(TerritoryScopedModel):
         related_name="enquiries",
     )
 
-    # The sales rep who created it — control-plane user UUID.
+    # Who it is assigned to -- control-plane user UUID. NOTHING SETS IT YET (an
+    # Assign action is still to come, `dms.enquiry.assign`); the people test
+    # already reads it (C77).
     assigned_to_user_id = models.UUIDField(null=True, blank=True)
 
     source = models.CharField(
@@ -179,6 +190,15 @@ class Enquiry(TerritoryScopedModel):
     lead_fee_status = models.CharField(max_length=20, default="NONE")
     lead_fee_payment_ref = models.CharField(max_length=100, blank=True, default="")
     lead_fee_paid_at = models.DateTimeField(null=True, blank=True)
+
+    # WHOSE IT IS (C72 piece 4, C77; the owner, 2026-11-27): its creator's and
+    # its assignee's -- seen by them and everybody above either on DMS's chart,
+    # inside the territory wall. Its quotes and its order follow it: Sales
+    # reaches them only through a visible enquiry.
+    people_fields = ("created_by_user_id", "assigned_to_user_id")
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
 
     class Meta:
         verbose_name_plural = "enquiries"

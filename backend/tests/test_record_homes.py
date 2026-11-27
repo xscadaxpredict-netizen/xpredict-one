@@ -68,7 +68,7 @@ from products.dms.site_services.models import (
     SiteServiceProfile,
     WaterReport,
 )
-from shared.base_models import HomeMissingError, TerritoryScopedModel, territory_scope
+from shared.base_models import HomeMissingError, TerritoryScopedModel, people_scope, territory_scope
 from shared.exceptions import ConflictError
 from tests.test_subtrees import build_tree, found, person
 
@@ -274,7 +274,7 @@ class TestAChildTakesItsParentsHome:
     def test_a_follow_up_is_filed_with_its_enquiry(self, tenant_db):
         result = found(tenant=True)
         t = build_tree(result.organization)
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             enquiry = Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
                 territory_id=t.delhi_east.pk,
@@ -287,7 +287,7 @@ class TestAChildTakesItsParentsHome:
     def test_a_place_passed_for_a_child_is_overruled(self, tenant_db):
         result = found(tenant=True)
         t = build_tree(result.organization)
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             enquiry = Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
                 territory_id=t.delhi_east.pk,
@@ -300,7 +300,7 @@ class TestAChildTakesItsParentsHome:
     def test_an_attachment_follows_whichever_parent_it_has(self, tenant_db):
         result = found(tenant=True)
         t = build_tree(result.organization)
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             site = make_site(t.jaipur.pk)
             water = WaterReport.objects.create(site=site, date_tested=date(2026, 11, 16))
             attachment = ReportAttachment.objects.create(
@@ -311,7 +311,7 @@ class TestAChildTakesItsParentsHome:
 
     def test_a_child_with_no_parent_refuses_to_save(self, tenant_db):
         found(tenant=True)
-        with territory_scope(None), pytest.raises(HomeMissingError):
+        with territory_scope(None), pytest.raises(HomeMissingError), people_scope(None):
             ReportAttachment.objects.create(file="reports/attachments/a.pdf")
 
 
@@ -348,7 +348,8 @@ class TestThroughTheApi:
         result = found(tenant=True)
         t = build_tree(result.organization)
         self.organization = result.organization
-        client = self.client_for(person(result.organization, "n@apex.test", [t.north]))
+        self.member = person(result.organization, "n@apex.test", [t.north])
+        client = self.client_for(self.member)
         base = f"/api/v1/orgs/{result.organization.slug}/dms"
         return t, client, base
 
@@ -358,16 +359,18 @@ class TestThroughTheApi:
         return client
 
     def homes(self, model, **filters) -> set:
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             return set(model.objects.filter(**filters).values_list("territory_id", flat=True))
 
     def test_follow_up_quotation_and_confirmation(self, tenant_db):
         t, client, base = self.setup()
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             enquiry = Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
                 territory_id=t.delhi_east.pk,
                 customer=a_customer(t.delhi_east.pk),
+                # Theirs (C72 piece 4): this test is about homes, not the chart.
+                created_by_user_id=self.member.user_id,
             )
             bank = BankAccount.objects.create(
                 territory_id=t.delhi_east.pk, bank_name="B", account_no="1", ifsc_code="I"
@@ -401,7 +404,7 @@ class TestThroughTheApi:
             followup.content,
             quote.content,
         )
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             quotation = Quotation.objects.get(enquiry=enquiry)
         confirmed = client.post(f"{url}/confirm/", {"quote_id": str(quotation.pk)}, format="json")
         assert confirmed.status_code == 200, confirmed.content
@@ -414,7 +417,7 @@ class TestThroughTheApi:
 
     def test_everything_hanging_off_a_site(self, tenant_db):
         t, client, base = self.setup()
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             site = make_site(t.delhi_east.pk)
             product = ProductCatalog.objects.create(
                 territory_id=t.delhi_east.pk, name="Filter", base_price=10
@@ -478,7 +481,7 @@ class TestThroughTheApi:
         """
         t, _client, _base = self.setup()
 
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             item = services.create_item(
                 territory_id=t.delhi_east.pk,
                 actor_user_id=uuid.uuid4(),

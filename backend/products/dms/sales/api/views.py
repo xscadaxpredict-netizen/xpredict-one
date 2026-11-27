@@ -38,10 +38,7 @@ class EnquiryListCreateView(TenantAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.enquiry.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        enquiries = selectors.list_enquiries(
-            actor_user_id=request.user.id,
-            is_manager_or_admin=self.is_manager_or_admin,
-        )
+        enquiries = selectors.list_enquiries()
         return Response(EnquiryReadSerializer(enquiries, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
@@ -126,11 +123,9 @@ class CustomerDetailView(TenantAPIView):
 
 
 def _get_enquiry_or_404(view: TenantAPIView, request: Request, pk: str):
-    enquiry = selectors.get_enquiry(
-        enquiry_id=pk,
-        actor_user_id=request.user.id,
-        is_manager_or_admin=view.is_manager_or_admin,
-    )
+    # Out of either wall -- another territory, or somebody's not below you on
+    # the chart -- is "not found", never "forbidden" (CLAUDE.md).
+    enquiry = selectors.get_enquiry(enquiry_id=pk)
     if not enquiry:
         from rest_framework.exceptions import NotFound
         raise NotFound("Enquiry not found or access denied.")
@@ -157,7 +152,7 @@ class EnquiryDetailView(TenantAPIView):
             actor_user_id=request.user.id,
             **payload.validated_data,
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:
@@ -178,7 +173,7 @@ class EnquiryFollowupCreateView(TenantAPIView):
             actor_user_id=request.user.id,
             **payload.validated_data,
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data, status=status.HTTP_201_CREATED)
 
 
@@ -194,7 +189,7 @@ class EnquiryFollowupDetailView(TenantAPIView):
             followup_id=followup_id,
             **payload.validated_data
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
     def delete(self, request: Request, org_slug: str, pk: str, followup_id: str) -> Response:
@@ -203,7 +198,7 @@ class EnquiryFollowupDetailView(TenantAPIView):
             enquiry_id=pk,
             followup_id=followup_id
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
 
@@ -226,7 +221,7 @@ class EnquiryQuotationListCreateView(TenantAPIView):
             quote_data=payload.validated_data,
             existing_quote_id=existing_quote_id,
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(
             EnquiryReadSerializer(enquiry_fetched).data,
             status=status.HTTP_200_OK if existing_quote_id else status.HTTP_201_CREATED,
@@ -246,7 +241,7 @@ class EnquiryQuotationDetailView(TenantAPIView):
             # `?confirm=true` says the user has seen what depends on this quote.
             confirmed=request.query_params.get("confirm") == "true",
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
 
@@ -271,7 +266,7 @@ class EnquiryConfirmView(TenantAPIView):
             quote_id=quote_id,
             actor_user_id=request.user.id,
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
 
@@ -284,7 +279,7 @@ class EnquiryUnconfirmView(TenantAPIView):
             enquiry_id=pk,
             actor_user_id=request.user.id,
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
 
@@ -476,7 +471,7 @@ class EnquiryConfirmAmcView(TenantAPIView):
             quote_id=quote_id,
             actor_user_id=request.user.id,
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
 
@@ -493,7 +488,7 @@ class EnquiryUnconfirmAmcView(TenantAPIView):
             actor_user_id=request.user.id,
             confirmed=bool(request.data.get("confirm")),
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
 

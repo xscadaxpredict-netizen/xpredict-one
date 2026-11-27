@@ -30,7 +30,7 @@ from core.organizations.services import grant_app_access
 from core.permissions.models import AppCode, Role
 from products.dms.sales import services
 from products.dms.sales.models import Enquiry, ProductCatalog
-from shared.base_models import allowed_territories, territory_scope
+from shared.base_models import allowed_territories, people_scope, territory_scope
 from shared.exceptions import AuthorizationError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -261,7 +261,7 @@ class TestSalesAndPurchaseInformation:
 
         token = current_tenant_db.set(TEST_TENANT_ALIAS)
         try:
-            with territory_scope(None):
+            with territory_scope(None), people_scope(None):
                 with pytest.raises(IntegrityError), transaction.atomic(using=TEST_TENANT_ALIAS):
                     ProductCatalog.objects.create(
                         name="Nothing", is_sellable=False, is_purchasable=False
@@ -291,7 +291,7 @@ class TestTheSharingDefault:
     def test_a_dealers_item_is_private_and_the_organisations_is_seen_by_all(self, world):
         token = self._tenant()
         try:
-            with territory_scope(None):
+            with territory_scope(None), people_scope(None):
                 company = services.create_item(
                     territory_id=None, actor_user_id=uuid.uuid4(), name="Company", base_price=1
                 )
@@ -312,7 +312,7 @@ class TestTheSharingDefault:
     def test_only_the_organisation_changes_its_items(self, world):
         token = self._tenant()
         try:
-            with territory_scope(None):
+            with territory_scope(None), people_scope(None):
                 company = services.create_item(
                     territory_id=None, actor_user_id=uuid.uuid4(), name="Company", base_price=1
                 )
@@ -350,7 +350,7 @@ class TestQuoteLinesCarryTheUnit:
         ).json()
         token = current_tenant_db.set(TEST_TENANT_ALIAS)
         try:
-            with territory_scope(None):
+            with territory_scope(None), people_scope(None):
                 enquiry = Enquiry.objects.create(
                     territory_id=world["a"].pk,
                     enquiry_no=f"ENQ/T/{uuid.uuid4().hex[:8]}",
@@ -528,7 +528,7 @@ class TestTrackInventory:
 
         token = current_tenant_db.set(TEST_TENANT_ALIAS)
         try:
-            with territory_scope(None):
+            with territory_scope(None), people_scope(None):
                 with pytest.raises(IntegrityError), transaction.atomic(using=TEST_TENANT_ALIAS):
                     ProductCatalog.objects.create(name="Stocked", **fields)
         finally:

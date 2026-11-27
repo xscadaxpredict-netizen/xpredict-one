@@ -26,7 +26,7 @@ from core.organizations.models import (
     Organization,
     OrganizationStatus,
 )
-from core.organizations.services import grant_app_access
+from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Role
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -47,7 +47,17 @@ def _org() -> Organization:
     return org
 
 
-def _person(org, territory, email, role_code):
+def _chart(org):
+    """
+    Sales Manager, with Sales Executive under it (C72 piece 4): a customer is
+    its creator's, seen by them and those above them on the chart.
+    """
+    manager = add_position(organization=org, name="Sales Manager")
+    executive = add_position(organization=org, name="Sales Executive", reports_to_id=manager.pk)
+    return {"manager": manager, "executive": executive}
+
+
+def _person(org, territory, email, role_code, position=None):
     user = User.objects.create_user(email=email, password="password123")
     membership = Membership.objects.create(
         user=user, organization=org, status=MembershipStatus.ACTIVE
@@ -57,8 +67,19 @@ def _person(org, territory, email, role_code):
         app=AppCode.DMS,
         role=Role.objects.get(app_id=AppCode.DMS, code=role_code),
         territories=[territory],
+        position=position or _chart_of(org)["executive"],
     )
     return user
+
+
+def _chart_of(org):
+    from core.organizations.models import Position
+
+    chart = Position.objects.of(org, AppCode.DMS)
+    return {
+        "manager": chart.get(name="Sales Manager"),
+        "executive": chart.get(name="Sales Executive"),
+    }
 
 
 @pytest.fixture
@@ -66,12 +87,16 @@ def world():
     org = _org()
     dealer_a = add_dealer(organization=org, name="Dealer A")
     dealer_b = add_dealer(organization=org, name="Dealer B")
+    chart = _chart(org)
     return {
         "org": org,
         "a": dealer_a,
         "rep_a": _person(org, dealer_a, "rep.a@example.com", "dms.sales_representative"),
         "rep_b": _person(org, dealer_b, "rep.b@example.com", "dms.sales_representative"),
-        "advisor_a": _person(org, dealer_a, "advisor.a@example.com", "dms.service_advisor"),
+        # Above the reps on the chart, so the reps' customers are theirs to see.
+        "advisor_a": _person(
+            org, dealer_a, "advisor.a@example.com", "dms.service_advisor", chart["manager"]
+        ),
         "tech_a": _person(org, dealer_a, "tech.a@example.com", "dms.technician"),
         "base": f"/api/v1/orgs/{org.slug}/dms/sales",
     }
@@ -330,7 +355,13 @@ class TestTheEnquiryPicker:
         from core.organizations.models import Territory
 
         root = Territory.objects.root_for(world["org"], AppCode.DMS)
-        return _person(world["org"], root, "manager.top@example.com", "dms.manager")
+        return _person(
+            world["org"],
+            root,
+            "manager.top@example.com",
+            "dms.manager",
+            _chart_of(world["org"])["manager"],
+        )
 
     def _two_dealers_customers(self, world):
         a = _as(world["rep_a"]).post(f"{world['base']}/customers/directory/", ACME, format="json")

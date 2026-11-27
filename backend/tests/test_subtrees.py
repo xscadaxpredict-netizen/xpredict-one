@@ -58,7 +58,7 @@ from core.organizations.services import (
 )
 from core.permissions.models import AppCode, Role
 from products.dms.sales.models import Enquiry
-from shared.base_models import territory_scope
+from shared.base_models import people_scope, territory_scope
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
 
@@ -194,13 +194,16 @@ class TestAPlaceCoversItsSubtree:
 class TestThroughTheApi:
     """The manager's filter, end to end: a regional manager's enquiry list."""
 
-    def enquiries(self, t):
-        with territory_scope(None):
+    def enquiries(self, t, by):
+        """One enquiry at each place, all `by`'s (C72 piece 4: the people test
+        lets them through, so the territory wall is what this measures)."""
+        with territory_scope(None), people_scope(None):
             return {
                 place: Enquiry.objects.create(
                     enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
                     territory_id=place.pk,
                     customer=a_customer(place.pk),
+                    created_by_user_id=by.user_id,
                 )
                 for place in (t.delhi, t.delhi_east, t.jaipur, t.chennai)
             }
@@ -215,8 +218,8 @@ class TestThroughTheApi:
     def test_a_regional_manager_sees_their_region_and_nothing_else(self, tenant_db):
         result = found(tenant=True)
         t = build_tree(result.organization)
-        made = self.enquiries(t)
         at_north = person(result.organization, "n@apex.test", [t.north])
+        made = self.enquiries(t, by=at_north)
 
         seen = self.listed(result, at_north)
 
@@ -226,8 +229,8 @@ class TestThroughTheApi:
     def test_a_dealership_manager_sees_their_branches_too(self, tenant_db):
         result = found(tenant=True)
         t = build_tree(result.organization)
-        made = self.enquiries(t)
         at_delhi = person(result.organization, "d@apex.test", [t.delhi])
+        made = self.enquiries(t, by=at_delhi)
 
         seen = self.listed(result, at_delhi)
 
@@ -252,7 +255,7 @@ class TestFilingANewRecord:
             **extra,
         )
         assert response.status_code == 201, response.content
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             return Enquiry.objects.get(pk=response.json()["id"]).territory_id
 
     def rep(self, result, email, places):

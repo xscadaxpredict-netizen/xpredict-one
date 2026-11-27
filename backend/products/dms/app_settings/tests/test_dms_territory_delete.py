@@ -36,7 +36,7 @@ from products.dms.app_settings.services import (
     territory_record_models,
 )
 from products.dms.sales.models import Enquiry
-from shared.base_models import territory_scope
+from shared.base_models import people_scope, territory_scope
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS]),
@@ -69,7 +69,7 @@ def tenant():
     """The test tenant database, every territory -- for building and reading records."""
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:
-        with territory_scope(None):
+        with territory_scope(None), people_scope(None):
             yield
     finally:
         current_tenant_db.reset(token)
