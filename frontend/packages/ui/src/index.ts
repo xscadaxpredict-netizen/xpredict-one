@@ -31,3 +31,7 @@ export { RowMenu } from "./RowMenu";
 export type { RowMenuItem } from "./RowMenu";
 export { default as listPageStyles } from "./ListPage.module.css";
 export { default as recordPanelStyles } from "./RecordPanel.module.css";
+// The two form formats (the owner, 2026-11-26): a small form is a white
+// dialog, a big one its own page with white cards.
+export { default as formDialogStyles } from "./FormDialog.module.css";
+export { default as formPageStyles } from "./FormPage.module.css";
