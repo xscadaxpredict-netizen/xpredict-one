@@ -34,7 +34,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_GSTIN, TEST_TENANT_ALIAS, code_for
+from conftest import TEST_GSTIN, TEST_TENANT_ALIAS, a_customer, code_for
 from core.accounts.models import User
 from core.organizations.models import (
     ActivationCode,
@@ -200,8 +200,7 @@ class TestThroughTheApi:
                 place: Enquiry.objects.create(
                     enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
                     territory_id=place.pk,
-                    customer_name="C",
-                    phone="1",
+                    customer=a_customer(place.pk),
                 )
                 for place in (t.delhi, t.delhi_east, t.jaipur, t.chennai)
             }

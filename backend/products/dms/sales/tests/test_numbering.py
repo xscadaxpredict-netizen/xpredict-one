@@ -1,6 +1,6 @@
 """
 NUMBERS CARRY THE TERRITORY'S CODE (the owner, 2026-11-26):
-`<PREFIX>/<code>/<FY>/<NNNN>` -- ENQ/DLM/26-27/0001, QT/..., AMC/..., SPR/...,
+`<PREFIX>/<code>/<FY>/<NNNN>` -- ENQ/DLM/26-27/0001, QT/... (standard and AMC),
 OC/... Each territory counts its own 1, 2, 3; the code makes every number
 unique in the organisation, which is what lets Delete territory move records.
 """
@@ -11,7 +11,7 @@ import pytest
 from django.utils import timezone
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_customer
 from core.organizations.models import Organization, OrganizationStatus, Territory
 from core.permissions.models import AppCode
 from products.dms.sales import services
@@ -50,8 +50,7 @@ def enquiry_at(territory, number=None):
     return Enquiry.objects.create(
         territory_id=territory.pk,
         enquiry_no=number or services._generate_enquiry_number(territory.pk),
-        customer_name="C",
-        phone="1",
+        customer=a_customer(territory.pk),
     )
 
 
@@ -71,25 +70,27 @@ class TestTheFormat:
 
         assert enquiry_at(jaipur).enquiry_no == f"ENQ/JPR/{FY}/0001"
 
-    def test_quotes_keep_a_prefix_and_a_count_per_type(self, tenant):
+    def test_standard_and_amc_quotes_are_both_qt(self, tenant):
+        """AMC quotes are QT/ too (2026-11-26); spares became STANDARD (2026-11-27)."""
         delhi = place(tenant, "Delhi Motors", "DLM")
 
-        assert services._generate_quote_number(delhi.pk, "NORMAL") == f"QT/DLM/{FY}/0001"
-        assert services._generate_quote_number(delhi.pk, "AMC") == f"AMC/DLM/{FY}/0001"
-        assert services._generate_quote_number(delhi.pk, "SPARES") == f"SPR/DLM/{FY}/0001"
+        assert services._generate_quote_number(delhi.pk, "STANDARD") == f"QT/DLM/{FY}/0001"
+        assert services._generate_quote_number(delhi.pk, "AMC") == f"QT/DLM/{FY}/0001"
 
-    def test_quotes_count_up_within_their_type(self, tenant):
+    def test_standard_and_amc_quotes_share_one_count(self, tenant):
         delhi = place(tenant, "Delhi Motors", "DLM")
         enquiry = enquiry_at(delhi)
         Quotation.objects.create(
             territory_id=delhi.pk,
             enquiry=enquiry,
-            quote_no=services._generate_quote_number(delhi.pk, "NORMAL"),
+            quote_no=services._generate_quote_number(delhi.pk, "STANDARD"),
             title="T",
         )
 
-        assert services._generate_quote_number(delhi.pk, "NORMAL") == f"QT/DLM/{FY}/0002"
-        assert services._generate_quote_number(delhi.pk, "AMC") == f"AMC/DLM/{FY}/0001"
+        # One sequence: the next AMC quote counts past the machine quote, so
+        # the two can never be given the same number.
+        assert services._generate_quote_number(delhi.pk, "STANDARD") == f"QT/DLM/{FY}/0002"
+        assert services._generate_quote_number(delhi.pk, "AMC") == f"QT/DLM/{FY}/0002"
 
     def test_confirmed_orders_are_oc_without_stp(self, tenant):
         delhi = place(tenant, "Delhi Motors", "DLM")

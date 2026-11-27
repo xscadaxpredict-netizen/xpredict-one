@@ -7,7 +7,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_customer
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.models import (
@@ -72,16 +72,14 @@ class TestDealerAndColleagueIsolation:
             with territory_scope(None):
                 enq_a = Enquiry.objects.create(
                     territory_id=dealer_a,
-                    customer_name="Customer A",
                     enquiry_no="ENQ/T1/26-27/0001",
-                    phone="1234567890",
+                    customer=a_customer(dealer_a),
                     created_by_user_id=user_a1,
                 )
                 enq_b = Enquiry.objects.create(
                     territory_id=dealer_b,
-                    customer_name="Customer B",
                     enquiry_no="ENQ/T2/26-27/0001",
-                    phone="9876543210",
+                    customer=a_customer(dealer_b),
                     created_by_user_id=user_b1,
                 )
 
@@ -119,16 +117,14 @@ class TestDealerAndColleagueIsolation:
         try:
             enq1 = Enquiry.objects.create(
                 territory_id=dealer_a,
-                customer_name="Rep 1 Lead",
                 enquiry_no="ENQ/T3/26-27/0001",
-                phone="1111111111",
+                customer=a_customer(dealer_a),
                 created_by_user_id=user_rep1,
             )
             enq2 = Enquiry.objects.create(
                 territory_id=dealer_a,
-                customer_name="Rep 2 Lead",
                 enquiry_no="ENQ/T4/26-27/0002",
-                phone="2222222222",
+                customer=a_customer(dealer_a),
                 created_by_user_id=user_rep2,
             )
 

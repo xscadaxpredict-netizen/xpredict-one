@@ -16,13 +16,12 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError
-from django.db.models import Q
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
 from shared.exceptions import ConflictError, InvalidInputError, not_found
 
-from .exceptions import TerritoryNeedsACodeError
+from .exceptions import CustomerNameTakenError, TerritoryNeedsACodeError
 from .models import (
     AgentPayout,
     AgentPayoutAttachment,
@@ -36,6 +35,7 @@ from .models import (
     Quotation,
     QuotationItem,
     QuotationStatus,
+    QuoteReferenceType,
     QuoteType,
     TechnoCommercialDocument,
 )
@@ -69,17 +69,77 @@ def _get_or_create_customer(
         raise
 
 
+# The fields Sales -> Customers may set; anything else is not the screen's to change.
+CUSTOMER_FIELDS = ("name", "contact_person", "phone", "email", "address", "pincode")
+
+
+def _clean_customer_fields(fields: dict) -> dict:
+    return {key: (value or "").strip() for key, value in fields.items() if key in CUSTOMER_FIELDS}
+
+
+def _assert_customer_name_free(
+    *, territory_id: uuid.UUID, name: str, except_id: uuid.UUID | None = None
+) -> None:
+    """One customer per name per territory, ignoring case (the enquiry form's rule too)."""
+    clash = Customer.objects.filter(territory_id=territory_id, name__iexact=name)
+    if except_id:
+        clash = clash.exclude(id=except_id)
+    if clash.exists():
+        raise CustomerNameTakenError(name)
+
+
+@tenant_atomic
+def create_customer(*, territory_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> Customer:
+    """Sales -> Customers -> New Customer: a customer filed at `territory_id`."""
+    cleaned = _clean_customer_fields(fields)
+    name = cleaned.get("name", "")
+    if not name:
+        raise InvalidInputError(message="A customer needs a name.")
+    _assert_customer_name_free(territory_id=territory_id, name=name)
+    try:
+        with tenant_atomic():
+            return Customer.objects.create(
+                territory_id=territory_id, created_by_user_id=actor_user_id, **cleaned
+            )
+    except IntegrityError:
+        # The same name created at the same moment by somebody else.
+        raise CustomerNameTakenError(name) from None
+
+
+@tenant_atomic
+def update_customer(*, customer_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> Customer:
+    """
+    Sales -> Customers -> Edit. Changes the customer only: enquiries and quotes
+    keep the details they were written with (they are snapshots, on purpose).
+    """
+    customer = Customer.objects.filter(id=customer_id).first()
+    if not customer:
+        raise not_found("Customer")
+    cleaned = _clean_customer_fields(fields)
+    if "name" in cleaned:
+        if not cleaned["name"]:
+            raise InvalidInputError(message="A customer needs a name.")
+        _assert_customer_name_free(
+            territory_id=customer.territory_id, name=cleaned["name"], except_id=customer.id
+        )
+    for key, value in cleaned.items():
+        setattr(customer, key, value)
+    customer.updated_by_user_id = actor_user_id
+    try:
+        with tenant_atomic():
+            customer.save()
+    except IntegrityError:
+        raise CustomerNameTakenError(cleaned.get("name", customer.name)) from None
+    return customer
+
+
 @tenant_atomic
 def create_enquiry(
     *,
     territory_id: uuid.UUID,
     created_by_user_id: uuid.UUID,
-    customer_name: str,
     customer_id: uuid.UUID | None = None,
-    contact_person: str = "",
-    address: str = "",
-    pincode: str = "",
-    phone: str = "",
+    customer_name: str = "",
     remarks: str = "",
     followup_remarks: str | None = "",
     followup_next_date: str | None = None,
@@ -87,38 +147,33 @@ def create_enquiry(
     agent_name: str = "",
     lead_fee: float = 0,
 ) -> Enquiry:
-    """Record a new enquiry for a dealer, and its initial followup."""
-    customer: Customer | None = None
-    clean_name = customer_name.strip()
+    """
+    Record a new enquiry for a customer, and its initial followup.
+
+    The customer is picked (`customer_id`) -- the New Enquiry page's way -- or
+    named (`customer_name`): the customer of that name at the territory, made
+    if new (one per name per territory, the owner's rule). Its contact details
+    are the customer's (2026-11-27); the enquiry keeps none of its own.
+    """
+    clean_name = (customer_name or "").strip()
 
     if customer_id:
-        customer = Customer.objects.filter(id=customer_id, territory_id=territory_id).first()
+        # Any customer the person may see (2026-11-27): their territory and
+        # everything below it. The manager applies that wall, so another
+        # dealership's customer is "not found", as on every other record. The
+        # customer may sit elsewhere in the person's area than the enquiry.
+        customer = Customer.objects.filter(id=customer_id).first()
         if not customer:
             raise not_found("Customer")
-        if not clean_name:
-            clean_name = customer.name
-        if not contact_person:
-            contact_person = customer.contact_person
-        if not phone:
-            phone = customer.phone
-        if not address:
-            address = customer.address
-        if not pincode:
-            pincode = customer.pincode
-    else:
-        # One customer per name per dealership (owner's rule): the same name typed
-        # again is the same customer, so link to it instead of creating another.
+    elif clean_name:
         customer = _get_or_create_customer(
             territory_id=territory_id,
             name=clean_name,
             actor_user_id=created_by_user_id,
-            defaults={
-                "contact_person": contact_person,
-                "address": address,
-                "pincode": pincode,
-                "phone": phone,
-            },
+            defaults={},
         )
+    else:
+        raise InvalidInputError(message="Choose the customer this enquiry is for.")
 
     lead_fee_status = "DUE" if lead_fee and float(lead_fee) > 0 else "NONE"
     enquiry = Enquiry.objects.create(
@@ -126,11 +181,6 @@ def create_enquiry(
         enquiry_no=_generate_enquiry_number(territory_id),
         created_by_user_id=created_by_user_id,
         customer=customer,
-        customer_name=clean_name,
-        contact_person=contact_person,
-        address=address,
-        pincode=pincode,
-        phone=phone,
         remarks=remarks,
         status=EnquiryStatus.PENDING,
         agent_id=agent_id,
@@ -150,6 +200,23 @@ def create_enquiry(
     return enquiry
 
 
+def _order_quote(enquiry: Enquiry) -> Quotation | None:
+    """
+    The quote the enquiry was won on, read fresh from the database: its machine
+    (STANDARD) quote with status CONFIRMED (2026-11-27: the enquiry keeps no
+    copy). `Enquiry.confirmed_quote` is the same rule for reading screens.
+    """
+    return (
+        Quotation.objects.filter(enquiry=enquiry, status=QuotationStatus.CONFIRMED)
+        .exclude(quote_type=QuoteType.AMC)
+        .first()
+    )
+
+
+# What Edit enquiry may change besides the customer.
+ENQUIRY_EDITABLE = ("remarks", "agent_id", "agent_name", "lead_fee")
+
+
 @tenant_atomic
 def update_enquiry(
     *,
@@ -157,12 +224,37 @@ def update_enquiry(
     actor_user_id: uuid.UUID,
     **updates,
 ) -> Enquiry:
-    """Update general fields on an enquiry."""
+    """
+    Update general fields on an enquiry. A new `customer_id` re-points it to
+    another customer the person may see (its name is the customer's).
+    """
     enquiry = Enquiry.objects.filter(id=enquiry_id).first()
     if not enquiry:
         raise not_found("Enquiry")
 
+    customer_id = updates.pop("customer_id", None)
+    if (
+        customer_id
+        and str(customer_id) != str(enquiry.customer_id)
+        and ConfirmedSite.objects.filter(enquiry=enquiry, is_active=True).exists()
+    ):
+        # A WON ENQUIRY KEEPS ITS CUSTOMER (the owner, 2026-11-27): its order
+        # reads the customer through it, so changing it would hand the order,
+        # its service history and its AMC to somebody else.
+        raise ConflictError(
+            code="customer_locked",
+            message="This enquiry has a confirmed order, so its customer cannot change. "
+            "Unconfirm the order first.",
+        )
+    if customer_id:
+        customer = Customer.objects.filter(id=customer_id).first()
+        if not customer:
+            raise not_found("Customer")
+        enquiry.customer = customer
+
     for key, value in updates.items():
+        if key not in ENQUIRY_EDITABLE:
+            continue  # nothing else is the edit form's to change
         setattr(enquiry, key, value)
 
     enquiry.updated_by_user_id = actor_user_id
@@ -206,7 +298,9 @@ def delete_enquiry(*, enquiry_id: uuid.UUID) -> None:
         has_water = site.water_reports.exists()
         has_complaints = site.complaints.exists()
         has_orders = site.ecommerce_orders.exists()
-        has_confirmed_amc = site.quotations.filter(
+        # The order's AMCs are its enquiry's (one-to-one; 2026-11-27).
+        has_confirmed_amc = Quotation.objects.filter(
+            enquiry_id=site.enquiry_id,
             quote_type=QuoteType.AMC,
             status=QuotationStatus.CONFIRMED,
         ).exists()
@@ -220,10 +314,11 @@ def delete_enquiry(*, enquiry_id: uuid.UUID) -> None:
                     "These are legal customer records that must be preserved."
                 ),
             )
+    # Quotes first: they PROTECT their enquiry and their order (2026-11-27).
+    Quotation.objects.filter(enquiry=enquiry).delete()
+    if site:
         # Safe to delete site because it has no field records
         site.delete()
-
-    Quotation.objects.filter(enquiry=enquiry).delete()
     Followup.objects.filter(enquiry=enquiry).delete()
     enquiry.delete()
 
@@ -288,9 +383,10 @@ def delete_followup(
     return enquiry
 
 
-#: Agent / channel-partner commission applies to machine quotes only. AMC and
-#: spares quotes never carry one (owner, 2026-11-13).
-COMMISSION_QUOTE_TYPES = frozenset({QuoteType.NORMAL})
+#: Agent / channel-partner commission applies to STANDARD quotes only; an AMC
+#: never carries one (owner, 2026-11-13). Spares quotes, which carried none,
+#: became STANDARD on 2026-11-27 (`0024`).
+COMMISSION_QUOTE_TYPES = frozenset({QuoteType.STANDARD})
 
 _NO_COMMISSION = {
     "agent_name": "",
@@ -306,7 +402,7 @@ def _drop_commission_unless_allowed(quote_data: dict, quote_type: str) -> None:
 
     The quote builder already hides the agent section for these types, but the
     rule lives here so no other caller can create a payable commission on an
-    AMC or spares quote.
+    AMC quote.
     """
     if quote_type not in COMMISSION_QUOTE_TYPES:
         quote_data.update(_NO_COMMISSION)
@@ -340,7 +436,7 @@ def _locked_base_price(item: dict, previous_prices: dict) -> Decimal:
 
 
 #: Quote types raised on an open enquiry (a sale not yet won).
-ENQUIRY_QUOTE_TYPES = (QuoteType.NORMAL, QuoteType.SPARES)
+ENQUIRY_QUOTE_TYPES = (QuoteType.STANDARD,)
 
 
 def _quote_site(
@@ -353,18 +449,19 @@ def _quote_site(
     """
     WHAT A QUOTE IS FOR decides what it references, and the server decides it.
 
-    - A sales quotation (NORMAL) or a spares quote is raised on an OPEN enquiry:
+    - A STANDARD quote is raised on an OPEN enquiry:
       it references the enquiry only, never a site, and a confirmed enquiry
       takes no new one (the customer has already ordered; a new sale is a new
       enquiry).
-    - An AMC quote is raised EITHER on a confirmed site (an OC) --- it then
-      references that site, and the enquiry is the site's own --- OR on an OPEN
-      enquiry for a site we have not sold (no site yet). Confirming the second
-      kind is not set up yet: see confirm_amc_quote.
-    - Once saved, a quote's type and reference are fixed. An edit cannot move
-      it to another type, enquiry or site.
+    - An AMC quote is raised EITHER on a confirmed order (an OC) -- the
+      enquiry's own order -- OR on an OPEN enquiry for a site we have not sold
+      (no order yet). Confirming the second kind is not set up yet: see
+      confirm_amc_quote.
+    - Once saved, a quote's type is fixed, and so is its enquiry.
 
-    Returns the site to store on the quote (None for enquiry quotes).
+    Returns the ORDER the quote is for (None for an enquiry quote). Nothing is
+    stored from it but `reference_type` and `reference_no` (2026-11-27,
+    `0025`): the quote's only link is its enquiry, whose order this is.
     """
     if quote_type not in QuoteType.values:
         raise InvalidInputError(message="Unknown quote type.", quote_type=quote_type)
@@ -375,19 +472,20 @@ def _quote_site(
                 message="The type of a saved quote cannot be changed. Create a new quote instead.",
                 quote_id=str(existing.id),
             )
-        if site_id and existing.site_id and str(site_id) != str(existing.site_id):
+        order = existing.order
+        if site_id and order is not None and str(site_id) != str(order.id):
             raise InvalidInputError(
-                message="A saved quote cannot be moved to another site.",
+                message="A saved quote cannot be moved to another order.",
                 quote_id=str(existing.id),
             )
-        if existing.site_id or quote_type != QuoteType.AMC:
-            return existing.site
-        # A legacy AMC quote saved before sites were recorded: fill it in now.
+        if order is not None or quote_type != QuoteType.AMC:
+            return order
+        # An AMC saved on its enquiry before the order existed: on its order now.
 
     if quote_type in ENQUIRY_QUOTE_TYPES:
         if site_id:
             raise InvalidInputError(
-                message="A sales or spares quotation is raised on an enquiry, not on a site.",
+                message="A standard quote is raised on an enquiry, not on an order.",
             )
         if existing is None and enquiry.status == EnquiryStatus.CONFIRMED:
             raise ConflictError(
@@ -422,11 +520,13 @@ def _quote_site(
 
 
 def _active_amc(*, site: ConfirmedSite | None, enquiry: Enquiry) -> Quotation | None:
-    """The confirmed AMC quote covering this site (or enquiry, before it has a site)."""
-    amc = Quotation.objects.filter(quote_type=QuoteType.AMC, status=QuotationStatus.CONFIRMED)
-    if site is not None:
-        return amc.filter(Q(site=site) | Q(enquiry=enquiry)).first()
-    return amc.filter(enquiry=enquiry).first()
+    """
+    The confirmed AMC covering this enquiry and its order. An order is
+    one-to-one with its enquiry, so the enquiry's AMCs are the order's.
+    """
+    return Quotation.objects.filter(
+        enquiry=enquiry, quote_type=QuoteType.AMC, status=QuotationStatus.CONFIRMED
+    ).first()
 
 
 def _refuse_if_amc_active(*, site: ConfirmedSite | None, enquiry: Enquiry, except_id=None) -> None:
@@ -437,6 +537,22 @@ def _refuse_if_amc_active(*, site: ConfirmedSite | None, enquiry: Enquiry, excep
             message=f"This site already has a confirmed AMC ({active.quote_no}). "
             "Unconfirm it first to quote or confirm another.",
         )
+
+
+def _reference_type_for(site: ConfirmedSite | None) -> str:
+    """ORDER_CONFIRMATION for a quote on an order (its site), else ENQUIRY."""
+    return QuoteReferenceType.ORDER_CONFIRMATION if site else QuoteReferenceType.ENQUIRY
+
+
+def _reference_for(*, enquiry: Enquiry, site: ConfirmedSite | None) -> str | None:
+    """
+    WHAT A QUOTE IS FOR, as a number (the owner, 2026-11-26): the confirmed
+    order's OC number for an AMC raised on it, otherwise the enquiry's number.
+    Stored on the quote (`Quotation.reference_no`); None where there is none.
+    """
+    if site is not None and site.oc_number:
+        return site.oc_number
+    return enquiry.enquiry_no or None
 
 
 @tenant_atomic
@@ -457,7 +573,7 @@ def save_quotation(
 
     # THE CUSTOMER IS THE ENQUIRY'S. A quote cannot be addressed to somebody
     # else by editing a text box; to change the customer, change the enquiry.
-    to_details["company_name"] = enquiry.customer_name
+    to_details["company_name"] = enquiry.customer.name
 
     # Resolve sender company name and details if missing or empty
     if not from_details.get("company_name"):
@@ -514,7 +630,8 @@ def save_quotation(
 
     if existing is not None:
         quote = existing
-        quote.site = site
+        quote.reference_type = _reference_type_for(site)
+        quote.reference_no = _reference_for(enquiry=enquiry, site=site)
 
         # A legacy non-machine quote whose commission has already been (partly)
         # paid keeps it: wiping the amount would contradict the payouts on record.
@@ -570,7 +687,8 @@ def save_quotation(
             created_by_user_id=actor_user_id,
             bank_account_id=quote_data.pop("selected_bank_id"),
             quote_type=quote_data.pop("type"),
-            site=site,
+            reference_type=_reference_type_for(site),
+            reference_no=_reference_for(enquiry=enquiry, site=site),
             commission_status=comm_status,
             **quote_data,
         )
@@ -625,7 +743,11 @@ def _quotation_dependencies(enquiry: Enquiry, quote: Quotation) -> dict:
             "so it cannot be deleted."
         )
     # A confirmed machine sale is the order itself; it has its own unconfirm step.
-    elif quote.quote_type != QuoteType.AMC and enquiry.confirmed_quote_id == quote.id:
+    elif (
+        quote.quote_type != QuoteType.AMC
+        and quote.status == QuotationStatus.CONFIRMED
+        and enquiry.status == EnquiryStatus.CONFIRMED
+    ):
         deps["blocked_reason"] = (
             "This quotation is the confirmed order. Unconfirm the order before deleting it."
         )
@@ -688,14 +810,12 @@ def delete_quotation(
     # its handler listens for this delete (pre_delete on dms_sales.Quotation).
     quote.delete()
 
-    if enquiry.confirmed_quote_id == quote_id:
+    # A won enquiry with no order quote left is open again (deleting the order
+    # quote itself is refused above; this keeps the rule true whatever happens).
+    if enquiry.status == EnquiryStatus.CONFIRMED and _order_quote(enquiry) is None:
         enquiry.status = EnquiryStatus.PENDING
-        enquiry.confirmed_quote_id = None
-        enquiry.oc_number = ""
         enquiry.updated_by_user_id = actor_user_id
-        enquiry.save(
-            update_fields=["status", "confirmed_quote_id", "oc_number", "updated_by_user_id"]
-        )
+        enquiry.save(update_fields=["status", "updated_by_user_id"])
 
     return enquiry
 
@@ -713,7 +833,10 @@ def _financial_year_label(today: datetime.date) -> str:
 # ---------------------------------------------------------------------------
 # NUMBERS: <PREFIX>/<territory code>/<FY>/<NNNN> (the owner, 2026-11-26)
 #
-#   ENQ/DLM/26-27/0001   QT/DLM/26-27/0001   AMC/...   SPR/...   OC/DLM/26-27/0001
+#   ENQ/DLM/26-27/0001   QT/DLM/26-27/0001   SPR/...   OC/DLM/26-27/0001
+#
+# AMC QUOTES ARE QT/ TOO (the owner, 2026-11-26): one quote series shared with
+# machine quotes (was AMC/...). The Type says which; nothing reads the prefix.
 #
 # Each territory counts its own 1, 2, 3 per prefix and financial year, and the
 # CODE makes every number unique in the organisation: Delete territory moves
@@ -735,7 +858,9 @@ def _territory_code(territory_id: uuid.UUID) -> str:
     return territory.code
 
 
-def _next_number(model, field: str, prefix: str, territory_id: uuid.UUID) -> str:
+def _next_number(
+    model, field: str, prefix: str, territory_id: uuid.UUID, also: tuple = ()
+) -> str:
     """
     The next `<prefix>/<code>/<FY>/NNNN` for a record filed at `territory_id`.
 
@@ -749,6 +874,10 @@ def _next_number(model, field: str, prefix: str, territory_id: uuid.UUID) -> str
     never be handed out twice. `all_territories`, never `objects`: the scoped
     manager would hide rows the caller may not see. The unique constraint on
     the number is the backstop.
+
+    `also` names further (model, field) pairs that draw on the SAME series:
+    OC numbers live on confirmed orders (`ConfirmedSite`) and on confirmed
+    quotes (`Quotation.oc_number`, AMC contracts), and must never repeat.
     """
     fy = _financial_year_label(timezone.now().astimezone(_FY_ZONE).date())
     head = f"{prefix}/{_territory_code(territory_id)}/{fy}/"
@@ -759,11 +888,12 @@ def _next_number(model, field: str, prefix: str, territory_id: uuid.UUID) -> str
         .values_list("id", flat=True)
     )
     max_seq = 0
-    taken = model.all_territories.filter(**{f"{field}__startswith": head})
-    for number in taken.values_list(field, flat=True):
-        tail = number[len(head):]
-        if tail.isdigit():
-            max_seq = max(max_seq, int(tail))
+    for source, column in ((model, field), *also):
+        taken = source.all_territories.filter(**{f"{column}__startswith": head})
+        for number in taken.values_list(column, flat=True):
+            tail = number[len(head):]
+            if tail.isdigit():
+                max_seq = max(max_seq, int(tail))
     return f"{head}{max_seq + 1:04d}"
 
 
@@ -772,24 +902,32 @@ def _generate_enquiry_number(territory_id: uuid.UUID) -> str:
     return _next_number(Enquiry, "enquiry_no", "ENQ", territory_id)
 
 
-#: Quote number prefix per quote type, each with its own count (the owner).
+#: Quote number prefix per quote type (the owner). A prefix is one count: AMC
+#: quotes share QT/ with standard quotes (2026-11-26), so they take turns from
+#: one sequence. (Spares had SPR/ until they became STANDARD, 2026-11-27; their
+#: old SPR/ numbers are kept.)
 QUOTE_NUMBER_PREFIX = {
-    QuoteType.NORMAL: "QT",
-    QuoteType.AMC: "AMC",
-    QuoteType.SPARES: "SPR",
+    QuoteType.STANDARD: "QT",
+    QuoteType.AMC: "QT",
 }
 
 
 def _generate_quote_number(territory_id: uuid.UUID, quote_type: str) -> str:
-    """QT/DLM/26-27/0007 (or AMC/..., SPR/...): short and sequential, read out and found."""
+    """QT/DLM/26-27/0007, standard and AMC alike: short, sequential, read out."""
     return _next_number(
         Quotation, "quote_no", QUOTE_NUMBER_PREFIX.get(quote_type, "QT"), territory_id
     )
 
 
 def _generate_sequential_oc_number(territory_id: uuid.UUID) -> str:
-    """OC/DLM/26-27/0001 -- the confirmed order's number ("STP/" dropped, the owner)."""
-    return _next_number(ConfirmedSite, "oc_number", "OC", territory_id)
+    """
+    OC/DLM/26-27/0001 -- an order confirmation's number ("STP/" dropped, the
+    owner). ONE series for a confirmed machine order and a confirmed AMC (the
+    owner, 2026-11-26): counted across both places such numbers are kept.
+    """
+    return _next_number(
+        ConfirmedSite, "oc_number", "OC", territory_id, also=((Quotation, "oc_number"),)
+    )
 
 
 @tenant_atomic
@@ -820,77 +958,53 @@ def confirm_order(
     # dealer's site and that dealer's OC number, not the head office's.
     territory_id = enquiry.territory_id
 
-    # Reuse existing OC number if this enquiry or site was previously confirmed
+    # Reuse the OC number if this enquiry was confirmed before: its site keeps it.
     existing_site = ConfirmedSite.objects.filter(enquiry=enquiry).first()
     if existing_site and existing_site.oc_number:
         oc_number = existing_site.oc_number
-    elif enquiry.oc_number:
-        oc_number = enquiry.oc_number
     else:
         oc_number = _generate_sequential_oc_number(territory_id)
 
+    # Which quote won is the quote's own status (set below), not a copy here.
     enquiry.status = EnquiryStatus.CONFIRMED
-    enquiry.confirmed_quote_id = quote_id
-    enquiry.oc_number = oc_number
     enquiry.updated_by_user_id = actor_user_id
-    enquiry.save(update_fields=["status", "confirmed_quote_id", "oc_number", "updated_by_user_id"])
+    enquiry.save(update_fields=["status", "updated_by_user_id"])
 
     quote.status = QuotationStatus.CONFIRMED
+    # The order's OC number is shown on its confirmed quote too (2026-11-26).
+    quote.oc_number = oc_number
     if (
         quote.commission_amount
         and float(quote.commission_amount) > 0
         and quote.commission_status != "PAID"
     ):
         quote.commission_status = "PAYABLE"
-        quote.save(update_fields=["status", "commission_status"])
+        quote.save(update_fields=["status", "oc_number", "commission_status"])
     else:
-        quote.save(update_fields=["status"])
+        quote.save(update_fields=["status", "oc_number"])
 
-    # Ensure customer is linked to enquiry
-    if not enquiry.customer_id:
-        customer = _get_or_create_customer(
-            territory_id=territory_id,
-            name=enquiry.customer_name.strip(),
-            actor_user_id=actor_user_id,
-            defaults={
-                "contact_person": enquiry.contact_person,
-                "phone": enquiry.phone,
-                "address": enquiry.address,
-                "pincode": enquiry.pincode,
-            },
-        )
-        enquiry.customer = customer
-        enquiry.save(update_fields=["customer_id"])
-    else:
-        customer = enquiry.customer
+    # The order links only its enquiry (2026-11-27, `0026`): its customer and
+    # winning quote are read through it. Its installation address starts as the
+    # customer's address and is the order's own from then on (Site Services can
+    # change it), so confirming again only fills it where it is empty.
+    customer = enquiry.customer
 
     # Create or reactivate the 1:1 ConfirmedSite pivot (never duplicate)
     if existing_site:
         existing_site.is_active = True
-        existing_site.confirmed_quote = quote
-        existing_site.customer = customer
         existing_site.oc_number = oc_number
-        existing_site.address = enquiry.address
-        existing_site.pincode = enquiry.pincode
-        existing_site.save(
-            update_fields=[
-                "is_active",
-                "confirmed_quote_id",
-                "customer_id",
-                "oc_number",
-                "address",
-                "pincode",
-            ]
-        )
+        if not existing_site.address:
+            existing_site.address = customer.address
+        if not existing_site.pincode:
+            existing_site.pincode = customer.pincode
+        existing_site.save(update_fields=["is_active", "oc_number", "address", "pincode"])
     else:
         ConfirmedSite.objects.create(
             territory_id=territory_id,
             enquiry=enquiry,
-            customer=customer,
-            confirmed_quote=quote,
             oc_number=oc_number,
-            address=enquiry.address,
-            pincode=enquiry.pincode,
+            address=customer.address,
+            pincode=customer.pincode,
             created_by_user_id=actor_user_id,
         )
 
@@ -917,7 +1031,9 @@ def unconfirm_order(
         has_water = site.water_reports.exists()
         has_complaints = site.complaints.exists()
         has_orders = site.ecommerce_orders.exists()
-        has_confirmed_amc = site.quotations.filter(
+        # The order's AMCs are its enquiry's (one-to-one; 2026-11-27).
+        has_confirmed_amc = Quotation.objects.filter(
+            enquiry_id=site.enquiry_id,
             quote_type=QuoteType.AMC,
             status=QuotationStatus.CONFIRMED,
         ).exists()
@@ -947,26 +1063,26 @@ def unconfirm_order(
         ConfirmedSite.objects.filter(enquiry=enquiry).update(is_active=False)
 
     # Revert the confirmed quotation status if attached
-    if enquiry.confirmed_quote_id:
-        quote = Quotation.objects.filter(id=enquiry.confirmed_quote_id).first()
-        if quote:
-            if quote.commission_status == "PAID" or quote.total_commission_paid > 0:
-                raise ConflictError(
-                    code="commission_paid",
-                    message=(
-                        "Cannot unconfirm this order because commission has already been paid out."
-                    ),
-                )
-            quote.status = QuotationStatus.QUOTE_SENT
-            if quote.commission_status == "PAYABLE":
-                quote.commission_status = "PENDING"
-            quote.save(update_fields=["status", "commission_status"])
+    quote = _order_quote(enquiry)
+    if quote:
+        if quote.commission_status == "PAID" or quote.total_commission_paid > 0:
+            raise ConflictError(
+                code="commission_paid",
+                message=(
+                    "Cannot unconfirm this order because commission has already been paid out."
+                ),
+            )
+        quote.status = QuotationStatus.QUOTE_SENT
+        # The OC number belongs to the order (its site keeps it): it goes
+        # to whichever quote confirms the order next.
+        quote.oc_number = None
+        if quote.commission_status == "PAYABLE":
+            quote.commission_status = "PENDING"
+        quote.save(update_fields=["status", "oc_number", "commission_status"])
 
     enquiry.status = EnquiryStatus.PENDING
-    enquiry.confirmed_quote_id = None
-    enquiry.oc_number = ""
     enquiry.updated_by_user_id = actor_user_id
-    enquiry.save(update_fields=["status", "confirmed_quote_id", "oc_number", "updated_by_user_id"])
+    enquiry.save(update_fields=["status", "updated_by_user_id"])
 
     return enquiry
 
@@ -995,15 +1111,12 @@ def confirm_amc_quote(
     if quote.status == QuotationStatus.CONFIRMED:
         raise ConflictError(code="already_confirmed", message="Quotation is already confirmed.")
 
-    _refuse_if_amc_active(
-        site=quote.site or ConfirmedSite.objects.filter(enquiry=enquiry, is_active=True).first(),
-        enquiry=enquiry,
-        except_id=quote.id,
+    order = (
+        ConfirmedSite.objects.filter(enquiry=enquiry, is_active=True).exclude(oc_number="").first()
     )
+    _refuse_if_amc_active(site=order, enquiry=enquiry, except_id=quote.id)
 
-    if quote.site_id is None and not ConfirmedSite.objects.filter(
-        enquiry=enquiry, is_active=True
-    ).exclude(oc_number="").exists():
+    if order is None:
         # An AMC raised on an open enquiry: there is no site for it to cover
         # yet. How that site is created on confirmation is still to be decided,
         # so it is refused rather than confirmed onto nothing.
@@ -1014,14 +1127,15 @@ def confirm_amc_quote(
         )
 
     quote.status = QuotationStatus.CONFIRMED
-    quote.save(update_fields=["status"])
-
-    if quote.site_id is None:
-        # Legacy AMC quote saved before its site was recorded.
-        site = ConfirmedSite.objects.filter(enquiry=enquiry).first()
-        if site:
-            quote.site = site
-            quote.save(update_fields=["site_id"])
+    # A CONFIRMED AMC IS AN ORDER OF ITS OWN (the owner, 2026-11-26): it gets
+    # the next number of the SAME OC series as machine orders, filed in its
+    # enquiry's territory. Confirming it again after an unconfirm keeps it.
+    if not quote.oc_number:
+        quote.oc_number = _generate_sequential_oc_number(enquiry.territory_id)
+    # An AMC saved on the enquiry before the order existed is on the order now.
+    quote.reference_type = QuoteReferenceType.ORDER_CONFIRMATION
+    quote.reference_no = _reference_for(enquiry=enquiry, site=order)
+    quote.save(update_fields=["status", "oc_number", "reference_type", "reference_no"])
 
     return enquiry
 

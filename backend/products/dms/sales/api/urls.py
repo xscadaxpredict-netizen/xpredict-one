@@ -13,6 +13,8 @@ from .views import (
     BankAccountDetailView,
     BankAccountListView,
     CurrentDealerProfileView,
+    CustomerDetailView,
+    CustomerDirectoryView,
     CustomerListView,
     EnquiryConfirmAmcView,
     EnquiryConfirmView,
@@ -82,6 +84,9 @@ urlpatterns = [
     # Static lookups for quotes and master data
     path("dealer-profile/", CurrentDealerProfileView.as_view(), name="dealer-profile"),
     path("customers/", CustomerListView.as_view(), name="customer-list"),
+    # Sales -> Customers (the picker above stays the enquiry form's).
+    path("customers/directory/", CustomerDirectoryView.as_view(), name="customer-directory"),
+    path("customers/<uuid:pk>/", CustomerDetailView.as_view(), name="customer-detail"),
     path("banks/", BankAccountListView.as_view(), name="bank-list"),
     path("banks/<uuid:pk>/", BankAccountDetailView.as_view(), name="bank-detail"),
     path("products/", ProductPresetListView.as_view(), name="product-preset-list"),

@@ -34,13 +34,34 @@ class CustomerSerializer(serializers.ModelSerializer):
             "email",
             "address",
             "pincode",
-            "city",
-            "state",
-            "gst",
-            "pan",
             "created_at",
         ]
         read_only_fields = ["id", "created_at"]
+
+
+class CustomerRecordSerializer(CustomerSerializer):
+    """A customer on Sales -> Customers: the details, and what points at it."""
+
+    enquiry_count = serializers.IntegerField(read_only=True, default=0)
+    order_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta(CustomerSerializer.Meta):
+        fields = [*CustomerSerializer.Meta.fields, "updated_at", "enquiry_count", "order_count"]
+
+
+class CustomerWriteSerializer(serializers.Serializer):
+    """
+    New Customer / Edit customer. Shape and length only; "a name is required"
+    and "one per name per territory" are the services' rules.
+    """
+
+    name = serializers.CharField(max_length=255, allow_blank=True)
+    contact_person = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    address = serializers.CharField(required=False, allow_blank=True)
+    pincode = serializers.CharField(max_length=10, required=False, allow_blank=True)
+
 
 class FollowupReadSerializer(serializers.ModelSerializer):
     entered_date = serializers.DateTimeField(source="created_at", read_only=True)
@@ -88,11 +109,14 @@ class QuotationReadSerializer(serializers.ModelSerializer):
     balance_amount = serializers.SerializerMethodField()
     payouts = serializers.SerializerMethodField()
     # WHAT THE QUOTE IS FOR: the enquiry always; for an AMC quote also the
-    # confirmed site and its OC number.
+    # confirmed site. `reference_no` says it as a number (the enquiry's, or
+    # the order's OC for an AMC on it); `oc_number` is the quote's OWN order
+    # confirmation number once confirmed (2026-11-26) -- both model fields.
     enquiry_id = serializers.UUIDField(read_only=True)
-    site_id = serializers.UUIDField(read_only=True, allow_null=True)
+    # THE ORDER, worked out (2026-11-27, `0025`): an ORDER_CONFIRMATION quote's
+    # order is its enquiry's. Sent as before, so the screens need no change.
+    site_id = serializers.SerializerMethodField()
     site_name = serializers.SerializerMethodField()
-    oc_number = serializers.SerializerMethodField()
 
     class Meta:
         model = Quotation
@@ -101,6 +125,9 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "enquiry_id",
             "site_id",
             "site_name",
+            # ENQUIRY or ORDER_CONFIRMATION (2026-11-27): which of the two it is for.
+            "reference_type",
+            "reference_no",
             "oc_number",
             "title",
             "quote_no",
@@ -130,11 +157,13 @@ class QuotationReadSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_site_name(self, obj: Quotation) -> str | None:
-        return obj.site.site_name if obj.site_id and obj.site else None
+    def get_site_id(self, obj: Quotation) -> str | None:
+        order = obj.order
+        return str(order.id) if order else None
 
-    def get_oc_number(self, obj: Quotation) -> str | None:
-        return obj.site.oc_number if obj.site_id and obj.site else None
+    def get_site_name(self, obj: Quotation) -> str | None:
+        order = obj.order
+        return order.site_name if order else None
 
     def get_paid_amount(self, obj: Quotation) -> float:
         return float(sum((p.amount for p in obj.payouts.all()), 0))
@@ -194,6 +223,23 @@ class QuotationReadSerializer(serializers.ModelSerializer):
 
 
 class EnquiryReadSerializer(serializers.ModelSerializer):
+    def get_confirmed_quote_id(self, obj: Enquiry) -> str | None:
+        quote = obj.confirmed_quote
+        return str(quote.id) if quote else None
+
+    def get_oc_number(self, obj: Enquiry) -> str | None:
+        quote = obj.confirmed_quote
+        return (quote.oc_number or None) if quote else None
+
+    # The customer's contact details, read where they live (2026-11-27): the
+    # enquiry has none of its own.
+    customer = CustomerSerializer(read_only=True)
+    # The CUSTOMER'S current name (2026-11-27, `0022`): the enquiry keeps no copy.
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    # Worked out from the quote it was won on (2026-11-27, `0023`): the enquiry
+    # stores neither. None while it is not won.
+    confirmed_quote_id = serializers.SerializerMethodField()
+    oc_number = serializers.SerializerMethodField()
     followups = FollowupReadSerializer(many=True, read_only=True)
     quotes = QuotationReadSerializer(many=True, read_only=True, source="quotations")
 
@@ -204,10 +250,7 @@ class EnquiryReadSerializer(serializers.ModelSerializer):
             "enquiry_no",
             "customer_id",
             "customer_name",
-            "contact_person",
-            "address",
-            "pincode",
-            "phone",
+            "customer",
             "remarks",
             "status",
             "confirmed_quote_id",
@@ -317,17 +360,12 @@ class ProductCatalogWriteSerializer(serializers.Serializer):
 
 
 class EnquiryCreateSerializer(serializers.Serializer):
+    # The customer: picked (customer_id), or named (made if new). One of them is
+    # required -- `create_enquiry()` says so. Contact details are the customer's.
     customer_id = serializers.UUIDField(required=False, allow_null=True, default=None)
-    customer_name = serializers.CharField(max_length=255)
-    contact_person = serializers.CharField(
-        max_length=255,
-        required=False,
-        allow_blank=True,
-        default="",
+    customer_name = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default=""
     )
-    address = serializers.CharField(required=False, allow_blank=True, default="")
-    pincode = serializers.CharField(max_length=10, required=False, allow_blank=True, default="")
-    phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     remarks = serializers.CharField(required=False, allow_blank=True, default="")
     followup_remarks = serializers.CharField(
         required=False,
@@ -342,12 +380,8 @@ class EnquiryCreateSerializer(serializers.Serializer):
 
 
 class EnquiryUpdateSerializer(serializers.Serializer):
-    customer_id = serializers.UUIDField(required=False, allow_null=True)
-    customer_name = serializers.CharField(max_length=255, required=False)
-    contact_person = serializers.CharField(max_length=255, required=False, allow_blank=True)
-    address = serializers.CharField(required=False, allow_blank=True)
-    pincode = serializers.CharField(max_length=10, required=False, allow_blank=True)
-    phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    # Re-point to another customer; its name comes with it.
+    customer_id = serializers.UUIDField(required=False)
     remarks = serializers.CharField(required=False, allow_blank=True)
     agent_id = serializers.UUIDField(required=False, allow_null=True)
     agent_name = serializers.CharField(max_length=255, required=False, allow_blank=True)

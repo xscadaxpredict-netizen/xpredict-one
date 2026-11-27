@@ -68,12 +68,13 @@ class SiteServiceProfileSerializer(serializers.ModelSerializer):
 
 class SiteReadSerializer(serializers.ModelSerializer):
     service_profile = SiteServiceProfileSerializer(read_only=True)
-    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    # Read through the enquiry: the order links only that (Sales 2026-11-27).
+    customer_name = serializers.CharField(source="enquiry.customer.name", read_only=True)
     quotes = QuotationReadSerializer(many=True, read_only=True, source="enquiry.quotations")
     followups = FollowupReadSerializer(many=True, read_only=True, source="enquiry.followups")
     enquiry_id = serializers.UUIDField(read_only=True)
     # The machine quote this site was confirmed on --- its title is the machine.
-    confirmed_quote_id = serializers.UUIDField(read_only=True, allow_null=True)
+    confirmed_quote_id = serializers.SerializerMethodField()
     # Annotated by selectors.list_sites(); None when the site has no reports yet.
     last_service_report_date = serializers.DateField(read_only=True, allow_null=True, default=None)
 
@@ -96,6 +97,11 @@ class SiteReadSerializer(serializers.ModelSerializer):
             "quotes",
             "followups",
         ]
+
+    def get_confirmed_quote_id(self, obj: ConfirmedSite) -> str | None:
+        # The quote that won, read from the quotes themselves (Sales 2026-11-27).
+        quote = obj.confirmed_quote
+        return str(quote.id) if quote else None
 
 
 class SiteProfileUpdateSerializer(serializers.Serializer):

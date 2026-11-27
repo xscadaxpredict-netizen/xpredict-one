@@ -36,11 +36,13 @@ from shared.base_models import (
 
 class Customer(TerritoryScopedModel):
     """
-    A customer managed by a specific dealership.
+    A customer managed by a specific dealership: who they are, how to reach
+    them and where they are.
 
-    Frontend ref: NewEnquiryDialog (customer_name, contact_person, address,
-    pincode, phone).  GST and PAN come from the AddressDetails interface
-    used in the quote builder's "To" section.
+    Name, contact person, phone, email, address and pincode. City, state, GST
+    and PAN were dropped (`dms_sales/0020`, 2026-11-26). Address and pincode
+    came back from the enquiries (`0021`, 2026-11-27): an enquiry no longer
+    keeps its own contact details, it reads its customer's.
     """
 
     # Filed by `confirm_order()` at its enquiry's home.
@@ -48,14 +50,10 @@ class Customer(TerritoryScopedModel):
 
     name = models.CharField(max_length=255)
     contact_person = models.CharField(max_length=255, blank=True, default="")
-    address = models.TextField(blank=True, default="")
-    pincode = models.CharField(max_length=10, blank=True, default="")
-    city = models.CharField(max_length=100, blank=True, default="")
-    state = models.CharField(max_length=100, blank=True, default="")
     phone = models.CharField(max_length=20, blank=True, default="")
     email = models.EmailField(blank=True, default="")
-    gst = models.CharField(max_length=20, blank=True, default="")
-    pan = models.CharField(max_length=15, blank=True, default="")
+    address = models.TextField(blank=True, default="")
+    pincode = models.CharField(max_length=10, blank=True, default="")
 
     class Meta:
         indexes = [
@@ -133,8 +131,10 @@ class Enquiry(TerritoryScopedModel):
     """
     A sales enquiry from a prospective or existing customer.
 
-    Frontend ref: Enquiry interface — customer_name, contact_person, address,
-    pincode, phone, remarks, status, confirmed_quote_id, oc_number.
+    ALWAYS FOR A CUSTOMER, and the customer holds the contact details (the
+    owner, 2026-11-27, `dms_sales/0021`): contact person, phone, address and
+    pincode live on `Customer` only -- and so does the NAME (`0022`): the
+    enquiry shows its customer's current name, never a copy that goes stale.
     """
 
     home_kinds = DEALERSHIP_RECORD
@@ -143,17 +143,7 @@ class Enquiry(TerritoryScopedModel):
         Customer,
         on_delete=models.PROTECT,
         related_name="enquiries",
-        null=True,
-        blank=True,
     )
-
-    # Snapshot fields — these are denormalised from the customer so that
-    # the enquiry remains readable even if the customer record is edited.
-    customer_name = models.CharField(max_length=255)
-    contact_person = models.CharField(max_length=255, blank=True, default="")
-    address = models.TextField(blank=True, default="")
-    pincode = models.CharField(max_length=10, blank=True, default="")
-    phone = models.CharField(max_length=20, blank=True, default="")
 
     # The sales rep who created it — control-plane user UUID.
     assigned_to_user_id = models.UUIDField(null=True, blank=True)
@@ -177,10 +167,10 @@ class Enquiry(TerritoryScopedModel):
     # the organisation, with no condition: MySQL does not enforce those.
     enquiry_no = models.CharField(max_length=30, editable=False)
 
-    # Set when a quote is confirmed.
-    confirmed_quote_id = models.UUIDField(null=True, blank=True)
-    # Order Confirmation number — generated when status → CONFIRMED.
-    oc_number = models.CharField(max_length=50, blank=True, default="")
+    # NO confirmed_quote_id AND NO oc_number HERE (the owner, 2026-11-27, `0023`):
+    # both were third copies. Which quote won is that quote's own status (and
+    # the confirmed site's FK); the OC number is on that quote and its site.
+    # `confirmed_quote` below works them out.
 
     # Agent / Referral fields
     agent_id = models.UUIDField(null=True, blank=True, db_index=True)
@@ -203,6 +193,27 @@ class Enquiry(TerritoryScopedModel):
         ]
 
     @property
+    def confirmed_quote(self) -> Quotation | None:
+        """
+        The quote this enquiry was won on: while it is CONFIRMED, its machine or
+        spares quote whose status is CONFIRMED. An AMC is never the order.
+
+        Reads `quotations` through any prefetch (the enquiry lists prefetch it),
+        so a list does not query once per enquiry. Services that have just
+        changed a quote's status should read `Quotation.objects` instead.
+        """
+        if self.status != EnquiryStatus.CONFIRMED:
+            return None
+        return next(
+            (
+                quote
+                for quote in self.quotations.all()
+                if quote.status == QuotationStatus.CONFIRMED and quote.quote_type != QuoteType.AMC
+            ),
+            None,
+        )
+
+    @property
     def total_lead_fee_paid(self) -> float:
         return float(sum((p.amount for p in self.lead_fee_payouts.all()), 0))
 
@@ -211,7 +222,7 @@ class Enquiry(TerritoryScopedModel):
         return max(0.0, float(self.lead_fee) - self.total_lead_fee_paid)
 
     def __str__(self) -> str:
-        return f"Enquiry: {self.customer_name}"
+        return f"Enquiry: {self.enquiry_no}"
 
 
 # ============================================================================
@@ -356,9 +367,25 @@ class ProductSpec(BaseModel):
 # ============================================================================
 
 class QuoteType(models.TextChoices):
-    NORMAL = "NORMAL", "Normal"
+    """
+    STANDARD or AMC (the owner, 2026-11-27, `0024`). STANDARD was NORMAL; the
+    old SPARES quotes became STANDARD (spare PARTS are still a product type).
+    """
+
+    STANDARD = "STANDARD", "Standard"
     AMC = "AMC", "AMC"
-    SPARES = "SPARES", "Spares"
+
+
+class QuoteReferenceType(models.TextChoices):
+    """
+    WHAT A QUOTE IS FOR (the owner, 2026-11-27): an enquiry, or a confirmed
+    order (its OC). Never nothing -- there is no direct quote. The quote's ONE
+    link is its enquiry (`0025`); an order is one-to-one with its enquiry, so
+    ORDER_CONFIRMATION means "the enquiry's order" (`Quotation.order`).
+    """
+
+    ENQUIRY = "ENQUIRY", "Enquiry"
+    ORDER_CONFIRMATION = "ORDER_CONFIRMATION", "Order confirmation"
 
 
 class AmcType(models.TextChoices):
@@ -376,7 +403,9 @@ class QuotationStatus(models.TextChoices):
 
 class Quotation(TerritoryScopedModel):
     """
-    A price quotation linked to an enquiry (NORMAL) or a site (AMC).
+    A price quotation, STANDARD or AMC, for an enquiry or a confirmed order
+    (`reference_type`). Its only link is its enquiry; the order of an
+    ORDER_CONFIRMATION quote is that enquiry's order (`order`).
 
     Schema review #08: ``territory_id`` handles scoping. Snapshot fields
     (from_*, to_*) lock the printed address at creation time so the
@@ -390,20 +419,20 @@ class Quotation(TerritoryScopedModel):
     # Lives wherever its enquiry lives.
     home_follows = ("enquiry",)
 
+    # THE QUOTE'S ONLY LINK (2026-11-27). PROTECT, not SET_NULL: a quote is
+    # never left pointing at nothing; `delete_enquiry()` deletes quotes first.
+    # There is no link to the order: an order is one-to-one with its enquiry,
+    # so "the order" is this enquiry's (`order` below) -- `0025` dropped the
+    # copy that used to sit here (`site`).
     enquiry = models.ForeignKey(
         Enquiry,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+        on_delete=models.PROTECT,
         related_name="quotations",
     )
-    # For AMC quotes linked to a confirmed site.
-    site = models.ForeignKey(
-        "ConfirmedSite",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="quotations",
+    reference_type = models.CharField(
+        max_length=20,
+        choices=QuoteReferenceType.choices,
+        default=QuoteReferenceType.ENQUIRY,
     )
     bank_account = models.ForeignKey(
         BankAccount,
@@ -416,10 +445,24 @@ class Quotation(TerritoryScopedModel):
     title = models.CharField(max_length=255)
     quote_no = models.CharField(max_length=50)
 
+    # WHAT THE QUOTE IS FOR, AS A NUMBER (the owner, 2026-11-26): the enquiry's
+    # number, or for an AMC on a confirmed order that order's OC number. STORED
+    # (the owner's choice), set by the service every time the quote is saved;
+    # NULL where there is none. A copy: renumbering an enquiry does not reach it.
+    reference_no = models.CharField(max_length=50, null=True, blank=True)  # noqa: DJ001 -- NULL = none (the owner)
+
+    # THE QUOTE'S OWN ORDER CONFIRMATION NUMBER once it is confirmed:
+    # OC/<code>/<FY>/<NNNN>, ONE series for every type (the owner, 2026-11-26)
+    # -- a machine order and an AMC contract each get the next. NULL until
+    # confirmed. An AMC keeps its number through unconfirm and confirm again;
+    # a machine order's number belongs to the order (its site) and moves to
+    # whichever of its quotes is the confirmed one.
+    oc_number = models.CharField(max_length=50, null=True, blank=True)  # noqa: DJ001 -- NULL = not confirmed
+
     quote_type = models.CharField(
         max_length=10,
         choices=QuoteType.choices,
-        default=QuoteType.NORMAL,
+        default=QuoteType.STANDARD,
     )
     amc_type = models.CharField(
         max_length=20,
@@ -479,6 +522,20 @@ class Quotation(TerritoryScopedModel):
             # ORGANISATION-WIDE (2026-11-26): QT/DLM/26-27/0001 carries its code.
             models.UniqueConstraint(fields=["quote_no"], name="uq_quotation_quote_no"),
         ]
+
+    @property
+    def order(self) -> ConfirmedSite | None:
+        """
+        The confirmed order this quote is for: its enquiry's order, when the
+        quote's reference is ORDER_CONFIRMATION; None for an enquiry quote.
+        (An order is one-to-one with its enquiry, so nothing is stored here.)
+        """
+        if self.reference_type != QuoteReferenceType.ORDER_CONFIRMATION:
+            return None
+        try:
+            return self.enquiry.confirmed_site
+        except ConfirmedSite.DoesNotExist:
+            return None
 
     @property
     def total_commission_paid(self) -> float:
@@ -579,14 +636,15 @@ class QuotationItem(TerritoryScopedModel):
 
 class ConfirmedSite(TerritoryScopedModel):
     """
-    A confirmed installation site — the pivot point of the entire system.
+    THE ORDER: a confirmed installation site, with its OC number -- the pivot
+    point of the entire system. Created when a standard quote is confirmed;
+    site services, complaints and store orders point to it.
 
-    Created when a NORMAL quotation is confirmed. All site-services,
-    AMC quotes, complaints and ecommerce orders
-    point to this table.
-
-    Frontend ref: ConfirmedOrdersScreen — customer_name, address, oc_number,
-    confirmed_quote_id.
+    ITS ONLY LINK IS ITS ENQUIRY, one-to-one (the owner, 2026-11-27, `0026`).
+    Its customer is the enquiry's, and the quote that won is the enquiry's
+    confirmed quote: `customer` and `confirmed_quote` below read them, and
+    nothing is stored twice. The order keeps its own OC number, installation
+    address and date -- the plant's, not copies.
     """
 
     # Lives wherever the enquiry it confirms lives.
@@ -597,18 +655,16 @@ class ConfirmedSite(TerritoryScopedModel):
         on_delete=models.PROTECT,
         related_name="confirmed_site",
     )
-    customer = models.ForeignKey(
-        Customer,
-        on_delete=models.PROTECT,
-        related_name="confirmed_sites",
-    )
-    confirmed_quote = models.ForeignKey(
-        Quotation,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="confirmed_site",
-    )
+
+    @property
+    def customer(self) -> Customer:
+        """The enquiry's customer (a won enquiry's customer cannot change)."""
+        return self.enquiry.customer
+
+    @property
+    def confirmed_quote(self) -> Quotation | None:
+        """The quote that won: the enquiry's confirmed standard quote, if it is won."""
+        return self.enquiry.confirmed_quote
 
     site_name = models.CharField(max_length=255, blank=True, default="")
     address = models.TextField(blank=True, default="")

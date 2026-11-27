@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from django.db.models import Prefetch, Q
+from django.db.models import Count, Prefetch, Q
 
 from .models import (
     BankAccount,
@@ -41,12 +41,12 @@ def list_enquiries(
     If the caller is not a manager or admin, only their own assigned or created
     enquiries are returned (peers cannot see each other's deals).
     """
-    qs = Enquiry.objects.prefetch_related(
+    # Its order too: a quote's order is its enquiry's (`Quotation.order`).
+    qs = Enquiry.objects.select_related("customer", "confirmed_site").prefetch_related(
         Prefetch("followups", queryset=Followup.objects.order_by("-created_at")),
         Prefetch(
             "quotations",
-            queryset=Quotation.objects.select_related("site")
-            .prefetch_related("items")
+            queryset=Quotation.objects.prefetch_related("items")
             .order_by("-created_at"),
         )
     )
@@ -131,12 +131,13 @@ def list_agent_commissions(
     """
     quotes_qs = (
         Quotation.objects.filter(commission_amount__gt=0)
-        .select_related("enquiry")
+        .select_related("enquiry__customer")
         .prefetch_related("payouts__attachments")
         .order_by("-created_at")
     )
     enquiries_qs = (
         Enquiry.objects.filter(lead_fee__gt=0)
+        .select_related("customer")
         .prefetch_related("lead_fee_payouts__attachments")
         .order_by("-created_at")
     )
@@ -180,7 +181,7 @@ def list_agent_commissions(
                 "deal_title": q.title or q.quote_no,
                 "quote_no": q.quote_no,
                 "customer_name": q.to_company_name
-                or (q.enquiry.customer_name if q.enquiry else ""),
+                or (q.enquiry.customer.name if q.enquiry else ""),
                 "agent_id": str(q.agent_id) if q.agent_id else None,
                 "agent_name": q.agent_name,
                 "amount": total_amount,
@@ -231,9 +232,9 @@ def list_agent_commissions(
                 "id": f"lead-{e.id}",
                 "reference_id": str(e.id),
                 "enquiry_id": str(e.id),
-                "deal_title": f"Lead Fee: {e.customer_name}",
+                "deal_title": f"Lead Fee: {e.customer.name}",
                 "quote_no": "-",
-                "customer_name": e.customer_name,
+                "customer_name": e.customer.name,
                 "agent_id": str(e.agent_id) if e.agent_id else None,
                 "agent_name": e.agent_name,
                 "amount": total_amount,
@@ -258,3 +259,22 @@ def list_customers(*, search: str = "") -> QuerySet[Customer]:
     if search:
         qs = qs.filter(name__icontains=search)
     return qs
+
+
+def list_customer_directory() -> QuerySet[Customer]:
+    """
+    Every customer the caller may see (the territory wall applies through the
+    manager), for Sales -> Customers, with how many enquiries and confirmed
+    orders point at each. Not filtered by who created them: a customer is the
+    territory's, not one salesperson's.
+    """
+    return Customer.objects.annotate(
+        enquiry_count=Count("enquiries", distinct=True),
+        # An order is its enquiry's (one-to-one; the order links nothing else).
+        order_count=Count("enquiries__confirmed_site", distinct=True),
+    ).order_by("name")
+
+
+def get_customer_record(*, customer_id: uuid.UUID) -> Customer | None:
+    """One customer of the directory, counts included; None when out of reach."""
+    return list_customer_directory().filter(id=customer_id).first()

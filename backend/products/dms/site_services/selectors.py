@@ -27,9 +27,11 @@ def list_sites() -> QuerySet[ConfirmedSite]:
         is_active=True,
         enquiry__status=EnquiryStatus.CONFIRMED,
     ).select_related(
-        "service_profile", "customer", "confirmed_quote", "enquiry"
+        # Its customer is its enquiry's (Sales 2026-11-27: the order links only that).
+        "service_profile", "enquiry__customer"
     ).prefetch_related(
-        "quotations",  # for AMC quotes
+        # Its quotes, AMCs included, are its enquiry's (one-to-one; 2026-11-27).
+        "enquiry__quotations",
     ).annotate(
         # The last visit actually done, from signed service reports --- the
         # Deployed Sites table counts the next service date from it.

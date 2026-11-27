@@ -27,7 +27,7 @@ from rest_framework.response import Response
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_customer
 from core.accounts.models import User
 from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.models import (
@@ -120,8 +120,7 @@ def enquiry_at(territory_id: uuid.UUID) -> Enquiry:
         return Enquiry.objects.create(
             enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
             territory_id=territory_id,
-            customer_name="C",
-            phone="1",
+            customer=a_customer(territory_id),
         )
 
 
@@ -144,8 +143,8 @@ class TestNobodyDecidedRefuses:
             Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
                 territory_id=uuid.uuid4(),
-                customer_name="C",
-                phone="1",
+                # No customer row: the scope check must fire before any insert.
+                customer_id=uuid.uuid4(),
             )
 
     def test_all_units_is_unaffected(self, tenant_db):
@@ -244,15 +243,14 @@ class TestARequestStartsUndecided:
 
 def report_at(territory_id: uuid.UUID) -> ServiceReport:
     with territory_scope(None):
+        customer = Customer.objects.create(territory_id=territory_id, name="Customer")
         enquiry = Enquiry.objects.create(
             enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
             territory_id=territory_id,
-            customer_name="C",
-            phone="1",
+            customer=customer,
         )
-        customer = Customer.objects.create(territory_id=territory_id, name="Customer")
         site = ConfirmedSite.objects.create(
-            territory_id=territory_id, enquiry=enquiry, customer=customer
+            territory_id=territory_id, enquiry=enquiry
         )
         report = ServiceReport.objects.create(
             territory_id=territory_id,

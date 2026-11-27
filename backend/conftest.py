@@ -107,6 +107,23 @@ def add_dealer(*, organization, name, parent_id=None, gstin=TEST_GSTIN, **detail
     )
 
 
+def a_customer(territory_id, name=None):
+    """
+    A customer at a territory, for a test that builds an enquiry by hand: every
+    enquiry is for a customer (`dms_sales/0021`, 2026-11-27). Named uniquely
+    unless told (one name per territory), and made through `all_territories`
+    so the test's own territory scope decides what the ENQUIRY may do, not this.
+    Call it inside the tenant database.
+    """
+    import uuid
+
+    from products.dms.sales.models import Customer
+
+    return Customer.all_territories.create(
+        territory_id=territory_id, name=name or f"Customer {uuid.uuid4().hex[:8]}"
+    )
+
+
 def code_for(name: str) -> str:
     """A territory code from a test territory's name: "Delhi Motors" -> DELHIMOTOR."""
     return "".join(ch for ch in name.upper() if ch.isalnum())[:10] or "TEST"

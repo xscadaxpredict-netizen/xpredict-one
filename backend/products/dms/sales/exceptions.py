@@ -52,3 +52,17 @@ class TerritoryNeedsACodeError(ConflictError):
                 "Management, then try again: every number carries it (ENQ/DLM/26-27/0001)."
             )
         )
+
+
+class CustomerNameTakenError(ConflictError):
+    """
+    Another customer at the same territory already has this name (any case).
+    One customer per name per territory is the owner's rule -- an enquiry that
+    types the name again links to the existing customer -- so the Customers
+    screen refuses a second one instead of making the rule untrue.
+    """
+
+    code = "customer_name_taken"
+
+    def __init__(self, name: str) -> None:
+        super().__init__(message=f"A customer named “{name}” already exists here.")

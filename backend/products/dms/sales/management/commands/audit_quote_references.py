@@ -7,13 +7,14 @@ List quotes whose reference breaks the rule in services._quote_site.
 Read-only. It reports; it never changes data, because each finding needs a
 person's decision (delete the draft, or confirm the customer's order first).
 
-What it reports, per organisation:
-- AMC quotes with no site on a confirmed enquiry, and confirmed AMC quotes with
-  no site. (An AMC quote with no site on an OPEN enquiry is allowed: it is an
-  AMC offered for a site we have not sold.)
-- Sales / spares quotes that carry a site --- a sales quote references an
-  enquiry only.
-- AMC quotes whose site belongs to a different enquiry than the quote.
+What it reports, per organisation (a quote's only link is its enquiry; its
+order is that enquiry's -- 2026-11-27):
+- AMC quotes still marked as for the enquiry although it has an active order.
+  (An AMC on an OPEN enquiry is allowed: one offered for a site we have not
+  sold.)
+- Confirmed AMC quotes not marked as for an order.
+- Standard quotes marked as for an order -- a standard quote is for an enquiry.
+- Quotes marked as for an order whose enquiry has no order.
 """
 
 from __future__ import annotations
@@ -21,7 +22,6 @@ from __future__ import annotations
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
-from django.db.models import F
 
 from config.routers import current_tenant_db
 from core.organizations.models import Organization
@@ -51,28 +51,34 @@ class Command(BaseCommand):
                 continue
             token = current_tenant_db.set(register_tenant_connection(org))
             try:
-                quotes = Quotation._base_manager.select_related("enquiry", "site")
+                # A quote's only link is its enquiry (2026-11-27, `0025`); its
+                # order is that enquiry's. These are the ways the two can disagree.
+                quotes = Quotation._base_manager.select_related("enquiry__customer")
                 amc = quotes.filter(quote_type="AMC")
+                on_order = quotes.filter(reference_type="ORDER_CONFIRMATION")
                 findings = [
                     (
-                        "AMC quote with no site on a confirmed enquiry",
-                        amc.filter(site__isnull=True, enquiry__status="CONFIRMED"),
+                        "AMC quote still on the enquiry although the enquiry has an active order",
+                        amc.filter(
+                            reference_type="ENQUIRY",
+                            enquiry__confirmed_site__is_active=True,
+                        ),
                     ),
                     (
-                        "Confirmed AMC quote with no site",
-                        amc.filter(site__isnull=True, status="CONFIRMED"),
+                        "Confirmed AMC quote not on an order",
+                        amc.filter(status="CONFIRMED").exclude(reference_type="ORDER_CONFIRMATION"),
                     ),
                     (
-                        "Sales/spares quote carrying a site",
-                        quotes.exclude(quote_type="AMC").filter(site__isnull=False),
+                        "Standard quote marked as for an order",
+                        on_order.exclude(quote_type="AMC"),
                     ),
                     (
-                        "AMC quote whose site is another enquiry's",
-                        amc.filter(site__isnull=False).exclude(site__enquiry_id=F("enquiry_id")),
+                        "Quote for an order whose enquiry has no order",
+                        on_order.filter(enquiry__confirmed_site__isnull=True),
                     ),
                 ]
                 lines = [
-                    f"  - {label}: {q.quote_no} ({q.id}) on enquiry {q.enquiry.customer_name}"
+                    f"  - {label}: {q.quote_no} ({q.id}) on enquiry {q.enquiry.customer.name}"
                     for label, rows in findings
                     for q in rows
                 ]

@@ -42,7 +42,7 @@ from django.db import models
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_customer
 from core.api import home_for
 from core.organizations.models import TerritoryKind
 from core.organizations.services import add_territory
@@ -277,7 +277,8 @@ class TestAChildTakesItsParentsHome:
         with territory_scope(None):
             enquiry = Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-                territory_id=t.delhi_east.pk, customer_name="C", phone="1"
+                territory_id=t.delhi_east.pk,
+                customer=a_customer(t.delhi_east.pk),
             )
             followup = Followup.objects.create(enquiry=enquiry)
 
@@ -289,7 +290,8 @@ class TestAChildTakesItsParentsHome:
         with territory_scope(None):
             enquiry = Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-                territory_id=t.delhi_east.pk, customer_name="C", phone="1"
+                territory_id=t.delhi_east.pk,
+                customer=a_customer(t.delhi_east.pk),
             )
             followup = Followup.objects.create(enquiry=enquiry, territory_id=t.delhi.pk)
 
@@ -318,15 +320,15 @@ def make_site(territory_id) -> ConfirmedSite:
     A real site, as `main`'s site lifecycle counts one (merge, 2026-11-23): its
     enquiry CONFIRMED, and a confirmed AMC -- no AMC, no visit.
     """
+    customer = Customer.objects.create(territory_id=territory_id, name="Customer")
     enquiry = Enquiry.objects.create(
         enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-        territory_id=territory_id, customer_name="C", phone="1", status="CONFIRMED"
+        territory_id=territory_id, customer=customer, status="CONFIRMED"
     )
-    customer = Customer.objects.create(territory_id=territory_id, name="Customer")
-    site = ConfirmedSite.objects.create(enquiry=enquiry, customer=customer)
+    site = ConfirmedSite.objects.create(enquiry=enquiry)
     Quotation.objects.create(
         enquiry=enquiry,
-        site=site,
+        reference_type="ORDER_CONFIRMATION",
         title="AMC",
         quote_no=f"AMC-{site.pk.hex[:8]}",
         quote_type="AMC",
@@ -364,7 +366,8 @@ class TestThroughTheApi:
         with territory_scope(None):
             enquiry = Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-                territory_id=t.delhi_east.pk, customer_name="C", phone="1"
+                territory_id=t.delhi_east.pk,
+                customer=a_customer(t.delhi_east.pk),
             )
             bank = BankAccount.objects.create(
                 territory_id=t.delhi_east.pk, bank_name="B", account_no="1", ifsc_code="I"
@@ -377,7 +380,7 @@ class TestThroughTheApi:
             {
                 "title": "RO plant",
                 "quote_no": "Q-1",
-                "type": "NORMAL",
+                "type": "STANDARD",
                 "status": "DRAFT",
                 "from_details": {},
                 "to_details": {},

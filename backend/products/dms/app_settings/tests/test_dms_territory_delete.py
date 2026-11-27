@@ -19,7 +19,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_customer
 from core.accounts.models import User
 from core.organizations.models import (
     ActivationCode,
@@ -97,8 +97,7 @@ def enquiries_at(territory, count=1):
             Enquiry.objects.create(
                 territory_id=territory.pk,
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-                customer_name=f"Customer {n}",
-                phone="1234567890",
+                customer=a_customer(territory.pk),
                 created_by_user_id=uuid.uuid4(),
             )
             for n in range(count)
@@ -182,7 +181,9 @@ class TestDelete:
 
         body = as_owner(client, result).get(url(result, north, "delete-preview/")).json()
 
-        assert body == {"records": 2, "people": 1, "children": 1}
+        # Two enquiries and their two customers: every enquiry is for a customer
+        # (2026-11-27), and both are records at North that would move.
+        assert body == {"records": 4, "people": 1, "children": 1}
         assert delhi.pk  # it is the child counted
 
     def test_every_record_type_that_lives_at_a_territory_is_counted(self):

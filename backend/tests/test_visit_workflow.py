@@ -113,13 +113,13 @@ def world():
     customer = _make(Customer, territory_id=dealer_a.id, name="Dell technologies")
     enquiry = _make(Enquiry, territory_id=dealer_a.id, customer=customer, status="CONFIRMED")
     site = _make(
-        ConfirmedSite, territory_id=dealer_a.id, enquiry=enquiry, customer=customer, is_active=True
+        ConfirmedSite, territory_id=dealer_a.id, enquiry=enquiry, is_active=True
     )
     _make(
         Quotation,
         territory_id=dealer_a.id,
         enquiry=enquiry,
-        site=site,
+        reference_type="ORDER_CONFIRMATION",
         quote_type="AMC",
         status="CONFIRMED",
     )

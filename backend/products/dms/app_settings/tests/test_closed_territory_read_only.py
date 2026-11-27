@@ -19,7 +19,7 @@ from django.db import transaction
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, code_for
+from conftest import TEST_TENANT_ALIAS, a_customer, code_for
 from core.accounts.models import User
 from core.organizations.models import ActivationCode, Membership, TerritoryKind
 from core.organizations.services import (
@@ -71,15 +71,15 @@ def enquiry_at(territory, name="Sharma Farms"):
         return Enquiry.objects.create(
             enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
             territory_id=territory.pk,
-            customer_name=name,
-            phone="1234567890",
+            customer=a_customer(territory.pk, name),
             created_by_user_id=uuid.uuid4(),
         )
 
 
-def name_of(enquiry):
+def remarks_of(enquiry):
+    # What the API edits: Edit enquiry changes remarks; the name follows the customer.
     with tenant():
-        return Enquiry.all_territories.get(pk=enquiry.pk).customer_name
+        return Enquiry.all_territories.get(pk=enquiry.pk).remarks
 
 
 def enquiry_url(result, enquiry):
@@ -122,7 +122,7 @@ class TestThroughTheDmsEndpoints:
 
         read = client.get(enquiry_url(result, enquiry))
         changed = client.patch(
-            enquiry_url(result, enquiry), {"customer_name": "Changed"}, format="json"
+            enquiry_url(result, enquiry), {"remarks": "Changed"}, format="json"
         )
         deleted = client.delete(enquiry_url(result, enquiry))
 
@@ -130,7 +130,7 @@ class TestThroughTheDmsEndpoints:
         assert changed.status_code == 409
         assert changed.json()["code"] == "territory_closed"
         assert deleted.status_code == 409
-        assert name_of(enquiry) == "Sharma Farms"
+        assert remarks_of(enquiry) == ""
 
     def test_the_owner_too_until_it_is_reopened(self, client):
         result, _north, delhi, _priya = setting()
@@ -139,16 +139,16 @@ class TestThroughTheDmsEndpoints:
         client.force_authenticate(user=result.user)
 
         refused = client.patch(
-            enquiry_url(result, enquiry), {"customer_name": "Changed"}, format="json"
+            enquiry_url(result, enquiry), {"remarks": "Changed"}, format="json"
         )
         reopen_territory(territory=delhi)
         allowed = client.patch(
-            enquiry_url(result, enquiry), {"customer_name": "Changed"}, format="json"
+            enquiry_url(result, enquiry), {"remarks": "Changed"}, format="json"
         )
 
         assert refused.status_code == 409
         assert allowed.status_code == 200, allowed.content
-        assert name_of(enquiry) == "Changed"
+        assert remarks_of(enquiry) == "Changed"
 
     def test_an_open_territory_s_records_are_untouched_by_another_closing(self, client):
         result, north, delhi, priya = setting()
@@ -157,7 +157,7 @@ class TestThroughTheDmsEndpoints:
         client.force_authenticate(user=priya.user)
 
         response = client.patch(
-            enquiry_url(result, at_north), {"customer_name": "Changed"}, format="json"
+            enquiry_url(result, at_north), {"remarks": "Changed"}, format="json"
         )
 
         assert response.status_code == 200, response.content
@@ -170,10 +170,10 @@ class TestThroughTheDmsEndpoints:
         client.force_authenticate(user=result.user)
 
         north_change = client.patch(
-            enquiry_url(result, at_north), {"customer_name": "Changed"}, format="json"
+            enquiry_url(result, at_north), {"remarks": "Changed"}, format="json"
         )
         delhi_change = client.patch(
-            enquiry_url(result, at_delhi), {"customer_name": "Changed"}, format="json"
+            enquiry_url(result, at_delhi), {"remarks": "Changed"}, format="json"
         )
 
         assert (north_change.status_code, delhi_change.status_code) == (409, 200)
@@ -199,19 +199,18 @@ class TestTheGuardItself:
                     lambda: Enquiry.objects.create(
                         enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
                         territory_id=delhi.pk,
-                        customer_name="New",
-                        phone="1",
+                        customer=enquiry.customer,
                         created_by_user_id=uuid.uuid4(),
                     )
                 )
-                enquiry.customer_name = "Changed"
+                enquiry.remarks = "Changed"
                 refused(enquiry.save)
                 refused(enquiry.delete)
                 refused(Enquiry.objects.filter(pk=enquiry.pk).delete)
         finally:
             closed_territories.reset(token)
 
-        assert name_of(enquiry) == "Sharma Farms"
+        assert remarks_of(enquiry) == ""
 
     def test_outside_a_request_nothing_is_closed(self):
         """Shell, tasks, and Delete's record transfer are not refused."""

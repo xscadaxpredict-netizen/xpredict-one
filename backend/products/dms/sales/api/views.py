@@ -9,11 +9,13 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 
 from .. import selectors, services
-from ..models import Enquiry
+from ..models import Customer, Enquiry
 from .serializers import (
     BankAccountReadSerializer,
     BankAccountWriteSerializer,
+    CustomerRecordSerializer,
     CustomerSerializer,
+    CustomerWriteSerializer,
     EnquiryCreateSerializer,
     EnquiryReadSerializer,
     EnquiryUpdateSerializer,
@@ -57,15 +59,65 @@ class CustomerListView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        # Only the dealership the enquiry will be created in. An org admin can
-        # see every dealership's customers through TerritoryScopedModel, but picking
-        # one from another dealership would then fail on save with "Customer
-        # not found" -- create_enquiry only accepts a customer of request.territory_id.
-        if not request.territory_id:
-            return Response([])
+        # The enquiry form's picker: every customer the person may see -- their
+        # territory and everything below it, the same list as Sales -> Customers
+        # (the owner, 2026-11-27). Was the one territory the enquiry would be
+        # filed in; `create_enquiry` now takes any customer within reach.
         search = request.query_params.get("search", "").strip()
-        qs = selectors.list_customers(search=search).filter(territory_id=request.territory_id)
+        qs = selectors.list_customers(search=search)
         return Response(CustomerSerializer(qs, many=True).data)
+
+
+class CustomerDirectoryView(TenantAPIView):
+    """
+    Sales -> Customers (the owner, 2026-11-26). GET: every customer the person
+    may see, with enquiry and order counts. POST: New Customer, filed where the
+    person files new records (`home_for`).
+
+    Separate from `CustomerListView`, the enquiry form's picker: the same
+    customers, without the counts, on `dms.enquiry.view` (somebody raising an
+    enquiry may not hold `dms.customer.view`).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.customer.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.customer.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        customers = selectors.list_customer_directory()
+        return Response(CustomerRecordSerializer(customers, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = CustomerWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        customer = services.create_customer(
+            territory_id=self.home_for(Customer),
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_customer_record(customer_id=customer.id)
+        return Response(CustomerRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class CustomerDetailView(TenantAPIView):
+    """One customer: GET to read, PATCH to edit. No delete yet (the owner, 2026-11-26)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.customer.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["dms.customer.update"]}
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        record = selectors.get_customer_record(customer_id=pk)
+        if not record:
+            raise NotFound("Customer not found.")
+        return Response(CustomerRecordSerializer(record).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        payload = CustomerWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_customer(
+            customer_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        record = selectors.get_customer_record(customer_id=pk)
+        return Response(CustomerRecordSerializer(record).data)
 
 
 def _get_enquiry_or_404(view: TenantAPIView, request: Request, pk: str):

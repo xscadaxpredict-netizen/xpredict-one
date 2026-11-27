@@ -149,7 +149,8 @@ def create_schedule(
     # is not confirmed cannot be scheduled -- the Scheduled Services screen
     # does not list it, and this refuses a request that bypasses the screen.
     active_amc = (
-        Quotation.objects.filter(site=site, quote_type="AMC", status="CONFIRMED")
+        # The order's AMCs are its enquiry's (one-to-one; Sales 2026-11-27).
+        Quotation.objects.filter(enquiry__confirmed_site=site, quote_type="AMC", status="CONFIRMED")
         .order_by("-created_at")
         .first()
     )
@@ -279,7 +280,7 @@ def reschedule_visit(
             message="Only a cancelled visit can be rescheduled. Edit this one's date instead.",
         )
     if not Quotation.objects.filter(
-        site_id=schedule.site_id, quote_type="AMC", status="CONFIRMED"
+        enquiry__confirmed_site=schedule.site_id, quote_type="AMC", status="CONFIRMED"
     ).exists():
         raise ConflictError(
             code="no_active_amc",
