@@ -16,6 +16,7 @@ from core.organizations.api.views import (
     AdminDetailView,
     AdminsView,
     ApplicationMembersView,
+    ApplicationPositionsView,
     ApplicationsView,
     InviteLinkView,
     OrganizationProfileView,
@@ -52,6 +53,12 @@ urlpatterns = [
     # ---------------------------------------------------------------------
     path("admin/organization/", OrganizationProfileView.as_view(), name="organization"),
     path("admin/applications/", ApplicationsView.as_view(), name="applications"),
+    # The positions Assign applications / Assign users / Edit may give (step 5).
+    path(
+        "admin/applications/<str:app_code>/positions/",
+        ApplicationPositionsView.as_view(),
+        name="application-positions",
+    ),
     path(
         "admin/applications/<str:app_code>/members/",
         ApplicationMembersView.as_view(),

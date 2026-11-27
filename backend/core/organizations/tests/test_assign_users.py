@@ -15,7 +15,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.models import (
@@ -80,7 +80,12 @@ def assign(client, result, app, users, role, user=None):
     client.force_authenticate(user=user or result.user)
     return client.post(
         URL.format(slug=result.organization.slug, app=app),
-        {"users": [str(u) for u in users], "role": role},
+        {
+            "users": [str(u) for u in users],
+            "role": role,
+            # Every flow that gives DMS names a position (step 5).
+            **({"position": a_dms_position(result.organization)} if app == "dms" else {}),
+        },
         format="json",
     )
 

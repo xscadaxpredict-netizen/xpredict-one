@@ -584,6 +584,7 @@ function dmsUser(overrides: Partial<AppUser>): AppUser {
     other_apps: [],
     status: "active",
     access_status: "active",
+    position: null,
     ...overrides,
   };
 }

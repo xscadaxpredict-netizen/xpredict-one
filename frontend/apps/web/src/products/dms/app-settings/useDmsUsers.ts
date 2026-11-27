@@ -4,6 +4,7 @@ import { PEOPLE_CHANGED } from "../../../shell/admin/hooks/useUsers";
 import {
   fetchDmsUsers,
   fetchInviteRoles,
+  fetchPositionChoices,
   fetchPersonRoles,
   inviteDmsUser,
   removeDmsUser,
@@ -18,6 +19,7 @@ export const dmsSettingsKeys = {
   users: () => ["dms", "settings", "users"] as const,
   inviteRoles: () => ["dms", "settings", "invite-roles"] as const,
   personRoles: (userId: string) => ["dms", "settings", "users", userId, "roles"] as const,
+  positionChoices: () => ["dms", "settings", "position-choices"] as const,
 };
 
 /** Everybody who holds DMS, the owner first (DMS settings -> Users). */
@@ -59,7 +61,12 @@ export function useDmsPersonRoles(userId: string) {
  * Every change below is ALSO visible in the Admin panel (the person's name, or
  * their DMS tile), so those lists refresh with this one.
  */
-const DMS_PEOPLE_CHANGED = [dmsSettingsKeys.users(), ...PEOPLE_CHANGED];
+// The position chart counts who holds each position, so it reloads too (step 5).
+const DMS_PEOPLE_CHANGED = [
+  dmsSettingsKeys.users(),
+  ["dms", "settings", "positions"] as const,
+  ...PEOPLE_CHANGED,
+];
 
 /** Edit: their details and DMS role. */
 export function useUpdateDmsUser() {
@@ -84,5 +91,13 @@ export function useRemoveDmsUser() {
   return useOrgMutation({
     mutationFn: (orgSlug, userId: string) => removeDmsUser(orgSlug, userId),
     invalidates: DMS_PEOPLE_CHANGED,
+  });
+}
+
+/** The positions Add User and Edit may give (step 5): DMS's chart without the Owner position. */
+export function useDmsPositionChoices() {
+  return useOrgQuery({
+    key: dmsSettingsKeys.positionChoices(),
+    queryFn: (orgSlug) => fetchPositionChoices(orgSlug),
   });
 }

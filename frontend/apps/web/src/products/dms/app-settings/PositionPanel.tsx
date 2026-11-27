@@ -10,8 +10,9 @@
  * while positions report to it or people hold it; the server refuses those
  * and a pending invitation's position too, and its words show here.
  *
- * Giving somebody a position is step 5 (with Role wherever DMS is given), so
- * the People tab lists and does not assign yet.
+ * THE PEOPLE TAB ONLY LISTS (the owner, 2026-11-27): there is no Assign users
+ * here. A person gets their position where they get DMS -- invited from DMS
+ * settings -> Users, or given DMS in the Admin panel (step 5).
  */
 
 import { useState } from "react";
@@ -180,17 +181,6 @@ function PeopleTab({ node }: { node: PositionNode }) {
         <span className={peopleStyles.caption}>
           {peopleWord(position.people_count)}
         </span>
-        {/* The Owner position is given to nobody (2026-11-27). */}
-        {!position.is_root && (
-          <button
-            type="button"
-            className={peopleStyles.assign}
-            aria-disabled="true"
-            title="Coming next: a position is given with the role, wherever DMS is given"
-          >
-            + Assign users
-          </button>
-        )}
       </div>
 
       {isPending && <p className={peopleStyles.caption}>Loading people…</p>}

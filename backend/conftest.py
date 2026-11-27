@@ -107,6 +107,23 @@ def add_dealer(*, organization, name, parent_id=None, gstin=TEST_GSTIN, **detail
     )
 
 
+def a_dms_position(organization, name="Sales Executive"):
+    """
+    A position on the organisation's DMS chart, for a test that gives somebody
+    DMS: every flow that gives DMS needs one (position chart step 5,
+    2026-11-27). The same name gives the same position. Its id, as a form sends it.
+    """
+    from core.organizations.models import Position
+    from core.permissions.models import AppCode
+
+    existing = Position.objects.of(organization, AppCode.DMS).filter(name=name).first()
+    if existing:
+        return str(existing.pk)
+    from core.organizations.services import add_position
+
+    return str(add_position(organization=organization, name=name).pk)
+
+
 def a_customer(territory_id, name=None):
     """
     A customer at a territory, for a test that builds an enquiry by hand: every

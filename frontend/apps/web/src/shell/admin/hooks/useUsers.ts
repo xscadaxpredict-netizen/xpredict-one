@@ -146,8 +146,17 @@ const APP_CHANGED = [...PEOPLE_CHANGED, applicationKeys.all()];
 
 export function useChangeAppRole() {
   return useOrgMutation({
-    mutationFn: (orgSlug, variables: { userId: string; app: string; role: string }) =>
-      changeAppRole(orgSlug, variables.userId, variables.app, variables.role),
+    mutationFn: (
+      orgSlug,
+      variables: { userId: string; app: string; role: string; position?: string | null },
+    ) =>
+      changeAppRole(
+        orgSlug,
+        variables.userId,
+        variables.app,
+        variables.role,
+        variables.position ?? null,
+      ),
     invalidates: APP_CHANGED,
   });
 }
@@ -177,8 +186,17 @@ export function useUnassignApp() {
  */
 export function useAssignUsersToApp() {
   return useOrgMutation({
-    mutationFn: (orgSlug, variables: { app: string; users: string[]; role: string }) =>
-      assignUsersToApp(orgSlug, variables.app, variables.users, variables.role),
+    mutationFn: (
+      orgSlug,
+      variables: { app: string; users: string[]; role: string; position?: string | null },
+    ) =>
+      assignUsersToApp(
+        orgSlug,
+        variables.app,
+        variables.users,
+        variables.role,
+        variables.position ?? null,
+      ),
     invalidates: APP_CHANGED,
   });
 }

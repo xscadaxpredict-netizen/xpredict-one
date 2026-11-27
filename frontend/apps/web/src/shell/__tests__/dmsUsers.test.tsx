@@ -40,6 +40,13 @@ vi.mock("../../products/dms/app-settings/api", () => ({
   updateDmsUser: vi.fn(),
   setDmsUserStatus: vi.fn(),
   removeDmsUser: vi.fn(),
+  // The positions Add User / Edit offer (position chart step 5, 2026-11-27).
+  fetchPositionChoices: vi.fn(() =>
+    Promise.resolve([
+      { id: "p-exec", name: "Sales Executive", reports_to: "Sales Manager" },
+      { id: "p-mgr", name: "Sales Manager", reports_to: "Owner" },
+    ]),
+  ),
 }));
 
 // Edit's Territory field reads DMS's tree (2026-11-24); the rules stay real.
@@ -143,6 +150,7 @@ function person(overrides: Partial<AppUser>): AppUser {
     other_apps: [],
     status: "active",
     access_status: "active",
+    position: null,
     ...overrides,
   };
 }
@@ -165,6 +173,7 @@ const PEOPLE: AppUser[] = [
     role: { code: "dms.sales_representative", name: "Sales representative" },
     territories: ["Chennai — Guindy"],
     places: [{ id: "t-guindy", name: "Chennai — Guindy" }],
+    position: { id: "p-exec", name: "Sales Executive" },
   }),
   person({
     id: "off",
@@ -184,6 +193,7 @@ const PEOPLE: AppUser[] = [
     role: { code: "dms.technician", name: "Technician" },
     status: "pending",
     access_status: null,
+    position: { id: "p-exec", name: "Sales Executive" },
   }),
 ];
 
@@ -287,13 +297,16 @@ describe("Add User", () => {
     return screen.findByRole("dialog", { name: "Add user" });
   }
 
-  function fill(dialog: HTMLElement, role = "dms.fleet_viewer") {
+  function fill(dialog: HTMLElement, role = "dms.fleet_viewer", position = "p-mgr") {
     fireEvent.change(within(dialog).getByLabelText("First name"), { target: { value: "Priya" } });
     fireEvent.change(within(dialog).getByLabelText("Last name"), { target: { value: "M" } });
     fireEvent.change(within(dialog).getByLabelText("Email"), {
       target: { value: "priya@acme.test" },
     });
     fireEvent.change(within(dialog).getByLabelText("Role in DMS"), { target: { value: role } });
+    fireEvent.change(within(dialog).getByLabelText("Position in DMS"), {
+      target: { value: position },
+    });
   }
 
   it("offers DMS's organisation-level roles, each with what it does", async () => {
@@ -326,9 +339,11 @@ describe("Add User", () => {
       other_apps: [],
       status: "pending",
       access_status: null,
+      position: null,
     });
     const dialog = await openDialog();
     await within(dialog).findByRole("option", { name: "Fleet viewer" });
+    await within(dialog).findByRole("option", { name: "Sales Manager" });
 
     fill(dialog);
     fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
@@ -339,12 +354,24 @@ describe("Add User", () => {
       last_name: "M",
       email: "priya@acme.test",
       role: "dms.fleet_viewer",
+      position: "p-mgr",
     });
     await waitFor(() => {
       expect(screen.getByLabelText("Invitation link")).toHaveValue(
         "http://localhost:5173/invite/token-for-priya",
       );
     });
+  });
+
+  it("asks for a position before sending anything", async () => {
+    const dialog = await openDialog();
+    await within(dialog).findByRole("option", { name: "Sales Manager" });
+
+    fill(dialog, "dms.fleet_viewer", "");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
+
+    expect(await within(dialog).findByText("Choose a position.")).toBeInTheDocument();
+    expect(mockInviteDmsUser).not.toHaveBeenCalled();
   });
 
   it("asks for a role before sending anything", async () => {
@@ -584,6 +611,8 @@ describe("Edit", () => {
         last_name: "Kumar",
         email: "nish@acme.test",
         role: "dms.manager",
+        // Their position, as saved (step 5): Edit starts on it.
+        position: "p-exec",
         // Where they work goes with the save, unchanged here.
         territories: ["t-guindy"],
       }),
@@ -630,6 +659,27 @@ describe("Edit", () => {
 
     await waitFor(() => expect(mockUpdateDmsUser).toHaveBeenCalled());
     expect(mockUpdateDmsUser.mock.calls[0]![2]).not.toHaveProperty("territories");
+  });
+
+  it("changes their position (the owner, 2026-11-27: in Edit)", async () => {
+    mockFetchPersonRoles.mockResolvedValue([
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+    ]);
+    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
+    const dialog = await openEdit();
+    const position = await within(dialog).findByLabelText("Position in DMS");
+    expect(position).toHaveValue("p-exec");
+
+    fireEvent.change(position, { target: { value: "p-mgr" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(mockUpdateDmsUser).toHaveBeenCalledWith(
+        "acme-motors",
+        "nish",
+        expect.objectContaining({ position: "p-mgr" }),
+      ),
+    );
   });
 
   it("saves their current role when only their name changes", async () => {

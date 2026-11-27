@@ -17,7 +17,7 @@ from django.apps import apps as django_apps
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
 from core.organizations.models import (
     ActivationCode,
@@ -126,6 +126,7 @@ class TestJoiningPlacesNobody:
             first_name="New",
             last_name="Person",
             role="dms.manager",
+            position=a_dms_position(result.organization),
         )
         joined = accept_invitation(
             token=invitation.token, password="correct horse battery staple"
@@ -175,6 +176,7 @@ class TestOnlyAppRoles:
                 "last_name": "M",
                 "email": "p@acme.test",
                 "role": "dms.manager",
+                "position": a_dms_position(result.organization),
             },
             format="json",
         )
@@ -406,8 +408,9 @@ class TestTenantIsolation:
 # --- DMS Users -> Edit's Territory field ------------------------------------------
 
 
-def an_edit(**overrides):
+def an_edit(result, **overrides):
     return {
+        "position": a_dms_position(result.organization),
         "first_name": "Meera",
         "last_name": "Iyer",
         "email": "meera@acme.test",
@@ -426,7 +429,7 @@ class TestEditTerritories:
 
         response = as_owner(client, result).put(
             user_url(result, meera.pk),
-            an_edit(territories=[str(delhi.pk), str(jaipur.pk)]),
+            an_edit(result, territories=[str(delhi.pk), str(jaipur.pk)]),
             format="json",
         )
 
@@ -443,12 +446,17 @@ class TestEditTerritories:
                        places=[delhi])
         owner = as_owner(client, result)
 
-        assert owner.put(user_url(result, meera.pk), an_edit(), format="json").status_code == 200
+        assert (
+            owner.put(user_url(result, meera.pk), an_edit(result), format="json").status_code == 200
+        )
         assert places_of(meera) == ["Delhi Motors"]
 
-        assert owner.put(
-            user_url(result, meera.pk), an_edit(territories=[]), format="json"
-        ).status_code == 200
+        assert (
+            owner.put(
+                user_url(result, meera.pk), an_edit(result, territories=[]), format="json"
+            ).status_code
+            == 200
+        )
         assert places_of(meera) == []
 
     def test_another_app_s_territory_is_not_found_and_nothing_is_saved(self, client):
@@ -457,7 +465,9 @@ class TestEditTerritories:
 
         response = as_owner(client, result).put(
             user_url(result, meera.pk),
-            an_edit(first_name="Changed", territories=[str(root(result, AppCode.ADMIN).pk)]),
+            an_edit(
+                result, first_name="Changed", territories=[str(root(result, AppCode.ADMIN).pk)]
+            ),
             format="json",
         )
 
@@ -488,8 +498,9 @@ class TestPlacingIsItsOwnPermission:
         )
         for code in ("dms.territory.view", "dms.user.view"):
             RolePermission.objects.create(role=role, permission=Permission.objects.get(code=code))
-        person = member(result, email="looker@acme.test", role_code=role.code,
-                        places=[root(result)])
+        person = member(
+            result, email="looker@acme.test", role_code=role.code, places=[root(result)]
+        )
         delhi = box(result, "Delhi Motors", TerritoryKind.DEALER)
         target = member(result, email="t@acme.test", places=[delhi])
         client.force_authenticate(user=person.user)
@@ -503,11 +514,21 @@ class TestPlacingIsItsOwnPermission:
         result, delhi, target = looker
         newcomer = member(result, email="new@acme.test")
 
-        assert client.post(url(result, delhi), {"users": [str(newcomer.pk)]},
-                           format="json").status_code == 403
+        assert (
+            client.post(
+                url(result, delhi), {"users": [str(newcomer.pk)]}, format="json"
+            ).status_code
+            == 403
+        )
         assert client.delete(url(result, delhi, f"{target.pk}/")).status_code == 403
-        assert client.post(url(result, delhi, f"{target.pk}/move/"),
-                           {"to": str(root(result).pk)}, format="json").status_code == 403
+        assert (
+            client.post(
+                url(result, delhi, f"{target.pk}/move/"),
+                {"to": str(root(result).pk)},
+                format="json",
+            ).status_code
+            == 403
+        )
         assert places_of(newcomer) == []
         assert places_of(target) == ["Delhi Motors"]
 
@@ -524,8 +545,7 @@ class TestPlacingIsItsOwnPermission:
         RolePermission.objects.create(
             role=role, permission=Permission.objects.get(code="dms.territory.view")
         )
-        person = member(result, email="tree@acme.test", role_code=role.code,
-                        places=[root(result)])
+        person = member(result, email="tree@acme.test", role_code=role.code, places=[root(result)])
         client.force_authenticate(user=person.user)
 
         assert client.get(url(result, box(result, "North"))).status_code == 403
@@ -543,9 +563,7 @@ class TestUnplaceMigration:
         owner = Membership.objects.get(user=result.user)
         owner_before = places_of(owner)
 
-        migration = importlib.import_module(
-            "core.organizations.migrations.0027_unplace_dms_root"
-        )
+        migration = importlib.import_module("core.organizations.migrations.0027_unplace_dms_root")
         migration.unplace(django_apps, None)
 
         assert places_of(at_root) == []
@@ -639,7 +657,7 @@ class TestATerritorysPeopleHoldDmsOnly:
 
         response = as_owner(client, result).put(
             user_url(result, meera.pk),
-            an_edit(first_name="Changed", territories=[str(north.pk)]),
+            an_edit(result, first_name="Changed", territories=[str(north.pk)]),
             format="json",
         )
 

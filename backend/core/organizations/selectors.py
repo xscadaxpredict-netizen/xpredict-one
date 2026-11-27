@@ -1055,6 +1055,37 @@ def position_chart(organization: Organization) -> list[Position]:
 
 
 @dataclass(frozen=True)
+class PositionChoiceData:
+    """A position a form may give (step 5): id, name, and whom it reports to."""
+
+    id: uuid.UUID
+    name: str
+    reports_to: str
+
+
+def position_choices(organization: Organization, app: str) -> list[PositionChoiceData]:
+    """
+    THE POSITIONS A FORM MAY GIVE, wherever DMS is given (step 5, 2026-11-27):
+    the app's chart in chart order WITHOUT ITS TOP -- the Owner position is
+    the owner's alone. Empty for an app with no chart.
+    """
+    if app != AppCode.DMS:
+        return []
+    names = {p.pk: p.display_name for p in Position.objects.of(organization, app)}
+    ids_by_path = dict(Position.objects.of(organization, app).values_list("path", "id"))
+    return [
+        PositionChoiceData(
+            id=position.pk,
+            name=position.name,
+            reports_to=names.get(ids_by_path.get(position.path[: -Position.steplen]), ""),
+        )
+        for position in Position.objects.of(organization, app)
+        .filter(is_root__isnull=True)
+        .order_by("path")
+    ]
+
+
+@dataclass(frozen=True)
 class PositionPersonData:
     """One person holding a position -- its People tab (2026-11-27)."""
 
@@ -1176,6 +1207,10 @@ class AppGrantData:
     # "active" or "disabled" (the app tile's Disable). A pending person's
     # apps are always "active": there is nothing to disable before they join.
     status: str = "active"
+    # Their place on the app's chart (step 5, 2026-11-27); None where it has
+    # no chart, or before positions were required.
+    position_id: uuid.UUID | None = None
+    position_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1247,7 +1282,7 @@ def org_users(organization: Organization, viewer: Membership) -> list[OrgUserDat
     )
     invitations = (
         Invitation.objects.filter(organization=organization, accepted_at__isnull=True)
-        .prefetch_related("app_grants__role__permissions")
+        .prefetch_related("app_grants__role__permissions", "app_grants__position")
     )
 
     # BOTH SIDES FROM THE GRANTS (C72 step 2d): the same rule as managing a
@@ -1281,7 +1316,12 @@ def _membership_row(membership: Membership) -> OrgUserData:
     # FROM THE PER-APP GRANTS (C72 step 2b): each grant's app and its role, as
     # `(app_id, role)` pairs -- the same shape `AppAccess` rows gave.
     grants = [
-        SimpleNamespace(app_id=grant.app_id, role=held_role.role, status=grant.status)
+        SimpleNamespace(
+            app_id=grant.app_id,
+            role=held_role.role,
+            status=grant.status,
+            position=grant.position,
+        )
         for grant in membership.grants.all()
         for held_role in grant.roles.all()
     ]
@@ -1304,7 +1344,9 @@ def _membership_row(membership: Membership) -> OrgUserData:
         # Administration there -- it arrives through `role: "admin"` instead.
         # Listing it would make every save of an organisation admin a 4xx.
         apps=[
-            _grant(g.app_id, g.role, g.status) for g in grants if g.app_id != AppCode.ADMIN
+            _grant(g.app_id, g.role, g.status, g.position)
+            for g in grants
+            if g.app_id != AppCode.ADMIN
         ],
         created_at=membership.created_at,
         # From ACTIVE grants: a dealer admin whose DMS is disabled administers
@@ -1332,20 +1374,27 @@ def _invitation_row(invitation: Invitation) -> OrgUserData:
         role=MembershipRole.MEMBER,
         admin_role=None,
         status="invited",
-        apps=[_grant(g.app_id, g.role) for g in grants],
+        apps=[_grant(g.app_id, g.role, position=g.position) for g in grants],
         created_at=invitation.created_at,
         administers=None,
     )
 
 
-def _grant(app: str, role, status: str = GrantStatus.ACTIVE) -> AppGrantData:
+def _grant(app: str, role, status: str = GrantStatus.ACTIVE, position=None) -> AppGrantData:
     """
     BOTH THE CODE AND THE NAME. The list displays the name and the edit form
     matches on the code; sending only the name made that form compare display
     strings, which it complained about in a comment and which breaks silently
     the first time a role is renamed.
     """
-    return AppGrantData(app=app, role_code=role.code, role_name=role.name, status=str(status))
+    return AppGrantData(
+        app=app,
+        role_code=role.code,
+        role_name=role.name,
+        status=str(status),
+        position_id=position.pk if position else None,
+        position_name=position.name if position else None,
+    )
 
 
 def _administers(is_owner: bool, at_a_dealership: bool, roles: list) -> str | None:
@@ -1722,10 +1771,17 @@ class AppUserData:
     created_at: datetime
     """Not displayed: the order, as the Admin panel's Users list (arrival, oldest first)."""
 
+    position: AppPositionData | None = None
+    """Their place on this app's chart (step 5); "Owner" for the owner, by rule."""
+
 
 APP_USER_ACTIVE = "active"
 APP_USER_INACTIVE = "inactive"
 APP_USER_PENDING = "pending"
+
+
+def _position_data(position: Position | None) -> AppPositionData | None:
+    return AppPositionData(id=position.pk, name=position.display_name) if position else None
 
 
 def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
@@ -1765,7 +1821,7 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
     grants = (
         MembershipAppAccess.objects.filter(app=app, membership__organization=organization)
         .exclude(membership__is_owner=True)
-        .select_related("membership__user")
+        .select_related("membership__user", "position")
         .prefetch_related(
             Prefetch("roles", queryset=MembershipAppRole.objects.select_related("role")),
             Prefetch(
@@ -1780,7 +1836,7 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
         app=app,
         invitation__organization=organization,
         invitation__accepted_at__isnull=True,
-    ).select_related("invitation", "role")
+    ).select_related("invitation", "role", "position")
 
     # THE OTHER APPS each person holds that ignore territories -- one query for
     # the members, one for the invitations, never one per person.
@@ -1833,6 +1889,7 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
                     key=lambda place: place.name,
                 ),
                 other_apps=sorted(others_of.get(membership.pk, [])),
+                position=_position_data(grant.position),
                 status=APP_USER_ACTIVE if can_open else APP_USER_INACTIVE,
                 access_status=str(grant.status),
                 created_at=membership.created_at,
@@ -1852,6 +1909,7 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
                 territories=[],
                 places=[],
                 other_apps=sorted(others_of.get(invitation.pk, [])),
+                position=_position_data(invitation_grant.position),
                 status=APP_USER_PENDING,
                 access_status=None,
                 created_at=invitation.created_at,
@@ -1874,6 +1932,12 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
         territories=[],
         places=[],
         other_apps=[],
+        # The Owner position, by rule (2026-11-27) -- only DMS has a chart.
+        position=(
+            _position_data(Position.objects.root_for(organization, app.code))
+            if app.code == AppCode.DMS
+            else None
+        ),
         status=APP_USER_ACTIVE,
         access_status=None,
         created_at=owner.created_at,

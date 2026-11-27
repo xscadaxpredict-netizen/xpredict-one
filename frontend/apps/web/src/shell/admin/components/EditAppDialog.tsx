@@ -1,6 +1,7 @@
 /**
  * The app tile's Edit (the owner, 2026-11-20, Zoho's 'Assign "Name"'): the
- * role a person holds in ONE app, and nothing else.
+ * role a person holds in ONE app -- and, for DMS, their POSITION (step 5,
+ * 2026-11-27; required).
  *
  * ONLY ROLES THAT FIT WHERE THEY SIT: an organisation-wide person is offered
  * organisation-level roles, somebody at a dealership the dealership roles
@@ -21,6 +22,7 @@ import { rolesFor } from "../api/roles";
 import type { OrgUser, UserAppRole } from "../api/users";
 import { useRoles } from "../hooks/useRoles";
 import { useChangeAppRole } from "../hooks/useUsers";
+import { hasChart, PositionPicker } from "./PositionPicker";
 import { RolePicker } from "./RolePicker";
 import { displayName } from "./UserActions";
 import dialog from "./InviteUserDialog.module.css";
@@ -59,6 +61,8 @@ function EditApp({
   const { data: roles = [] } = useRoles();
   const { mutateAsync: change, isPending } = useChangeAppRole();
   const [role, setRole] = useState(grant.role_code);
+  const [position, setPosition] = useState(grant.position_id ?? "");
+  const needsPosition = hasChart(grant.app);
   const [error, setError] = useState<{ message: string; traceId?: string } | null>(null);
 
   const app = findApp(grant.app);
@@ -69,12 +73,17 @@ function EditApp({
 
   async function save() {
     setError(null);
-    if (role === grant.role_code) {
+    if (role === grant.role_code && position === (grant.position_id ?? "")) {
       onDone();
       return;
     }
     try {
-      await change({ userId: user.id, app: grant.app, role });
+      await change({
+        userId: user.id,
+        app: grant.app,
+        role,
+        position: needsPosition ? position : null,
+      });
       onDone();
     } catch (failure) {
       const problem = asProblem(failure);
@@ -112,6 +121,12 @@ function EditApp({
             Create a new role
           </button>
         </div>
+        <PositionPicker
+          appName={appName}
+          appKey={grant.app}
+          value={position}
+          onChange={setPosition}
+        />
 
         <p className={styles.notice}>
           {atDealership
@@ -126,7 +141,12 @@ function EditApp({
             Cancel
           </Button>
         </Dialog.Close>
-        <Button type="button" isLoading={isPending} disabled={!role} onClick={() => void save()}>
+        <Button
+          type="button"
+          isLoading={isPending}
+          disabled={!role || (needsPosition && !position)}
+          onClick={() => void save()}
+        >
           {isPending ? "Updating…" : "Update"}
         </Button>
       </div>

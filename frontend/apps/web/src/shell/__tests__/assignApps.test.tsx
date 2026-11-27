@@ -29,6 +29,17 @@ vi.mock("../admin/api/users", async (importOriginal) => ({
   assignApps: vi.fn(),
 }));
 
+// The positions a DMS assignment needs (position chart step 5, 2026-11-27).
+vi.mock("../admin/api/applications", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../admin/api/applications")>()),
+  fetchApplicationPositions: vi.fn(() =>
+    Promise.resolve([
+    { id: "p-exec", name: "Sales Executive", reports_to: "Sales Manager" },
+    { id: "p-mgr", name: "Sales Manager", reports_to: "Owner" },
+  ]),
+  ),
+}));
+
 vi.mock("../admin/api/roles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../admin/api/roles")>()),
   fetchRoles: vi.fn(),
@@ -181,6 +192,9 @@ describe("step 2: one app's details", () => {
     fireEvent.change(await within(dialog).findByLabelText("Role in DMS"), {
       target: { value: "dms.group_operations" },
     });
+    fireEvent.change(await within(dialog).findByLabelText("Position in DMS"), {
+      target: { value: "p-exec" },
+    });
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
 
@@ -217,6 +231,9 @@ describe("assigning", () => {
     fireEvent.change(await within(dialog).findByLabelText("Role in DMS"), {
       target: { value: "dms.fleet_viewer" },
     });
+    fireEvent.change(await within(dialog).findByLabelText("Position in DMS"), {
+      target: { value: "p-mgr" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /CRM/ }));
     await within(dialog).findByLabelText("Role in CRM");
@@ -227,9 +244,24 @@ describe("assigning", () => {
       expect(mockAssignApps).toHaveBeenCalledTimes(1);
     });
     expect(mockAssignApps).toHaveBeenCalledWith("acme-motors", "asha", [
-      { app: "dms", role: "dms.fleet_viewer" },
-      { app: "crm", role: "crm.member" },
+      { app: "dms", role: "dms.fleet_viewer", position: "p-mgr" },
+      // CRM has no chart: no position (and no Position field for it).
+      { app: "crm", role: "crm.member", position: null },
     ]);
+  });
+
+  it("needs a position for DMS before Done", async () => {
+    const dialog = await openDialog("asha", "Asha Pillai");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /DMS/ }));
+    fireEvent.change(await within(dialog).findByLabelText("Role in DMS"), {
+      target: { value: "dms.group_operations" },
+    });
+    await within(dialog).findByLabelText("Position in DMS");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    expect(await within(dialog).findByText("Choose a position for DMS.")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Position in CRM")).not.toBeInTheDocument();
   });
 
   it("unticking takes an app back out", async () => {

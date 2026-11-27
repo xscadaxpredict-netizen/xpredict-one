@@ -211,6 +211,9 @@ class TestTheList:
                 "role_name": "Group operations",
                 # The app tile's Disabled badge reads this (2026-11-20).
                 "status": "active",
+                # The app's chart position (step 5); this grant has none.
+                "position_id": None,
+                "position_name": None,
             }
         ]
 

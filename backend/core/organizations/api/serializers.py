@@ -36,6 +36,10 @@ class AppGrantSerializer(serializers.Serializer):
     role_name = serializers.CharField(read_only=True)
     # "active" or "disabled": the tile's Disabled badge and its Enable button.
     status = serializers.CharField(read_only=True)
+    # Their place on the app's chart (step 5, 2026-11-27): the tile shows it,
+    # and its Edit starts from it. Null where the app has no chart.
+    position_id = serializers.UUIDField(read_only=True, allow_null=True)
+    position_name = serializers.CharField(read_only=True, allow_null=True)
 
 
 class AdminRoleSerializer(serializers.Serializer):
@@ -83,6 +87,14 @@ class OrgUserSerializer(serializers.Serializer):
     administers = serializers.CharField(read_only=True, allow_null=True)
 
 
+class PositionChoiceSerializer(serializers.Serializer):
+    """A position a form may give (step 5). Mirrors `PositionChoice` in the screens."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    reports_to = serializers.CharField(read_only=True)
+
+
 class AppGrantInputSerializer(serializers.Serializer):
     """One app being granted, and the role code to grant it with."""
 
@@ -90,6 +102,9 @@ class AppGrantInputSerializer(serializers.Serializer):
     # A CODE, not a name. The backend owns the vocabulary (C19) and the form
     # sends what it was given in the catalogue.
     role = serializers.CharField(max_length=60)
+    # The position on that app's chart (step 5, 2026-11-27): required for DMS,
+    # refused for an app with no chart -- the services' rule.
+    position = serializers.UUIDField(required=False, allow_null=True, default=None)
 
 
 class AssignUsersSerializer(serializers.Serializer):
@@ -100,12 +115,18 @@ class AssignUsersSerializer(serializers.Serializer):
 
     users = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
     role = serializers.CharField(max_length=60)
+    # The position on that app's chart (step 5, 2026-11-27): required for DMS,
+    # refused for an app with no chart -- the services' rule.
+    position = serializers.UUIDField(required=False, allow_null=True, default=None)
 
 
 class AppRoleSerializer(serializers.Serializer):
-    """The app tile's Edit: the new role code for that one app."""
+    """The app tile's Edit: the new role code for that one app, and its position."""
 
     role = serializers.CharField(max_length=60)
+    # The position on that app's chart (step 5, 2026-11-27): required for DMS,
+    # refused for an app with no chart -- the services' rule.
+    position = serializers.UUIDField(required=False, allow_null=True, default=None)
 
 
 class AssignAppsSerializer(serializers.Serializer):

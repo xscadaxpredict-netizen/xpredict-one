@@ -29,6 +29,7 @@ import pickerStyles from "../../../shell/admin/components/RolePicker.module.css"
 import type { AppUser } from "./api";
 import { namesOf } from "./territories";
 import { buildTree, territoryLabel } from "./territoryTree";
+import { PositionSelect } from "./PositionSelect";
 import { useDmsPersonRoles, useUpdateDmsUser } from "./useDmsUsers";
 import { useDmsTerritories } from "./useTerritories";
 import own from "./TerritoryPeople.module.css";
@@ -38,6 +39,8 @@ const editSchema = z.object({
   last_name: z.string().trim().min(1, "Enter a last name."),
   email: z.string().trim().min(1, "Enter an email address.").email("Enter a valid email address."),
   role: z.string().min(1, "Choose a role."),
+  // Their DMS position: required, and changed here (the owner, 2026-11-27).
+  position: z.string().min(1, "Choose a position."),
 });
 
 type EditFields = z.infer<typeof editSchema>;
@@ -92,6 +95,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
       last_name: user.last_name,
       email: user.email,
       role: user.role?.code ?? "",
+      position: user.position?.id ?? "",
     },
   });
 
@@ -120,7 +124,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
       <div className={styles.header}>
         <Dialog.Title className={styles.title}>Edit user</Dialog.Title>
         <Dialog.Description className={styles.description}>
-          Their basic information, their role in DMS and where they work.
+          Their basic information, their role and position in DMS, and where they work.
         </Dialog.Description>
       </div>
 
@@ -199,6 +203,13 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
             )}
             {chosen && <p className={pickerStyles.hint}>{chosen.summary}</p>}
           </div>
+
+          <PositionSelect
+            id="dms-edit-position"
+            registration={register("position")}
+            error={errors.position?.message}
+            current={user.position?.id}
+          />
 
           <div className={pickerStyles.field}>
             <span className={pickerStyles.label} id="dms-edit-territory">

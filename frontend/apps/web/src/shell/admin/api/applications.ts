@@ -44,6 +44,27 @@ export interface ApplicationMember {
 }
 
 /**
+ * A position a form may give for an app (position chart step 5, 2026-11-27).
+ * Mirrors `PositionChoiceSerializer`. Never the Owner position.
+ */
+export interface PositionChoice {
+  id: string;
+  name: string;
+  /** The position it reports to, by name. */
+  reports_to: string;
+}
+
+/** The positions Assign applications / Assign users / Edit may give. Empty for an app with no chart. */
+export async function fetchApplicationPositions(
+  orgSlug: string,
+  appCode: string,
+): Promise<PositionChoice[]> {
+  return request<PositionChoice[]>(
+    `/api/v1/orgs/${orgSlug}/admin/applications/${appCode}/positions/`,
+  );
+}
+
+/**
  * Assign users (the owner, 2026-11-20): several people, one role, all or
  * nothing. `users` are ids as the Users list gives them -- a pending person's
  * is their invitation's.
@@ -53,10 +74,12 @@ export async function assignUsersToApp(
   appCode: string,
   users: string[],
   role: string,
+  /** Their one position on the app's chart: required for DMS (step 5). */
+  position: string | null = null,
 ): Promise<void> {
   await request<void>(`/api/v1/orgs/${orgSlug}/admin/applications/${appCode}/members/`, {
     method: "POST",
-    body: JSON.stringify({ users, role }),
+    body: JSON.stringify({ users, role, position }),
   });
 }
 

@@ -259,6 +259,10 @@ describe("a position's panel", () => {
     ).toBeInTheDocument();
     expect(within(panel).getByText("Manager")).toBeInTheDocument();
     expect(vi.mocked(fetchPositionPeople).mock.calls[0]![1]).toBe("sm");
+    // It only lists: a position is given where DMS is given (the owner, 2026-11-27).
+    expect(
+      within(panel).queryByRole("button", { name: /Assign users/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("greys Delete while positions report to it or people hold it", async () => {

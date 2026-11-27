@@ -45,6 +45,9 @@ export interface UserAppRole {
    * "active" -- there is nothing to disable before they join.
    */
   status: "active" | "disabled";
+  /** Their position on the app's chart (step 5, 2026-11-27); null where it has none. */
+  position_id?: string | null;
+  position_name?: string | null;
 }
 
 /**
@@ -62,6 +65,8 @@ export interface UserAppRole {
 export interface AppGrant {
   app: string;
   role: string;
+  /** Its position on the app's chart: required for DMS (step 5, 2026-11-27). */
+  position?: string | null;
 }
 
 export interface OrgUser {
@@ -217,10 +222,12 @@ export async function changeAppRole(
   userId: string,
   app: string,
   role: string,
+  /** Their position on the app's chart: required for DMS (step 5). */
+  position: string | null = null,
 ): Promise<OrgUser> {
   return request<OrgUser>(appUrl(orgSlug, userId, app), {
     method: "PUT",
-    body: JSON.stringify({ role }),
+    body: JSON.stringify({ role, position }),
   });
 }
 

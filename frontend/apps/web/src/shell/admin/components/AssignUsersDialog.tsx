@@ -29,6 +29,7 @@ import { rolesFor } from "../api/roles";
 import type { OrgUser } from "../api/users";
 import { useRoles } from "../hooks/useRoles";
 import { useAssignUsersToApp, useUsers } from "../hooks/useUsers";
+import { hasChart, PositionPicker } from "./PositionPicker";
 import { RolePicker } from "./RolePicker";
 import { displayName } from "./UserActions";
 import { initials } from "./UserTable";
@@ -208,6 +209,8 @@ function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
   // Organisation-wide, like Assign applications, until per-app territories (C82).
   const options = rolesFor(roles, app.code, false);
   const [role, setRole] = useState(options.length === 1 ? (options[0]?.code ?? "") : "");
+  // One position for all of them, too (step 5, 2026-11-27): required for DMS.
+  const [position, setPosition] = useState("");
   const [error, setError] = useState<{ message: string; traceId?: string } | null>(null);
   const definition = findApp(app.code);
   const count = users.length;
@@ -217,9 +220,18 @@ function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
       setError({ message: `Choose a role in ${app.name}.` });
       return;
     }
+    if (hasChart(app.code) && !position) {
+      setError({ message: `Choose a position in ${app.name}.` });
+      return;
+    }
     setError(null);
     try {
-      await assign({ app: app.code, users, role });
+      await assign({
+        app: app.code,
+        users,
+        role,
+        position: hasChart(app.code) ? position : null,
+      });
       onDone();
     } catch (failure) {
       const problem = asProblem(failure);
@@ -268,6 +280,12 @@ function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
           <button type="button" className={styles.later} aria-disabled="true" title="Coming later">
             Create a new role
           </button>
+          <PositionPicker
+            appName={app.name}
+            appKey={app.code}
+            value={position}
+            onChange={setPosition}
+          />
         </div>
 
         <p className={styles.notice}>

@@ -13,11 +13,13 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.organizations.api.base import OrgScopedAPIView
+from core.organizations.api.serializers import PositionChoiceSerializer
 from core.organizations.models import GrantStatus, Position, Territory
 from core.organizations.selectors import (
     app_users,
     invitable_roles,
     position_chart,
+    position_choices,
     position_people,
     roles_for_app_person,
     territory_people,
@@ -556,4 +558,22 @@ class DmsPositionPeopleView(OrgScopedAPIView):
         position = _position(self.organization, position_id)
         return Response(
             PositionPersonSerializer(position_people(self.organization, position), many=True).data
+        )
+
+
+class DmsPositionChoicesView(OrgScopedAPIView):
+    """
+    `GET .../dms/settings/position-choices/` -- the positions DMS settings ->
+    Users' Add User and Edit may give (step 5, 2026-11-27): DMS's chart without
+    the Owner position. Whoever may add or edit DMS's users may read them.
+    """
+
+    required_permissions: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = ["dms.user.create", "dms.user.update"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(
+            PositionChoiceSerializer(
+                position_choices(self.organization, AppCode.DMS), many=True
+            ).data
         )

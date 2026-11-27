@@ -14,7 +14,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.models import (
@@ -78,6 +78,13 @@ def holding(result, role_code, place=None, email="someone@acme.test") -> Members
 
 
 def assign(client, result, person_id, apps, user=None):
+    # Every DMS entry names a position (step 5), unless the test says otherwise.
+    apps = [
+        {**a, "position": a_dms_position(result.organization)}
+        if a.get("app") == "dms" and "position" not in a
+        else a
+        for a in apps
+    ]
     client.force_authenticate(user=user or result.user)
     return client.post(
         URL.format(slug=result.organization.slug, id=person_id), {"apps": apps}, format="json"
@@ -102,6 +109,9 @@ class TestAssigning:
                 "role_code": "dms.group_operations",
                 "role_name": "Group operations",
                 "status": "active",
+                # Given with its position (step 5, 2026-11-27).
+                "position_id": a_dms_position(result.organization),
+                "position_name": "Sales Executive",
             }
         ]
         # DMS PLACES NOBODY (the owner, 2026-11-24): no territory until one is

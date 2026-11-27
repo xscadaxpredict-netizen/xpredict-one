@@ -37,6 +37,17 @@ vi.mock("../admin/api/users", async (importOriginal) => ({
   unassignApp: vi.fn(),
 }));
 
+// The positions a DMS assignment needs (position chart step 5, 2026-11-27).
+vi.mock("../admin/api/applications", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../admin/api/applications")>()),
+  fetchApplicationPositions: vi.fn(() =>
+    Promise.resolve([
+      { id: "p-exec", name: "Sales Executive", reports_to: "Sales Manager" },
+      { id: "p-mgr", name: "Sales Manager", reports_to: "Owner" },
+    ]),
+  ),
+}));
+
 vi.mock("../admin/api/roles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../admin/api/roles")>()),
   fetchRoles: vi.fn(),
@@ -211,7 +222,13 @@ describe("Edit", () => {
     const picker = await within(dialog).findByLabelText("Role in DMS");
     expect(picker).toHaveValue("dms.group_operations");
 
+    // Ravi holds no position yet (given before step 5): one must be chosen.
+    const position = await within(dialog).findByLabelText("Position in DMS");
+    expect(position).toHaveValue("");
+    expect(within(dialog).getByRole("button", { name: "Update" })).toBeDisabled();
+
     fireEvent.change(picker, { target: { value: "dms.fleet_viewer" } });
+    fireEvent.change(position, { target: { value: "p-mgr" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Update" }));
 
     await waitFor(() => {
@@ -220,8 +237,24 @@ describe("Edit", () => {
         "ravi",
         "dms",
         "dms.fleet_viewer",
+        "p-mgr",
       );
     });
+  });
+
+  it("opens on the position they hold", async () => {
+    mockFetchUsers.mockResolvedValue([
+      {
+        ...RAVI,
+        apps: [{ ...DMS_GROUP_OPS, position_id: "p-exec", position_name: "Sales Executive" }],
+      },
+    ]);
+    const panel = await openApplications("ravi", "Ravi Kumar");
+
+    fireEvent.click(action(panel, "Edit", "DMS for Ravi Kumar"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit DMS" });
+
+    expect(await within(dialog).findByLabelText("Position in DMS")).toHaveValue("p-exec");
   });
 
   it("offers every DMS role to somebody at a dealership (only app roles)", async () => {

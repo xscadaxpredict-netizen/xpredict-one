@@ -34,14 +34,16 @@ import { rolesFor, type Role } from "../api/roles";
 import type { OrgUser } from "../api/users";
 import { useRoles } from "../hooks/useRoles";
 import { useAssignApps } from "../hooks/useUsers";
+import { hasChart, PositionPicker } from "./PositionPicker";
 import { RolePicker } from "./RolePicker";
 import { displayName } from "./UserActions";
 import dialog from "./InviteUserDialog.module.css";
 import styles from "./AssignAppsDialog.module.css";
 
-/** What one app needs to be assigned. Today its role; more fields go here. */
+/** What one app needs to be assigned: its role, and for DMS its position (step 5). */
 interface AppDetails {
   role: string;
+  position: string;
 }
 
 interface AssignAppsDialogProps {
@@ -107,7 +109,11 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
     try {
       await assign({
         userId: user.id,
-        apps: Object.entries(chosen).map(([app, details]) => ({ app, role: details.role })),
+        apps: Object.entries(chosen).map(([app, details]) => ({
+          app,
+          role: details.role,
+          position: hasChart(app) ? details.position : null,
+        })),
       });
       onDone();
     } catch (failure) {
@@ -262,7 +268,7 @@ interface AppDetailsStepProps {
 function AppDetailsStep({ app, personName, options, initial, onBack, onDone }: AppDetailsStepProps) {
   // One role preselects itself (`RolePicker`'s rule); several start unchosen.
   const [details, setDetails] = useState<AppDetails>(
-    initial ?? { role: options.length === 1 ? (options[0]?.code ?? "") : "" },
+    initial ?? { role: options.length === 1 ? (options[0]?.code ?? "") : "", position: "" },
   );
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -312,6 +318,10 @@ function AppDetailsStep({ app, personName, options, initial, onBack, onDone }: A
               setProblem(`Choose a role for ${app.name}.`);
               return;
             }
+            if (hasChart(app.key) && !details.position) {
+              setProblem(`Choose a position for ${app.name}.`);
+              return;
+            }
             onDone(details);
           }}
         >
@@ -346,6 +356,12 @@ function AppDetailsFields({ app, options, details, onChange }: AppDetailsFieldsP
       <button type="button" className={styles.later} aria-disabled="true" title="Coming later">
         Create a new role
       </button>
+      <PositionPicker
+        appName={app.name}
+        appKey={app.key}
+        value={details.position}
+        onChange={(position) => onChange({ ...details, position })}
+      />
     </div>
   );
 }

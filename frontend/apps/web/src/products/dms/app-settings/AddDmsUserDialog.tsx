@@ -30,6 +30,7 @@ import { InviteLinkPanel } from "../../../shell/admin/components/InviteLinkPanel
 import dialogStyles from "../../../shell/admin/components/InviteUserDialog.module.css";
 import pickerStyles from "../../../shell/admin/components/RolePicker.module.css";
 import { listPageStyles as listStyles } from "@xpredict/ui";
+import { PositionSelect } from "./PositionSelect";
 import { useDmsInviteRoles, useInviteDmsUser } from "./useDmsUsers";
 
 const inviteSchema = z.object({
@@ -37,6 +38,8 @@ const inviteSchema = z.object({
   last_name: z.string().min(1, "Enter a last name."),
   email: z.string().min(1, "Enter an email address.").email("Enter a valid email address."),
   role: z.string().min(1, "Choose a role."),
+  // Required wherever DMS is given (position chart step 5, 2026-11-27).
+  position: z.string().min(1, "Choose a position."),
 });
 
 type InviteFields = z.infer<typeof inviteSchema>;
@@ -91,7 +94,7 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
     resolver: zodResolver(inviteSchema),
     mode: "onSubmit",
     reValidateMode: "onChange",
-    defaultValues: { first_name: "", last_name: "", email: "", role: "" },
+    defaultValues: { first_name: "", last_name: "", email: "", role: "", position: "" },
   });
 
   const chosen = roles?.find((role) => role.code === watch("role"));
@@ -210,6 +213,12 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
                 the person who will do the job. */}
             {chosen && <p className={pickerStyles.hint}>{chosen.summary}</p>}
           </div>
+
+          <PositionSelect
+            id="dms-invite-position"
+            registration={register("position")}
+            error={errors.position?.message}
+          />
         </div>
 
         <div className={dialogStyles.actions}>

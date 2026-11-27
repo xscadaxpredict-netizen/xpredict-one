@@ -79,6 +79,8 @@ class AppUserSerializer(serializers.Serializer):
     email = serializers.EmailField(read_only=True)
     is_owner = serializers.BooleanField(read_only=True)
     role = AppRoleSerializer(read_only=True, allow_null=True)
+    # Their DMS position (step 5): "Owner" for the owner, by rule.
+    position = PlaceSerializer(read_only=True, allow_null=True)
     territories = serializers.ListField(child=serializers.CharField(), read_only=True)
     # The same places with their ids, for Edit's Territory field (2026-11-24).
     places = PlaceSerializer(many=True, read_only=True)
@@ -101,13 +103,16 @@ class DmsInviteSerializer(serializers.Serializer):
     last_name = serializers.CharField(max_length=150, allow_blank=True)
     email = serializers.EmailField()
     role = serializers.CharField(max_length=80)
+    # Their DMS position (step 5, 2026-11-27): required -- the services' rule.
+    position = serializers.UUIDField(required=False, allow_null=True, default=None)
 
     def validate(self, attrs: dict) -> dict:
         unexpected = sorted(set(self.initial_data) - set(self.fields))
         if unexpected:
             raise serializers.ValidationError(
                 dict.fromkeys(
-                    unexpected, "Add User takes first name, last name, email and role only."
+                    unexpected,
+                    "Add User takes first name, last name, email, role and position only."
                 )
             )
         return attrs
@@ -139,6 +144,8 @@ class DmsEditSerializer(serializers.Serializer):
     territories = serializers.ListField(
         child=serializers.UUIDField(), required=False, allow_empty=True
     )
+    # Their DMS position (step 5): changing it is this Edit (the owner, 2026-11-27).
+    position = serializers.UUIDField(required=False, allow_null=True, default=None)
 
     def validate(self, attrs: dict) -> dict:
         unexpected = sorted(set(self.initial_data) - set(self.fields))

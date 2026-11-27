@@ -35,6 +35,7 @@ from core.organizations.api.serializers import (
     OrgUserSerializer,
     PanelRoleSerializer,
     PersonDetailsSerializer,
+    PositionChoiceSerializer,
     RoleBuilderSerializer,
 )
 from core.organizations.models import GrantStatus, MembershipStatus
@@ -45,6 +46,7 @@ from core.organizations.selectors import (
     applications_for,
     org_users,
     organization_profile,
+    position_choices,
     role_builder,
 )
 from core.organizations.services import (
@@ -247,6 +249,7 @@ class UserAppView(OrgScopedAPIView):
             person_id=user_id,
             app=app,
             role=payload.validated_data["role"],
+            position=payload.validated_data["position"],
         )
         return Response(_person_row(self.organization, self.membership, user_id))
 
@@ -643,5 +646,29 @@ class ApplicationMembersView(OrgScopedAPIView):
             app=app_code,
             person_ids=payload.validated_data["users"],
             role=payload.validated_data["role"],
+            position=payload.validated_data["position"],
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ApplicationPositionsView(OrgScopedAPIView):
+    """
+    `GET .../admin/applications/<app>/positions/` -- the positions a form may
+    give for this app (position chart step 5, 2026-11-27): Assign
+    applications, Assign users and the app tile's Edit ask for one beside the
+    role. Never the Owner position. Empty for an app with no chart.
+
+    WHOEVER MAY GIVE OR CHANGE AN APP MAY READ THEM: the Users list's view and
+    either act -- not `dms.position.view`, which is the chart's own screen.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.user.view"]
+    required_any_permission: ClassVar[list[str]] = [
+        "admin.user.assign_app",
+        "admin.user.edit_app",
+    ]
+
+    def get(self, request: Request, org_slug: str, app_code: str) -> Response:
+        return Response(
+            PositionChoiceSerializer(position_choices(self.organization, app_code), many=True).data
+        )

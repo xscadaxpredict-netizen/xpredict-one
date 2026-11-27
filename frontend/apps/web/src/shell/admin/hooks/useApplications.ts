@@ -5,11 +5,16 @@
 
 import { useOrgQuery } from "@xpredict/api-client";
 
-import { fetchApplicationMembers, fetchApplications } from "../api/applications";
+import {
+  fetchApplicationMembers,
+  fetchApplicationPositions,
+  fetchApplications,
+} from "../api/applications";
 
 export const applicationKeys = {
   all: () => ["admin", "applications"] as const,
   members: (appCode: string) => ["admin", "applications", appCode, "members"] as const,
+  positions: (appCode: string) => ["admin", "applications", appCode, "positions"] as const,
 };
 
 export function useApplications() {
@@ -23,5 +28,14 @@ export function useApplicationMembers(appCode: string) {
   return useOrgQuery({
     key: applicationKeys.members(appCode),
     queryFn: (orgSlug) => fetchApplicationMembers(orgSlug, appCode),
+  });
+}
+
+/** The positions a form may give for this app (step 5); asked only for an app with a chart. */
+export function useApplicationPositions(appCode: string, enabled = true) {
+  return useOrgQuery({
+    key: applicationKeys.positions(appCode),
+    queryFn: (orgSlug) => fetchApplicationPositions(orgSlug, appCode),
+    enabled,
   });
 }

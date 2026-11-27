@@ -34,6 +34,13 @@ vi.mock("../admin/api/applications", () => ({
   fetchApplications: vi.fn(),
   fetchApplicationMembers: vi.fn(),
   assignUsersToApp: vi.fn(),
+  // The positions a DMS assignment needs (position chart step 5, 2026-11-27).
+  fetchApplicationPositions: vi.fn(() =>
+    Promise.resolve([
+    { id: "p-exec", name: "Sales Executive", reports_to: "Sales Manager" },
+    { id: "p-mgr", name: "Sales Manager", reports_to: "Owner" },
+  ]),
+  ),
 }));
 
 vi.mock("../admin/api/users", async (importOriginal) => ({
@@ -185,6 +192,9 @@ describe("assigning", () => {
 
     const picker = await within(dialog).findByLabelText("Role in DMS");
     fireEvent.change(picker, { target: { value: "dms.fleet_viewer" } });
+    fireEvent.change(await within(dialog).findByLabelText("Position in DMS"), {
+      target: { value: "p-exec" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign 2 users" }));
 
     await waitFor(() => {
@@ -193,11 +203,27 @@ describe("assigning", () => {
         "dms",
         ["meena", "kiran"],
         "dms.fleet_viewer",
+        "p-exec",
       );
     });
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
+  });
+
+  it("will not send DMS without a position", async () => {
+    const dialog = await openFromRow("DMS");
+
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Meena Iyer/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next (1)" }));
+    fireEvent.change(await within(dialog).findByLabelText("Role in DMS"), {
+      target: { value: "dms.fleet_viewer" },
+    });
+    await within(dialog).findByLabelText("Position in DMS");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign 1 user" }));
+
+    expect(await within(dialog).findByText("Choose a position in DMS.")).toBeInTheDocument();
+    expect(mockAssign).not.toHaveBeenCalled();
   });
 
   it("will not send without a role", async () => {
@@ -229,6 +255,9 @@ describe("assigning", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Next (1)" }));
     fireEvent.change(await within(dialog).findByLabelText("Role in DMS"), {
       target: { value: "dms.fleet_viewer" },
+    });
+    fireEvent.change(await within(dialog).findByLabelText("Position in DMS"), {
+      target: { value: "p-exec" },
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign 1 user" }));
 

@@ -1017,6 +1017,37 @@ def delete_position(*, position: Position) -> None:
     Position.objects.filter(pk=position.pk).delete()
 
 
+def _resolve_position(organization: Organization, app: str, position_id) -> Position | None:
+    """
+    THE POSITION A FORM NAMED, for one app (step 5, 2026-11-27).
+
+    REQUIRED WHEREVER DMS IS GIVEN (the owner, C77 amended 2026-11-25): Add
+    User from DMS, Assign applications, Assign users, the app tile's Edit and
+    DMS Users -> Edit all send one -- 422 `position_required` without it. It
+    must be on this organisation's chart for that app (else 404) and never the
+    top, the Owner position (409). An app with no chart takes none.
+    """
+    has_chart = app == AppCode.DMS
+    if position_id is None:
+        if has_chart:
+            raise InvalidInputError(
+                field_errors=[
+                    FieldError(
+                        field="position", code="position_required", detail="Pick a position."
+                    )
+                ]
+            )
+        return None
+    if not has_chart:
+        raise PositionOfAnotherAppError
+    try:
+        position = Position.objects.of(organization, app).get(id=position_id)
+    except (Position.DoesNotExist, DjangoValidationError, ValueError):
+        raise not_found("Position") from None
+    _assert_not_the_top(position)
+    return position
+
+
 def _checked_position(membership: Membership, app: str, position: Position | None):
     """
     A grant's position, if one is given: on THIS app's chart in THIS
@@ -1683,6 +1714,7 @@ def invite_to_app(
     first_name: str,
     last_name: str,
     role: str,
+    position: uuid.UUID | None = None,
 ) -> Invitation:
     """
     AN APP'S OWN ADD USER (the owner, 2026-11-24: DMS settings -> Users -> Add
@@ -1711,7 +1743,7 @@ def invite_to_app(
         actor=actor,
         organization=organization,
         person_id=invitation.pk,
-        apps=[{"app": app, "role": role}],
+        apps=[{"app": app, "role": role, "position": position}],
     )
     return invitation
 
@@ -1772,6 +1804,12 @@ def assign_apps(
     # `grant_app_access()`'s own rule, enforced where every grant is written --
     # not repeated here, where a copy could drift.
     _assert_grants_are_legal(organization, None, grants)
+    # EACH APP'S POSITION, checked before anything is written (step 5): DMS
+    # needs one; an app with no chart takes none.
+    positions = {
+        entry["app"]: _resolve_position(organization, entry["app"], entry.get("position"))
+        for entry in apps
+    }
 
     for app, role in grants:
         if is_member:
@@ -1781,9 +1819,12 @@ def assign_apps(
                 role=role,
                 territories=_placement(organization, app, None),
                 actor_id=actor.user_id,
+                position=positions.get(app),
             )
         else:
-            InvitationAppGrant.objects.create(invitation=person, app_id=app, role=role)
+            InvitationAppGrant.objects.create(
+                invitation=person, app_id=app, role=role, position=positions.get(app)
+            )
     return person
 
 
@@ -1795,6 +1836,7 @@ def assign_users_to_app(
     app: str,
     person_ids: list[uuid.UUID],
     role: str,
+    position: uuid.UUID | None = None,
 ) -> None:
     """
     Applications -> an app -> Assign users (the owner, 2026-11-20): give one app
@@ -1819,7 +1861,7 @@ def assign_users_to_app(
             actor=actor,
             organization=organization,
             person_id=person_id,
-            apps=[{"app": app, "role": role}],
+            apps=[{"app": app, "role": role, "position": position}],
         )
 
 
@@ -1862,16 +1904,20 @@ def change_app_role(
     person_id: uuid.UUID,
     app: str,
     role: str,
+    position: uuid.UUID | None = None,
 ) -> Membership | Invitation:
     """
-    The app tile's Edit: change the role somebody holds in one app.
+    The app tile's Edit: change the role somebody holds in one app -- and, for
+    DMS, their POSITION (step 5, 2026-11-27; required, as wherever DMS is
+    given).
 
-    ONLY THE ROLE. Their places in the app stay as they are. In DMS any role
+    THE ROLE AND THE POSITION ONLY. Their places in the app stay as they are. In DMS any role
     fits any place (2026-11-24: only app roles); an app without territories
     keeps its organisation-level roles. A disabled grant stays disabled.
     """
     person = _person_for_app_action(actor, organization, person_id, app)
     [(_, new_role)] = _resolve_grants(organization, [{"app": app, "role": role}])
+    new_position = _resolve_position(organization, app, position)
 
     if isinstance(person, Invitation):
         # Pending people's apps are organisation-wide until they join (C83).
@@ -1881,7 +1927,8 @@ def change_app_role(
             raise not_found("App") from None
         _assert_grants_are_legal(organization, None, [(app, new_role)])
         pending.role = new_role
-        pending.save(update_fields=["role", "updated_at"])
+        pending.position = new_position
+        pending.save(update_fields=["role", "position", "updated_at"])
         return person
 
     grant = _held_grant(person, app)
@@ -1893,7 +1940,12 @@ def change_app_role(
         organization, None if at_the_root else places[0].id, [(app, new_role)]
     )
     grant_app_access(
-        membership=person, app=app, role=new_role, territories=places, actor_id=actor.user_id
+        membership=person,
+        app=app,
+        role=new_role,
+        territories=places,
+        actor_id=actor.user_id,
+        position=new_position,
     )
     return person
 
@@ -2117,6 +2169,7 @@ def update_app_user(
     email: str,
     role: str,
     territory_ids: list[uuid.UUID] | None = None,
+    position: uuid.UUID | None = None,
 ) -> Membership | Invitation:
     """
     AN APP'S OWN EDIT (the owner, 2026-11-24: DMS settings -> Users -> Edit):
@@ -2143,8 +2196,15 @@ def update_app_user(
         last_name=last_name,
         email=email,
     )
+    # The role AND the position (step 5): changing somebody's position is
+    # this Edit (the owner, 2026-11-27).
     person = change_app_role(
-        actor=actor, organization=organization, person_id=person_id, app=app, role=role
+        actor=actor,
+        organization=organization,
+        person_id=person_id,
+        app=app,
+        role=role,
+        position=position,
     )
     # WHERE THEY WORK, when the form sends it (2026-11-24). Somebody pending
     # has no place to change: an empty list is fine, a place is refused.

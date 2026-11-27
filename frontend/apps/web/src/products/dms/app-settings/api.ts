@@ -37,6 +37,19 @@ export interface AppUser {
    * switch. `status` is also `inactive` when their whole ACCOUNT is off.
    */
   access_status: "active" | "disabled" | null;
+  /** Their DMS position (step 5, 2026-11-27); "Owner" for the owner. Null before one was required. */
+  position: { id: string; name: string } | null;
+}
+
+/** A position Add User / Edit may give (step 5). Never the Owner position. */
+export interface PositionChoice {
+  id: string;
+  name: string;
+  reports_to: string;
+}
+
+export async function fetchPositionChoices(orgSlug: string): Promise<PositionChoice[]> {
+  return request<PositionChoice[]>(`/api/v1/orgs/${orgSlug}/dms/settings/position-choices/`);
 }
 
 export async function fetchDmsUsers(orgSlug: string): Promise<AppUser[]> {
@@ -61,6 +74,8 @@ export interface NewDmsInvitation {
   last_name: string;
   email: string;
   role: string;
+  /** Required (step 5, 2026-11-27). */
+  position: string;
 }
 
 /** Invite somebody into DMS; answers with their new (pending) row. */
@@ -77,6 +92,8 @@ export interface DmsUserEdit {
   last_name: string;
   email: string;
   role: string;
+  /** Their DMS position: required; changing it is this Edit (the owner, 2026-11-27). */
+  position: string;
   /** Exactly these territories (none allowed). Left out: their places stay. */
   territories?: string[];
 }

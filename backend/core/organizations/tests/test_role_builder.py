@@ -16,7 +16,7 @@ from __future__ import annotations
 import pytest
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
 from core.organizations.models import ActivationCode, Membership, Territory
 from core.organizations.services import grant_app_access, sign_up
@@ -345,7 +345,15 @@ class TestTenantIsolation:
 
         response = client.post(
             ASSIGN_URL.format(slug=mine.organization.slug, id=asha.id),
-            {"apps": [{"app": "dms", "role": my_role.code}]},
+            {
+                "apps": [
+                    {
+                        "app": "dms",
+                        "role": my_role.code,
+                        "position": a_dms_position(mine.organization),
+                    }
+                ]
+            },
             format="json",
         )
 

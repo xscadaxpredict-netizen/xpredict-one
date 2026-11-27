@@ -22,7 +22,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.models import (
@@ -110,9 +110,13 @@ def grant_of(membership: Membership, app=AppCode.DMS) -> MembershipAppAccess:
 
 def edit(client, result, person_id, role, app="dms", user=None):
     client.force_authenticate(user=user or result.user)
+    body = {"role": role}
+    if app == "dms":
+        # Every flow that gives or changes DMS names a position (step 5).
+        body["position"] = a_dms_position(result.organization)
     return client.put(
         APP_URL.format(slug=result.organization.slug, id=person_id, app=app),
-        {"role": role},
+        body,
         format="json",
     )
 
@@ -146,6 +150,9 @@ class TestEdit:
             "role_code": "dms.fleet_viewer",
             "role_name": "Fleet viewer",
             "status": "active",
+            # Edit names the DMS position too (step 5, 2026-11-27).
+            "position_id": a_dms_position(result.organization),
+            "position_name": "Sales Executive",
         }
         # Still placed at the organisation's root.
         places = [p.territory for p in grant_of(ravi).territories.all()]
@@ -213,6 +220,9 @@ class TestDisable:
             "role_code": "dms.group_operations",
             "role_name": "Group operations",
             "status": "disabled",
+            # Given before positions were required: none.
+            "position_id": None,
+            "position_name": None,
         }
         assert grant_of(ravi).status == GrantStatus.DISABLED
 

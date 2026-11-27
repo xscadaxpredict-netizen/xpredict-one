@@ -13,7 +13,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
 from core.organizations.models import (
     ActivationCode,
@@ -127,6 +127,8 @@ class TestTheList:
             "other_apps",
             "status",
             "access_status",
+            # Their DMS position (step 5, 2026-11-27).
+            "position",
         }
 
     def test_the_owner_first_then_people_in_the_order_they_arrived(self, client):
@@ -298,8 +300,10 @@ def post_invite(client, result, body, user=None):
     return client.post(URL.format(slug=result.organization.slug), body, format="json")
 
 
-def an_invite(**overrides):
+def an_invite(result, **overrides):
     return {
+        # Every flow that gives DMS names a position (step 5, 2026-11-27).
+        "position": a_dms_position(result.organization),
         "first_name": "Priya",
         "last_name": "M",
         "email": "priya@acme.test",
@@ -318,7 +322,7 @@ class TestInviteUser:
     def test_creates_a_pending_person_holding_dms(self, client):
         result = found()
 
-        response = post_invite(client, result, an_invite())
+        response = post_invite(client, result, an_invite(result))
 
         assert response.status_code == 201, response.content
         row = response.json()
@@ -337,13 +341,13 @@ class TestInviteUser:
     def test_the_new_row_is_the_lists_own(self, client):
         result = found()
 
-        row = post_invite(client, result, an_invite()).json()
+        row = post_invite(client, result, an_invite(result)).json()
 
         assert listing(client, result)[1] == row
 
     def test_accepting_joins_dms_with_that_role_and_no_place(self, client):
         result = found()
-        post_invite(client, result, an_invite(role="dms.fleet_viewer"))
+        post_invite(client, result, an_invite(result, role="dms.fleet_viewer"))
         invitation = Invitation.objects.get(email="priya@acme.test")
 
         accept_invitation(token=invitation.token, password="correct horse battery staple")
@@ -365,7 +369,7 @@ class TestInviteUser:
     def test_refuses_a_role_it_cannot_give_and_leaves_nothing_behind(self, client, role):
         result = found()
 
-        response = post_invite(client, result, an_invite(role=role))
+        response = post_invite(client, result, an_invite(result, role=role))
 
         assert response.status_code == 409, response.content
         # One transaction: the person is not left invited with no app.
@@ -374,7 +378,7 @@ class TestInviteUser:
     def test_refuses_an_address_already_in_the_organisation(self, client):
         result = found()
 
-        response = post_invite(client, result, an_invite(email="owner@acme.test"))
+        response = post_invite(client, result, an_invite(result, email="owner@acme.test"))
 
         assert response.status_code == 409
 
@@ -382,7 +386,7 @@ class TestInviteUser:
     def test_refuses_fields_it_does_not_take(self, client, field):
         result = found()
 
-        response = post_invite(client, result, {**an_invite(), field: "x"})
+        response = post_invite(client, result, {**an_invite(result), field: "x"})
 
         assert response.status_code == 422
         assert not Invitation.objects.exists()
@@ -409,7 +413,7 @@ class TestInviteUser:
             place=root(result, AppCode.ADMIN),
         )
 
-        response = post_invite(client, result, an_invite(), user=admin.user)
+        response = post_invite(client, result, an_invite(result), user=admin.user)
 
         assert response.status_code == 403
         assert not Invitation.objects.exists()
@@ -419,7 +423,7 @@ class TestInviteUser:
         result = found()
         person = member(result, email="dealer@acme.test", role_code=role_code)
 
-        response = post_invite(client, result, an_invite(), user=person.user)
+        response = post_invite(client, result, an_invite(result), user=person.user)
 
         assert response.status_code == 403
 
@@ -488,7 +492,7 @@ class TestInvitingIsItsOwnPermission:
         assert client.get(URL.format(slug=slug)).status_code == 200
         assert client.get(ROLES_URL.format(slug=slug)).status_code == 403
 
-        response = post_invite(client, result, an_invite(), user=person.user)
+        response = post_invite(client, result, an_invite(result), user=person.user)
 
         assert response.status_code == 403
         assert not Invitation.objects.exists()
@@ -504,8 +508,9 @@ def person_url(result, person_id, rest=""):
     return f"/api/v1/orgs/{result.organization.slug}/dms/settings/users/{person_id}/{rest}"
 
 
-def an_edit(**overrides):
+def an_edit(result, **overrides):
     return {
+        "position": a_dms_position(result.organization),
         "first_name": "Nish",
         "last_name": "Kumar",
         "email": "nish@acme.test",
@@ -526,7 +531,7 @@ class TestEdit:
         person = member(result, email="nish@acme.test", role_code="dms.manager", place=place)
 
         response = as_owner(client, result).put(
-            person_url(result, person.pk), an_edit(), format="json"
+            person_url(result, person.pk), an_edit(result), format="json"
         )
 
         assert response.status_code == 200, response.content
@@ -540,7 +545,7 @@ class TestEdit:
         person = member(result, email="nish@acme.test", role_code="dms.manager")
 
         response = as_owner(client, result).put(
-            person_url(result, person.pk), an_edit(email="other@acme.test"), format="json"
+            person_url(result, person.pk), an_edit(result, email="other@acme.test"), format="json"
         )
 
         assert response.status_code == 409
@@ -553,7 +558,7 @@ class TestEdit:
 
         response = as_owner(client, result).put(
             person_url(result, invitation.pk),
-            an_edit(email="later@acme.test", role="dms.fleet_viewer"),
+            an_edit(result, email="later@acme.test", role="dms.fleet_viewer"),
             format="json",
         )
 
@@ -567,7 +572,9 @@ class TestEdit:
         person = member(result, email="nish@acme.test", role_code="dms.manager")
 
         response = as_owner(client, result).put(
-            person_url(result, person.pk), an_edit(role="dms.group_operations"), format="json"
+            person_url(result, person.pk),
+            an_edit(result, role="dms.group_operations"),
+            format="json",
         )
 
         assert response.status_code == 200, response.content
@@ -578,7 +585,7 @@ class TestEdit:
         person = member(result, email="nish@acme.test", role_code="dms.manager")
 
         response = as_owner(client, result).put(
-            person_url(result, person.pk), an_edit(role="dms.no_such_role"), format="json"
+            person_url(result, person.pk), an_edit(result, role="dms.no_such_role"), format="json"
         )
 
         assert response.status_code == 409
@@ -590,7 +597,7 @@ class TestEdit:
         owner = Membership.objects.get(organization=result.organization, is_owner=True)
 
         response = as_owner(client, result).put(
-            person_url(result, owner.pk), an_edit(email="owner@acme.test"), format="json"
+            person_url(result, owner.pk), an_edit(result, email="owner@acme.test"), format="json"
         )
 
         assert response.status_code == 409
@@ -606,7 +613,7 @@ class TestEdit:
         )
 
         response = as_owner(client, result).put(
-            person_url(result, person.pk), an_edit(email="crm@acme.test"), format="json"
+            person_url(result, person.pk), an_edit(result, email="crm@acme.test"), format="json"
         )
 
         assert response.status_code == 404
@@ -616,7 +623,7 @@ class TestEdit:
         person = member(result, email="nish@acme.test")
 
         response = as_owner(client, result).put(
-            person_url(result, person.pk), {**an_edit(), "territories": ["x"]}, format="json"
+            person_url(result, person.pk), {**an_edit(result), "territories": ["x"]}, format="json"
         )
 
         assert response.status_code == 422
@@ -786,7 +793,8 @@ class TestEachActIsItsOwnPermission:
     def test_edit(self, client, looker):
         result, target = looker
         assert (
-            client.put(person_url(result, target.pk), an_edit(), format="json").status_code == 403
+            client.put(person_url(result, target.pk), an_edit(result), format="json").status_code
+            == 403
         )
         assert client.get(person_url(result, target.pk, "roles/")).status_code == 403
 
@@ -812,7 +820,8 @@ class TestEachActIsItsOwnPermission:
         client.force_authenticate(user=admin.user)
 
         assert (
-            client.put(person_url(result, target.pk), an_edit(), format="json").status_code == 403
+            client.put(person_url(result, target.pk), an_edit(result), format="json").status_code
+            == 403
         )
         assert client.post(person_url(result, target.pk, "deactivate/")).status_code == 403
         assert client.delete(person_url(result, target.pk)).status_code == 403
