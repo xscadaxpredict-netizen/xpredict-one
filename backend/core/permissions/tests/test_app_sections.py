@@ -142,7 +142,7 @@ class TestSaveRefuses:
             sub_module(both, code="deeper")
 
     def test_a_parent_from_another_app(self):
-        dms_top = module(code="sales", app="dms")
+        dms_top = module(code="x_sales", app="dms")  # `sales` is DMS's own (0029).
 
         with pytest.raises(ValueError, match="belongs to 'admin' but its parent"):
             AppSection.objects.create(

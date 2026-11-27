@@ -750,16 +750,39 @@ def module_tree(
     A permission with no section -- the Admin panel's Dealers and Territories
     (Q64) -- shows nothing here.
 
-    AN APP NOT ON IT YET (DMS, C79 amended) is answered the old way: the
-    `module` of each permission held, as modules with no sub-modules, sorted.
-    The same words as before, in the same shape as every other app, until DMS
-    moves onto the tree and this branch goes.
+    AN APP PARTLY ON IT (DMS since `permissions/0029`, 2026-11-28: Home, Items,
+    Sales and the gear are on the tree; Site Services, Tech Support, E-Commerce
+    and Tools are held) gets BOTH: its tree's modules, then -- for permissions
+    with no section -- the old `module` words as modules with no sub-modules,
+    sorted, skipping a word the tree already sent. So the held modules' screens
+    keep appearing exactly as before. An app with no sections at all is the
+    same rule with an empty tree.
     """
+    tree = _tree_modules(app, permissions, sections)
+    on_the_tree = any(section.app_id == app for section in sections.values())
+    if on_the_tree and app not in _APPS_WITH_HELD_MODULES:
+        # Wholly on the tree (the Admin panel): a permission with no section
+        # shows nothing.
+        return tree
+    on_tree = {module.code for module in tree}
+    old_words = sorted(
+        {p.module for p in permissions if p.section_id is None and p.module not in on_tree}
+    )
+    return [*tree, *(ModuleData(code=code, sub_modules=[]) for code in old_words)]
+
+
+# APPS PARTLY ON THE SECTION TREE: some modules on it, some still answered by
+# their permissions' old `module` words. DMS from `permissions/0029` until the
+# held modules (Site Services, Tech Support, E-Commerce, Tools) join the tree.
+_APPS_WITH_HELD_MODULES = frozenset({AppCode.DMS})
+
+
+def _tree_modules(
+    app: str, permissions: set[Permission], sections: dict[uuid.UUID, AppSection]
+) -> list[ModuleData]:
+    """The modules of `app`'s section tree these permissions let somebody see."""
     if not any(section.app_id == app for section in sections.values()):
-        return [
-            ModuleData(code=code, sub_modules=[])
-            for code in sorted({permission.module for permission in permissions})
-        ]
+        return []
 
     children: dict[uuid.UUID | None, list[AppSection]] = {}
     for section_id in _visible_section_ids(permissions, sections):

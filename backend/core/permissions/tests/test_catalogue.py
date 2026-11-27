@@ -22,7 +22,7 @@ pytestmark = pytest.mark.django_db
 
 
 class TestPermissions:
-    def test_there_are_84(self):
+    def test_there_are_111(self):
         """
         C42 settled on 48, C67 added seven, and C72 piece 1 added three
         (`admin.territory.view/create/update`, `permissions/0009`), and C78 one
@@ -39,13 +39,14 @@ class TestPermissions:
         chart's four came (`dms.position.*`, `0027`, 2026-11-25), and `main`'s
         `permissions/0005` withdrew `dms.timer_calculation.delete` with the Timer
         Calculation feature (merged 2026-11-26), and Items' four came
-        (`dms.item.*`, `0028`, 2026-11-27, held by no role). A number
+        (`dms.item.*`, `0028`, 2026-11-27, held by no role), and DMS joining the
+        section tree twenty-seven (`0029`, 2026-11-28). A number
         that drifts is a decision nobody made -- which is exactly what this
         assertion is for, and it did its job: the seven codes were added with a
         comment saying the catalogue had grown and this test was not updated
         with them.
         """
-        assert Permission.objects.count() == 84
+        assert Permission.objects.count() == 111
 
     def test_split_by_app_as_decided(self):
         """
@@ -60,11 +61,11 @@ class TestPermissions:
         Deactivate and Delete (`0023`), and 52 with Territory Management's four
         (`0024`), 53 with its Delete (`0025`), 57 with the position chart's four
         (`0027`), 56 when `main`'s `0005` took the timer calculation's, 60 with
-        Items' four (`0028`). Each app
+        Items' four (`0028`), 87 with the section tree's twenty-seven (`0029`). Each app
         is asserted separately so a change to one cannot quietly reach another.
         """
         assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 23
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 60
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 87
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
@@ -199,7 +200,8 @@ class TestRoles:
     def test_fleet_viewer_reads_and_exports_but_writes_nothing(self):
         """
         "Changes nothing" is about writes. Reporting across the group is the
-        role's whole purpose, so the exports belong.
+        role's whole purpose, so the exports belong -- and so does reading a
+        quotation's PDF or a document by downloading or printing it (`0029`).
         """
         codes = set(
             Role.objects.get(code="dms.fleet_viewer").permissions.values_list("code", flat=True)
@@ -207,7 +209,7 @@ class TestRoles:
 
         assert codes
         for code in codes:
-            assert code.endswith((".view", ".export")), code
+            assert code.endswith((".view", ".export", ".download", ".print")), code
 
     def test_system_administrator_can_see_the_app_it_arrives_through(self):
         """
@@ -269,14 +271,15 @@ class TestModulesAreDerived:
 
         modules = set(sales_rep.permissions.values_list("module", flat=True))
 
-        assert modules == {"sales"}
+        # `home`: the Dashboard, every DMS role's since `0029`.
+        assert modules == {"home", "sales"}
 
     def test_the_system_administrator_sees_users_and_the_dms_modules(self):
         modules = set(
             Role.objects.get(code="dms.system_admin").permissions.values_list("module", flat=True)
         )
 
-        assert modules == {"users", "sales", "service", "tech-support"}
+        assert modules == {"users", "home", "sales", "service", "tech-support"}
 
     def test_every_module_is_reachable_by_somebody(self):
         """
@@ -308,7 +311,8 @@ class TestModulesAreDerived:
         # nobody can reach still fails here unless somebody decides it is the
         # owner's alone. (`users` is also the Admin panel's module name.)
         # Items too (2026-11-27), until DMS roles are re-mapped (C73 hold).
-        by_owner_alone = {"territories", "positions", "items"}
+        # Masters -> Bank Accounts too (`0029`), like the rest of the gear.
+        by_owner_alone = {"territories", "positions", "items", "masters"}
 
         assert all_modules == by_role | by_standing | by_owner_alone
 

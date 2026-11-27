@@ -128,6 +128,43 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.customer.view", "dms", "sales", "Customers", "See customers"),
     ("dms.customer.create", "dms", "sales", "Customers", "Add a customer"),
     ("dms.customer.update", "dms", "sales", "Customers", "Edit a customer"),
+    # --- DMS on the section tree (`permissions/0029`, 2026-11-28): what the
+    # Sales screens do and nothing checked separately before.
+    ("dms.dashboard.view", "dms", "home", "Dashboard", "See the dashboard"),
+    ("dms.enquiry.delete", "dms", "sales", "Enquiries", "Delete an enquiry"),
+    ("dms.enquiry.add_followup", "dms", "sales", "Enquiries", "Add a follow-up"),
+    ("dms.enquiry.edit_followup", "dms", "sales", "Enquiries", "Edit a follow-up"),
+    ("dms.enquiry.delete_followup", "dms", "sales", "Enquiries", "Delete a follow-up"),
+    ("dms.quotation.delete", "dms", "sales", "Quotations", "Delete a quotation"),
+    (
+        "dms.quotation.send",
+        "dms",
+        "sales",
+        "Quotations",
+        "Send a quotation instead of saving a draft",
+    ),
+    ("dms.quotation.download", "dms", "sales", "Quotations", "Download a quotation's PDF"),
+    ("dms.quotation.print", "dms", "sales", "Quotations", "Print a quotation"),
+    ("dms.order.unconfirm", "dms", "sales", "Orders", "Unconfirm an order"),
+    ("dms.techno_commercial.view", "dms", "sales", "Techno-Commercial", "See the documents"),
+    ("dms.techno_commercial.create", "dms", "sales", "Techno-Commercial", "Upload a document"),
+    ("dms.techno_commercial.update", "dms", "sales", "Techno-Commercial", "Edit a document"),
+    ("dms.techno_commercial.delete", "dms", "sales", "Techno-Commercial", "Delete a document"),
+    (
+        "dms.techno_commercial.download",
+        "dms",
+        "sales",
+        "Techno-Commercial",
+        "Download a document",
+    ),
+    (
+        "dms.commission.view",
+        "dms",
+        "sales",
+        "Commissions",
+        "See agent commissions and lead fees",
+    ),
+    ("dms.commission.record_payout", "dms", "sales", "Commissions", "Record an agent payout"),
     # --- DMS: Service -------------------------------------------------------
     ("dms.appointment.view", "dms", "service", "Appointments", "See appointments"),
     ("dms.appointment.create", "dms", "service", "Appointments", "Book an appointment"),
@@ -238,6 +275,18 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.item.create", "dms", "items", "Items", "Add an item"),
     ("dms.item.update", "dms", "items", "Items", "Edit an item"),
     ("dms.item.deactivate", "dms", "items", "Items", "Mark an item inactive, or active again"),
+    # The gear's new pages (`permissions/0029`, 2026-11-28). Owner only, like the
+    # rest of the gear: DMS settings -> Roles, Sharing, Masters -> Bank Accounts.
+    ("dms.role.view", "dms", "users", "Roles", "See DMS's roles"),
+    ("dms.role.create", "dms", "users", "Roles", "Build a DMS role"),
+    ("dms.role.update", "dms", "users", "Roles", "Edit a DMS role"),
+    ("dms.role.delete", "dms", "users", "Roles", "Delete a DMS role"),
+    ("dms.sharing.view", "dms", "positions", "Sharing", "See how records are shared"),
+    ("dms.sharing.update", "dms", "positions", "Sharing", "Change how records are shared"),
+    ("dms.bank_account.view", "dms", "masters", "Bank Accounts", "See the bank accounts"),
+    ("dms.bank_account.create", "dms", "masters", "Bank Accounts", "Add a bank account"),
+    ("dms.bank_account.update", "dms", "masters", "Bank Accounts", "Edit a bank account"),
+    ("dms.bank_account.delete", "dms", "masters", "Bank Accounts", "Delete a bank account"),
     # --- CRM ----------------------------------------------------------------
     #
     # ONE PERMISSION, deliberately. CRM is built after DMS ships, and designing
@@ -293,6 +342,16 @@ _OWNER_ONLY = [
     "dms.item.create",
     "dms.item.update",
     "dms.item.deactivate",
+    "dms.role.view",
+    "dms.role.create",
+    "dms.role.update",
+    "dms.role.delete",
+    "dms.sharing.view",
+    "dms.sharing.update",
+    "dms.bank_account.view",
+    "dms.bank_account.create",
+    "dms.bank_account.update",
+    "dms.bank_account.delete",
 ]
 
 _DMS_READS = [
@@ -308,6 +367,7 @@ _DMS_EXPORTS = [
 # SOFTWARE there (C36). So Manager gets everything operational and none of the
 # user management, and tech support is handled rather than staffed.
 _MANAGER = [
+    "dms.dashboard.view",
     *_SALES,
     *_SERVICE,
     "dms.ticket.view",
@@ -373,7 +433,17 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
         # The three reads are not decoration: this role is granted THROUGH DMS,
         # so without them the app it arrives with would show an empty sidebar.
         # Supporting software you cannot see is not a job.
-        [*_ADMIN_PEOPLE, "dms.enquiry.view", "dms.jobcard.view", "dms.ticket.view"],
+        [
+            *_ADMIN_PEOPLE,
+            "dms.dashboard.view",
+            "dms.enquiry.view",
+            # What `dms.enquiry.view` opened before `permissions/0029`.
+            "dms.order.view",
+            "dms.techno_commercial.view",
+            "dms.techno_commercial.download",
+            "dms.jobcard.view",
+            "dms.ticket.view",
+        ],
     ),
     "dms.sales_representative": (
         "Sales representative",
@@ -395,6 +465,19 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
             "dms.customer.view",
             "dms.customer.create",
             "dms.customer.update",
+            # What their checks opened before `permissions/0029` (2026-11-28).
+            "dms.dashboard.view",
+            "dms.enquiry.add_followup",
+            "dms.enquiry.edit_followup",
+            "dms.enquiry.delete_followup",
+            "dms.quotation.send",
+            "dms.quotation.download",
+            "dms.quotation.print",
+            "dms.techno_commercial.view",
+            "dms.techno_commercial.create",
+            "dms.techno_commercial.update",
+            "dms.techno_commercial.download",
+            "dms.commission.view",
         ],
     ),
     "dms.service_advisor": (
@@ -417,6 +500,7 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
             "dms.vehicle.create",
             "dms.vehicle.update",
             "dms.customer.view",
+            "dms.dashboard.view",
         ],
     ),
     "dms.technician": (
@@ -424,14 +508,20 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
         "dms",
         "unit",
         "Carries out the work recorded on job cards.",
-        ["dms.jobcard.view", "dms.jobcard.update", "dms.jobcard.close", "dms.vehicle.view"],
+        [
+            "dms.jobcard.view",
+            "dms.jobcard.update",
+            "dms.jobcard.close",
+            "dms.vehicle.view",
+            "dms.dashboard.view",
+        ],
     ),
     "dms.tech_support": (
         "Tech support",
         "dms",
         "unit",
         "Support tickets.",
-        [*_TICKETS, "dms.customer.view"],
+        [*_TICKETS, "dms.customer.view", "dms.dashboard.view"],
     ),
     "dms.fleet_viewer": (
         "Fleet viewer",
@@ -442,7 +532,14 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
         # resolve_allowed_territories() returns unrestricted, so they see everything.
         # Exports are included because reporting across the group is the whole
         # point of the role -- "changes nothing" is about writes.
-        [*_DMS_READS, *_DMS_EXPORTS],
+        [
+            *_DMS_READS,
+            *_DMS_EXPORTS,
+            # Reads that are not `.view` (`permissions/0029`).
+            "dms.quotation.download",
+            "dms.quotation.print",
+            "dms.techno_commercial.download",
+        ],
     ),
     "dms.group_operations": (
         "Group operations",

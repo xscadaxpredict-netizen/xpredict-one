@@ -1,0 +1,226 @@
+"""
+DMS on the section tree (C79; `permissions/0029`, 2026-11-28): Home, Items,
+Sales and the gear's modules. Site Services, Installation & Tech Support,
+E-Commerce and Tools are HELD (the owner) -- no sections, permissions unlinked.
+
+WRITTEN OUT, not read from the migration: a test that read the same list it
+checks would pass for anything.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from core.permissions.models import AppSection, Permission, Role
+
+pytestmark = pytest.mark.django_db
+
+# Every DMS permission on the tree: code -> (section code, action code).
+LINKED = {
+    "dms.dashboard.view": ("dashboard", "view"),
+    "dms.item.view": ("item", "view"),
+    "dms.item.create": ("item", "create"),
+    "dms.item.update": ("item", "update"),
+    "dms.item.deactivate": ("item", "deactivate"),
+    "dms.customer.view": ("customer", "view"),
+    "dms.customer.create": ("customer", "create"),
+    "dms.customer.update": ("customer", "update"),
+    "dms.enquiry.view": ("enquiry", "view"),
+    "dms.enquiry.create": ("enquiry", "create"),
+    "dms.enquiry.update": ("enquiry", "update"),
+    "dms.enquiry.delete": ("enquiry", "delete"),
+    "dms.enquiry.add_followup": ("enquiry", "add_followup"),
+    "dms.enquiry.edit_followup": ("enquiry", "edit_followup"),
+    "dms.enquiry.delete_followup": ("enquiry", "delete_followup"),
+    "dms.enquiry.assign": ("enquiry", "assign"),
+    "dms.quotation.view": ("quotation", "view"),
+    "dms.quotation.create": ("quotation", "create"),
+    "dms.quotation.update": ("quotation", "update"),
+    "dms.quotation.delete": ("quotation", "delete"),
+    "dms.quotation.send": ("quotation", "send"),
+    "dms.quotation.download": ("quotation", "download"),
+    "dms.quotation.print": ("quotation", "print"),
+    "dms.order.view": ("order", "view"),
+    "dms.order.confirm": ("order", "confirm"),
+    "dms.order.unconfirm": ("order", "unconfirm"),
+    "dms.techno_commercial.view": ("techno_commercial", "view"),
+    "dms.techno_commercial.create": ("techno_commercial", "create"),
+    "dms.techno_commercial.update": ("techno_commercial", "update"),
+    "dms.techno_commercial.delete": ("techno_commercial", "delete"),
+    "dms.techno_commercial.download": ("techno_commercial", "download"),
+    "dms.commission.view": ("commission", "view"),
+    "dms.commission.record_payout": ("commission", "record_payout"),
+    "dms.user.view": ("user", "view"),
+    "dms.user.create": ("user", "create"),
+    "dms.user.update": ("user", "update"),
+    "dms.user.deactivate": ("user", "deactivate"),
+    "dms.user.delete": ("user", "delete"),
+    "dms.role.view": ("role", "view"),
+    "dms.role.create": ("role", "create"),
+    "dms.role.update": ("role", "update"),
+    "dms.role.delete": ("role", "delete"),
+    "dms.territory.view": ("territory", "view"),
+    "dms.territory.create": ("territory", "create"),
+    "dms.territory.update": ("territory", "update"),
+    "dms.territory.set_status": ("territory", "set_status"),
+    "dms.territory.delete": ("territory", "delete"),
+    "dms.position.view": ("position", "view"),
+    "dms.position.create": ("position", "create"),
+    "dms.position.update": ("position", "update"),
+    "dms.position.delete": ("position", "delete"),
+    "dms.sharing.view": ("sharing", "view"),
+    "dms.sharing.update": ("sharing", "update"),
+    "dms.bank_account.view": ("bank_account", "view"),
+    "dms.bank_account.create": ("bank_account", "create"),
+    "dms.bank_account.update": ("bank_account", "update"),
+    "dms.bank_account.delete": ("bank_account", "delete"),
+}
+
+# The gear's: held by no role, the owner alone (by rule).
+OWNER_ONLY = {
+    code
+    for code, (section, _action) in LINKED.items()
+    if section
+    in {"item", "user", "role", "territory", "position", "sharing", "bank_account"}
+}
+
+
+def tree() -> list[tuple[str, str, str, str | None]]:
+    """(level, code, name, parent code), parents first, siblings in order."""
+    rows = []
+
+    def walk(parent):
+        for section in AppSection.objects.filter(app_id="dms", parent=parent).order_by(
+            "display_order"
+        ):
+            rows.append((section.level, section.code, section.name, parent and parent.code))
+            walk(section)
+
+    walk(None)
+    return rows
+
+
+def held(role_code: str) -> set[str]:
+    return set(
+        Role.objects.get(code=role_code, organization_id__isnull=True).permissions.values_list(
+            "code", flat=True
+        )
+    )
+
+
+class TestTheTree:
+    def test_is_the_sidebars_and_the_gears(self):
+        assert tree() == [
+            ("module", "home", "Home", None),
+            ("sub_module", "dashboard", "Dashboard", "home"),
+            ("module", "items", "Items", None),
+            ("sub_module", "item", "Items", "items"),
+            ("module", "sales", "Sales", None),
+            ("sub_module", "customer", "Customers", "sales"),
+            ("sub_module", "enquiry", "Enquiries", "sales"),
+            ("sub_module", "quotation", "Quotations", "sales"),
+            ("sub_module", "order", "Confirmed Orders", "sales"),
+            ("sub_module", "techno_commercial", "Techno-Commercial", "sales"),
+            ("sub_module", "commission", "Commissions", "sales"),
+            ("module", "users_and_roles", "Users & Roles", None),
+            ("sub_module", "user", "Users", "users_and_roles"),
+            ("sub_module", "role", "Roles", "users_and_roles"),
+            ("module", "security_and_controls", "Security & Controls", None),
+            ("sub_module", "territory", "Territory Management", "security_and_controls"),
+            (
+                "sub_module",
+                "position_and_sharing",
+                "Position and Sharing",
+                "security_and_controls",
+            ),
+            ("tab", "position", "Position", "position_and_sharing"),
+            ("tab", "sharing", "Sharing", "position_and_sharing"),
+            ("module", "masters", "Masters", None),
+            ("sub_module", "bank_account", "Bank Accounts", "masters"),
+        ]
+
+    def test_the_held_modules_have_no_sections(self):
+        held_words = {"site_services", "service", "tech_support", "ecommerce", "tools"}
+        assert not AppSection.objects.filter(app_id="dms", code__in=held_words).exists()
+
+
+class TestThePermissions:
+    def test_every_linked_one_is_this_list(self):
+        linked = {
+            p.code: (p.section.code, p.action_id)
+            for p in Permission.objects.filter(
+                app_id="dms", section__isnull=False
+            ).select_related("section")
+        }
+
+        assert linked == LINKED
+
+    def test_the_held_modules_and_the_dead_codes_stay_unlinked(self):
+        unlinked = set(
+            Permission.objects.filter(app_id="dms", section__isnull=True).values_list(
+                "code", flat=True
+            )
+        )
+
+        assert {
+            "dms.jobcard.view",
+            "dms.appointment.view",
+            "dms.ticket.view",
+            "dms.manual.manage",
+            "dms.store_order.create",
+            "dms.calculator.manage",
+            "dms.enquiry.close",
+            "dms.quotation.approve",
+            "dms.order.create",
+        } <= unlinked
+        assert not unlinked & set(LINKED)
+
+
+class TestWhoHoldsThem:
+    """Switching the checks to these codes changes nothing for any built-in role."""
+
+    def test_the_gears_are_held_by_no_role(self):
+        for role in Role.objects.filter(app_id="dms"):
+            assert not held(role.code) & OWNER_ONLY, role.code
+
+    def test_every_dms_role_sees_the_dashboard(self):
+        for role in Role.objects.filter(app_id="dms", organization_id__isnull=True):
+            assert "dms.dashboard.view" in held(role.code), role.code
+
+    def test_a_sales_rep_keeps_what_their_checks_opened(self):
+        rep = held("dms.sales_representative")
+
+        assert {
+            "dms.enquiry.add_followup",
+            "dms.enquiry.edit_followup",
+            "dms.enquiry.delete_followup",
+            "dms.quotation.send",
+            "dms.quotation.download",
+            "dms.quotation.print",
+            "dms.commission.view",
+            "dms.techno_commercial.view",
+            "dms.techno_commercial.create",
+            "dms.techno_commercial.update",
+            "dms.techno_commercial.download",
+        } <= rep
+        # Nothing a rep could not do before: confirming, deleting, paying out.
+        assert not {
+            "dms.enquiry.delete",
+            "dms.quotation.delete",
+            "dms.order.confirm",
+            "dms.order.unconfirm",
+            "dms.commission.record_payout",
+            "dms.techno_commercial.delete",
+        } & rep
+
+    def test_a_manager_holds_every_sales_permission(self):
+        sales = {code for code, (section, _a) in LINKED.items() if section in {
+            "customer", "enquiry", "quotation", "order", "techno_commercial", "commission"
+        }}
+
+        assert sales <= held("dms.manager")
+        assert sales <= held("dms.group_operations")
+
+    def test_the_fleet_viewer_still_changes_nothing(self):
+        for code in held("dms.fleet_viewer"):
+            assert code.endswith((".view", ".export", ".download", ".print")), code

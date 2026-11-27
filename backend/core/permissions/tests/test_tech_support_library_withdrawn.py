@@ -64,9 +64,10 @@ class TestTheMigration:
         module.withdraw(django_apps, None)
 
         assert _codes("dms.tech_support") == before - {"dms.manual.manage", "dms.video.manage"}
-        # Seven left: the six ticket codes and dms.customer.view -- what
-        # production's Tech support has always held.
-        assert len(_codes("dms.tech_support")) == 7
+        # Eight left: the six ticket codes, dms.customer.view -- what
+        # production's Tech support has always held -- and the Dashboard, every
+        # DMS role's since `permissions/0029` (2026-11-28).
+        assert len(_codes("dms.tech_support")) == 8
         # The organisation-level role keeps the library. Withdrawing by
         # permission alone, without the role, would have taken it from here too.
         assert _codes("dms.group_operations") == group_ops_before
@@ -102,6 +103,7 @@ class TestTheCatalogueAgrees:
             "dms.ticket.close",
             "dms.ticket.export",
             "dms.customer.view",
+            "dms.dashboard.view",
         }
 
     def test_no_dealer_role_in_the_catalogue_lists_the_library(self):

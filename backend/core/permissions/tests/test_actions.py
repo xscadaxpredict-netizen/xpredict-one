@@ -104,7 +104,8 @@ class TestBasicAndSpecial:
             assert action.kind == ActionKind.BASIC
 
     def test_save_marks_every_other_verb_special(self):
-        for code in ("export", "assign", "invite"):
+        # Not seeded verbs: `assign` is DMS's since `permissions/0029`.
+        for code in ("export", "archive", "invite"):
             assert Action.objects.create(code=code, name=code.title()).kind == ActionKind.SPECIAL
 
     def test_save_ignores_a_kind_it_was_handed(self):

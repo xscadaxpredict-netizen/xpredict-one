@@ -100,6 +100,33 @@ def sub(code, *tabs) -> dict:
 # the owner's: Organization, App Management, User Management (C78). Spelled
 # out, not read from the database: a test comparing the payload with
 # `AppSection.objects.all()` would pass for an empty tree.
+# DMS's tree (`permissions/0029`, 2026-11-28) in menu order, then the HELD
+# modules' old words -- what the owner, holding everything, is sent.
+WHOLE_DMS = [
+    module("home", sub("dashboard")),
+    module("items", sub("item")),
+    module(
+        "sales",
+        sub("customer"),
+        sub("enquiry"),
+        sub("quotation"),
+        sub("order"),
+        sub("techno_commercial"),
+        sub("commission"),
+    ),
+    module("users_and_roles", sub("user"), sub("role")),
+    module(
+        "security_and_controls",
+        sub("territory"),
+        sub("position_and_sharing", "position", "sharing"),
+    ),
+    module("masters", sub("bank_account")),
+    module("ecommerce"),
+    module("service"),
+    module("tech-support"),
+    module("tools"),
+]
+
 WHOLE_ADMIN_PANEL = [
     module("organization", sub("profile", "organization_info")),
     module("app_management", sub("application")),
@@ -240,25 +267,15 @@ class TestTheOwner:
         assert dms.accessible is True
         # `users`: DMS settings' Users page (`dms.user.view`, `permissions/0021`),
         # which no role holds -- the owner reaches it by this same rule.
-        assert codes(dms.modules) == [
-            "ecommerce",
-            # DMS -> Items (`dms.item.view`, owner only, `permissions/0028`, 2026-11-27).
-            "items",
-            # The position chart (`dms.position.view`, owner only, 2026-11-25).
-            "positions",
-            "sales",
-            "service",
-            "tech-support",
-            "territories",
-            "tools",
-            "users",
-        ]
+        # DMS's tree, then the held modules' old words (`permissions/0029`).
+        assert tree(dms.modules) == WHOLE_DMS
         assert dms.permissions == sorted(
             Permission.objects.filter(app=AppCode.DMS).values_list("code", flat=True)
         )
         # 56: Timer Calculation's permission went with the feature (`main`'s
         # `permissions/0005`, merged 2026-11-26). 60: Items' four (`permissions/0028`).
-        assert len(dms.permissions) == 60
+        # 87: DMS on the section tree (`permissions/0029`, 2026-11-28).
+        assert len(dms.permissions) == 87
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """
@@ -411,10 +428,20 @@ class TestTheDealerAdmin:
 
         dms = app_of(me(user), "acme-motors", AppCode.DMS)
 
-        assert codes(dms.modules) == ["sales", "service", "tech-support"]
+        assert tree(dms.modules) == [
+            module("home", sub("dashboard")),
+            module("sales", sub("enquiry"), sub("order"), sub("techno_commercial")),
+            module("service"),
+            module("tech-support"),
+        ]
+        # The Dashboard and what `dms.enquiry.view` opened before `permissions/0029`.
         assert sorted(dms.permissions) == [
+            "dms.dashboard.view",
             "dms.enquiry.view",
             "dms.jobcard.view",
+            "dms.order.view",
+            "dms.techno_commercial.download",
+            "dms.techno_commercial.view",
             "dms.ticket.view",
         ]
 
@@ -449,7 +476,7 @@ class TestSomebodyWithNoAdministration:
 
         assert app_of(payload, "acme-motors", AppCode.ADMIN).accessible is False
         assert app_of(payload, "acme-motors", AppCode.ADMIN).permissions == []
-        assert codes(app_of(payload, "acme-motors", AppCode.DMS).modules) == ["sales"]
+        assert codes(app_of(payload, "acme-motors", AppCode.DMS).modules) == ["home", "sales"]
 
 
 class TestASubscriptionThatLapsed:
@@ -743,31 +770,21 @@ class TestTheAdminPanelTree:
         assert admin.modules == []
 
 
-class TestAnAppNotOnTheTreeYet:
-    def test_dms_modules_keep_their_words_with_no_sub_modules(self):
+class TestAnAppPartlyOnTheTree:
+    def test_dms_sends_its_tree_then_the_held_modules_words(self):
         """
-        C79, amended: DMS moves onto the section tree later. Until then its
-        modules are the old words, in the same shape as every other app.
+        DMS's Home, Items, Sales and gear are on the section tree
+        (`permissions/0029`, 2026-11-28); Site Services, Tech Support,
+        E-Commerce and Tools are held, their permissions unlinked -- so they
+        come after the tree as their old words, with no sub-modules, exactly
+        as before. An unlinked permission in a module the tree already sent
+        (`dms.enquiry.close`, module `sales`) adds nothing.
         """
         result = found()
 
         dms = app_of(me(result.user), result.organization.slug, AppCode.DMS)
 
-        assert tree(dms.modules) == [
-            module("ecommerce"),
-            # DMS -> Items (`dms.item.view`, owner only, 2026-11-27).
-            module("items"),
-            # The position chart (`dms.position.view`, owner only, 2026-11-25).
-            module("positions"),
-            module("sales"),
-            module("service"),
-            module("tech-support"),
-            # Territory Management (`dms.territory.view`, owner only, 2026-11-24).
-            module("territories"),
-            module("tools"),
-            # DMS settings' Users page (`dms.user.view`, owner only, 2026-11-23).
-            module("users"),
-        ]
+        assert tree(dms.modules) == WHOLE_DMS
 
     def test_an_app_nobody_can_open_reports_no_modules(self):
         result = found()
@@ -832,7 +849,10 @@ class TestTheMeEndpoint:
         }
         assert set(apps["admin"]["role"]) == {"code", "name"}
         assert apps["admin"]["modules"] == WHOLE_ADMIN_PANEL
-        assert apps["dms"]["modules"][0] == {"code": "ecommerce", "sub_modules": []}
+        assert apps["dms"]["modules"][0] == {
+            "code": "home",
+            "sub_modules": [{"code": "dashboard", "tabs": []}],
+        }
 
 
 class TestSomebodyWithNoApp:

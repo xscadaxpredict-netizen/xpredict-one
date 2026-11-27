@@ -62,7 +62,7 @@ def tree(app: str) -> list[tuple[str, str, str, str | None]]:
 
 
 class TestTheActions:
-    def test_the_four_basic_then_the_ten_special(self):
+    def test_the_four_basic_then_the_specials(self):
         assert list(Action.objects.values_list("code", "kind")) == [
             ("view", ActionKind.BASIC),
             ("create", ActionKind.BASIC),
@@ -78,6 +78,18 @@ class TestTheActions:
             ("assign_admin", ActionKind.SPECIAL),
             ("unassign_admin", ActionKind.SPECIAL),
             ("edit_app", ActionKind.SPECIAL),
+            # DMS's, from `permissions/0029` (2026-11-28; `test_dms_sections.py`).
+            ("add_followup", ActionKind.SPECIAL),
+            ("edit_followup", ActionKind.SPECIAL),
+            ("delete_followup", ActionKind.SPECIAL),
+            ("assign", ActionKind.SPECIAL),
+            ("send", ActionKind.SPECIAL),
+            ("download", ActionKind.SPECIAL),
+            ("print", ActionKind.SPECIAL),
+            ("confirm", ActionKind.SPECIAL),
+            ("unconfirm", ActionKind.SPECIAL),
+            ("record_payout", ActionKind.SPECIAL),
+            ("set_status", ActionKind.SPECIAL),
         ]
 
 
@@ -97,16 +109,14 @@ class TestTheAdminPanelsSections:
             ("tab", "role", "Roles", "admins_and_roles"),
         ]
 
-    def test_dms_has_none_yet(self):
-        """C79, amended: DMS joins when the owner restructures it."""
-        assert not AppSection.objects.filter(app_id="dms").exists()
-
 
 class TestThePermissions:
     def test_are_the_owners_final_list_each_linked(self):
         linked = {
             p.code: (p.section.code, p.action_id)
-            for p in Permission.objects.filter(section__isnull=False).select_related("section")
+            for p in Permission.objects.filter(
+                app_id="admin", section__isnull=False
+            ).select_related("section")
         }
 
         assert linked == FINAL
@@ -131,9 +141,6 @@ class TestThePermissions:
         Dealers screen (`permissions/0026`, 2026-11-25).
         """
         assert not Permission.objects.filter(app_id="admin", section__isnull=True).exists()
-
-    def test_dms_stays_unlinked(self):
-        assert not Permission.objects.filter(app_id="dms", section__isnull=False).exists()
 
 
 class TestWhoHoldsThem:
