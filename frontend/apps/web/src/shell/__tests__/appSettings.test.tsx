@@ -254,7 +254,6 @@ describe("DMS settings", () => {
     );
     const pages = [
       ["Bank Accounts", "bank-accounts"],
-      ["Product Catalog", "product-catalog"],
       ["User Manuals", "user-manuals"],
       ["Machine Videos", "machine-videos"],
       ["Marketing Kit", "marketing-kit"],

@@ -7,6 +7,9 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.api import TenantAPIView
+from core.organizations.models import Territory
+from core.permissions.models import AppCode
+from shared.exceptions import ConflictError
 
 from .. import selectors, services
 from ..models import Customer, Enquiry
@@ -20,7 +23,9 @@ from .serializers import (
     EnquiryReadSerializer,
     EnquiryUpdateSerializer,
     FollowupCreateSerializer,
-    ProductCatalogWriteSerializer,
+    ItemReadSerializer,
+    ItemStatusSerializer,
+    ItemWriteSerializer,
     ProductPresetReadSerializer,
     QuotationCreateSerializer,
     TechnoCommercialDocumentReadSerializer,
@@ -341,8 +346,13 @@ class BankAccountDetailView(TenantAPIView):
 
 
 class ProductPresetListView(TenantAPIView):
+    """
+    The quote form's item picker: active items the person may see, on
+    `dms.enquiry.view` (quoting needs no Items permission). Read only: items
+    are added and edited in DMS -> Items (`ItemListCreateView`, 2026-11-27).
+    """
+
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.confirm"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         products = selectors.list_products()
@@ -350,61 +360,110 @@ class ProductPresetListView(TenantAPIView):
             ProductPresetReadSerializer(products, many=True, context={"request": request}).data
         )
 
+
+class _ItemView(TenantAPIView):
+    """What every Items endpoint needs: who is organisation-level, and names."""
+
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
+
+    def organisation_level(self, request: Request) -> bool:
+        # Filing at the top of DMS's tree is being organisation-level (the
+        # owner, an organisation admin, anyone placed at the root).
+        root = Territory.objects.root_for(self.organization, AppCode.DMS)
+        return request.territory_id is not None and str(request.territory_id) == str(root.pk)
+
+    def item_context(self, request: Request, items) -> dict:
+        ids = {item.territory_id for item in items if item.territory_id}
+        names = dict(
+            Territory.objects.filter(organization=self.organization, pk__in=ids).values_list(
+                "pk", "name"
+            )
+        )
+        return {
+            "request": request,
+            "territory_names": names,
+            "organisation_name": self.organization.name,
+        }
+
+    def respond(self, request: Request, item_id, *, status_code=status.HTTP_200_OK) -> Response:
+        item = selectors.get_item(item_id=item_id)
+        if item is None:
+            raise NotFound("Item not found.")
+        context = self.item_context(request, [item])
+        return Response(ItemReadSerializer(item, context=context).data, status=status_code)
+
+
+class ItemListCreateView(_ItemView):
+    """
+    DMS -> Items (the owner, 2026-11-27). GET: every item the person may see.
+    POST: New Item -- filed at the organisation when the person is
+    organisation-level (company-wide, Public: Read), else at their territory.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.item.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.item.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        items = list(selectors.list_items())
+        context = self.item_context(request, items)
+        return Response(ItemReadSerializer(items, many=True, context=context).data)
+
     def post(self, request: Request, org_slug: str) -> Response:
-        payload = ProductCatalogWriteSerializer(data=request.data)
+        payload = ItemWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-
-        is_org_admin = bool(
-            self.is_org_admin
-        )
-        is_global_param = payload.validated_data.pop("is_global", None)
-
-        if is_org_admin:
-            # Org owner/admin creates Global OEM item unless explicitly told otherwise
-            territory_id = None if is_global_param is not False else request.territory_id
+        data = dict(payload.validated_data)
+        data.pop("remove_image", None)
+        if self.organisation_level(request):
+            territory_id = None  # the organisation's: company-wide, Public: Read
+        elif request.territory_id is not None:
+            territory_id = request.territory_id  # the person's own place: Private
         else:
-            # Dealer user always creates a dealer item
-            territory_id = request.territory_id
-
-        product = services.create_product_catalog(
-            territory_id=territory_id,
-            actor_user_id=request.user.id,
-            **payload.validated_data,
+            raise ConflictError(
+                code="no_home",
+                message="You have no territory in DMS yet, so there is nowhere to file an item.",
+            )
+        item = services.create_item(
+            territory_id=territory_id, actor_user_id=request.user.id, **data
         )
-        return Response(
-            ProductPresetReadSerializer(product, context={"request": request}).data,
-            status=status.HTTP_201_CREATED,
-        )
+        return self.respond(request, item.id, status_code=status.HTTP_201_CREATED)
 
 
-class ProductPresetDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+class ItemDetailView(_ItemView):
+    """One item: GET to read, PATCH to edit (`dms.item.update`). No delete."""
 
-    def patch(self, request: Request, org_slug: str, pk: str) -> Response:
-        payload = ProductCatalogWriteSerializer(data=request.data, partial=True)
+    required_permissions: ClassVar[list[str]] = ["dms.item.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["dms.item.update"]}
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return self.respond(request, pk)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        payload = ItemWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
-        is_org_admin = bool(
-            self.is_org_admin
-        )
-        product = services.update_product_catalog(
-            product_id=pk,
+        services.update_item(
+            item_id=pk,
             actor_user_id=request.user.id,
-            request_unit_id=request.territory_id,
-            is_org_admin=is_org_admin,
+            organisation_level=self.organisation_level(request),
             **payload.validated_data,
         )
-        return Response(ProductPresetReadSerializer(product, context={"request": request}).data)
+        return self.respond(request, pk)
 
-    def delete(self, request: Request, org_slug: str, pk: str) -> Response:
-        is_org_admin = bool(
-            self.is_org_admin
+
+class ItemStatusView(_ItemView):
+    """Mark inactive / active again (`dms.item.deactivate`)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.item.view", "dms.item.deactivate"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        payload = ItemStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.set_item_active(
+            item_id=pk,
+            actor_user_id=request.user.id,
+            organisation_level=self.organisation_level(request),
+            active=payload.validated_data["active"],
         )
-        services.delete_product_catalog(
-            product_id=pk,
-            request_unit_id=request.territory_id,
-            is_org_admin=is_org_admin,
-        )
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        return self.respond(request, pk)
 
 
 class EnquiryConfirmAmcView(TenantAPIView):

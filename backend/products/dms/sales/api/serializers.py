@@ -89,6 +89,7 @@ class QuotationItemReadSerializer(serializers.ModelSerializer):
             "product_id",
             "description",
             "hsn",
+            "unit",
             "base_price",
             "margin",
             "gst_rate",
@@ -297,9 +298,7 @@ class BankAccountReadSerializer(serializers.ModelSerializer):
 
 
 class ProductPresetReadSerializer(serializers.ModelSerializer):
-    type = serializers.CharField(source="product_type")
     hsn = serializers.CharField(source="hsn_code")
-    specs = serializers.SerializerMethodField()
     image = serializers.FileField(read_only=True)
     is_global = serializers.BooleanField(read_only=True)
     ownership = serializers.SerializerMethodField()
@@ -314,20 +313,23 @@ class ProductPresetReadSerializer(serializers.ModelSerializer):
             "unit_id",
             "is_global",
             "ownership",
-            "type",
             "name",
-            "category",
-            "description",
+            # Items (2026-11-27): the item, then its sales and purchase information.
+            "item_code",
+            "item_type",
+            "unit",
             "hsn",
+            "image",
+            "is_active",
+            "is_sellable",
             "base_price",
             "gst_rate",
-            "specs",
-            "image",
+            "sales_description",
+            "is_purchasable",
+            "cost_price",
+            "purchase_description",
         ]
         read_only_fields = fields
-
-    def get_specs(self, obj) -> list[str]:
-        return list(obj.specs.order_by("sort_order").values_list("spec_value", flat=True))
 
     def get_ownership(self, obj) -> str:
         return "OEM" if obj.territory_id is None else "DEALER"
@@ -345,18 +347,83 @@ class BankAccountWriteSerializer(serializers.Serializer):
     is_active = serializers.BooleanField(required=False, default=True)
 
 
-class ProductCatalogWriteSerializer(serializers.Serializer):
-    type = serializers.CharField(max_length=10, source="product_type")
-    # Usually matches description in frontend
-    name = serializers.CharField(max_length=255, required=False, allow_blank=True)
-    description = serializers.CharField(required=False, allow_blank=True)
+class ItemReadSerializer(ProductPresetReadSerializer):
+    """DMS -> Items: an item, where it is filed, and how many quotes use it."""
+
+    quote_count = serializers.IntegerField(read_only=True, default=0)
+    territory_name = serializers.SerializerMethodField()
+    # Inventory (2026-11-27): the opening stock until movements are decided.
+    stock_on_hand = serializers.DecimalField(
+        max_digits=12, decimal_places=2, read_only=True, allow_null=True
+    )
+
+    class Meta(ProductPresetReadSerializer.Meta):
+        fields = [
+            *ProductPresetReadSerializer.Meta.fields,
+            "track_inventory",
+            "opening_stock",
+            "reorder_point",
+            "stock_on_hand",
+            "quote_count",
+            "territory_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_territory_name(self, obj) -> str:
+        # The view passes the names (control plane); the organisation's own
+        # items are filed at the top, under the organisation's name.
+        names = self.context.get("territory_names", {})
+        if obj.territory_id is None:
+            return self.context.get("organisation_name", "")
+        return names.get(obj.territory_id, "")
+
+
+class ItemWriteSerializer(serializers.Serializer):
+    """
+    New Item / Edit Item. Shape only; a name, a unique code, the unit list,
+    "sales or purchase information" and a price for each section switched on
+    are the services' rules. Multipart (an image) or JSON.
+    """
+
+    name = serializers.CharField(max_length=255, allow_blank=True)
+    item_code = serializers.CharField(
+        max_length=40, required=False, allow_blank=True, allow_null=True
+    )
+    item_type = serializers.CharField(max_length=10, required=False)
+    unit = serializers.CharField(max_length=20, required=False, allow_blank=True)
     hsn = serializers.CharField(max_length=20, source="hsn_code", required=False, allow_blank=True)
-    base_price = serializers.DecimalField(max_digits=12, decimal_places=2)
-    gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default=18)
-    category = serializers.CharField(max_length=100, required=False, allow_blank=True)
-    specs = serializers.CharField(required=False, allow_blank=True)
+    # Sales information
+    is_sellable = serializers.BooleanField(required=False)
+    base_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=0, required=False
+    )
+    gst_rate = serializers.DecimalField(
+        max_digits=5, decimal_places=2, required=False, min_value=0, max_value=100
+    )
+    sales_description = serializers.CharField(required=False, allow_blank=True)
+    # Purchase information
+    is_purchasable = serializers.BooleanField(required=False)
+    cost_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True
+    )
+    purchase_description = serializers.CharField(required=False, allow_blank=True)
+    # Inventory (no accounts): goods only, opening stock fixed once saved --
+    # the services rules.
+    track_inventory = serializers.BooleanField(required=False)
+    opening_stock = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True
+    )
+    reorder_point = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True
+    )
     image = serializers.FileField(required=False, allow_null=True)
-    is_global = serializers.BooleanField(required=False, allow_null=True)
+    remove_image = serializers.BooleanField(required=False, default=False)
+
+
+class ItemStatusSerializer(serializers.Serializer):
+    active = serializers.BooleanField()
 
 
 class EnquiryCreateSerializer(serializers.Serializer):
@@ -408,6 +475,7 @@ class QuotationItemCreateSerializer(serializers.Serializer):
     product_id = serializers.UUIDField(required=False, allow_null=True)
     description = serializers.CharField(max_length=500)
     hsn = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    unit = serializers.CharField(max_length=20, required=False, allow_blank=True)
     base_price = serializers.DecimalField(max_digits=12, decimal_places=2)
     margin = serializers.DecimalField(max_digits=5, decimal_places=2)
     gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2)

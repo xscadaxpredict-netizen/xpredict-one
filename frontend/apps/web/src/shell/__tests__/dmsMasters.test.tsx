@@ -4,7 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
@@ -94,13 +94,12 @@ describe("Masters in the list format", () => {
     expect(screen.getByRole("button", { name: /Add Bank Account/ })).toBeInTheDocument();
   });
 
-  it("opens a product beside the catalog at its own address", async () => {
-    renderRoute({ path: "/acme-motors/dms/settings/product-catalog/p1", children: screens });
+  it("sends Product Catalog's old address to DMS -> Items (2026-11-27)", async () => {
+    const { router } = renderRoute({
+      path: "/acme-motors/dms/settings/product-catalog/p1",
+      children: screens,
+    });
 
-    expect(await screen.findByRole("heading", { level: 2, name: "STP Machine" })).toBeInTheDocument();
-    const details = screen.getByRole("tabpanel");
-    expect(within(details).getByText("842121")).toBeInTheDocument();
-    expect(within(details).getByText("10 KLD")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "STP Machine" })).toHaveAttribute("aria-current", "page");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/acme-motors/dms/items"));
   });
 });

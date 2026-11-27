@@ -22,7 +22,7 @@ pytestmark = pytest.mark.django_db
 
 
 class TestPermissions:
-    def test_there_are_80(self):
+    def test_there_are_84(self):
         """
         C42 settled on 48, C67 added seven, and C72 piece 1 added three
         (`admin.territory.view/create/update`, `permissions/0009`), and C78 one
@@ -38,13 +38,14 @@ class TestPermissions:
         (`admin.dealer.*`, `admin.territory.*`, `0026`, 2026-11-25), and the position
         chart's four came (`dms.position.*`, `0027`, 2026-11-25), and `main`'s
         `permissions/0005` withdrew `dms.timer_calculation.delete` with the Timer
-        Calculation feature (merged 2026-11-26). A number
+        Calculation feature (merged 2026-11-26), and Items' four came
+        (`dms.item.*`, `0028`, 2026-11-27, held by no role). A number
         that drifts is a decision nobody made -- which is exactly what this
         assertion is for, and it did its job: the seven codes were added with a
         comment saying the catalogue had grown and this test was not updated
         with them.
         """
-        assert Permission.objects.count() == 80
+        assert Permission.objects.count() == 84
 
     def test_split_by_app_as_decided(self):
         """
@@ -58,11 +59,12 @@ class TestPermissions:
         `dms.user.create` (its Invite User, `0022`), and 48 with its rows' Edit,
         Deactivate and Delete (`0023`), and 52 with Territory Management's four
         (`0024`), 53 with its Delete (`0025`), 57 with the position chart's four
-        (`0027`), 56 when `main`'s `0005` took the timer calculation's. Each app
+        (`0027`), 56 when `main`'s `0005` took the timer calculation's, 60 with
+        Items' four (`0028`). Each app
         is asserted separately so a change to one cannot quietly reach another.
         """
         assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 23
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 56
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 60
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
@@ -305,7 +307,8 @@ class TestModulesAreDerived:
         # app-admin role is designed (Q63). Named, not derived, so a module
         # nobody can reach still fails here unless somebody decides it is the
         # owner's alone. (`users` is also the Admin panel's module name.)
-        by_owner_alone = {"territories", "positions"}
+        # Items too (2026-11-27), until DMS roles are re-mapped (C73 hold).
+        by_owner_alone = {"territories", "positions", "items"}
 
         assert all_modules == by_role | by_standing | by_owner_alone
 

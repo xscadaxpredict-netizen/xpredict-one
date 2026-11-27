@@ -8,13 +8,13 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import { UNITS } from "../../items/itemWords";
 import type {
   Enquiry,
   QuotationItem,
   QuoteType,
   QuoteReferenceType,
   AmcType,
-  ProductType,
 } from "../api/types";
 import {
   useBanks,
@@ -53,14 +53,6 @@ interface QuoteFormProps {
 
 const ALL_QUOTE_TYPES: readonly QuoteType[] = ["STANDARD", "AMC"];
 
-/**
- * Which products a quote's lines may pick: a STANDARD quote sells machines and
- * spare parts (spares quotes became STANDARD, 2026-11-27); an AMC, AMC plans.
- */
-function productFits(product: ProductType, quote: QuoteType): boolean {
-  return quote === "AMC" ? product === "AMC" : product !== "AMC";
-}
-
 const REFERENCE_TYPE_LABELS: Record<QuoteReferenceType, string> = {
   ENQUIRY: "Enquiry",
   ORDER_CONFIRMATION: "Order confirmation (OC)",
@@ -77,6 +69,7 @@ const EMPTY_ITEM: QuotationItem = {
   product_id: null,
   description: "",
   hsn: "",
+  unit: "nos",
   base_price: 0,
   margin: 0,
   gst_rate: 18,
@@ -357,8 +350,11 @@ export function QuoteForm({
     newItems[index] = {
       ...targetItem,
       product_id: preset.id,
-      description: preset.description,
+      // The item's SALES description (Items, 2026-11-27).
+      description: preset.sales_description,
       hsn: preset.hsn,
+      // The item's unit (Items, 2026-11-27); the server stores it on the line.
+      unit: preset.unit ?? targetItem.unit,
       // Base price comes from the catalogue and is locked; margin is the
       // quote-maker's, so a row keeps whatever margin was already typed.
       base_price: preset.base_price,
@@ -808,8 +804,9 @@ export function QuoteForm({
               <table className={styles.itemsTable}>
                 <thead>
                   <tr>
-                    <th>Product / Description</th>
+                    <th>Item / Description</th>
                     <th style={{ width: "80px" }}>Qty</th>
+                    <th style={{ width: "90px" }}>Unit</th>
                     <th style={{ width: "120px" }}>Base (₹)</th>
                     <th style={{ width: "80px" }}>Margin %</th>
                     <th style={{ width: "80px" }}>Tax %</th>
@@ -827,16 +824,16 @@ export function QuoteForm({
                             onChange={(e) => applyPreset(e.target.value, index)}
                             defaultValue=""
                           >
-                            <option value="" disabled>Select a preset...</option>
-                            {products?.filter((p) => productFits(p.type, quoteType)).map((p) => {
-                              const isOem = p.is_global || !p.unit_id;
-                              const tag = isOem ? "[OEM]" : "[Dealer]";
-                              return (
-                                <option key={p.id} value={p.id}>
-                                  {tag} {p.name || p.description}
-                                </option>
-                              );
-                            })}
+                            <option value="" disabled>Select an item...</option>
+                            {/* DMS -> Items (2026-11-27): code · name, every sellable
+                                item for any quote type (the server sends only
+                                active items with sales information on). */}
+                            {products?.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.item_code ? `${p.item_code} · ` : ""}
+                                {p.name}
+                              </option>
+                            ))}
                           </select>
                           <input
                             required
@@ -861,6 +858,21 @@ export function QuoteForm({
                           onChange={(e) => handleItemChange(item.id, "quantity", e.target.value === "" ? 0 : parseInt(e.target.value) || 0)}
                         />
                         {msg(`items.${index}.quantity`)}
+                      </td>
+                      <td>
+                        <select
+                          className={styles.select}
+                          aria-label={`Unit of line ${String(index + 1)}`}
+                          value={item.unit || ""}
+                          onChange={(e) => handleItemChange(item.id, "unit", e.target.value)}
+                        >
+                          {!item.unit && <option value="">—</option>}
+                          {UNITS.map((unit) => (
+                            <option key={unit} value={unit}>
+                              {unit}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       <td>
                         <input

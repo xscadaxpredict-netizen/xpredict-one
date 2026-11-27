@@ -262,17 +262,23 @@ class Followup(TerritoryScopedModel):
 # ProductCatalog
 # ============================================================================
 
-class ProductType(models.TextChoices):
-    NORMAL = "NORMAL", "Normal"
-    AMC = "AMC", "AMC"
-    SPARES = "SPARES", "Spares"
+class ItemType(models.TextChoices):
+    """Goods or a service (Zoho's split; decides HSN vs SAC on screen)."""
+
+    GOODS = "GOODS", "Goods"
+    SERVICE = "SERVICE", "Service"
+
+
+#: The units an item is sold in (Items, 2026-11-27). A list, so quotes and
+#: reports read the same words; add one here when a customer needs it.
+ITEM_UNITS = ("nos", "set", "kg", "litre", "metre", "hour", "visit", "year")
 
 
 class ProductCatalogManager(models.Manager):
     """
-    Manager for products and specs.
-    Allows access to Global products (territory_id IS NULL) as well as
-    products belonging to the user's allowed business unit(s).
+    Items' sharing default (2026-11-27), until the Sharing tab: the
+    organisation's items (territory_id NULL) for everyone, a territory's for
+    its part of the tree.
     """
 
     def get_queryset(self):
@@ -292,34 +298,90 @@ class ProductCatalogManager(models.Manager):
 
 class ProductCatalog(BaseModel):
     """
-    A product in the catalog.
-    If territory_id is NULL, it is a Global OEM item visible to all dealers.
-    If territory_id is set, it is a dealer-specific local item.
+    AN ITEM (DMS -> Items, 2026-11-27), in what was the Product Catalog.
+
+    As in Zoho: the item itself (name, optional code, goods or service, unit,
+    HSN/SAC, image), then SALES INFORMATION (selling price, tax, sales
+    description) and PURCHASE INFORMATION (cost price, purchase description),
+    each switched on or off -- at least one, a database check. Only a sellable
+    item is offered on quotes. No category and no specs (`0028`).
+
+    Filed at the organisation (territory_id NULL: everyone sees it) or at a
+    territory (its part of the tree sees it).
     """
 
     territory_id = models.UUIDField(null=True, blank=True, db_index=True)
 
-    product_type = models.CharField(
-        max_length=10,
-        choices=ProductType.choices,
-        default=ProductType.NORMAL,
-    )
-    category = models.CharField(max_length=100, blank=True, default="")
+    # ITEMS (the owner, 2026-11-27): this table IS the item list. Its own
+    # code (optional; unique when given -- NULL when not, which MySQL lets
+    # repeat), Goods or Service, and the unit it is sold in.
+    item_code = models.CharField(max_length=40, null=True, blank=True, unique=True)
+    item_type = models.CharField(max_length=10, choices=ItemType.choices, default=ItemType.GOODS)
+    # Required for GOODS, optional for a SERVICE ("" = none; the owner,
+    # 2026-11-27) -- the services' rule.
+    unit = models.CharField(max_length=20, blank=True, default="nos")
+
     name = models.CharField(max_length=255)
-    description = models.TextField(blank=True, default="")
     hsn_code = models.CharField(max_length=20, blank=True, default="")
-    base_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)
     image = models.FileField(upload_to="products/images/", blank=True, default="")
     is_active = models.BooleanField(default=True)
+
+    # SALES INFORMATION: offered on quotes when switched on.
+    is_sellable = models.BooleanField(default=True)
+    base_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)  # selling price
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)  # the tax
+    sales_description = models.TextField(blank=True, default="")
+
+    # PURCHASE INFORMATION: what it costs us, when switched on.
+    is_purchasable = models.BooleanField(default=False)
+    cost_price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    purchase_description = models.TextField(blank=True, default="")
+
+    # INVENTORY (the owner, 2026-11-27, `0029`): "Track inventory for this
+    # item", as in Zoho -- GOODS only, and NO accounts (no inventory account,
+    # no valuation). Once on it stays on; the opening stock is set when
+    # tracking starts and is FIXED after (the owner). One count per item, not
+    # per territory. What raises or lowers stock is not decided yet, so stock
+    # on hand is the opening stock (`stock_on_hand`).
+    track_inventory = models.BooleanField(default=False)
+    opening_stock = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    reorder_point = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+
+    # The STORE's shelf name ("Filters"), kept for E-commerce until it is
+    # reworked; not on the Items screen.
+    category = models.CharField(max_length=100, blank=True, default="")
 
     objects = ProductCatalogManager()
     all_territories = models.Manager()
 
     class Meta:
         indexes = [
-            models.Index(fields=["territory_id", "product_type"]),
             models.Index(fields=["territory_id", "is_active"]),
+        ]
+        constraints = [
+            # Sales or purchase information, or both: an item with neither is nothing.
+            models.CheckConstraint(
+                condition=models.Q(is_sellable=True) | models.Q(is_purchasable=True),
+                name="item_is_sold_or_bought",
+            ),
+            # Stock is tracked for goods only, and a tracked item has an
+            # opening stock; an untracked one has no stock figures at all.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        track_inventory=True,
+                        item_type=ItemType.GOODS,
+                        opening_stock__isnull=False,
+                        opening_stock__gte=0,
+                    )
+                    | models.Q(
+                        track_inventory=False,
+                        opening_stock__isnull=True,
+                        reorder_point__isnull=True,
+                    )
+                ),
+                name="item_inventory_is_goods_with_opening_stock",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -329,37 +391,10 @@ class ProductCatalog(BaseModel):
     def is_global(self) -> bool:
         return self.territory_id is None
 
-
-# ============================================================================
-# ProductSpec
-# ============================================================================
-
-class ProductSpec(BaseModel):
-    """
-    A specification line for a product (e.g. "Flow Rate: 1000 LPH").
-    """
-
-    territory_id = models.UUIDField(null=True, blank=True, db_index=True)
-    product = models.ForeignKey(
-        ProductCatalog,
-        on_delete=models.CASCADE,
-        related_name="specs",
-    )
-    spec_label = models.CharField(max_length=100, blank=True, default="")
-    spec_value = models.CharField(max_length=255)
-    sort_order = models.PositiveSmallIntegerField(default=0)
-
-    objects = ProductCatalogManager()
-    all_territories = models.Manager()
-
-    class Meta:
-        ordering = ["sort_order"]
-        indexes = [
-            models.Index(fields=["territory_id", "product_id"]),
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.spec_label}: {self.spec_value}"
+    @property
+    def stock_on_hand(self):
+        """The opening stock, until stock movements are decided; None when untracked."""
+        return self.opening_stock if self.track_inventory else None
 
 
 # ============================================================================
@@ -585,6 +620,8 @@ class QuotationItem(TerritoryScopedModel):
     # Snapshot fields — locked at creation time.
     description = models.CharField(max_length=500)
     hsn_code = models.CharField(max_length=20, blank=True, default="")
+    # The item's unit when the line was written (2026-11-27); blank on older lines.
+    unit = models.CharField(max_length=20, blank=True, default="")
     locked_base_price = models.DecimalField(max_digits=12, decimal_places=2)
     locked_margin = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     locked_gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)

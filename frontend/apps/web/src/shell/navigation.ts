@@ -214,6 +214,17 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Getting Started", path: "getting-started", icon: "home", module: null },
         ],
       },
+      // ITEMS (the owner, 2026-11-27): the master list of everything DMS sells,
+      // its own section like Zoho's, right after Home. A MODULE with sub-modules
+      // (the owner, 2026-11-27: "items module and sub-module items, like Zoho"):
+      // an accordion row, today with one sub-module, Items.
+      {
+        label: "Items",
+        icon: "package",
+        items: [
+          { label: "Items", path: "items", icon: "package", permission: "dms.item.view", search: "items" },
+        ],
+      },
       // No "Configuration" group: Load Master Data moved behind the gear as
       // DMS settings -> Masters (the owner, 2026-11-25).
       {
@@ -317,7 +328,6 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "database",
         items: [
           { label: "Bank Accounts", path: "bank-accounts", icon: "card", module: null, search: "bank accounts" },
-          { label: "Product Catalog", path: "product-catalog", icon: "package", module: null, search: "products" },
           { label: "User Manuals", path: "user-manuals", icon: "book-open", module: null, search: "manuals" },
           { label: "Machine Videos", path: "machine-videos", icon: "video", module: null, search: "videos" },
           { label: "Marketing Kit", path: "marketing-kit", icon: "tag", module: null, search: "materials" },

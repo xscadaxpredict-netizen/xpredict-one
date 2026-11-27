@@ -49,6 +49,7 @@ from core.organizations.services import add_territory
 from core.permissions.models import AppCode
 from products.dms.ecommerce.models import EcommerceOrder, EcommerceOrderItem
 from products.dms.homes import DEALERSHIP_RECORD
+from products.dms.sales import services
 from products.dms.sales.models import (
     BankAccount,
     ConfirmedSite,
@@ -56,7 +57,6 @@ from products.dms.sales.models import (
     Enquiry,
     Followup,
     ProductCatalog,
-    ProductSpec,
     Quotation,
     QuotationItem,
 )
@@ -417,7 +417,7 @@ class TestThroughTheApi:
         with territory_scope(None):
             site = make_site(t.delhi_east.pk)
             product = ProductCatalog.objects.create(
-                territory_id=t.delhi_east.pk, product_type="SPARES", base_price=10
+                territory_id=t.delhi_east.pk, name="Filter", base_price=10
             )
         site_id = str(site.pk)
 
@@ -470,27 +470,22 @@ class TestThroughTheApi:
             assert self.homes(model, site=site) == {t.delhi_east.pk}, model.__name__
         assert self.homes(EcommerceOrderItem, order__site=site) == {t.delhi_east.pk}
 
-    def test_a_products_specs_live_with_the_product(self, tenant_db):
-        t, client, base = self.setup()
-
-        response = client.post(
-            f"{base}/sales/products/",
-            {
-                "type": "SPARES",
-                "base_price": "10.00",
-                "margin": "0",
-                "description": "Filter",
-                "specs": "5 micron, 10 inch",
-            },
-            format="json",
-            HTTP_X_UNIT_ID=str(t.delhi_east.pk),
-        )
-        assert response.status_code == 201, response.content
+    def test_an_item_is_filed_where_it_is_made(self, tenant_db):
+        """
+        Items (2026-11-27): an item made at a territory is that territory's.
+        Called through the service: Items' endpoints are owner-only until DMS
+        roles are re-mapped. (Items have no specs since `0028`.)
+        """
+        t, _client, _base = self.setup()
 
         with territory_scope(None):
-            product = ProductCatalog.objects.get(pk=response.json()["id"])
-        assert product.territory_id == t.delhi_east.pk
-        assert self.homes(ProductSpec, product=product) == {t.delhi_east.pk}
+            item = services.create_item(
+                territory_id=t.delhi_east.pk,
+                actor_user_id=uuid.uuid4(),
+                name="Filter",
+                base_price="10.00",
+            )
+        assert self.homes(ProductCatalog, pk=item.pk) == {t.delhi_east.pk}
 
 
 def test_dms_records_are_filed_at_the_dealership_record_kinds():

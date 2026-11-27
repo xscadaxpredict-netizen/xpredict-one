@@ -19,10 +19,11 @@ from django.db import IntegrityError
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
-from shared.exceptions import ConflictError, InvalidInputError, not_found
+from shared.exceptions import AuthorizationError, ConflictError, InvalidInputError, not_found
 
-from .exceptions import CustomerNameTakenError, TerritoryNeedsACodeError
+from .exceptions import CustomerNameTakenError, ItemCodeTakenError, TerritoryNeedsACodeError
 from .models import (
+    ITEM_UNITS,
     AgentPayout,
     AgentPayoutAttachment,
     BankAccount,
@@ -31,6 +32,7 @@ from .models import (
     Enquiry,
     EnquiryStatus,
     Followup,
+    ItemType,
     ProductCatalog,
     Quotation,
     QuotationItem,
@@ -425,7 +427,9 @@ def _locked_base_price(item: dict, previous_prices: dict) -> Decimal:
         return item.get("base_price", 0)
     if product_id in previous_prices:
         return previous_prices[product_id]
-    product = ProductCatalog.all_units.filter(id=product_id, is_active=True).first()
+    # Items the person may see (2026-11-27; was `all_units`, a name the territory
+    # rename removed, so a catalogue line crashed every save).
+    product = ProductCatalog.objects.filter(id=product_id, is_active=True).first()
     if product is None:
         raise InvalidInputError(
             message="A product on this quote no longer exists in the catalogue. "
@@ -537,6 +541,18 @@ def _refuse_if_amc_active(*, site: ConfirmedSite | None, enquiry: Enquiry, excep
             message=f"This site already has a confirmed AMC ({active.quote_no}). "
             "Unconfirm it first to quote or confirm another.",
         )
+
+
+def _line_unit(item: dict) -> str:
+    """A quote line's unit: the one typed on the line, else its item's, else none."""
+    if item.get("unit"):
+        return str(item["unit"])[:20]
+    product_id = item.get("product_id")
+    if product_id:
+        product = ProductCatalog.objects.filter(id=product_id).only("unit").first()
+        if product:
+            return product.unit
+    return ""
 
 
 def _reference_type_for(site: ConfirmedSite | None) -> str:
@@ -705,6 +721,8 @@ def save_quotation(
             product_id=item.get("product_id"),
             description=item.get("description", ""),
             hsn_code=item.get("hsn", ""),
+            # The item's unit as the line was written (Items, 2026-11-27).
+            unit=_line_unit(item),
             locked_base_price=item.get("base_price", 0),
             locked_margin=item.get("margin", 0),
             locked_gst_rate=item.get("gst_rate", 18),
@@ -1316,161 +1334,235 @@ def delete_bank_account(
     bank.delete()
 
 
+# ---- Items (the owner, 2026-11-27) -------------------------------------------
+#
+# The Product Catalog is DMS's ITEM LIST. Who sees an item is the territory
+# wall plus Items' sharing default, fixed here until the Sharing tab makes it
+# editable: an item filed at the ORGANISATION (territory_id NULL) is "Public:
+# Read" -- every territory sees it, only organisation-level people change it;
+# an item filed at a territory is "Private" -- its territory and those above
+# it see and change it (`ProductCatalogManager` does the seeing).
+
+#: What New Item / Edit may set; anything else is not the form's to change.
+ITEM_FIELDS = (
+    "name",
+    "item_code",
+    "item_type",
+    "unit",
+    "hsn_code",
+    # Sales information
+    "is_sellable",
+    "base_price",
+    "gst_rate",
+    "sales_description",
+    # Purchase information
+    "is_purchasable",
+    "cost_price",
+    "purchase_description",
+    # Inventory (no accounts)
+    "track_inventory",
+    "opening_stock",
+    "reorder_point",
+)
+
+
+def _clean_item_fields(fields: dict) -> dict:
+    cleaned = {key: value for key, value in fields.items() if key in ITEM_FIELDS}
+    for key in ("name", "hsn_code", "sales_description", "purchase_description", "unit"):
+        if key in cleaned:
+            cleaned[key] = (cleaned[key] or "").strip()
+    if "item_code" in cleaned:
+        # Optional: an empty code is no code (NULL, which may repeat).
+        cleaned["item_code"] = (cleaned["item_code"] or "").strip() or None
+    if "name" in cleaned and not cleaned["name"]:
+        raise InvalidInputError(message="An item needs a name.")
+    # "" is no unit -- allowed for a service only (_assert_goods_have_a_unit).
+    if "unit" in cleaned and cleaned["unit"] and cleaned["unit"] not in ITEM_UNITS:
+        raise InvalidInputError(message="Pick a unit from the list.", unit=cleaned["unit"])
+    if "item_type" in cleaned and cleaned["item_type"] not in ItemType.values:
+        raise InvalidInputError(message="An item is goods or a service.")
+    return cleaned
+
+
+def _assert_sold_or_bought(item: ProductCatalog) -> None:
+    """
+    SALES AND PURCHASE INFORMATION (the owner, 2026-11-27): at least one is
+    switched on (the database checks it too), and a section switched on has
+    its price -- a selling price to quote, a cost price to buy at.
+    """
+    if not item.is_sellable and not item.is_purchasable:
+        raise InvalidInputError(
+            message="Tick Sales information, Purchase information, or both.",
+            code="item_neither_sold_nor_bought",
+        )
+    if item.is_sellable and item.base_price is None:
+        raise InvalidInputError(message="Give the selling price.", code="selling_price_missing")
+    if item.is_purchasable and item.cost_price is None:
+        raise InvalidInputError(message="Give the cost price.", code="cost_price_missing")
+
+
+def _assert_goods_have_a_unit(item: ProductCatalog) -> None:
+    """The unit is required for goods and optional for a service (the owner, 2026-11-27)."""
+    if item.item_type == ItemType.GOODS and not item.unit:
+        raise InvalidInputError(code="unit_missing", message="Goods need a unit.")
+
+
+def _apply_inventory(
+    item: ProductCatalog, *, was_tracked: bool, old_opening_stock: Decimal | None, cleaned: dict
+) -> None:
+    """
+    TRACK INVENTORY (the owner, 2026-11-27), as in Zoho with no accounts:
+    goods only; once tracked an item stays tracked; the opening stock is set
+    when tracking starts (0 when not given) and is FIXED after; the reorder
+    point stays editable. An untracked item carries no stock figures.
+    """
+    if was_tracked and not item.track_inventory:
+        raise ConflictError(
+            code="inventory_tracking_stays_on",
+            message="Stock is tracked for this item, and tracking cannot be switched off.",
+        )
+    if not item.track_inventory:
+        item.opening_stock = None
+        item.reorder_point = None
+        return
+    if item.item_type != ItemType.GOODS:
+        raise InvalidInputError(
+            code="inventory_for_goods_only",
+            message="Stock is tracked for goods only, not services.",
+        )
+    if was_tracked:
+        given = cleaned.get("opening_stock", old_opening_stock)
+        if given is not None and Decimal(str(given)) != old_opening_stock:
+            raise ConflictError(
+                code="opening_stock_fixed",
+                message="The opening stock is fixed once the item is saved.",
+            )
+        item.opening_stock = old_opening_stock
+    elif item.opening_stock is None:
+        item.opening_stock = Decimal("0")
+    if item.opening_stock < 0:
+        raise InvalidInputError(
+            code="opening_stock_negative", message="Opening stock cannot be below 0."
+        )
+    if item.reorder_point is not None and item.reorder_point < 0:
+        raise InvalidInputError(
+            code="reorder_point_negative", message="The reorder point cannot be below 0."
+        )
+
+
+def _assert_item_code_free(code: str | None, *, except_id: uuid.UUID | None = None) -> None:
+    """Unique in the organisation when given, ignoring case (the column's collation)."""
+    if not code:
+        return
+    clash = ProductCatalog.all_territories.filter(item_code__iexact=code)
+    if except_id:
+        clash = clash.exclude(id=except_id)
+    if clash.exists():
+        raise ItemCodeTakenError(code)
+
+
+def _assert_may_change_item(item: ProductCatalog, *, organisation_level: bool) -> None:
+    """
+    Items' sharing default (2026-11-27): the organisation's items are Public:
+    Read -- seen by everyone, changed only at the organisation level; a
+    territory's are changed inside its part of the tree (seeing it already
+    means being there, `ProductCatalogManager`).
+    """
+    if item.territory_id is None and not organisation_level:
+        raise AuthorizationError(
+            code="item_is_the_organisations",
+            message="This item belongs to the organisation. Only the organisation can change it.",
+        )
+
+
 @tenant_atomic
-def create_product_catalog(
+def create_item(
     *,
     territory_id: uuid.UUID | None,
     actor_user_id: uuid.UUID,
-    product_type: str,
-    base_price: float,
-    name: str = "",
-    description: str = "",
-    hsn_code: str = "",
-    gst_rate: float = 18,
-    category: str = "",
-    specs: str = "",
     image=None,
-    is_global: bool | None = None,
+    **fields,
 ) -> ProductCatalog:
-    if is_global is True:
-        territory_id = None
-
-    if not name and description:
-        name = description[:255]
-
-    product = ProductCatalog.objects.create(
-        territory_id=territory_id,
-        created_by_user_id=actor_user_id,
-        product_type=product_type,
-        name=name,
-        description=description,
-        hsn_code=hsn_code,
-        base_price=base_price,
-        gst_rate=gst_rate,
-        category=category,
-    )
-
+    """
+    New Item. Filed at `territory_id`: None for the organisation (company-wide,
+    Public: Read), else the creator's territory (Private).
+    """
+    cleaned = _clean_item_fields(fields)
+    if not cleaned.get("name"):
+        raise InvalidInputError(message="An item needs a name.")
+    item = ProductCatalog(territory_id=territory_id, created_by_user_id=actor_user_id, **cleaned)
+    if "base_price" not in cleaned and item.is_sellable:
+        item.base_price = None  # not given: _assert_sold_or_bought says so
+    _assert_sold_or_bought(item)
+    _assert_goods_have_a_unit(item)
+    _apply_inventory(item, was_tracked=False, old_opening_stock=None, cleaned=cleaned)
+    _assert_item_code_free(item.item_code)
     if image:
-        product.image = image
-        product.save()
-
-    if specs:
-        spec_list = [s.strip() for s in specs.split(",") if s.strip()]
-        for idx, spec in enumerate(spec_list):
-            from .models import ProductSpec
-
-            ProductSpec.objects.create(
-                product=product,
-                # A spec lives with its product: global with a global one, a
-                # dealer's with a dealer's (merge, 2026-11-23 -- `main` left it
-                # global, visible to every dealer).
-                territory_id=product.territory_id,
-                spec_value=spec,
-                sort_order=idx,
-            )
-
-    return product
+        item.image = image
+    try:
+        with tenant_atomic():
+            item.save()
+    except IntegrityError:
+        raise ItemCodeTakenError(item.item_code or "") from None
+    return item
 
 
 @tenant_atomic
-def update_product_catalog(
+def update_item(
     *,
-    product_id: uuid.UUID,
+    item_id: uuid.UUID,
     actor_user_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-    **updates,
+    organisation_level: bool,
+    image=None,
+    remove_image: bool = False,
+    **fields,
 ) -> ProductCatalog:
-    product = ProductCatalog.all_territories.filter(id=product_id).first()
-    if not product:
-        raise not_found("Product")
-
-    # Protection: Dealers cannot edit OEM global items
-    if product.territory_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot modify standard OEM catalog items.")
-
-    # Protection: Dealers cannot edit other dealers' items
-    if (
-        product.territory_id is not None
-        and not is_org_admin
-        and str(product.territory_id) != str(request_unit_id)
-    ):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("You do not have permission to modify this dealership's items.")
-
-    is_global = updates.pop("is_global", None)
-    if is_org_admin and is_global is True:
-        product.territory_id = None
-
-    if "description" in updates and not updates.get("name") and not product.name:
-        updates["name"] = updates["description"][:255]
-
-    image = updates.pop("image", None)
-    specs = updates.pop("specs", None)
-
-    for key, value in updates.items():
-        setattr(product, key, value)
-
-    product.updated_by_user_id = actor_user_id
-
-    if image is not None:
-        if image:
-            product.image = image
-        else:
-            product.image = ""
-
-    product.save()
-
-    if specs is not None:
-        from .models import ProductSpec
-
-        product.specs.all().delete()
-        spec_list = [s.strip() for s in specs.split(",") if s.strip()]
-        for idx, spec in enumerate(spec_list):
-            ProductSpec.objects.create(
-                product=product,
-                # A spec lives with its product: global with a global one, a
-                # dealer's with a dealer's (merge, 2026-11-23 -- `main` left it
-                # global, visible to every dealer).
-                territory_id=product.territory_id,
-                spec_value=spec,
-                sort_order=idx,
-            )
-
-    return product
+    """Edit Item. An item the person cannot see is 404; one they may only read, 403."""
+    item = ProductCatalog.objects.filter(id=item_id).first()
+    if not item:
+        raise not_found("Item")
+    _assert_may_change_item(item, organisation_level=organisation_level)
+    cleaned = _clean_item_fields(fields)
+    if "item_code" in cleaned:
+        _assert_item_code_free(cleaned["item_code"], except_id=item.id)
+    was_tracked, old_opening_stock = item.track_inventory, item.opening_stock
+    for key, value in cleaned.items():
+        setattr(item, key, value)
+    _assert_sold_or_bought(item)
+    _assert_goods_have_a_unit(item)
+    _apply_inventory(
+        item, was_tracked=was_tracked, old_opening_stock=old_opening_stock, cleaned=cleaned
+    )
+    if image:
+        item.image = image
+    elif remove_image:
+        item.image = ""
+    item.updated_by_user_id = actor_user_id
+    try:
+        with tenant_atomic():
+            item.save()
+    except IntegrityError:
+        raise ItemCodeTakenError(cleaned.get("item_code") or "") from None
+    return item
 
 
 @tenant_atomic
-def delete_product_catalog(
-    *,
-    product_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-) -> None:
-    product = ProductCatalog.all_territories.filter(id=product_id).first()
-    if not product:
-        raise not_found("Product")
-
-    # Protection: Dealers cannot delete OEM global items
-    if product.territory_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot delete standard OEM catalog items.")
-
-    # Protection: Dealers cannot delete other dealers' items
-    if (
-        product.territory_id is not None
-        and not is_org_admin
-        and str(product.territory_id) != str(request_unit_id)
-    ):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("You do not have permission to delete this dealership's items.")
-
-    product.delete()
+def set_item_active(
+    *, item_id: uuid.UUID, actor_user_id: uuid.UUID, organisation_level: bool, active: bool
+) -> ProductCatalog:
+    """
+    Mark an item inactive, or active again. There is no delete: quotes and
+    store orders keep their link to it. An inactive item is not offered on new
+    quote lines; lines already written keep it.
+    """
+    item = ProductCatalog.objects.filter(id=item_id).first()
+    if not item:
+        raise not_found("Item")
+    _assert_may_change_item(item, organisation_level=organisation_level)
+    item.is_active = active
+    item.updated_by_user_id = actor_user_id
+    item.save(update_fields=["is_active", "updated_by_user_id", "updated_at"])
+    return item
 
 
 def _format_file_size(size_bytes: int) -> str:

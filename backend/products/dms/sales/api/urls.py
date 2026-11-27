@@ -27,7 +27,9 @@ from .views import (
     EnquiryQuotationListCreateView,
     EnquiryUnconfirmAmcView,
     EnquiryUnconfirmView,
-    ProductPresetDetailView,
+    ItemDetailView,
+    ItemListCreateView,
+    ItemStatusView,
     ProductPresetListView,
     RecordCommissionPaymentView,
     TechnoCommercialDocumentDetailView,
@@ -90,7 +92,10 @@ urlpatterns = [
     path("banks/", BankAccountListView.as_view(), name="bank-list"),
     path("banks/<uuid:pk>/", BankAccountDetailView.as_view(), name="bank-detail"),
     path("products/", ProductPresetListView.as_view(), name="product-preset-list"),
-    path("products/<uuid:pk>/", ProductPresetDetailView.as_view(), name="product-preset-detail"),
+    # DMS -> Items (2026-11-27): the item list; products/ above is the quote picker.
+    path("items/", ItemListCreateView.as_view(), name="item-list-create"),
+    path("items/<uuid:pk>/", ItemDetailView.as_view(), name="item-detail"),
+    path("items/<uuid:pk>/status/", ItemStatusView.as_view(), name="item-status"),
     # Techno-Commercial Documents
     path(
         "techno-commercial/",

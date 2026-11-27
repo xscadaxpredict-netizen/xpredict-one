@@ -12,6 +12,7 @@ import type * as authApi from "../api/auth";
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
 import type * as sitesApi from "../../products/dms/site-services/api/siteServices";
 import type { Enquiry } from "../../products/dms/sales/api/types";
+import { fetchProductPresets } from "../../products/dms/sales/api/enquiries";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
@@ -189,5 +190,37 @@ describe("Reference Type and Reference (the owner, 2026-11-27)", () => {
     expect(referenceType).toHaveValue("ENQUIRY");
     expect(referenceType).toBeDisabled();
     expect(await within(details).findByLabelText("Reference")).toHaveValue("ENQ/HO/26-27/0007");
+  });
+});
+
+describe("quote lines pick DMS items (2026-11-27)", () => {
+  it("offers code · name, any sellable item; a picked item fills its unit and sales description", async () => {
+    vi.mocked(fetchProductPresets).mockResolvedValue([
+      {
+        id: "p1",
+        name: "RO Membrane 4040",
+        item_code: "ITM-0002",
+        unit: "set",
+        sales_description: "RO element",
+        hsn: "842199",
+        base_price: 8500,
+        gst_rate: 18,
+      },
+      { id: "p2", name: "AMC plan", unit: "year", sales_description: "", hsn: "", base_price: 1, gst_rate: 18 },
+    ]);
+    renderRoute({
+      path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
+      children: screens,
+    });
+    await screen.findByDisplayValue("Acme Foods");
+
+    // The first line, which the form starts with.
+    const [option] = await screen.findAllByRole("option", { name: "ITM-0002 · RO Membrane 4040" });
+    // No categories any more: a standard quote offers every sellable item.
+    expect(screen.getAllByRole("option", { name: "AMC plan" }).length).toBeGreaterThan(0);
+    fireEvent.change(option!.closest("select")!, { target: { value: "p1" } });
+
+    expect(screen.getByRole("combobox", { name: "Unit of line 1" })).toHaveValue("set");
+    expect(screen.getByDisplayValue("RO element")).toBeInTheDocument();
   });
 });

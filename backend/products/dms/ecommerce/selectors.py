@@ -16,13 +16,12 @@ from .models import EcommerceOrder
 
 def list_spares_catalog() -> QuerySet[ProductCatalog]:
     """
-    Return products that belong in the spares catalog --- those with a
-    specific product_type or category. In E-commerce (buying from factory),
-    only official OEM products (territory_id IS NULL) are available.
+    THE STORE SELLS NOTHING FOR NOW (the owner, 2026-11-27). It sold the
+    company's items whose category was "Spare part"; Items has no category any
+    more, and which items the store sells is decided when E-commerce is
+    reworked. Until then the store's catalogue is empty, on purpose.
     """
-    return ProductCatalog.all_territories.filter(
-        is_active=True, territory_id__isnull=True, product_type="SPARES"
-    ).order_by("name")
+    return ProductCatalog.all_territories.none()
 
 
 def get_spare(product_id: uuid.UUID) -> ProductCatalog:

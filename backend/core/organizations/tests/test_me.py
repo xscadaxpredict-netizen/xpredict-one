@@ -242,6 +242,8 @@ class TestTheOwner:
         # which no role holds -- the owner reaches it by this same rule.
         assert codes(dms.modules) == [
             "ecommerce",
+            # DMS -> Items (`dms.item.view`, owner only, `permissions/0028`, 2026-11-27).
+            "items",
             # The position chart (`dms.position.view`, owner only, 2026-11-25).
             "positions",
             "sales",
@@ -255,8 +257,8 @@ class TestTheOwner:
             Permission.objects.filter(app=AppCode.DMS).values_list("code", flat=True)
         )
         # 56: Timer Calculation's permission went with the feature (`main`'s
-        # `permissions/0005`, merged 2026-11-26).
-        assert len(dms.permissions) == 56
+        # `permissions/0005`, merged 2026-11-26). 60: Items' four (`permissions/0028`).
+        assert len(dms.permissions) == 60
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """
@@ -753,6 +755,8 @@ class TestAnAppNotOnTheTreeYet:
 
         assert tree(dms.modules) == [
             module("ecommerce"),
+            # DMS -> Items (`dms.item.view`, owner only, 2026-11-27).
+            module("items"),
             # The position chart (`dms.position.view`, owner only, 2026-11-25).
             module("positions"),
             module("sales"),

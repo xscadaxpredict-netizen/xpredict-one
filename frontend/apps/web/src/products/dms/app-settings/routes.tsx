@@ -25,7 +25,6 @@ import { BankAccountsPage } from "../settings/BankAccountsPage";
 import { CalculatorConstantsPage } from "../settings/CalculatorConstantsPage";
 import { LibraryPage } from "../settings/LibraryPage";
 import { MarketingKitPage } from "../settings/MarketingKitPage";
-import { ProductCatalogPage } from "../settings/ProductCatalogPage";
 import { DmsUsersScreen } from "./DmsUsersScreen";
 import { PositionSharingScreen } from "./PositionSharingScreen";
 import { TerritoryFormScreen } from "./TerritoryFormScreen";
@@ -41,7 +40,6 @@ const BUILT: Record<string, ReactElement> = {
   // Masters (2026-11-25): Load Master Data's old tabs, one page each, in the
   // shared list format.
   "bank-accounts": <BankAccountsPage />,
-  "product-catalog": <ProductCatalogPage />,
   "user-manuals": <LibraryPage kind="manual" />,
   "machine-videos": <LibraryPage kind="video" />,
   "marketing-kit": <MarketingKitPage />,
@@ -49,6 +47,11 @@ const BUILT: Record<string, ReactElement> = {
   // Position and Sharing (2026-11-25): two tabs, Position here, Sharing below.
   "position-sharing": <PositionSharingScreen tab="position" />,
 };
+
+function ToItems() {
+  const { membership } = useShellContext();
+  return <Navigate to={`/${membership.org_slug}/dms/items`} replace />;
+}
 
 export default function DmsSettingsRoutes() {
   const { membership, app } = useShellContext();
@@ -72,8 +75,8 @@ export default function DmsSettingsRoutes() {
       ))}
       {/* One person opened beside the list (the Admin panel's Users does the same). */}
       <Route path="users/:userId" element={<DmsUsersScreen />} />
-      {/* A product opens beside the catalog, at its own address. */}
-      <Route path="product-catalog/:productId" element={<ProductCatalogPage />} />
+      {/* Product Catalog became DMS -> Items (2026-11-27): old links land there. */}
+      <Route path="product-catalog/*" element={<ToItems />} />
       <Route path="position-sharing/sharing" element={<PositionSharingScreen tab="sharing" />} />
       {/* Territory Management (2026-11-24): New and Edit are their own pages
           (Q78); a box opens beside the tree. `new` is a fixed segment, so it

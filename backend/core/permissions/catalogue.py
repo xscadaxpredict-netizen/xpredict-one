@@ -231,6 +231,13 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.position.create", "dms", "positions", "Positions", "Add a position to DMS's chart"),
     ("dms.position.update", "dms", "positions", "Positions", "Edit or move a position"),
     ("dms.position.delete", "dms", "positions", "Positions", "Delete a position"),
+    # DMS -> Items (`permissions/0028`, 2026-11-27): the master list of what DMS
+    # sells, grown from the Product Catalog. Owner only until DMS roles are
+    # re-mapped (C73 hold); the quote form reads items on dms.enquiry.view.
+    ("dms.item.view", "dms", "items", "Items", "See the item list"),
+    ("dms.item.create", "dms", "items", "Items", "Add an item"),
+    ("dms.item.update", "dms", "items", "Items", "Edit an item"),
+    ("dms.item.deactivate", "dms", "items", "Items", "Mark an item inactive, or active again"),
     # --- CRM ----------------------------------------------------------------
     #
     # ONE PERMISSION, deliberately. CRM is built after DMS ships, and designing
@@ -282,6 +289,10 @@ _OWNER_ONLY = [
     "dms.position.create",
     "dms.position.update",
     "dms.position.delete",
+    "dms.item.view",
+    "dms.item.create",
+    "dms.item.update",
+    "dms.item.deactivate",
 ]
 
 _DMS_READS = [

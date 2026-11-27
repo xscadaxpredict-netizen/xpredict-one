@@ -126,7 +126,6 @@ export type QuoteType = "STANDARD" | "AMC";
 /** What a quote is for: an enquiry, or a confirmed order (its OC). Never neither. */
 export type QuoteReferenceType = "ENQUIRY" | "ORDER_CONFIRMATION";
 /** A PRODUCT's kind (unchanged): a machine, a spare part, or an AMC plan. */
-export type ProductType = "NORMAL" | "AMC" | "SPARES";
 export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
 
 
@@ -135,6 +134,8 @@ export interface QuotationItem {
   product_id: string | null;
   description: string;
   hsn: string;
+  /** The item's unit when the line was written (2026-11-27); blank on older lines. */
+  unit?: string;
   base_price: number;
   margin: number;
   gst_rate: number;
@@ -271,22 +272,37 @@ export interface BankAccount {
 
 export type NewBankAccount = Omit<BankAccount, "id">;
 
-// ---- Product Catalog (for quote builder presets) ----------------------------
+// ---- Items (the quote form's item picker reads these) -----------------------
 
+/**
+ * An item (DMS -> Items, 2026-11-27), as in Zoho: the item, then its SALES
+ * information (selling price, tax, sales description) and PURCHASE information
+ * (cost price, purchase description), each switched on or off. No category, no
+ * specs. The quote picker gets only active items with sales information on.
+ */
 export interface ProductPreset {
   id: string;
   unit_id?: string | null;
   is_global?: boolean;
   ownership?: "OEM" | "DEALER";
-  type: ProductType;
-  name?: string;
-  description: string;
+  name: string;
+  item_code?: string | null;
+  item_type?: "GOODS" | "SERVICE";
+  unit?: string;
   hsn: string;
-  base_price: number;
-  gst_rate: number;
-  category?: string;
-  specs?: string[];
   image?: string;
+  is_active?: boolean;
+  /** Sales information. */
+  is_sellable?: boolean;
+  /** The selling price. */
+  base_price: number;
+  /** The tax (GST rate). */
+  gst_rate: number;
+  sales_description: string;
+  /** Purchase information. */
+  is_purchasable?: boolean;
+  cost_price?: number | null;
+  purchase_description?: string;
 }
 
 export type NewProductPreset = Omit<ProductPreset, "id">;

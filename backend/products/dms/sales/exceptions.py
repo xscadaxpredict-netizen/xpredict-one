@@ -66,3 +66,12 @@ class CustomerNameTakenError(ConflictError):
 
     def __init__(self, name: str) -> None:
         super().__init__(message=f"A customer named “{name}” already exists here.")
+
+
+class ItemCodeTakenError(ConflictError):
+    """Another item already has this code (any case). Codes are optional, unique when given."""
+
+    code = "item_code_taken"
+
+    def __init__(self, item_code: str) -> None:
+        super().__init__(message=f"Another item already has the code “{item_code}”.")

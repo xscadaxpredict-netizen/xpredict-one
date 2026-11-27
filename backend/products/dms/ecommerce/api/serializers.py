@@ -11,7 +11,8 @@ from ..models import EcommerceOrder, EcommerceOrderItem
 
 class SpareProductSerializer(serializers.ModelSerializer):
     price = serializers.DecimalField(source="base_price", max_digits=12, decimal_places=2)
-    specs = serializers.SerializerMethodField()
+    # The item's sales description (Items, 2026-11-27); items have no specs.
+    description = serializers.CharField(source="sales_description", read_only=True)
     image = serializers.FileField(read_only=True)
 
     class Meta:
@@ -23,12 +24,8 @@ class SpareProductSerializer(serializers.ModelSerializer):
             "price",
             "category",
             "hsn_code",
-            "specs",
             "image"
         ]
-
-    def get_specs(self, obj) -> list[str]:
-        return list(obj.specs.order_by("sort_order").values_list("spec_value", flat=True))
 
 
 class OrderItemSerializer(serializers.ModelSerializer):
