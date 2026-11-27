@@ -16,7 +16,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
 from core.organizations.models import (
     ActivationCode,
@@ -28,6 +28,7 @@ from core.organizations.models import (
 from core.organizations.selectors import invitable_roles
 from core.organizations.services import grant_app_access, sign_up
 from core.permissions.models import AppCode, Permission, Role, RolePermission
+from core.permissions.selectors import role_catalogue
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
@@ -320,3 +321,35 @@ class TestGivingIt:
 
         assert "Field Sales" in names
         assert "Theirs" not in names
+
+    def test_dms_add_user_gives_one(self, client):
+        result = found()
+        code = create(client, result).json()["code"]
+
+        response = as_owner(client, result).post(
+            url(result, "users/"),
+            {
+                "first_name": "Ravi",
+                "last_name": "K",
+                "email": "ravi@acme.test",
+                "role": code,
+                "position": a_dms_position(result.organization),
+            },
+            format="json",
+        )
+
+        assert response.status_code == 201, response.content
+        assert response.json()["role"]["code"] == code
+
+    def test_the_admin_panels_pickers_offer_it_and_not_anothers(self, client):
+        # Assign applications / Assign users / the app tile's Edit read the
+        # role catalogue; `rolesFor()` offers every DMS role in it.
+        result = found()
+        other = found(name="Other Co", email="owner@other.test", code="CODE-OTHER")
+        mine = create(client, result).json()["code"]
+        theirs = create(client, other, {**NEW, "name": "Theirs"}).json()["code"]
+
+        codes = {role.code for role in role_catalogue(result.organization.id)}
+
+        assert mine in codes
+        assert theirs not in codes
