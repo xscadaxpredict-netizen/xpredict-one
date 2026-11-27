@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Quotation, Enquiry } from "../api/types";
 import { useBanks } from "../hooks/useEnquiries";
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { amountInWords } from "../../shared/format/amountInWords";
 import { formatDate, formatDatePlusDays } from "../../shared/format/date";
@@ -27,6 +28,11 @@ export function QuotationPreviewDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const { data: banks } = useBanks();
   const { membership } = useShellContext();
+  // Edit, Download and Print are each their own permission (`permissions/0029`).
+  const access = useAccess();
+  const canEdit = access.can("dms.quotation.update");
+  const canDownload = access.can("dms.quotation.download");
+  const canPrint = access.can("dms.quotation.print");
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -83,7 +89,7 @@ export function QuotationPreviewDialog({
       <div className={styles.dialogHeader} data-print-hide>
         <h2 className={styles.dialogTitle}>Quote Preview</h2>
         <div style={{ display: "flex", gap: "10px" }}>
-          {onEdit && (
+          {onEdit && canEdit && (
             <button
               type="button"
               className={styles.btnSecondary}
@@ -99,11 +105,22 @@ export function QuotationPreviewDialog({
             type="button"
             className={styles.btnSecondary}
             onClick={handleDownload}
-            title='Choose "Save as PDF" as the printer to download the file'
+            disabled={!canDownload}
+            title={
+              canDownload
+                ? 'Choose "Save as PDF" as the printer to download the file'
+                : "You cannot download quotations."
+            }
           >
             Download PDF
           </button>
-          <button type="button" className={styles.btnPrimary} onClick={handlePrint}>
+          <button
+            type="button"
+            className={styles.btnPrimary}
+            onClick={handlePrint}
+            disabled={!canPrint}
+            title={canPrint ? undefined : "You cannot print quotations."}
+          >
             <PrinterIcon /> Print
           </button>
           <button type="button" className={styles.closeBtn} onClick={onClose}>

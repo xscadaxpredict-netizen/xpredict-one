@@ -9,14 +9,14 @@
  *
  * Drawn in the shared list format (`listPageStyles`): title, then the tab row.
  * Designed on the canvas https://claude.ai/artifact/Ds1vv6F1WWwyUu6oKKUhim.
- * The permission list gives each tab its own permission later
- * (`dms.dashboard.view`, `dms.welcome.view`); today both show to everybody
- * who opens DMS, as the Welcome Hub did.
+ * The Dashboard is `dms.dashboard.view` (DMS's section tree, `permissions/0029`);
+ * Getting Started is everyone's who opens DMS.
  */
 
 import { Link } from "react-router-dom";
 import { listPageStyles as listStyles } from "@xpredict/ui";
 
+import { useAccess } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { ConsolidatedDashboard } from "./ConsolidatedDashboard";
 import { GettingStarted } from "./GettingStarted";
@@ -32,6 +32,8 @@ const TABS: { tab: HomeTab; label: string; path: string }[] = [
 export function HomeScreen({ tab }: { tab: HomeTab }) {
   const { membership } = useShellContext();
   const basePath = `/${membership.org_slug}/dms`;
+  const canSeeDashboard = useAccess().canSee("dashboard");
+  const tabs = TABS.filter((item) => item.tab !== "dashboard" || canSeeDashboard);
 
   return (
     <div className={listStyles.page}>
@@ -40,7 +42,7 @@ export function HomeScreen({ tab }: { tab: HomeTab }) {
       </div>
 
       <div className={listStyles.tabs} role="tablist" aria-label="Home">
-        {TABS.map((item) => (
+        {tabs.map((item) => (
           <Link
             key={item.tab}
             to={`${basePath}/${item.path}`}

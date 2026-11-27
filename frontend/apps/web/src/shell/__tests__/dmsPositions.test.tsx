@@ -70,7 +70,14 @@ function signedInWith(permissions: string[]) {
           ...owner,
           apps: owner.apps.map((app) =>
             app.key === "dms"
-              ? { ...app, permissions: [...app.permissions, ...permissions] }
+              ? {
+                  ...app,
+                  // The owner's DMS permissions, with the chart's own replaced by these.
+                  permissions: [
+                    ...app.permissions.filter((code) => !code.startsWith("dms.position.")),
+                    ...permissions,
+                  ],
+                }
               : app,
           ),
         },

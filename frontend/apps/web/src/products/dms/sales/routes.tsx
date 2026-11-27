@@ -1,5 +1,8 @@
+import type { ReactElement } from "react";
 import { Route, Routes, Navigate } from "react-router-dom";
+import { allows, useAccess, type Gate } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
+import { NotFoundRoute } from "../../../shell/routing";
 import { CustomersScreen } from "./screens/CustomersScreen";
 import { EnquiryListScreen } from "./screens/EnquiryListScreen";
 import { EnquiryFormScreen } from "./screens/EnquiryFormScreen";
@@ -16,30 +19,51 @@ function ToConsolidatedDashboard({ view }: { view: string }) {
   return <Navigate to={`/${membership.org_slug}/dms/dashboard?view=${view}`} replace />;
 }
 
+/**
+ * EACH SALES PAGE IS A SECTION of DMS's tree (`permissions/0029`, 2026-11-28),
+ * opened by its `view` -- like the Admin panel's. A page somebody cannot see
+ * is not registered at all, so its address is not-found (`ModuleRoutes`'
+ * reasoning). Listed in sidebar order: the first one they may see is where
+ * `/sales` goes. The New / Edit pages take their list's section; the
+ * buttons and the server check the create / update permissions.
+ */
+const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
+  { path: "customers", section: "customer", element: <CustomersScreen /> },
+  { path: "customers/:customerId", section: "customer", element: <CustomersScreen /> },
+  { path: "enquiries", section: "enquiry", element: <EnquiryListScreen /> },
+  { path: "enquiries/new", section: "enquiry", element: <EnquiryFormScreen /> },
+  { path: "enquiries/:enquiryId/edit", section: "enquiry", element: <EnquiryFormScreen /> },
+  { path: "enquiries/:enquiryId", section: "enquiry", element: <EnquiryListScreen /> },
+  { path: "quotations", section: "quotation", element: <QuotationsScreen /> },
+  { path: "quotations/new", section: "quotation", element: <QuoteFormScreen /> },
+  { path: "quotations/:quoteId/edit", section: "quotation", element: <QuoteFormScreen /> },
+  { path: "quotations/:quoteId", section: "quotation", element: <QuotationsScreen /> },
+  { path: "orders", section: "order", element: <ConfirmedOrdersScreen /> },
+  { path: "orders/:quoteId", section: "order", element: <ConfirmedOrdersScreen /> },
+  { path: "techno-commercial", section: "techno_commercial", element: <TechnoCommercialScreen /> },
+  {
+    path: "techno-commercial/:documentId",
+    section: "techno_commercial",
+    element: <TechnoCommercialScreen />,
+  },
+  { path: "commissions", section: "commission", element: <CommissionsScreen /> },
+];
+
 export default function SalesRoutes() {
+  const access = useAccess();
+  const permitted = PAGES.filter((page) => allows(access, page));
+  const first = permitted.find((page) => !page.path.includes("/"));
+
   return (
     <Routes>
       <Route path="/" element={<SalesLayout />}>
-        <Route index element={<Navigate to="enquiries" replace />} />
+        <Route index element={first ? <Navigate to={first.path} replace /> : <NotFoundRoute />} />
         <Route path="dashboard" element={<ToConsolidatedDashboard view="sales" />} />
-        <Route path="customers" element={<CustomersScreen />} />
-        <Route path="customers/:customerId" element={<CustomersScreen />} />
-        <Route path="enquiries" element={<EnquiryListScreen />} />
-        <Route path="enquiries/new" element={<EnquiryFormScreen />} />
-        <Route path="enquiries/:enquiryId/edit" element={<EnquiryFormScreen />} />
-        <Route path="enquiries/:enquiryId" element={<EnquiryListScreen />} />
-        <Route path="orders" element={<ConfirmedOrdersScreen />} />
-        <Route path="orders/:quoteId" element={<ConfirmedOrdersScreen />} />
-        <Route path="quotations" element={<QuotationsScreen />} />
-        <Route path="quotations/new" element={<QuoteFormScreen />} />
-        <Route path="quotations/:quoteId/edit" element={<QuoteFormScreen />} />
-        <Route path="quotations/:quoteId" element={<QuotationsScreen />} />
-        <Route path="techno-commercial" element={<TechnoCommercialScreen />} />
-        <Route path="techno-commercial/:documentId" element={<TechnoCommercialScreen />} />
-        <Route path="commissions" element={<CommissionsScreen />} />
-        <Route path="*" element={<Navigate to="enquiries" replace />} />
+        {permitted.map((page) => (
+          <Route key={page.path} path={page.path} element={page.element} />
+        ))}
+        <Route path="*" element={<NotFoundRoute />} />
       </Route>
-      <Route path="*" element={<Navigate to="enquiries" replace />} />
     </Routes>
   );
 }

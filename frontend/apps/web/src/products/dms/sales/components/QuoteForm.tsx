@@ -25,6 +25,7 @@ import {
 } from "../hooks/useEnquiries";
 import { useDialog } from "../../shared/hooks/useDialog";
 import { useSites } from "../../site-services/hooks/useSiteServices";
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
@@ -103,6 +104,10 @@ export function QuoteForm({
   const { data: sites } = useSites();
   const currentEnquiry = enquiries?.find((e) => e.id === selectedEnquiryId);
   const existingQuote = currentEnquiry?.quotes.find((q) => q.id === existingQuoteId);
+  // SENDING is its own permission (`permissions/0029`): a new quote or a draft
+  // saved as sent needs it; a quote already sent stays sent and needs only update.
+  const canSend = useAccess().can("dms.quotation.send");
+  const canFinalize = canSend || (Boolean(existingQuote) && existingQuote?.status !== "DRAFT");
 
   // ---- Form State ----
   // A string, not the array: callers may pass a fresh array literal each render,
@@ -1108,7 +1113,8 @@ export function QuoteForm({
               form="quote-form"
               className={page.btnPrimary}
               onClick={() => { submitStatusRef.current = "QUOTE_SENT"; setSubmitStatus("QUOTE_SENT"); }}
-              disabled={saveQuote.isPending}
+              disabled={saveQuote.isPending || !canFinalize}
+              title={canFinalize ? undefined : "You can save drafts but not send quotes."}
             >
               {saveQuote.isPending ? "Saving..." : "Save & Finalize"}
             </button>

@@ -22,6 +22,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
@@ -62,6 +63,9 @@ function isLinked(doc: TechnoCommercialDocument): boolean {
 
 export function TechnoCommercialScreen() {
   const { membership } = useShellContext();
+  // Every action checks its own permission (`permissions/0029`), as the server does.
+  const access = useAccess();
+  const canUpload = access.can("dms.techno_commercial.create");
   // Everything, searched here: the topbar's box ("Search documents", `NavItem.search`).
   const {
     data: documents,
@@ -167,11 +171,24 @@ export function TechnoCommercialScreen() {
         ...(doc.file_url
           ? [
               { label: "View", onSelect: () => setViewingDoc(doc) },
-              { label: "Download", onSelect: () => downloadDocument(doc) },
+              {
+                label: "Download",
+                disabled: !access.can("dms.techno_commercial.download"),
+                onSelect: () => downloadDocument(doc),
+              },
             ]
           : []),
-        { label: "Edit", onSelect: () => openEdit(doc) },
-        { label: "Delete", danger: true, onSelect: () => setDeleting(doc) },
+        {
+          label: "Edit",
+          disabled: !access.can("dms.techno_commercial.update"),
+          onSelect: () => openEdit(doc),
+        },
+        {
+          label: "Delete",
+          danger: true,
+          disabled: !access.can("dms.techno_commercial.delete"),
+          onSelect: () => setDeleting(doc),
+        },
       ]}
     />
   );
@@ -200,7 +217,11 @@ export function TechnoCommercialScreen() {
         <button
           type="button"
           className={listStyles.primaryButton}
-          onClick={openUpload}
+          aria-disabled={canUpload ? undefined : true}
+          title={canUpload ? undefined : "You can view documents but not upload them."}
+          onClick={() => {
+            if (canUpload) openUpload();
+          }}
         >
           <PlusIcon />
           Upload Document

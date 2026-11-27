@@ -113,7 +113,11 @@ function signIn() {
           ...owner,
           apps: owner.apps.map((app) =>
             app.key === "dms"
-              ? { ...app, permissions: ["dms.enquiry.create", "dms.customer.create"] }
+              ? {
+                  ...app,
+                  // Edit is `dms.enquiry.update` (`permissions/0029`).
+                  permissions: ["dms.enquiry.create", "dms.enquiry.update", "dms.customer.create"],
+                }
               : app,
           ),
         },

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { useRecordCommissionPayment } from "../hooks/useEnquiries";
 import type { AgentPayoutItem } from "../api/types";
 import { formDialogStyles as form } from "@xpredict/ui";
+import { useAccess } from "../../../../shell/access";
 import styles from "./RecordPayoutModal.module.css";
 
 export interface PayoutTargetRecord {
@@ -34,6 +35,9 @@ export function RecordPayoutModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recordPayment = useRecordCommissionPayment();
+  // Recording a payout is its own permission (`permissions/0029`); without it
+  // the dialog still shows the payouts and proofs, and Confirm is greyed.
+  const canRecord = useAccess().can("dms.commission.record_payout");
 
   const totalAmount = record?.amount || 0;
   const paidAmount = record?.paid_amount || 0;
@@ -365,7 +369,10 @@ export function RecordPayoutModal({
             <button
               type="submit"
               className={form.btnPrimary}
-              disabled={recordPayment.isPending || !paymentRef.trim() || amount <= 0}
+              disabled={
+                !canRecord || recordPayment.isPending || !paymentRef.trim() || amount <= 0
+              }
+              title={canRecord ? undefined : "You can view payouts but not record them."}
             >
               {recordPayment.isPending ? "Recording…" : "Confirm Payout"}
             </button>

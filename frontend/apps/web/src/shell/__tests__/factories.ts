@@ -33,6 +33,104 @@ export function modulesOf(...codes: string[]): AppModule[] {
 }
 
 /**
+ * DMS's whole tree as `/me` sends the owner (`permissions/0029`, 2026-11-28):
+ * Home, Items, Sales and the gear on the section tree, then the HELD modules'
+ * old words with no sub-modules.
+ */
+export const DMS_TREE: AppModule[] = [
+  { code: "home", sub_modules: [{ code: "dashboard", tabs: [] }] },
+  { code: "items", sub_modules: [{ code: "item", tabs: [] }] },
+  {
+    code: "sales",
+    sub_modules: [
+      { code: "customer", tabs: [] },
+      { code: "enquiry", tabs: [] },
+      { code: "quotation", tabs: [] },
+      { code: "order", tabs: [] },
+      { code: "techno_commercial", tabs: [] },
+      { code: "commission", tabs: [] },
+    ],
+  },
+  {
+    code: "users_and_roles",
+    sub_modules: [
+      { code: "user", tabs: [] },
+      { code: "role", tabs: [] },
+    ],
+  },
+  {
+    code: "security_and_controls",
+    sub_modules: [
+      { code: "territory", tabs: [] },
+      { code: "position_and_sharing", tabs: ["position", "sharing"] },
+    ],
+  },
+  { code: "masters", sub_modules: [{ code: "bank_account", tabs: [] }] },
+  ...modulesOf("ecommerce", "service", "tech-support", "tools"),
+];
+
+/** Every permission on DMS's section tree: the owner holds them all, by rule. */
+export const DMS_TREE_PERMISSIONS: string[] = [
+  "dms.dashboard.view",
+  "dms.item.view",
+  "dms.item.create",
+  "dms.item.update",
+  "dms.item.deactivate",
+  "dms.customer.view",
+  "dms.customer.create",
+  "dms.customer.update",
+  "dms.enquiry.view",
+  "dms.enquiry.create",
+  "dms.enquiry.update",
+  "dms.enquiry.delete",
+  "dms.enquiry.add_followup",
+  "dms.enquiry.edit_followup",
+  "dms.enquiry.delete_followup",
+  "dms.enquiry.assign",
+  "dms.quotation.view",
+  "dms.quotation.create",
+  "dms.quotation.update",
+  "dms.quotation.delete",
+  "dms.quotation.send",
+  "dms.quotation.download",
+  "dms.quotation.print",
+  "dms.order.view",
+  "dms.order.confirm",
+  "dms.order.unconfirm",
+  "dms.techno_commercial.view",
+  "dms.techno_commercial.create",
+  "dms.techno_commercial.update",
+  "dms.techno_commercial.delete",
+  "dms.techno_commercial.download",
+  "dms.commission.view",
+  "dms.commission.record_payout",
+  "dms.user.view",
+  "dms.user.create",
+  "dms.user.update",
+  "dms.user.deactivate",
+  "dms.user.delete",
+  "dms.role.view",
+  "dms.role.create",
+  "dms.role.update",
+  "dms.role.delete",
+  "dms.territory.view",
+  "dms.territory.create",
+  "dms.territory.update",
+  "dms.territory.set_status",
+  "dms.territory.delete",
+  "dms.position.view",
+  "dms.position.create",
+  "dms.position.update",
+  "dms.position.delete",
+  "dms.sharing.view",
+  "dms.sharing.update",
+  "dms.bank_account.view",
+  "dms.bank_account.create",
+  "dms.bank_account.update",
+  "dms.bank_account.delete",
+];
+
+/**
  * The Admin panel's whole tree, in menu order, as `/me` sends an owner or an
  * organisation admin (C79, `permissions/0017`-`0018`).
  */
@@ -116,8 +214,9 @@ export function salespersonMembership(): Membership {
     unit_name: "Chennai — Guindy",
     apps: [
       appAccess("dms", {
-        modules: modulesOf("sales"),
-        permissions: ["dms.enquiry.create"],
+        // Sales -> Enquiries on DMS's section tree (`permissions/0029`).
+        modules: [{ code: "sales", sub_modules: [{ code: "enquiry", tabs: [] }] }],
+        permissions: ["dms.enquiry.view", "dms.enquiry.create"],
       }),
       appAccess("crm", { accessible: false }),
       appAccess("ecommerce", { subscribed: false, accessible: false }),
@@ -139,8 +238,9 @@ export function ownerMembership(): Membership {
     role: "owner",
     apps: [
       appAccess("dms", {
-        modules: modulesOf("sales", "service", "tech-support"),
-        permissions: ["dms.enquiry.create"],
+        // What the real `/me` sends the owner for DMS's tree (`permissions/0029`).
+        modules: DMS_TREE,
+        permissions: DMS_TREE_PERMISSIONS,
       }),
       appAccess("crm"),
       appAccess("ecommerce", { subscribed: false, accessible: false }),

@@ -30,6 +30,15 @@ import { useShellContext } from "./context";
 import { NotFoundScreen } from "./screens/NotFoundScreen";
 
 /**
+ * The not-found page, for a product's own nested routes (Sales' pages, each
+ * gated on its section): the same screen `ModuleRoutes` falls through to, so
+ * a page somebody may not see reads exactly like one that does not exist.
+ */
+export function NotFoundRoute() {
+  return <NotFoundScreen />;
+}
+
+/**
  * One screen of a product. Its gate — `section`, `permission` or `module` —
  * is required; see the note above and `Gate` in `access.ts`.
  */

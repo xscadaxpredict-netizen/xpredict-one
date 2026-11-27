@@ -210,7 +210,8 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "home",
         single: true,
         items: [
-          { label: "Home", path: "dashboard", icon: "home", module: null },
+          // DMS's section tree (`permissions/0029`): the Dashboard is `dms.dashboard.view`.
+          { label: "Home", path: "dashboard", icon: "home", section: "dashboard" },
           { label: "Getting Started", path: "getting-started", icon: "home", module: null },
         ],
       },
@@ -222,7 +223,7 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Items",
         icon: "package",
         items: [
-          { label: "Items", path: "items", icon: "package", permission: "dms.item.view", search: "items" },
+          { label: "Items", path: "items", icon: "package", section: "item", search: "items" },
         ],
       },
       // No "Configuration" group: Load Master Data moved behind the gear as
@@ -232,12 +233,13 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "tag",
         items: [
           // First (the owner, 2026-11-26): a customer comes before their enquiries.
-          { label: "Customers", path: "sales/customers", icon: "user", module: "sales", search: "customers" },
-          { label: "Enquiries", path: "sales/enquiries", icon: "users", module: "sales", search: "enquiries" },
-          { label: "Quotations", path: "sales/quotations", icon: "file-text", module: "sales", search: "quotations" },
-          { label: "Confirmed orders", path: "sales/orders", icon: "clipboard-check", module: "sales", search: "orders" },
-          { label: "Techno-Commercial", path: "sales/techno-commercial", icon: "file-text", module: "sales", search: "documents" },
-          { label: "Commissions", path: "sales/commissions", icon: "percent", module: "sales" },
+          // Each on DMS's section tree (`permissions/0029`): shown with its `view`.
+          { label: "Customers", path: "sales/customers", icon: "user", section: "customer", search: "customers" },
+          { label: "Enquiries", path: "sales/enquiries", icon: "users", section: "enquiry", search: "enquiries" },
+          { label: "Quotations", path: "sales/quotations", icon: "file-text", section: "quotation", search: "quotations" },
+          { label: "Confirmed orders", path: "sales/orders", icon: "clipboard-check", section: "order", search: "orders" },
+          { label: "Techno-Commercial", path: "sales/techno-commercial", icon: "file-text", section: "techno_commercial", search: "documents" },
+          { label: "Commissions", path: "sales/commissions", icon: "percent", section: "commission" },
         ],
       },
       {

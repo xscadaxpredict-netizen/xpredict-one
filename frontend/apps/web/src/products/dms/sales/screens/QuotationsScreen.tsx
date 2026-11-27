@@ -23,6 +23,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
@@ -71,6 +72,9 @@ const FILTER_WORD: Record<Filter, string> = {
 
 export function QuotationsScreen() {
   const { membership } = useShellContext();
+  // Every action checks its own permission (`permissions/0029`), as the server does.
+  const access = useAccess();
+  const canCreate = access.can("dms.quotation.create");
   const { data: enquiries, isPending, isError, error, refetch } = useEnquiries();
   // The TOPBAR's box searches this page ("Search quotations", `NavItem.search`).
   const query = usePageSearch((state) => state.query);
@@ -224,13 +228,33 @@ export function QuotationsScreen() {
           { label: "View", onSelect: () => setViewingQuote(row) },
           {
             label: "Edit",
+            disabled: !access.can("dms.quotation.update"),
             onSelect: () => openQuoteForm({ enquiryId: enquiry.id, quoteId: quote.id }),
           },
           ...(canConfirmQuote(quote, enquiry)
-            ? [{ label: "Confirm", onSelect: () => handleConfirm(row) }]
+            ? [
+                {
+                  label: "Confirm",
+                  disabled: !access.can("dms.order.confirm"),
+                  onSelect: () => handleConfirm(row),
+                },
+              ]
             : []),
-          ...(quote.agent_name ? [{ label: "Agent payout", onSelect: () => openAgentPayout(row) }] : []),
-          { label: "Delete", danger: true, onSelect: () => void handleDelete(enquiry.id, quote.id) },
+          ...(quote.agent_name
+            ? [
+                {
+                  label: "Agent payout",
+                  disabled: !access.can("dms.commission.record_payout"),
+                  onSelect: () => openAgentPayout(row),
+                },
+              ]
+            : []),
+          {
+            label: "Delete",
+            danger: true,
+            disabled: !access.can("dms.quotation.delete"),
+            onSelect: () => void handleDelete(enquiry.id, quote.id),
+          },
         ]}
       />
     );
@@ -253,7 +277,11 @@ export function QuotationsScreen() {
         <button
           type="button"
           className={listStyles.primaryButton}
-          onClick={() => openQuoteForm({})}
+          aria-disabled={canCreate ? undefined : true}
+          title={canCreate ? undefined : "You can view quotations but not create them."}
+          onClick={() => {
+            if (canCreate) openQuoteForm({});
+          }}
         >
           <PlusIcon />
           Create Quote

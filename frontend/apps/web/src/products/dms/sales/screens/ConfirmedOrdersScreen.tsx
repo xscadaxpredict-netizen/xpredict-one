@@ -29,6 +29,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { useEnquiries, useUnconfirmAmcQuote, useUnconfirmOrder } from "../hooks/useEnquiries";
@@ -85,6 +86,8 @@ function amcBlockedFor(order: ConfirmedOrder): string | null {
 
 export function ConfirmedOrdersScreen() {
   const { membership } = useShellContext();
+  // Every action checks its own permission (`permissions/0029`), as the server does.
+  const access = useAccess();
   const { data: enquiries, isPending, isError, error, refetch } = useEnquiries();
   // The TOPBAR's box searches this page ("Search orders", `NavItem.search`).
   const query = usePageSearch((state) => state.query);
@@ -218,10 +221,29 @@ export function ConfirmedOrdersScreen() {
         items={[
           { label: "View quote", onSelect: () => setViewingQuote(order) },
           ...(order.quote.type === "STANDARD"
-            ? [{ label: "Create AMC quote", disabled: Boolean(amcBlocked), onSelect: () => openAmcQuote(order) }]
+            ? [
+                {
+                  label: "Create AMC quote",
+                  disabled: Boolean(amcBlocked) || !access.can("dms.quotation.create"),
+                  onSelect: () => openAmcQuote(order),
+                },
+              ]
             : []),
-          ...(order.quote.agent_name ? [{ label: "Agent payout", onSelect: () => openAgentPayout(order) }] : []),
-          { label: isAmc ? "Unconfirm AMC" : "Unconfirm", danger: true, onSelect: () => handleUnconfirm(order) },
+          ...(order.quote.agent_name
+            ? [
+                {
+                  label: "Agent payout",
+                  disabled: !access.can("dms.commission.record_payout"),
+                  onSelect: () => openAgentPayout(order),
+                },
+              ]
+            : []),
+          {
+            label: isAmc ? "Unconfirm AMC" : "Unconfirm",
+            danger: true,
+            disabled: !access.can("dms.order.unconfirm"),
+            onSelect: () => handleUnconfirm(order),
+          },
         ]}
         note={order.quote.type === "STANDARD" && amcBlocked ? amcBlocked : undefined}
       />

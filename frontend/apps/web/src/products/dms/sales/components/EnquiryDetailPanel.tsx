@@ -14,6 +14,7 @@
 
 import { useState, type ReactNode } from "react";
 import { DetailPanel, RowMenu, recordPanelStyles as panel } from "@xpredict/ui";
+import { useAccess } from "../../../../shell/access";
 
 import type { Enquiry, Followup, Quotation } from "../api/types";
 import { formatDate, formatDateTime } from "../../shared/format/date";
@@ -164,10 +165,19 @@ function Fact({ label, wide, children }: { label: string; wide?: boolean; childr
 // ---- Follow-ups ------------------------------------------------------------
 
 function FollowupsTab({ enquiry, onAddFollowup, onEditFollowup, onDeleteFollowup }: EnquiryDetailPanelProps) {
+  // Each follow-up action has its own permission (`permissions/0029`).
+  const access = useAccess();
+  const canAdd = access.can("dms.enquiry.add_followup");
   return (
     <>
       <div className={styles.tabToolbar}>
-        <button type="button" className={styles.secondaryButton} onClick={onAddFollowup}>
+        <button
+          type="button"
+          className={styles.secondaryButton}
+          aria-disabled={canAdd ? undefined : "true"}
+          title={canAdd ? undefined : "You cannot add follow-ups."}
+          onClick={() => canAdd && onAddFollowup()}
+        >
           Add follow-up
         </button>
       </div>
@@ -192,8 +202,17 @@ function FollowupsTab({ enquiry, onAddFollowup, onEditFollowup, onDeleteFollowup
               <RowMenu
                 label="More actions for this follow-up"
                 items={[
-                  { label: "Edit", onSelect: () => onEditFollowup(followup) },
-                  { label: "Delete", danger: true, onSelect: () => onDeleteFollowup(followup.id) },
+                  {
+                    label: "Edit",
+                    disabled: !access.can("dms.enquiry.edit_followup"),
+                    onSelect: () => onEditFollowup(followup),
+                  },
+                  {
+                    label: "Delete",
+                    danger: true,
+                    disabled: !access.can("dms.enquiry.delete_followup"),
+                    onSelect: () => onDeleteFollowup(followup.id),
+                  },
                 ]}
               />
             </li>
@@ -215,6 +234,7 @@ function QuotationsTab({
   onDeleteQuote,
 }: EnquiryDetailPanelProps) {
   const won = enquiry.status === "CONFIRMED";
+  const canCreate = useAccess().can("dms.quotation.create");
 
   return (
     <>
@@ -223,9 +243,15 @@ function QuotationsTab({
         <button
           type="button"
           className={styles.secondaryButton}
-          aria-disabled={won ? "true" : undefined}
-          title={won ? "This enquiry is already won: a new sale is a new enquiry" : undefined}
-          onClick={() => !won && onCreateQuote()}
+          aria-disabled={won || !canCreate ? "true" : undefined}
+          title={
+            won
+              ? "This enquiry is already won: a new sale is a new enquiry"
+              : canCreate
+                ? undefined
+                : "You cannot create quotes."
+          }
+          onClick={() => !won && canCreate && onCreateQuote()}
         >
           Create quote
         </button>
@@ -270,6 +296,7 @@ function QuoteItem({
   onConfirm: () => void;
   onDelete: () => void;
 }) {
+  const access = useAccess();
   return (
     <li className={styles.item}>
       <div className={styles.itemBody}>
@@ -295,9 +322,16 @@ function QuoteItem({
         label={`More actions for ${quote.title}`}
         items={[
           { label: "View", onSelect: onView },
-          { label: "Edit", onSelect: onEdit },
-          ...(canConfirm ? [{ label: "Confirm", onSelect: onConfirm }] : []),
-          { label: "Delete", danger: true, onSelect: onDelete },
+          { label: "Edit", disabled: !access.can("dms.quotation.update"), onSelect: onEdit },
+          ...(canConfirm
+            ? [{ label: "Confirm", disabled: !access.can("dms.order.confirm"), onSelect: onConfirm }]
+            : []),
+          {
+            label: "Delete",
+            danger: true,
+            disabled: !access.can("dms.quotation.delete"),
+            onSelect: onDelete,
+          },
         ]}
       />
     </li>

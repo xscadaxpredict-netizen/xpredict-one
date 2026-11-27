@@ -8,6 +8,7 @@ import EcommerceRoutes from "./ecommerce/routes";
 import ToolsRoutes from "./tools/routes";
 import { Navigate, useLocation } from "react-router-dom";
 
+import { useAccess } from "../../shell/access";
 import { useShellContext } from "../../shell/context";
 import DmsSettingsRoutes from "./app-settings/routes";
 import { UnplacedNotice } from "./UnplacedNotice";
@@ -31,17 +32,19 @@ function MasterDataMoved() {
 function ToHome() {
   const { membership } = useShellContext();
   const { search } = useLocation();
-  return <Navigate to={`/${membership.org_slug}/dms/dashboard${search}`} replace />;
+  // Getting Started is everyone's; the Dashboard needs `dms.dashboard.view`.
+  const tab = useAccess().canSee("dashboard") ? "dashboard" : "getting-started";
+  return <Navigate to={`/${membership.org_slug}/dms/${tab}${search}`} replace />;
 }
 
 const routes: ModuleRoute[] = [
   { path: "", module: null, element: <ToHome /> },
   { path: "welcome", module: null, element: <ToHome /> },
   { path: "home", module: null, element: <ToHome /> },
-  { path: "dashboard", module: null, element: <HomeScreen tab="dashboard" /> },
+  { path: "dashboard", section: "dashboard", element: <HomeScreen tab="dashboard" /> },
   { path: "getting-started", module: null, element: <HomeScreen tab="getting-started" /> },
   // Items (2026-11-27): owner only for now (`dms.item.*` held by no role).
-  { path: "items/*", permission: "dms.item.view", element: <ItemsRoutes /> },
+  { path: "items/*", section: "item", element: <ItemsRoutes /> },
   { path: "sales/*", module: "sales", element: <SalesRoutes /> },
   { path: "site-services/*", module: "service", element: <SiteServicesRoutes /> },
   { path: "tech-support/*", module: "tech-support", element: <TechSupportRoutes /> },

@@ -23,6 +23,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
@@ -72,6 +73,9 @@ const FILTER_WORD: Record<Filter, string> = {
 
 export function EnquiryListScreen() {
   const { membership } = useShellContext();
+  // Every action checks its own permission (`permissions/0029`), as the server does.
+  const access = useAccess();
+  const canCreate = access.can("dms.enquiry.create");
   const { data: enquiries, isPending, isError, error, refetch } = useEnquiries();
   // The TOPBAR's box searches this page ("Search enquiries", `NavItem.search`).
   const query = usePageSearch((state) => state.query);
@@ -281,11 +285,28 @@ export function EnquiryListScreen() {
       <RowMenu
         label={`More actions for ${enq.customer_name}`}
         items={[
-          { label: "Edit", onSelect: () => openEnquiryForm(enq.id) },
-          { label: "Add follow-up", onSelect: () => setFollowupEnquiryId(enq.id) },
+          {
+            label: "Edit",
+            disabled: !access.can("dms.enquiry.update"),
+            onSelect: () => openEnquiryForm(enq.id),
+          },
+          {
+            label: "Add follow-up",
+            disabled: !access.can("dms.enquiry.add_followup"),
+            onSelect: () => setFollowupEnquiryId(enq.id),
+          },
           // A won enquiry takes no new sales quote: a new sale is a new enquiry.
-          { label: "Create quote", disabled: won, onSelect: () => handleCreateQuote(enq.id) },
-          { label: "Delete", danger: true, onSelect: () => handleDeleteEnquiry(enq.id) },
+          {
+            label: "Create quote",
+            disabled: won || !access.can("dms.quotation.create"),
+            onSelect: () => handleCreateQuote(enq.id),
+          },
+          {
+            label: "Delete",
+            danger: true,
+            disabled: !access.can("dms.enquiry.delete"),
+            onSelect: () => handleDeleteEnquiry(enq.id),
+          },
         ]}
         note={won ? "A won enquiry takes no new quote: a new sale is a new enquiry." : undefined}
       />
@@ -309,7 +330,11 @@ export function EnquiryListScreen() {
         <button
           type="button"
           className={listStyles.primaryButton}
-          onClick={() => openEnquiryForm()}
+          aria-disabled={canCreate ? undefined : true}
+          title={canCreate ? undefined : "You can view enquiries but not add them."}
+          onClick={() => {
+            if (canCreate) openEnquiryForm();
+          }}
         >
           <PlusIcon />
           New Enquiry
