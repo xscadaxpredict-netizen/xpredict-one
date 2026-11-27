@@ -1,0 +1,61 @@
+/**
+ * Sales -> New Quote / Edit Quote, ON ITS OWN PAGE (the owner, 2026-11-26: a
+ * big form is a page, as New Role and New Territory). Opened from Enquiries,
+ * Quotations, Confirmed Orders and AMC through `quoteFormPath()`; returns to
+ * the page it came from (`back`).
+ *
+ *   sales/quotations/new?enquiry=…&site=…&types=…&back=…
+ *   sales/quotations/<quoteId>/edit?back=…
+ *
+ * Editing needs the quote's enquiry; the address names only the quote, so it
+ * is found in the enquiries list. The form itself is `QuoteForm`, unchanged.
+ */
+
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { listPageStyles as listStyles } from "@xpredict/ui";
+
+import { useShellContext } from "../../../../shell/context";
+import { useEnquiries } from "../hooks/useEnquiries";
+import { QuoteForm } from "../components/QuoteForm";
+import { readQuoteTypes, safeBack } from "../quoteFormPath";
+
+export function QuoteFormScreen() {
+  const { membership } = useShellContext();
+  const { quoteId } = useParams<{ quoteId: string }>();
+  const [search] = useSearchParams();
+  const navigate = useNavigate();
+  const { data: enquiries, isPending } = useEnquiries();
+
+  const back = safeBack(search.get("back"), membership.org_slug);
+  const goBack = () => void navigate(back);
+
+  // Editing: whose quote is it? The form needs the enquiry to find it.
+  const owner = quoteId ? enquiries?.find((enq) => enq.quotes.some((q) => q.id === quoteId)) : undefined;
+
+  if (quoteId && isPending) {
+    return <p className={listStyles.missing}>Loading the quotation…</p>;
+  }
+
+  if (quoteId && enquiries && !owner) {
+    return (
+      <p className={listStyles.missing} role="status">
+        That quotation no longer exists.{" "}
+        <Link to={back} className={listStyles.linkButton}>
+          Go back
+        </Link>
+      </p>
+    );
+  }
+
+  return (
+    <QuoteForm
+      // A fresh form per quote (and per new-quote target), never one carried over.
+      key={quoteId ?? `new-${search.toString()}`}
+      onClose={goBack}
+      enquiryId={owner?.id ?? search.get("enquiry") ?? undefined}
+      siteId={search.get("site") ?? undefined}
+      existingQuoteId={quoteId}
+      allowedTypes={readQuoteTypes(search.get("types"))}
+    />
+  );
+}

@@ -22,6 +22,8 @@ export const salesKeys = {
 
   banks: () => [...salesKeys.all(), "banks"] as const,
   customers: (search?: string) => [...salesKeys.all(), "customers", search] as const,
+  // Sales -> Customers. Under "customers", so a save refreshes the picker too.
+  customerDirectory: () => [...salesKeys.all(), "customers", "directory"] as const,
   dealerProfile: () => [...salesKeys.all(), "dealer-profile"] as const,
   products: () => [...salesKeys.all(), "products"] as const,
   commissions: () => [...salesKeys.all(), "commissions"] as const,

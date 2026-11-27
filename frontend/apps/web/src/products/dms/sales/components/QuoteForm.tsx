@@ -1,11 +1,21 @@
 /**
- * Quote Builder Dialog.
- *
- * Full-screen dialog for creating or editing a quotation.
+ * THE QUOTE FORM -- creating or editing a quotation, on its OWN PAGE (the
+ * owner, 2026-11-26: a big form is a page, as New Role and New Territory;
+ * `formPageStyles`). Was "QuoteBuilderDialog", a full-screen dialog with a grey
+ * body. The page is `QuoteFormScreen` (`sales/quotations/new`,
+ * `sales/quotations/<id>/edit`); this is the form inside it -- every field,
+ * rule and save unchanged. `onClose` goes back where the person came from.
  */
 
 import { useEffect, useRef, useState } from "react";
-import type { Enquiry, QuotationItem, QuoteType, AmcType } from "../api/types";
+import type {
+  Enquiry,
+  QuotationItem,
+  QuoteType,
+  QuoteReferenceType,
+  AmcType,
+  ProductType,
+} from "../api/types";
 import {
   useBanks,
   useDealerProfile,
@@ -16,13 +26,15 @@ import {
 import { useDialog } from "../../shared/hooks/useDialog";
 import { useSites } from "../../site-services/hooks/useSiteServices";
 import { useShellContext } from "../../../../shell/context";
-import styles from "./QuoteBuilderDialog.module.css";
+import { ArrowLeftIcon } from "lucide-react";
+import { formPageStyles as page } from "@xpredict/ui";
+import styles from "./QuoteForm.module.css";
 import { fieldLabel, serverFieldErrors, validateQuote, type FieldErrors } from "./quoteValidation";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { formatDate } from "../../shared/format/date";
 
-interface QuoteBuilderDialogProps {
-  open: boolean;
+interface QuoteFormProps {
+  /** Cancel, the back arrow, and a successful save: back where the person came from. */
   onClose: () => void;
   enquiryId?: string; // Optional: If missing, show enquiry selector
   /** AMC quotes: the confirmed site (OC) the quote is for. */
@@ -30,21 +42,34 @@ interface QuoteBuilderDialogProps {
   existingQuoteId?: string; // If provided, we are editing.
   /**
    * The quote types this screen may create; the first is preselected. WHAT A
-   * QUOTE IS FOR follows its type: a sales or spares quote is raised on an open
-   * enquiry (Sales pages: ["NORMAL"]). An AMC quote is for a confirmed site / OC
-   * (AMC page: ["AMC"]) or, from the Quotations page (all three types), for a
+   * QUOTE IS FOR follows its type: a standard quote is raised on an open
+   * enquiry (["STANDARD"]). An AMC quote is for a confirmed order / OC
+   * (["AMC"]) or, from the Quotations page (both types), for a
    * confirmed order OR an open enquiry --- the user chooses. The server enforces
    * the same rules. Editing keeps the saved type and reference.
    */
   allowedTypes?: readonly QuoteType[];
 }
 
-const ALL_QUOTE_TYPES: readonly QuoteType[] = ["NORMAL", "AMC", "SPARES"];
+const ALL_QUOTE_TYPES: readonly QuoteType[] = ["STANDARD", "AMC"];
 
+/**
+ * Which products a quote's lines may pick: a STANDARD quote sells machines and
+ * spare parts (spares quotes became STANDARD, 2026-11-27); an AMC, AMC plans.
+ */
+function productFits(product: ProductType, quote: QuoteType): boolean {
+  return quote === "AMC" ? product === "AMC" : product !== "AMC";
+}
+
+const REFERENCE_TYPE_LABELS: Record<QuoteReferenceType, string> = {
+  ENQUIRY: "Enquiry",
+  ORDER_CONFIRMATION: "Order confirmation (OC)",
+};
+
+// The picker's words (the owner, 2026-11-27: "Standard Quote", not "Quotation").
 const QUOTE_TYPE_LABELS: Record<QuoteType, string> = {
-  NORMAL: "Quotation",
+  STANDARD: "Standard Quote",
   AMC: "AMC Quote",
-  SPARES: "Spares Quote",
 };
 
 const EMPTY_ITEM: QuotationItem = {
@@ -58,15 +83,15 @@ const EMPTY_ITEM: QuotationItem = {
   quantity: 1,
 };
 
-export function QuoteBuilderDialog({
-  open,
+export function QuoteForm({
   onClose,
   enquiryId,
   siteId,
   existingQuoteId,
   allowedTypes = ALL_QUOTE_TYPES,
-}: QuoteBuilderDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
+}: QuoteFormProps) {
+  // Always open: it is a page now. Kept as a name so the effects below read as before.
+  const open = true;
   const { data: enquiries } = useEnquiries();
   const { data: banks, isLoading: banksLoading } = useBanks();
   const { data: products } = useProductPresets();
@@ -78,7 +103,7 @@ export function QuoteBuilderDialog({
   const [selectedEnquiryId, setSelectedEnquiryId] = useState(enquiryId || "");
   // AN AMC FROM THE QUOTATIONS PAGE is for either a confirmed order (its site,
   // referenced by OC number) or an open enquiry (a site we have not sold,
-  // referenced by enquiry number). Sales and spares quotes are always for an
+  // referenced by enquiry number). Standard quotes are always for an
   // open enquiry.
   const [amcTarget, setAmcTarget] = useState<"site" | "enquiry">("site");
   const [selectedSiteId, setSelectedSiteId] = useState(siteId || "");
@@ -89,12 +114,29 @@ export function QuoteBuilderDialog({
   // ---- Form State ----
   // A string, not the array: callers may pass a fresh array literal each render,
   // and the form-reset effect below must not re-run (and wipe input) because of it.
-  const defaultType: QuoteType = allowedTypes[0] ?? "NORMAL";
+  const defaultType: QuoteType = allowedTypes[0] ?? "STANDARD";
   const [quoteType, setQuoteType] = useState<QuoteType>(defaultType);
   // An AMC quote references a site when the page passed one, the user picked a
   // confirmed order, or the saved quote already has one.
+  // A won enquiry's AMC is always on its order (the server attaches the site),
+  // so Create AMC quote from Confirmed Orders reads as "on the order" too.
   const amcOnSite =
-    quoteType === "AMC" && Boolean(siteId || selectedSiteId || existingQuote?.site_id);
+    quoteType === "AMC" &&
+    Boolean(
+      siteId ||
+        selectedSiteId ||
+        existingQuote?.site_id ||
+        (enquiryId && currentEnquiry?.status === "CONFIRMED"),
+    );
+
+  // REFERENCE TYPE (the owner, 2026-11-27): what the quote is for, shown as its
+  // own field. A standard quote is always for an enquiry; an AMC is for a
+  // confirmed order (OC) or an enquiry. Fixed when the page fixed the quote.
+  const referenceFixed = Boolean(enquiryId || existingQuote);
+  const referenceType: QuoteReferenceType =
+    quoteType === "AMC" && (referenceFixed ? amcOnSite : amcTarget === "site")
+      ? "ORDER_CONFIRMATION"
+      : "ENQUIRY";
 
   /** Switching type changes what the quote is for, so a picked target is cleared. */
   const changeQuoteType = (next: QuoteType) => {
@@ -111,9 +153,9 @@ export function QuoteBuilderDialog({
     setSelectedEnquiryId("");
     setSelectedSiteId("");
   };
-  // Agent / channel-partner commission is for machine quotes only --- never AMC
-  // or spares. The backend enforces the same rule on save.
-  const commissionApplies = quoteType === "NORMAL";
+  // Agent / channel-partner commission is for standard quotes only --- never an
+  // AMC. The backend enforces the same rule on save.
+  const commissionApplies = quoteType === "STANDARD";
   // An old quote being edited keeps its type even if this screen would not offer it.
   const typeOptions: readonly QuoteType[] =
     existingQuote && !allowedTypes.includes(existingQuote.type)
@@ -188,9 +230,9 @@ export function QuoteBuilderDialog({
     setFromState(from?.state || dealerProfile?.state || "");
 
     setToName(enquiry?.customer_name || "");
-    setToAddress(to?.address || enquiry?.address || "");
-    setToContactPerson(to?.contact_person || enquiry?.contact_person || "");
-    setToPhone(to?.phone || enquiry?.phone || "");
+    setToAddress(to?.address || enquiry?.customer.address || "");
+    setToContactPerson(to?.contact_person || enquiry?.customer.contact_person || "");
+    setToPhone(to?.phone || enquiry?.customer.phone || "");
     setToEmail(to?.email || "");
     setToGst(to?.gst || "");
     setToPan(to?.pan || "");
@@ -273,13 +315,6 @@ export function QuoteBuilderDialog({
     lastEnquiryRef.current = selectedEnquiryId;
     fillNewQuoteDetails(currentEnquiry);
   }, [open, existingQuoteId, selectedEnquiryId, currentEnquiry]);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
-  }, [open]);
 
   // ---- Calculations ----
   const taxableTotal = items.reduce((sum, item) => sum + item.quantity * item.base_price * (1 + item.margin / 100), 0);
@@ -423,19 +458,22 @@ export function QuoteBuilderDialog({
   };
 
   return (
-    <dialog ref={dialogRef} className={styles.dialog} onClose={onClose}>
-      <div className={styles.header}>
-        <div>
-          <h2 className={styles.title}>{existingQuote ? "Edit Quote" : "New Quote"}</h2>
-          <p className={styles.subtitle}>{currentEnquiry?.customer_name || "Select an enquiry"}</p>
+    <div className={page.page}>
+      <header className={page.header}>
+        <div className={page.headerRow}>
+          <button type="button" className={page.back} onClick={onClose} aria-label="Back">
+            <ArrowLeftIcon size={18} aria-hidden="true" />
+          </button>
+          <div>
+            <h1 className={page.title}>{existingQuote ? "Edit Quote" : "New Quote"}</h1>
+            <p className={page.subtitle}>
+              {currentEnquiry?.customer_name || "Choose what the quote is for"}
+            </p>
+          </div>
         </div>
-        <button type="button" className={styles.closeBtn} onClick={onClose}>
-          <CloseIcon />
-        </button>
-      </div>
+      </header>
 
-      <form onSubmit={handleSave} className={styles.formContent} noValidate>
-        <div className={styles.body}>
+      <form id="quote-form" onSubmit={handleSave} className={`${page.body} ${styles.form}`} noValidate>
           <div ref={errorSummaryRef}>
             {Object.keys(fieldErrors).length > 0 && (
               <div className={styles.errorSummary} role="alert">
@@ -448,41 +486,16 @@ export function QuoteBuilderDialog({
               </div>
             )}
           </div>
-          {/* WHAT THIS QUOTE IS FOR, fixed by the page it was opened from. */}
-          {currentEnquiry && (
-            <section className={styles.refCard} aria-label="What this quote is for">
-              <div className={styles.refHeading}>
-                {amcOnSite ? "AMC for confirmed order" : quoteType === "AMC" ? "AMC for enquiry" : "Quotation for enquiry"}
-              </div>
-              <dl className={styles.refGrid}>
-                <div>
-                  <dt>{amcOnSite ? "OC No." : "Enquiry No."}</dt>
-                  <dd className={styles.refStrong}>
-                    {amcOnSite
-                      ? existingQuote?.oc_number || currentEnquiry.oc_number || "—"
-                      : currentEnquiry.enquiry_no || "—"}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Customer</dt>
-                  <dd>{currentEnquiry.customer_name}</dd>
-                </div>
-                {currentEnquiry.contact_person && (
-                  <div>
-                    <dt>Contact</dt>
-                    <dd>{currentEnquiry.contact_person}</dd>
-                  </div>
-                )}
-              </dl>
-            </section>
-          )}
           {/* Top Section */}
+          <section className={page.card} aria-labelledby="quote-details-title">
+          <h2 id="quote-details-title" className={page.cardTitle}>Quote details</h2>
           <div className={styles.grid2}>
             {/* If no enquiryId is passed via props, allow selection */}
             
             <div className={styles.field}>
-              <label className={styles.label}>Quote Type</label>
+              <label className={styles.label} htmlFor="quote-type">Quote Type</label>
               <select
+                id="quote-type"
                 className={styles.select}
                 value={quoteType}
                 onChange={(e) => changeQuoteType(e.target.value as QuoteType)}
@@ -494,49 +507,67 @@ export function QuoteBuilderDialog({
               </select>
             </div>
             <div className={styles.field}>
-              <label className={styles.label}>Quote Number</label>
-              {/* Assigned by the server in sequence (QT/26-27/0001); never typed. */}
-              <input
-                className={styles.input}
-                value={quoteNo || "Assigned when saved"}
-                readOnly
-                disabled
-              />
+              <label className={styles.label} htmlFor="quote-reference-type">Reference Type</label>
+              <select
+                id="quote-reference-type"
+                className={styles.select}
+                value={referenceType}
+                onChange={(e) =>
+                  chooseAmcTarget(e.target.value === "ORDER_CONFIRMATION" ? "site" : "enquiry")
+                }
+                // Only an AMC being created chooses; a standard quote is always
+                // for an enquiry, and a saved quote keeps what it is for.
+                disabled={referenceFixed || quoteType !== "AMC"}
+              >
+                {quoteType === "AMC" && (
+                  <option value="ORDER_CONFIRMATION">{REFERENCE_TYPE_LABELS.ORDER_CONFIRMATION}</option>
+                )}
+                <option value="ENQUIRY">{REFERENCE_TYPE_LABELS.ENQUIRY}</option>
+              </select>
             </div>
-            
-            {/* WHAT THE QUOTE IS FOR: chosen here only when the page did not fix it. */}
-            {!enquiryId && !existingQuote && quoteType === "AMC" && (
-              <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
-                <label className={styles.label}>AMC quote for</label>
-                <div style={{ display: "flex", gap: "20px", flexWrap: "wrap" }}>
-                  <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <input
-                      type="radio"
-                      name="amc-target"
-                      checked={amcTarget === "site"}
-                      onChange={() => chooseAmcTarget("site")}
-                    />
-                    A confirmed order (OC)
-                  </label>
-                  <label style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <input
-                      type="radio"
-                      name="amc-target"
-                      checked={amcTarget === "enquiry"}
-                      onChange={() => chooseAmcTarget("enquiry")}
-                    />
-                    An enquiry (site not yet confirmed)
-                  </label>
-                </div>
+            {/* REFERENCE: what the quote is for, when the page that opened the
+                form fixed it (an enquiry, or for an AMC on the AMC page a
+                confirmed order). Read only; it replaces the box that sat above
+                the form (the owner, 2026-11-26). When nothing is fixed, the
+                pickers below choose it instead. */}
+            {(enquiryId || existingQuote) && currentEnquiry && (
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor="quote-reference">
+                  Reference
+                </label>
+                <input
+                  id="quote-reference"
+                  className={styles.input}
+                  value={
+                    amcOnSite
+                      ? `${existingQuote?.reference_no || currentEnquiry.oc_number || "—"} (confirmed order)`
+                      : existingQuote?.reference_no || currentEnquiry.enquiry_no || "—"
+                  }
+                  readOnly
+                  disabled
+                />
               </div>
             )}
-
+            {/* THE QUOTE NUMBER is the server's, given in sequence when the quote
+                is saved (QT/<code>/<FY>/<NNNN>); never typed. Shown read only
+                once it exists -- editing -- and left out while creating, when
+                there is none yet (the owner, 2026-11-26: the view shows it). */}
+            {quoteNo && (
+              <div className={styles.field}>
+                <label className={styles.label}>Quote Number</label>
+                <input className={styles.input} value={quoteNo} readOnly disabled />
+              </div>
+            )}
+            
+            {/* REFERENCE, when the page did not fix it: the picker for the chosen
+                Reference Type -- a confirmed order or an open enquiry. */}
             {!enquiryId && !existingQuote && quoteType === "AMC" && amcTarget === "site" && (
               <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
-                <label className={styles.label}>
-                  Select Confirmed Order <span style={{ color: "red" }}>*</span>
+                <label className={styles.label} htmlFor="quote-reference-order">
+                  Reference <span style={{ color: "red" }}>*</span>
                 </label>
                 <select
+                  id="quote-reference-order"
                   required
                   className={styles.select}
                   {...inv("enquiry")}
@@ -567,10 +598,11 @@ export function QuoteBuilderDialog({
 
             {!enquiryId && !existingQuote && (quoteType !== "AMC" || amcTarget === "enquiry") && (
               <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
-                <label className={styles.label}>
-                                  Select Enquiry <span style={{ color: "red" }}>*</span>
-                              </label>
+                <label className={styles.label} htmlFor="quote-reference-enquiry">
+                  Reference <span style={{ color: "red" }}>*</span>
+                </label>
                 <select
+                  id="quote-reference-enquiry"
                   required
                   className={styles.select}
                   {...inv("enquiry")}
@@ -588,7 +620,7 @@ export function QuoteBuilderDialog({
                           {[
                             enq.enquiry_no,
                             formatDate(enq.created_at),
-                            enq.contact_person,
+                            enq.customer.contact_person,
                             enq.remarks ? `"${enq.remarks}"` : "",
                           ].filter(Boolean).join(" · ")}
                         </option>
@@ -645,12 +677,13 @@ export function QuoteBuilderDialog({
               {msg("title")}
             </div>
           </div>
+          </section>
 
-          <div className={styles.grid2}>
+          <div className={page.cards}>
             {/* From Details */}
-            <div className={styles.card}>
+            <div className={page.card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h3 className={styles.cardTitle}>From (Our Details)</h3>
+                <h3 className={page.cardTitle}>From (Our Details)</h3>
                 <span style={{ fontSize: "0.72rem", color: "var(--color-text-3, #64748b)" }}>From Dealership Profile</span>
               </div>
               <div className={styles.field}>
@@ -696,9 +729,9 @@ export function QuoteBuilderDialog({
             </div>
 
             {/* To Details */}
-            <div className={styles.card}>
+            <div className={page.card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h3 className={styles.cardTitle}>To (Customer)</h3>
+                <h3 className={page.cardTitle}>To (Customer)</h3>
                 <span style={{ fontSize: "0.72rem", color: "var(--color-text-3, #64748b)" }}>Name from the enquiry · other details editable</span>
               </div>
               <div className={styles.field}>
@@ -763,10 +796,10 @@ export function QuoteBuilderDialog({
           </div>
 
           {/* Line Items */}
-          <div className={styles.card}>
-            <div className={styles.cardHeader}>
-              <h3 className={styles.cardTitle}>Line Items</h3>
-              <button type="button" className={styles.btnSecondary} onClick={handleAddItem}>
+          <div className={page.card}>
+            <div className={page.cardHeader}>
+              <h3 className={page.cardTitle}>Line Items</h3>
+              <button type="button" className={page.btnSecondary} onClick={handleAddItem}>
                 + Add Item
               </button>
             </div>
@@ -795,7 +828,7 @@ export function QuoteBuilderDialog({
                             defaultValue=""
                           >
                             <option value="" disabled>Select a preset...</option>
-                            {products?.filter(p => p.type === quoteType).map((p) => {
+                            {products?.filter((p) => productFits(p.type, quoteType)).map((p) => {
                               const isOem = p.is_global || !p.unit_id;
                               const tag = isOem ? "[OEM]" : "[Dealer]";
                               return (
@@ -904,10 +937,10 @@ export function QuoteBuilderDialog({
             </div>
           </div>
 
-          <div className={styles.grid2}>
+          <div className={page.cards}>
             {/* Bank Details */}
-            <div className={styles.card}>
-              <h3 className={styles.cardTitle}>Bank Details</h3>
+            <div className={page.card}>
+              <h3 className={page.cardTitle}>Bank Details</h3>
               <div className={styles.field}>
                 <label className={styles.label}>
                                   Select Bank Account <span style={{ color: "red" }}>*</span>
@@ -936,8 +969,8 @@ export function QuoteBuilderDialog({
             </div>
 
             {/* Terms */}
-            <div className={styles.card}>
-              <h3 className={styles.cardTitle}>Terms & Conditions</h3>
+            <div className={page.card}>
+              <h3 className={page.cardTitle}>Terms & Conditions</h3>
               <textarea
                 required
                 className={styles.textarea}
@@ -950,7 +983,7 @@ export function QuoteBuilderDialog({
 
           {/* Agent Commission (Internal Only) --- machine quotes only */}
           {commissionApplies && (
-          <div className={styles.card} style={{ marginTop: "var(--space-4)", background: "var(--color-surface-subtle, #f8fafc)", border: "1px dashed var(--color-border, #cbd5e1)" }}>
+          <div className={page.card}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <label style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer", userSelect: "none" }}>
                 <input
@@ -1043,17 +1076,15 @@ export function QuoteBuilderDialog({
             )}
           </div>
           )}
-        </div>
+      </form>
 
-        <div className={styles.footer}>
-          <button type="button" className={styles.btnSecondary} onClick={onClose} disabled={saveQuote.isPending}>
-            Cancel
-          </button>
-          <div style={{ display: "flex", gap: "var(--space-3)" }}>
+      <footer className={page.footer}>
+          <div className={styles.footerActions}>
             {(!existingQuote || existingQuote.status === "DRAFT") && (
               <button 
-                type="submit" 
-                className={styles.btnSecondary} 
+                type="submit"
+                form="quote-form"
+                className={page.btnSecondary}
                 onClick={() => { submitStatusRef.current = "DRAFT"; setSubmitStatus("DRAFT"); }}
                 disabled={saveQuote.isPending}
               >
@@ -1061,29 +1092,24 @@ export function QuoteBuilderDialog({
               </button>
             )}
             <button 
-              type="submit" 
-              className={styles.btnPrimary} 
+              type="submit"
+              form="quote-form"
+              className={page.btnPrimary}
               onClick={() => { submitStatusRef.current = "QUOTE_SENT"; setSubmitStatus("QUOTE_SENT"); }}
               disabled={saveQuote.isPending}
             >
               {saveQuote.isPending ? "Saving..." : "Save & Finalize"}
             </button>
           </div>
-        </div>
-      </form>
+          <button type="button" className={page.btnSecondary} onClick={onClose} disabled={saveQuote.isPending}>
+            Cancel
+          </button>
+      </footer>
       <DialogComponent />
-    </dialog>
+    </div>
   );
 }
 
-function CloseIcon() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  );
-}
 
 function TrashIcon() {
   return (

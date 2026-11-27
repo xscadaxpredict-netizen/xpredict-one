@@ -1,13 +1,29 @@
 /**
- * Sales → Techno-Commercial screen.
+ * Sales -> TECHNO-COMMERCIAL, in the shared list format (the owner, 2026-11-26:
+ * Sales like the Admin panel and DMS settings): every techno-commercial
+ * document, a filter on the left (all / linked to a site / general) and Upload
+ * Document on the right, a ⋮ per row, and a document opening beside the list at
+ * its own address (`sales/techno-commercial/<id>`, `TechnoCommercialPanel`).
  *
- * Clean, mobile-responsive hub to upload, view, edit, or delete techno-commercial documents.
+ * Was a table of expanding rows with icon buttons and its own search box; the
+ * topbar's search finds a title, site, quote or file now. Upload, edit, view,
+ * download and delete are the old calls, unchanged.
  */
 
-import { useState, Fragment } from "react";
-import { EmptyState, TableSkeleton, ConfirmDialog, ErrorState } from "@xpredict/ui";
+import { useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
+import {
+  ConfirmDialog,
+  ErrorState,
+  ListFilter,
+  RowMenu,
+  TableSkeleton,
+  listPageStyles as listStyles,
+} from "@xpredict/ui";
 
+import { useShellContext } from "../../../../shell/context";
+import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
   useTechnoCommercialDocuments,
   useUploadTechnoCommercialDocument,
@@ -16,108 +32,101 @@ import {
 } from "../hooks/useTechnoCommercial";
 import type { TechnoCommercialDocument } from "../api/technoCommercial";
 import { TechnoCommercialDialog } from "../components/TechnoCommercialDialog";
+import {
+  TechnoCommercialPanel,
+  downloadDocument,
+} from "../components/TechnoCommercialPanel";
 import { DocumentViewerDialog } from "../components/DocumentViewerDialog";
-import styles from "./TechnoCommercialScreen.module.css";
+import { formatDate } from "../../shared/format/date";
+import { apiErrorMessage } from "../../shared/api/errorMessage";
+import styles from "./Sales.module.css";
 
-// Software's standard design icons
-function SearchIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="11" cy="11" r="8" />
-      <line x1="21" y1="21" x2="16.65" y2="16.65" />
-    </svg>
-  );
-}
+type Filter = "all" | "site" | "general";
 
-function DownloadIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <polyline points="7 10 12 15 17 10" />
-      <line x1="12" y1="15" x2="12" y2="3" />
-    </svg>
-  );
-}
+const FILTERS = [
+  { value: "all", label: "All documents" },
+  { value: "site", label: "Linked to a site" },
+  { value: "general", label: "General" },
+] as const;
 
-function EyeIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
+const FILTER_WORD: Record<Filter, string> = {
+  all: "",
+  site: "site ",
+  general: "general ",
+};
 
-function PencilIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="3 6 5 6 21 6" />
-      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-    </svg>
-  );
-}
-
-function ChevronDownIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="6 9 12 15 18 9" />
-    </svg>
-  );
-}
-
-function ChevronUpIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="18 15 12 9 6 15" />
-    </svg>
-  );
+/** A document is "linked" when it names a site, picked or typed in. */
+function isLinked(doc: TechnoCommercialDocument): boolean {
+  return Boolean(doc.site || doc.site_name);
 }
 
 export function TechnoCommercialScreen() {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingDoc, setEditingDoc] = useState<TechnoCommercialDocument | null>(null);
-  const [viewingDoc, setViewingDoc] = useState<TechnoCommercialDocument | null>(null);
-  const [deleteConfirmState, setDeleteConfirmState] = useState<{
-    id: string;
-    title: string;
-  } | null>(null);
-
+  const { membership } = useShellContext();
+  // Everything, searched here: the topbar's box ("Search documents", `NavItem.search`).
   const {
-    data: documents = [],
+    data: documents,
     isPending,
     isError,
     error,
     refetch,
-  } = useTechnoCommercialDocuments({
-    search: searchQuery.trim() || undefined,
-  });
+  } = useTechnoCommercialDocuments();
+  const query = usePageSearch((state) => state.query);
+  const [filter, setFilter] = useState<Filter>("all");
+
+  const { documentId } = useParams<{ documentId: string }>();
+  const navigate = useNavigate();
+  const basePath = `/${membership.org_slug}/dms/sales/techno-commercial`;
 
   const uploadMutation = useUploadTechnoCommercialDocument();
   const updateMutation = useUpdateTechnoCommercialDocument();
   const deleteMutation = useDeleteTechnoCommercialDocument();
 
-  const handleOpenUpload = () => {
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingDoc, setEditingDoc] = useState<TechnoCommercialDocument | null>(
+    null,
+  );
+  const [viewingDoc, setViewingDoc] = useState<TechnoCommercialDocument | null>(
+    null,
+  );
+  const [deleting, setDeleting] = useState<TechnoCommercialDocument | null>(
+    null,
+  );
+  const [failure, setFailure] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  /*
+   * `shown` is the LIST's view (filter, search); `selected` is what the URL
+   * says is OPEN, looked up in the FULL list -- a search is no reason to close
+   * the document somebody is reading.
+   */
+  const shown = documents?.filter(
+    (doc) =>
+      (filter === "all" || (filter === "site") === isLinked(doc)) &&
+      matches(doc, query),
+  );
+  const selected = documentId
+    ? documents?.find((doc) => doc.id === documentId)
+    : undefined;
+
+  const openUpload = () => {
     setEditingDoc(null);
+    setFormError(null);
     setDialogOpen(true);
   };
 
-  const handleOpenEdit = (doc: TechnoCommercialDocument) => {
+  const openEdit = (doc: TechnoCommercialDocument) => {
     setEditingDoc(doc);
+    setFormError(null);
     setDialogOpen(true);
   };
 
-  const handleFormSubmit = async (formData: FormData) => {
+  const closeDialog = () => {
+    setDialogOpen(false);
+    setEditingDoc(null);
+  };
+
+  const handleSubmit = async (formData: FormData) => {
+    setFormError(null);
     try {
       if (editingDoc) {
         await updateMutation.mutateAsync({
@@ -125,313 +134,178 @@ export function TechnoCommercialScreen() {
           formData,
         });
       } else {
-        await uploadMutation.mutateAsync(formData);
+        const created = await uploadMutation.mutateAsync(formData);
+        // The new document opens beside the list.
+        void navigate(`${basePath}/${created.id}`);
       }
-      setDialogOpen(false);
-      setEditingDoc(null);
-    } catch {
-      // Handled by mutation error state
+      closeDialog();
+    } catch (err) {
+      // Said inside the dialog, which stays open with what was typed.
+      setFormError(
+        apiErrorMessage(err, "The document was not saved. Please try again."),
+      );
     }
   };
 
-  const handleDeleteConfirm = async () => {
-    if (!deleteConfirmState) return;
-    try {
-      await deleteMutation.mutateAsync(deleteConfirmState.id);
-      setDeleteConfirmState(null);
-    } catch {
-      // Handled by mutation error state
-    }
+  const handleDelete = () => {
+    if (!deleting) return;
+    const doc = deleting;
+    deleteMutation.mutate(doc.id, {
+      onSuccess: () => {
+        if (doc.id === selected?.id) void navigate(basePath);
+      },
+      onError: (err) =>
+        setFailure(apiErrorMessage(err, "Failed to delete the document.")),
+    });
   };
+
+  /** The ⋮ of a row, and of the open document's panel. */
+  const menu = (doc: TechnoCommercialDocument) => (
+    <RowMenu
+      label={`More actions for ${doc.title}`}
+      items={[
+        ...(doc.file_url
+          ? [
+              { label: "View", onSelect: () => setViewingDoc(doc) },
+              { label: "Download", onSelect: () => downloadDocument(doc) },
+            ]
+          : []),
+        { label: "Edit", onSelect: () => openEdit(doc) },
+        { label: "Delete", danger: true, onSelect: () => setDeleting(doc) },
+      ]}
+    />
+  );
 
   return (
-    <div className={styles.page}>
-      {/* Header */}
-      <div className={styles.header}>
-        <div className={styles.heading}>
-          <h1 className={styles.title}>Techno-Commercial</h1>
-          <p className={styles.subtitle}>
-            Upload, view, edit, or delete techno-commercial documents.
-          </p>
-        </div>
-
-        <div className={styles.headerActions}>
-          <label className={styles.search}>
-            <SearchIcon />
-            <span className={styles.srOnly}>Search documents</span>
-            <input
-              type="search"
-              className={styles.searchInput}
-              placeholder="Search title, site, quote #..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </label>
-
-          <button
-            type="button"
-            className={styles.btnPrimary}
-            onClick={handleOpenUpload}
-          >
-            + Upload Document
-          </button>
-        </div>
+    <div className={listStyles.page}>
+      <div className={listStyles.heading}>
+        <h1 className={listStyles.title}>Techno-Commercial</h1>
       </div>
 
-      {/* Table Content */}
-      {isPending ? (
-        <TableSkeleton label="techno-commercial documents" columns={[240, 180, 160, 120, "grow"]} rows={3} />
-      ) : isError ? (
-        <ErrorState
-          title="Could not load techno-commercial documents"
-          code={asProblem(error).code}
-          traceId={asProblem(error).trace_id}
-          onRetry={() => void refetch()}
+      <div className={listStyles.toolbar}>
+        <ListFilter
+          id="techno-filter"
+          value={filter}
+          options={FILTERS}
+          onChange={setFilter}
         />
-      ) : documents.length === 0 ? (
-        <EmptyState
-          title="No techno-commercial documents"
-          body={
-            searchQuery
-              ? "No documents match your search."
-              : "Upload your techno-commercial document to view, edit, or download it anytime."
-          }
-          action={
-            (
-              <button
-                type="button"
-                className={styles.btnPrimary}
-                onClick={handleOpenUpload}
-              >
-                + Upload Document
-              </button>
-            )
-          }
-        />
-      ) : (
-        <div className={styles.tableContainer}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th className={styles.th}>Document Name</th>
-                <th className={styles.th}>Site / Customer</th>
-                <th className={styles.th}>File</th>
-                <th className={`${styles.th} ${styles.hideOnMobile}`}>Upload Date</th>
-                <th className={`${styles.th} ${styles.thRight}`}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {documents.map((doc) => {
-                const isExpanded = expandedId === doc.id;
-                const formattedDate = new Date(doc.created_at).toLocaleDateString("en-IN", {
-                  day: "2-digit",
-                  month: "short",
-                  year: "numeric",
-                });
+        {shown && (
+          <span className={listStyles.count} aria-live="polite">
+            {shown.length === 1
+              ? "1 document"
+              : `${String(shown.length)} documents`}
+          </span>
+        )}
+        <span className={listStyles.spacer} />
+        <button
+          type="button"
+          className={listStyles.primaryButton}
+          onClick={openUpload}
+        >
+          <PlusIcon />
+          Upload Document
+        </button>
+      </div>
 
-                return (
-                  <Fragment key={doc.id}>
-                    <tr
-                      className={`${styles.row} ${isExpanded ? styles.rowExpanded : ""}`}
-                      onClick={() => setExpandedId(isExpanded ? null : doc.id)}
-                    >
-                      <td className={styles.td}>
-                        <div className={styles.docTitle}>{doc.title}</div>
-                        {doc.notes && <div className={styles.docNotes}>{doc.notes}</div>}
-                      </td>
+      <div className={listStyles.split} data-detail={selected ? "" : undefined}>
+        <div className={listStyles.listArea}>
+          {isPending && (
+            <TableSkeleton
+              label="techno-commercial documents"
+              columns={[260, 220, 110, 56]}
+              rows={5}
+            />
+          )}
 
-                      <td className={styles.td}>
-                        {doc.site_name ? (
-                          <div>
-                            <div className={styles.siteBadge}>
-                              <span>📍</span>
-                              <strong>{doc.site_name}</strong>
-                            </div>
-                            {doc.quote_number && (
-                              <div style={{ fontSize: "var(--text-xs)", color: "var(--color-text-3)", marginTop: "2px" }}>
-                                Quote: {doc.quote_number}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span style={{ color: "var(--color-text-3)", fontSize: "var(--text-xs)" }}>— General —</span>
-                        )}
-                      </td>
+          {isError && (
+            <ErrorState
+              title="Could not load techno-commercial documents"
+              code={asProblem(error).code}
+              traceId={asProblem(error).trace_id}
+              onRetry={() => void refetch()}
+            />
+          )}
 
-                      <td className={styles.td}>
-                        <span className={styles.fileName}>{doc.file_name}</span>
-                      </td>
+          {shown && (
+            <div className={listStyles.tableWrap}>
+              <table className={listStyles.table}>
+                <caption className={listStyles.visuallyHidden}>
+                  Techno-commercial documents. Select one to see its details.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Document</th>
+                    <th scope="col">Site / Customer</th>
+                    <th scope="col">Uploaded</th>
+                    <th scope="col" className={listStyles.actions}>
+                      <span className={listStyles.visuallyHidden}>Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((doc) => (
+                    <DocumentRow
+                      key={doc.id}
+                      doc={doc}
+                      basePath={basePath}
+                      isOpen={doc.id === selected?.id}
+                      onSelect={() => void navigate(`${basePath}/${doc.id}`)}
+                      menu={menu(doc)}
+                    />
+                  ))}
+                </tbody>
+              </table>
 
-                      <td className={`${styles.td} ${styles.hideOnMobile}`}>
-                        <span className={styles.fileDate}>{formattedDate}</span>
-                      </td>
+              {shown.length === 0 && (
+                <p className={listStyles.empty}>
+                  {documents && documents.length === 0
+                    ? "No techno-commercial documents yet. Upload one to view, edit or download it any time."
+                    : query.trim()
+                      ? `No ${FILTER_WORD[filter]}documents match “${query.trim()}”.`
+                      : `No ${FILTER_WORD[filter]}documents.`}
+                </p>
+              )}
+            </div>
+          )}
 
-                      <td className={`${styles.td} ${styles.tdRight}`}>
-                        <div className={styles.actions}>
-                          {doc.file_url && (
-                            <>
-                              <button
-                                type="button"
-                                className={styles.iconBtn}
-                                title="View Document"
-                                onClick={(e) => { e.stopPropagation(); setViewingDoc(doc); }}
-                              >
-                                <EyeIcon />
-                              </button>
-                              <a
-                                href={doc.file_url}
-                                download={doc.file_name || true}
-                                className={styles.iconBtn}
-                                title="Download Document"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <DownloadIcon />
-                              </a>
-                            </>
-                          )}
-
-                          <button
-                            type="button"
-                            className={styles.iconBtn}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleOpenEdit(doc);
-                            }}
-                            title="Edit Document"
-                          >
-                            <PencilIcon />
-                          </button>
-
-                          <button
-                            type="button"
-                            className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDeleteConfirmState({
-                                id: doc.id,
-                                title: doc.title,
-                              });
-                            }}
-                            title="Delete Document"
-                          >
-                            <TrashIcon />
-                          </button>
-
-                          <button
-                            type="button"
-                            className={styles.expandBtn}
-                            aria-label="Toggle details"
-                          >
-                            {isExpanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-
-                    {/* Mobile Expanded Details & Actions */}
-                    {isExpanded && (
-                      <tr>
-                        <td colSpan={5} className={styles.expandedCell}>
-                          <div className={styles.expandedContent}>
-                            <div className={styles.mobileActionsBar}>
-                              {doc.file_url && (
-                                <>
-                                  <button
-                                    type="button"
-                                    className={styles.iconBtn}
-                                    title="View Document"
-                                    onClick={(e) => { e.stopPropagation(); setViewingDoc(doc); }}
-                                  >
-                                    <EyeIcon />
-                                  </button>
-                                  <a
-                                    href={doc.file_url}
-                                    download={doc.file_name || true}
-                                    className={styles.iconBtn}
-                                    title="Download Document"
-                                    onClick={(e) => e.stopPropagation()}
-                                  >
-                                    <DownloadIcon />
-                                  </a>
-                                </>
-                              )}
-
-                              <button
-                                type="button"
-                                className={styles.iconBtn}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenEdit(doc);
-                                }}
-                                title="Edit Document"
-                              >
-                                <PencilIcon />
-                              </button>
-
-                              <button
-                                type="button"
-                                className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setDeleteConfirmState({
-                                    id: doc.id,
-                                    title: doc.title,
-                                  });
-                                }}
-                                title="Delete Document"
-                              >
-                                <TrashIcon />
-                              </button>
-                            </div>
-
-                            <div className={styles.detailGrid}>
-                              {doc.site_name && (
-                                <div className={styles.infoRow}>
-                                  <strong>Site / Customer:</strong> {doc.site_name}
-                                </div>
-                              )}
-                              {doc.quote_number && (
-                                <div className={styles.infoRow}>
-                                  <strong>Quote Reference:</strong> {doc.quote_number}
-                                </div>
-                              )}
-                              <div className={styles.infoRow}>
-                                <strong>File:</strong> {doc.file_name}
-                              </div>
-                              <div className={styles.infoRow}>
-                                <strong>Uploaded on:</strong> {formattedDate}
-                              </div>
-                              {doc.notes && (
-                                <div className={styles.infoRow}>
-                                  <strong>Notes:</strong> {doc.notes}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
+          {/* An address naming a document not in the list: a stale link, or one
+              deleted since. Said, not silently dropped. */}
+          {documentId && documents && !selected && (
+            <p className={listStyles.missing} role="status">
+              That document no longer exists.{" "}
+              <Link to={basePath} className={listStyles.linkButton}>
+                Back to all documents
+              </Link>
+            </p>
+          )}
         </div>
+
+        {selected && (
+          <div className={listStyles.panelSlot}>
+            <TechnoCommercialPanel
+              key={selected.id}
+              doc={selected}
+              menu={menu(selected)}
+              onView={() => setViewingDoc(selected)}
+              onClose={() => void navigate(basePath)}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Mounted only while open: it loads the sites list, and two copies
+          would share field ids. */}
+      {dialogOpen && (
+        <TechnoCommercialDialog
+          open={dialogOpen}
+          onClose={closeDialog}
+          onSubmit={(formData) => void handleSubmit(formData)}
+          isPending={uploadMutation.isPending || updateMutation.isPending}
+          initialData={editingDoc}
+          serverError={formError}
+        />
       )}
 
-      {/* Upload & Edit Dialog */}
-      <TechnoCommercialDialog
-        open={dialogOpen}
-        onClose={() => {
-          setDialogOpen(false);
-          setEditingDoc(null);
-        }}
-        onSubmit={handleFormSubmit}
-        isPending={uploadMutation.isPending || updateMutation.isPending}
-        initialData={editingDoc}
-      />
-
-      {/* Delete Confirmation Modal */}
       {viewingDoc && (
         <DocumentViewerDialog
           title={viewingDoc.title}
@@ -442,16 +316,122 @@ export function TechnoCommercialScreen() {
       )}
 
       <ConfirmDialog
-        open={deleteConfirmState !== null}
-        title="Delete Document"
-        message={`Are you sure you want to delete "${deleteConfirmState?.title || ""}"?`}
+        open={deleting !== null}
+        title="Delete document"
+        message={`Delete “${deleting?.title ?? ""}”? The file is removed too.`}
         confirmLabel="Delete"
         intent="danger"
         onConfirm={() => {
-          void handleDeleteConfirm();
+          handleDelete();
+          setDeleting(null);
         }}
-        onCancel={() => setDeleteConfirmState(null)}
+        onCancel={() => setDeleting(null)}
+      />
+
+      <ConfirmDialog
+        open={failure !== null}
+        title="Document not deleted"
+        message={failure ?? ""}
+        confirmLabel="OK"
+        intent="primary"
+        onConfirm={() => setFailure(null)}
+        onCancel={() => setFailure(null)}
       />
     </div>
+  );
+}
+
+// ---- Row -------------------------------------------------------------------
+
+function DocumentRow({
+  doc,
+  basePath,
+  isOpen,
+  onSelect,
+  menu,
+}: {
+  doc: TechnoCommercialDocument;
+  basePath: string;
+  isOpen: boolean;
+  onSelect: () => void;
+  menu: ReactNode;
+}) {
+  return (
+    <tr
+      className={listStyles.row}
+      data-open={isOpen || undefined}
+      onClick={onSelect}
+    >
+      <th scope="row">
+        <div className={listStyles.stack}>
+          <Link
+            to={`${basePath}/${doc.id}`}
+            className={listStyles.primary}
+            aria-current={isOpen ? "page" : undefined}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {doc.title}
+          </Link>
+          {doc.file_name && (
+            <span className={listStyles.sub}>{doc.file_name}</span>
+          )}
+        </div>
+      </th>
+      <td>
+        {isLinked(doc) ? (
+          <div className={listStyles.stack}>
+            <span>{doc.site_name}</span>
+            {doc.quote_number && (
+              <span className={`${listStyles.sub} ${styles.nowrap}`}>
+                {doc.quote_number}
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className={listStyles.sub}>General</span>
+        )}
+      </td>
+      <td className={styles.nowrap}>{formatDate(doc.created_at)}</td>
+      {/* Stops clicks from the ⋮ and its dialogs (portals, which React still
+          bubbles) reaching the row and opening it. */}
+      <td
+        className={listStyles.actions}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {menu}
+      </td>
+    </tr>
+  );
+}
+
+// ---- Helpers ----------------------------------------------------------------
+
+/** Case-insensitive, across what somebody would type: title, site, quote, file, notes. */
+function matches(doc: TechnoCommercialDocument, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return [doc.title, doc.site_name, doc.quote_number, doc.file_name, doc.notes]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+    .includes(needle);
+}
+
+function PlusIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M8 3v10M3 8h10"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
   );
 }

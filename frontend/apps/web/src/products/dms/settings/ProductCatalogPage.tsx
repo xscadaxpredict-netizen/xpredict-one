@@ -27,7 +27,7 @@ import {
 import { useShellContext } from "../../../shell/context";
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import { useDeleteProductPreset, useProductPresets } from "../sales/hooks/useEnquiries";
-import type { ProductPreset, QuoteType } from "../sales/api/types";
+import type { ProductPreset, ProductType } from "../sales/api/types";
 import { useDmsPermissions } from "../shared/hooks/useDmsPermissions";
 import { Scope } from "./BankAccountsPage";
 import { PlusIcon } from "./icons";
@@ -35,7 +35,7 @@ import { ProductModal } from "./ProductModal";
 import styles from "./Masters.module.css";
 
 type Belongs = "all" | "org" | "dealer";
-type TypeFilter = "all" | QuoteType;
+type TypeFilter = "all" | ProductType;
 
 const BELONGS = [
   { value: "all", label: "All products" },
@@ -50,7 +50,7 @@ const TYPES = [
   { value: "AMC", label: "AMC" },
 ] as const;
 
-const TYPE_LABEL: Record<QuoteType, string> = { NORMAL: "Machine", SPARES: "Spare", AMC: "AMC" };
+const TYPE_LABEL: Record<ProductType, string> = { NORMAL: "Machine", SPARES: "Spare", AMC: "AMC" };
 
 function isOrgProduct(product: ProductPreset): boolean {
   return Boolean(product.is_global) || !product.unit_id;

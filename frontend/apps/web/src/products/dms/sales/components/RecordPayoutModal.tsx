@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useRecordCommissionPayment } from "../hooks/useEnquiries";
 import type { AgentPayoutItem } from "../api/types";
+import { formDialogStyles as form } from "@xpredict/ui";
 import styles from "./RecordPayoutModal.module.css";
 
 export interface PayoutTargetRecord {
@@ -123,16 +124,16 @@ export function RecordPayoutModal({
   if (!record) return null;
 
   return (
-    <dialog ref={dialogRef} className={styles.dialog} onClose={onClose}>
-      <div className={styles.header}>
-        <h2 className={styles.title}>Record Agent Payout / Installment</h2>
-        <button type="button" className={styles.closeBtn} onClick={onClose} aria-label="Close">
+    <dialog ref={dialogRef} className={`${form.dialog} ${form.wide}`} onClose={onClose}>
+      <div className={form.header}>
+        <h2 className={form.title}>Record Agent Payout / Installment</h2>
+        <button type="button" className={form.closeBtn} onClick={onClose} aria-label="Close">
           ✕
         </button>
       </div>
 
-      <form onSubmit={handleSubmit}>
-        <div className={styles.body}>
+      <form className={form.form} onSubmit={handleSubmit}>
+        <div className={form.body}>
           {/* Summary Box */}
           <div className={styles.summaryBox}>
             <div className={styles.summaryRow}>
@@ -179,9 +180,9 @@ export function RecordPayoutModal({
               ✓ This commission has been fully settled. No further payout required.
             </div>
           ) : (
-            <div className={styles.formGrid}>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="payout-amount">
+            <div className={form.row}>
+              <div className={form.field}>
+                <label className={form.label} htmlFor="payout-amount">
                   Installment Amount to Pay (₹) <span style={{ color: "red" }}>*</span>
                 </label>
                 <input
@@ -191,7 +192,7 @@ export function RecordPayoutModal({
                   min="1"
                   max={balanceAmount > 0 ? balanceAmount : undefined}
                   required
-                  className={styles.input}
+                  className={form.input}
                   value={amount || ""}
                   placeholder="Enter payout amount"
                   onChange={(e) => setAmount(parseFloat(e.target.value) || 0)}
@@ -203,42 +204,42 @@ export function RecordPayoutModal({
                 )}
               </div>
 
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="payout-date">
+              <div className={form.field}>
+                <label className={form.label} htmlFor="payout-date">
                   Payment Date <span style={{ color: "red" }}>*</span>
                 </label>
                 <input
                   id="payout-date"
                   type="date"
                   required
-                  className={styles.input}
+                  className={form.input}
                   value={paidAt}
                   onChange={(e) => setPaidAt(e.target.value)}
                 />
               </div>
 
-              <div className={`${styles.field} ${styles.fieldFull}`}>
-                <label className={styles.label} htmlFor="payout-ref">
+              <div className={`${form.field} ${form.fieldWide}`}>
+                <label className={form.label} htmlFor="payout-ref">
                   Bank UTR / Transaction Reference Number <span style={{ color: "red" }}>*</span>
                 </label>
                 <input
                   id="payout-ref"
                   type="text"
                   required
-                  className={styles.input}
+                  className={form.input}
                   placeholder="e.g. UTR1284910482 / IMPS / Cheque #4928"
                   value={paymentRef}
                   onChange={(e) => setPaymentRef(e.target.value)}
                 />
               </div>
 
-              <div className={`${styles.field} ${styles.fieldFull}`}>
-                <label className={styles.label} htmlFor="payout-notes">
+              <div className={`${form.field} ${form.fieldWide}`}>
+                <label className={form.label} htmlFor="payout-notes">
                   Payment Remarks / Notes (Optional)
                 </label>
                 <textarea
                   id="payout-notes"
-                  className={styles.textarea}
+                  className={form.textarea}
                   placeholder="e.g. Installment 1 of 2 via HDFC Netbanking"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
@@ -246,8 +247,8 @@ export function RecordPayoutModal({
               </div>
 
               {/* Proof Uploads */}
-              <div className={`${styles.field} ${styles.fieldFull}`}>
-                <label className={styles.label}>
+              <div className={`${form.field} ${form.fieldWide}`}>
+                <label className={form.label}>
                   Upload Payment Proof(s) (Screenshot / Bank Advice / PDF)
                 </label>
                 <input
@@ -351,10 +352,10 @@ export function RecordPayoutModal({
           )}
         </div>
 
-        <div className={styles.footer}>
+        <div className={form.footer}>
           <button
             type="button"
-            className={styles.btnSecondary}
+            className={form.btnSecondary}
             onClick={onClose}
             disabled={recordPayment.isPending}
           >
@@ -363,7 +364,7 @@ export function RecordPayoutModal({
           {balanceAmount > 0 && (
             <button
               type="submit"
-              className={styles.btnPrimary}
+              className={form.btnPrimary}
               disabled={recordPayment.isPending || !paymentRef.trim() || amount <= 0}
             >
               {recordPayment.isPending ? "Recording…" : "Confirm Payout"}

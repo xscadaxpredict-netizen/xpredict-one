@@ -1,68 +1,98 @@
 /**
- * Sales → Quotations screen.
+ * Sales -> QUOTATIONS, in the shared list format (the owner, 2026-11-26: Sales
+ * like the Admin panel and DMS settings): every quotation of every enquiry --
+ * standard and AMC -- with the type filter on the left and Create Quote on
+ * the right, a ⋮ per row, and a quote opening beside the list at its own
+ * address (`sales/quotations/<id>`) with Details, Items and, when an agent
+ * brought the deal, Agent commission (`QuotationDetailPanel`).
  *
- * Shows all quotations generated across all enquiries.
+ * Was a table of expanding rows with icon buttons and an "All enquiries"
+ * picker; the topbar's search finds a customer or enquiry now. Every dialog
+ * and every rule behind an action is the old one, unchanged.
  */
 
-import { useState, Fragment, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
-import { EmptyState, ErrorState, TableSkeleton, ConfirmDialog } from "@xpredict/ui";
+import {
+  ConfirmDialog,
+  ErrorState,
+  ListFilter,
+  RowMenu,
+  TableSkeleton,
+  listPageStyles as listStyles,
+} from "@xpredict/ui";
 
-import { useEnquiries, useDeleteQuotation, useConfirmOrder, useQuotationDependencies } from "../hooks/useEnquiries";
-import { QuoteBuilderDialog } from "../components/QuoteBuilderDialog";
+import { useShellContext } from "../../../../shell/context";
+import { usePageSearch } from "../../../../stores/pageSearchStore";
+import {
+  useEnquiries,
+  useDeleteQuotation,
+  useConfirmAmcQuote,
+  useConfirmOrder,
+  useQuotationDependencies,
+} from "../hooks/useEnquiries";
 import { QuotationPreviewDialog } from "../components/QuotationPreviewDialog";
-import type { Enquiry, Quotation, QuoteType } from "../api/types";
-import { StatusBadge } from "../components/StatusBadge";
+import { QuotationDetailPanel } from "../components/QuotationDetailPanel";
 import { RecordPayoutModal, type PayoutTargetRecord } from "../components/RecordPayoutModal";
-import styles from "./QuotationsScreen.module.css";
+import {
+  QUOTE_STATUS_LABEL,
+  QUOTE_TYPE_LABEL,
+  canConfirmQuote,
+  money,
+  shownOcNumber,
+  quoteShownStatus,
+} from "../components/salesWords";
+import type { Enquiry, Quotation, QuoteType } from "../api/types";
 import { formatDate } from "../../shared/format/date";
 import { planQuotationDelete } from "../../shared/deleteChecks";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
+import styles from "./Sales.module.css";
+import { quoteFormPath } from "../quoteFormPath";
 
-interface QuoteItem {
+interface QuoteRow {
   quote: Quotation;
   enquiry: Enquiry;
 }
 
-export function QuotationsScreen() {
-  const { data: enquiries, isPending, isError, error, refetch } = useEnquiries();
-  const [searchQuery, setSearchQuery] = useState("");
-  const [filterType, setFilterType] = useState<"ALL" | QuoteType>("ALL");
-  const [filterEnquiryId, setFilterEnquiryId] = useState<string>("ALL");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [payingCommissionRecord, setPayingCommissionRecord] = useState<PayoutTargetRecord | null>(null);
+type Filter = "all" | QuoteType;
 
-  const handleOpenAgentPayout = (quote: Quotation, enquiry: Enquiry) => {
-    setPayingCommissionRecord({
-      type: "COMMISSION",
-      reference_id: quote.id,
-      agent_name: quote.agent_name || enquiry.agent_name || "",
-      customer_name: enquiry.customer_name,
-      deal_title: quote.title || quote.quote_no,
-      amount: quote.commission_amount || 0,
-      paid_amount: quote.paid_amount || 0,
-      balance_amount: quote.balance_amount !== undefined
-        ? quote.balance_amount
-        : Math.max(0, (quote.commission_amount || 0) - (quote.paid_amount || 0)),
-      status: quote.commission_status || "PAYABLE",
-      payouts: quote.payouts,
-    });
-  };
+const FILTERS = [
+  { value: "all", label: "All types" },
+  { value: "STANDARD", label: "Standard quotes" },
+  { value: "AMC", label: "AMC" },
+] as const;
+
+const FILTER_WORD: Record<Filter, string> = {
+  all: "",
+  STANDARD: "standard ",
+  AMC: "AMC ",
+};
+
+export function QuotationsScreen() {
+  const { membership } = useShellContext();
+  const { data: enquiries, isPending, isError, error, refetch } = useEnquiries();
+  // The TOPBAR's box searches this page ("Search quotations", `NavItem.search`).
+  const query = usePageSearch((state) => state.query);
+  const [filter, setFilter] = useState<Filter>("all");
+
+  const { quoteId } = useParams<{ quoteId: string }>();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const basePath = `/${membership.org_slug}/dms/sales/quotations`;
+  // The quote form is its own page; it comes back here (`back`).
+  const openQuoteForm = (target: { enquiryId?: string; quoteId?: string }) =>
+    void navigate(quoteFormPath({ orgSlug: membership.org_slug, ...target, back: pathname }));
 
   const deleteQuote = useDeleteQuotation();
   const quotationDependencies = useQuotationDependencies();
   const confirmOrder = useConfirmOrder();
+  const confirmAmc = useConfirmAmcQuote();
 
-  const [editingQuote, setEditingQuote] = useState<{
-    enquiryId?: string;
-    quoteId?: string;
-  } | null>(null);
-
-  const [viewingQuote, setViewingQuote] = useState<{
-    enquiry: Enquiry;
-    quote: Quotation;
-  } | null>(null);
-
+  const [viewingQuote, setViewingQuote] = useState<QuoteRow | null>(null);
+  const [payingCommissionRecord, setPayingCommissionRecord] = useState<PayoutTargetRecord | null>(
+    null,
+  );
   const [confirmState, setConfirmState] = useState<{
     title: string;
     message: string | ReactNode;
@@ -82,17 +112,37 @@ export function QuotationsScreen() {
     });
   };
 
-  // Flatten all quotes
-  const allQuotes: QuoteItem[] = (enquiries ?? []).flatMap((enq) =>
-    enq.quotes.map((q) => ({ quote: q, enquiry: enq })),
+  // Every quote of every enquiry, one row each.
+  const allQuotes: QuoteRow[] | undefined = enquiries?.flatMap((enquiry) =>
+    enquiry.quotes.map((quote) => ({ quote, enquiry })),
   );
+  /*
+   * `shown` is the LIST's view (filter, search); `selected` is what the URL
+   * says is OPEN, looked up in the FULL list -- a search is no reason to close
+   * the quote somebody is reading.
+   */
+  const shown = allQuotes?.filter(
+    (row) => (filter === "all" || row.quote.type === filter) && matches(row, query),
+  );
+  const selected = quoteId ? allQuotes?.find((row) => row.quote.id === quoteId) : undefined;
 
-  const filtered = allQuotes.filter((item) => {
-    const matchesSearch = matches(item.quote.title, item.quote.quote_no, `${item.enquiry.customer_name} ${item.enquiry.enquiry_no}`, searchQuery);
-    const matchesType = filterType === "ALL" || item.quote.type === filterType;
-    const matchesEnquiry = filterEnquiryId === "ALL" || item.enquiry.id === filterEnquiryId;
-    return matchesSearch && matchesType && matchesEnquiry;
-  });
+  const openAgentPayout = ({ quote, enquiry }: QuoteRow) => {
+    setPayingCommissionRecord({
+      type: "COMMISSION",
+      reference_id: quote.id,
+      agent_name: quote.agent_name || enquiry.agent_name || "",
+      customer_name: enquiry.customer_name,
+      deal_title: quote.title || quote.quote_no,
+      amount: quote.commission_amount || 0,
+      paid_amount: quote.paid_amount || 0,
+      balance_amount:
+        quote.balance_amount !== undefined
+          ? quote.balance_amount
+          : Math.max(0, (quote.commission_amount || 0) - (quote.paid_amount || 0)),
+      status: quote.commission_status || "PAYABLE",
+      payouts: quote.payouts,
+    });
+  };
 
   const handleDelete = async (enquiryId: string, quoteId: string) => {
     // Ask the backend what depends on this quote and say so in the dialog.
@@ -131,423 +181,175 @@ export function QuotationsScreen() {
       onConfirm: () =>
         deleteQuote.mutate(
           { enquiryId, quoteId, confirm },
-          { onError: (err) => showError("Quote not deleted", err, "Failed to delete quote.") },
+          {
+            // The open quote is gone: back to the list.
+            onSuccess: () => {
+              if (quoteId === selected?.quote.id) void navigate(basePath);
+            },
+            onError: (err) => showError("Quote not deleted", err, "Failed to delete quote."),
+          },
         ),
     });
   };
 
-  const handleConfirm = (enquiryId: string, quoteId: string) => {
+  /**
+   * ONE CONFIRM (the owner, 2026-11-26): the confirmed order takes the quote's
+   * type. A standard quote confirms its enquiry's order; an AMC
+   * becomes its order's AMC contract. Either way it gets an OC number.
+   */
+  const handleConfirm = ({ quote, enquiry }: QuoteRow) => {
+    const amc = quote.type === "AMC";
     setConfirmState({
-      title: "Confirm Order",
-      message: "Confirm this order?",
+      title: amc ? "Confirm AMC" : "Confirm order",
+      message: amc
+        ? `Confirm ${quote.title}? It becomes the active AMC for ${quote.reference_no ?? "this order"}, gets an OC number, and its service visits are scheduled.`
+        : `Confirm ${quote.title}? The enquiry is marked won and the order gets an OC number.`,
       intent: "primary",
       confirmLabel: "Confirm",
       onConfirm: () =>
-        confirmOrder.mutate(
-          { enquiryId, quoteId },
-          { onError: (err) => showError("Order not confirmed", err, "Failed to confirm order.") },
-        )
+        (amc ? confirmAmc : confirmOrder).mutate(
+          { enquiryId: enquiry.id, quoteId: quote.id },
+          { onError: (err) => showError("Not confirmed", err, "Failed to confirm.") },
+        ),
     });
   };
 
+  /** The ⋮ of a row, and of the open quote's panel. */
+  const menu = (row: QuoteRow) => {
+    const { quote, enquiry } = row;
+    return (
+      <RowMenu
+        label={`More actions for ${quote.title}`}
+        items={[
+          { label: "View", onSelect: () => setViewingQuote(row) },
+          {
+            label: "Edit",
+            onSelect: () => openQuoteForm({ enquiryId: enquiry.id, quoteId: quote.id }),
+          },
+          ...(canConfirmQuote(quote, enquiry)
+            ? [{ label: "Confirm", onSelect: () => handleConfirm(row) }]
+            : []),
+          ...(quote.agent_name ? [{ label: "Agent payout", onSelect: () => openAgentPayout(row) }] : []),
+          { label: "Delete", danger: true, onSelect: () => void handleDelete(enquiry.id, quote.id) },
+        ]}
+      />
+    );
+  };
+
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.heading}>
-          <h1 className={styles.title}>Quotations</h1>
-          <p className={styles.subtitle}>
-            All quotations generated for customer enquiries.
-          </p>
-        </div>
+    <div className={listStyles.page}>
+      <div className={listStyles.heading}>
+        <h1 className={listStyles.title}>Quotations</h1>
+      </div>
 
-        <div className={styles.headerActions}>
-          {allQuotes.length > 0 && (
-            <>
-              <select
-                className={styles.filterSelect}
-                value={filterEnquiryId}
-                onChange={(e) => setFilterEnquiryId(e.target.value)}
-                title="Filter by Enquiry / Site"
-              >
-                <option value="ALL">All Enquiries</option>
-                {enquiries?.map((enq) => (
-                  <option key={enq.id} value={enq.id}>
-                    {enq.customer_name}
-                  </option>
-                ))}
-              </select>
+      <div className={listStyles.toolbar}>
+        <ListFilter id="quotations-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        {shown && (
+          <span className={listStyles.count} aria-live="polite">
+            {shown.length === 1 ? "1 quotation" : `${String(shown.length)} quotations`}
+          </span>
+        )}
+        <span className={listStyles.spacer} />
+        <button
+          type="button"
+          className={listStyles.primaryButton}
+          onClick={() => openQuoteForm({})}
+        >
+          <PlusIcon />
+          Create Quote
+        </button>
+      </div>
 
-              <select
-                className={styles.filterSelect}
-                value={filterType}
-                onChange={(e) => setFilterType(e.target.value as "ALL" | QuoteType)}
-                title="Filter by Quote Type"
-              >
-                <option value="ALL">All Types</option>
-                <option value="NORMAL">Quotations</option>
-                <option value="AMC">AMC Quotes</option>
-                <option value="SPARES">Spares Quotes</option>
-              </select>
-
-              <label className={styles.search}>
-                <span className={styles.srOnly}>Search quotations</span>
-                <SearchIcon />
-                <input
-                  type="search"
-                  className={styles.searchInput}
-                  placeholder="Search quotes..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </label>
-            </>
+      <div className={listStyles.split} data-detail={selected ? "" : undefined}>
+        <div className={listStyles.listArea}>
+          {isPending && (
+            <TableSkeleton label="quotations" columns={[240, 96, 200, 120, 110, 110, 56]} rows={5} />
           )}
 
-          <button
-            type="button"
-            className={styles.btnPrimary}
-            onClick={() => setEditingQuote({})}
-          >
-            <PlusCircleIcon /> Create Quote
-          </button>
+          {isError && (
+            <ErrorState
+              title="Could not load quotations"
+              code={asProblem(error).code}
+              traceId={asProblem(error).trace_id}
+              onRetry={() => void refetch()}
+            />
+          )}
+
+          {shown && (
+            <div className={listStyles.tableWrap}>
+              <table className={listStyles.table}>
+                <caption className={listStyles.visuallyHidden}>
+                  Every quotation, standard and AMC. Select one to see its details and items.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Quotation</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col" className={styles.numericHead}>
+                      Amount
+                    </th>
+                    <th scope="col">Date</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" className={listStyles.actions}>
+                      <span className={listStyles.visuallyHidden}>Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((row) => (
+                    <QuoteRowView
+                      key={row.quote.id}
+                      row={row}
+                      basePath={basePath}
+                      isOpen={row.quote.id === selected?.quote.id}
+                      onSelect={() => void navigate(`${basePath}/${row.quote.id}`)}
+                      menu={menu(row)}
+                    />
+                  ))}
+                </tbody>
+              </table>
+
+              {shown.length === 0 && (
+                <p className={listStyles.empty}>
+                  {allQuotes && allQuotes.length === 0
+                    ? "No quotations yet. Create one here, or from an enquiry."
+                    : query.trim()
+                      ? `No ${FILTER_WORD[filter]}quotations match “${query.trim()}”.`
+                      : `No ${FILTER_WORD[filter]}quotations.`}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* An address naming a quote not in the list: a stale link, or one
+              deleted since. Said, not silently dropped. */}
+          {quoteId && allQuotes && !selected && (
+            <p className={listStyles.missing} role="status">
+              That quotation no longer exists.{" "}
+              <Link to={basePath} className={listStyles.linkButton}>
+                Back to all quotations
+              </Link>
+            </p>
+          )}
         </div>
-      </header>
 
-      {/* ---- Four states ---- */}
+        {selected && (
+          <div className={listStyles.panelSlot}>
+            {/* A NEW panel per quote, so one quote's tab never carries to the next. */}
+            <QuotationDetailPanel
+              key={selected.quote.id}
+              quote={selected.quote}
+              enquiry={selected.enquiry}
+              menu={menu(selected)}
+              onClose={() => void navigate(basePath)}
+              onRecordPayout={() => openAgentPayout(selected)}
+            />
+          </div>
+        )}
+      </div>
 
-      {isPending && (
-        <TableSkeleton label="quotations" columns={[200, 150, 180, 140, "grow"]} rows={3} />
-      )}
-
-      {isError && (
-        <ErrorState
-          title="Could not load quotations"
-          code={asProblem(error).code}
-          traceId={asProblem(error).trace_id}
-          onRetry={() => void refetch()}
-        />
-      )}
-
-      {allQuotes.length === 0 && !searchQuery && enquiries && (
-        <EmptyState
-          title="No quotations yet"
-          body="Go to the Enquiries tab to create your first quote, or create one here."
-        />
-      )}
-
-      {filtered.length === 0 && searchQuery && allQuotes.length > 0 && (
-        <EmptyState
-          title="No quotations match your search"
-          body="Try a different search term."
-          action={
-            <button type="button" className={styles.clearBtn} onClick={() => setSearchQuery("")}>
-              Clear search
-            </button>
-          }
-        />
-      )}
-
-      {filtered.length > 0 && (
-        <div className={styles.tableContainer}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th className={styles.th}>Quote No & Title</th>
-                <th className={styles.th}>Type</th>
-                <th className={styles.th}>Customer</th>
-                <th className={styles.th}>Amount</th>
-                <th className={styles.th}>Date</th>
-                <th className={`${styles.th} ${styles.thRight}`}>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map(({ quote, enquiry }) => {
-                const isConfirmed = enquiry.confirmed_quote_id === quote.id;
-                const isExpanded = expandedId === quote.id;
-                return (
-                  <Fragment key={quote.id}>
-                    <tr
-                      className={`${styles.row} ${isExpanded ? styles.rowExpanded : ""}`}
-                      onClick={() => setExpandedId(isExpanded ? null : quote.id)}
-                    >
-                      <td className={styles.td}>
-                        <div className={styles.quoteTitle}>{quote.title}</div>
-                        <div className={styles.quoteNo}>{quote.quote_no}</div>
-                      </td>
-                      <td className={styles.td}>
-                        <span className={styles.quoteTypeBadge}>{quote.type === "NORMAL" ? "QUOTATION" : quote.type}</span>
-                      </td>
-                      <td className={styles.td}>
-                        <div className={styles.customerName}>{enquiry.customer_name}</div>
-                        {isConfirmed && <StatusBadge status="CONFIRMED" />}
-                      </td>
-                      <td className={styles.td}>
-                        <span className={styles.amount}>
-                          ₹ {quote.amount.toLocaleString("en-IN")}
-                        </span>
-                        {quote.agent_name && (
-                          <div style={{ marginTop: "4px", display: "flex", flexDirection: "column", gap: "2px" }}>
-                            <div style={{ fontSize: "0.76rem", fontWeight: 600, color: "var(--color-text, #0f172a)" }}>
-                              👤 Agent: {quote.agent_name}
-                            </div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: "2px" }}>
-                              <span style={{ fontSize: "0.74rem", fontWeight: 700, color: "#047857" }}>
-                                Comm: ₹{Number(quote.commission_amount || 0).toLocaleString("en-IN")}
-                              </span>
-                              <span
-                                style={{
-                                  fontSize: "0.68rem",
-                                  padding: "1px 6px",
-                                  borderRadius: "9999px",
-                                  fontWeight: 600,
-                                  background:
-                                    quote.commission_status === "PAID"
-                                      ? "#f1f5f9"
-                                      : quote.commission_status === "PARTIALLY_PAID"
-                                      ? "#fef3c7"
-                                      : "#ecfdf5",
-                                  color:
-                                    quote.commission_status === "PAID"
-                                      ? "#475569"
-                                      : quote.commission_status === "PARTIALLY_PAID"
-                                      ? "#92400e"
-                                      : "#047857",
-                                }}
-                              >
-                                {quote.commission_status === "PAID"
-                                  ? "Paid"
-                                  : quote.commission_status === "PARTIALLY_PAID"
-                                  ? `Partial (₹${Number(quote.paid_amount || 0).toLocaleString("en-IN")} paid)`
-                                  : "Payable"}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleOpenAgentPayout(quote, enquiry);
-                              }}
-                              style={{
-                                background: "none",
-                                border: "none",
-                                color: "#2563eb",
-                                textDecoration: "underline",
-                                fontSize: "0.72rem",
-                                cursor: "pointer",
-                                textAlign: "left",
-                                padding: 0,
-                                marginTop: "2px",
-                              }}
-                            >
-                              {quote.commission_status === "PAID" ? "View Proofs & History" : "Record Payout / Installment"}
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                      <td className={styles.td}>
-                        <span className={styles.date}>{formatDate(quote.date)}</span>
-                      </td>
-                      <td className={`${styles.td} ${styles.tdRight}`}>
-                        <div className={styles.actions}>
-                          {quote.agent_name && (
-                            <button
-                              type="button"
-                              className={styles.btnSecondary}
-                              style={{ fontSize: "0.75rem", padding: "4px 8px" }}
-                              title="Agent Payout & Installments"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleOpenAgentPayout(quote, enquiry);
-                              }}
-                            >
-                              Agent Payout
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className={styles.iconBtn}
-                            title="View Quote"
-                            onClick={(e) => { e.stopPropagation(); setViewingQuote({ enquiry, quote }); }}
-                          >
-                            <EyeIcon />
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.iconBtn}
-                            title="Edit Quote"
-                            onClick={(e) => { e.stopPropagation(); setEditingQuote({ enquiryId: enquiry.id, quoteId: quote.id }); }}
-                          >
-                            <PencilIcon />
-                          </button>
-                          {!isConfirmed && enquiry.status !== "CONFIRMED" && (
-                            <button
-                              type="button"
-                              className={`${styles.iconBtn} ${styles.iconBtnSuccess}`}
-                              title="Confirm Order"
-                              onClick={(e) => { e.stopPropagation(); handleConfirm(enquiry.id, quote.id); }}
-                            >
-                              <CheckIcon />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
-                            title="Delete Quote"
-                            onClick={(e) => { e.stopPropagation(); void handleDelete(enquiry.id, quote.id); }}
-                          >
-                            <TrashIcon />
-                          </button>
-                          <button
-                            type="button"
-                            className={styles.expandBtn}
-                            aria-label="Toggle details"
-                          >
-                            {isExpanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-
-                    {isExpanded && (
-                      <tr>
-                        <td colSpan={6} className={styles.expandedCell}>
-                          <div className={styles.expandedContent}>
-                            <div className={styles.mobileActionsBar}>
-                              {quote.agent_name && (
-                                <button
-                                  type="button"
-                                  className={styles.btnSecondary}
-                                  style={{ fontSize: "0.8rem", padding: "6px 12px", minHeight: "36px", display: "inline-flex", alignItems: "center", gap: "4px" }}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleOpenAgentPayout(quote, enquiry);
-                                  }}
-                                >
-                                  👤 Agent Payout
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className={styles.iconBtn}
-                                title="View Quote"
-                                onClick={(e) => { e.stopPropagation(); setViewingQuote({ enquiry, quote }); }}
-                              >
-                                <EyeIcon />
-                              </button>
-                              <button
-                                type="button"
-                                className={styles.iconBtn}
-                                title="Edit Quote"
-                                onClick={(e) => { e.stopPropagation(); setEditingQuote({ enquiryId: enquiry.id, quoteId: quote.id }); }}
-                              >
-                                <PencilIcon />
-                              </button>
-                              {!isConfirmed && enquiry.status !== "CONFIRMED" && (
-                                <button
-                                  type="button"
-                                  className={`${styles.iconBtn} ${styles.iconBtnSuccess}`}
-                                  title="Confirm Order"
-                                  onClick={(e) => { e.stopPropagation(); handleConfirm(enquiry.id, quote.id); }}
-                                >
-                                  <CheckIcon />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
-                                title="Delete Quote"
-                                onClick={(e) => { e.stopPropagation(); void handleDelete(enquiry.id, quote.id); }}
-                              >
-                                <TrashIcon />
-                              </button>
-                            </div>
-
-                            <div className={styles.detailGrid}>
-                              <div>
-                                <h4 className={styles.sectionTitle}>Customer & Quote</h4>
-                                <div className={styles.infoRow}>
-                                  <strong>Customer:</strong> {enquiry.customer_name} ({enquiry.phone})
-                                </div>
-                                <div className={styles.infoRow}>
-                                  <strong>Contact Person:</strong> {enquiry.contact_person || "—"}
-                                </div>
-                                <div className={styles.infoRow}>
-                                  <strong>Quote Amount:</strong> ₹ {quote.amount.toLocaleString("en-IN")}
-                                </div>
-                              </div>
-                              <div>
-                                <h4 className={styles.sectionTitle}>Quote Information</h4>
-                                <div className={styles.infoRow}>
-                                  <strong>Quote No:</strong> {quote.quote_no}
-                                </div>
-                                <div className={styles.infoRow}>
-                                  <strong>Quote Type:</strong> {quote.type === "NORMAL" ? "QUOTATION" : quote.type}
-                                </div>
-                                <div className={styles.infoRow}>
-                                  <strong>For:</strong>{" "}
-                                  {quote.oc_number
-                                    ? `${quote.oc_number}${quote.site_name ? ` · ${quote.site_name}` : ""}`
-                                    : `${enquiry.enquiry_no} · ${enquiry.customer_name}`}
-                                </div>
-                                <div className={styles.infoRow}>
-                                  <strong>Date:</strong> {formatDate(quote.date)}
-                                </div>
-                              </div>
-                              {quote.agent_name && (
-                                <div style={{ gridColumn: "1 / -1", marginTop: "10px", padding: "10px 14px", background: "var(--color-surface-subtle, #f8fafc)", border: "1px solid var(--color-border, #e2e8f0)", borderRadius: "8px" }}>
-                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                                    <strong style={{ fontSize: "0.85rem" }}>👤 Agent Commission ({quote.agent_name})</strong>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleOpenAgentPayout(quote, enquiry);
-                                      }}
-                                      style={{
-                                        background: "var(--color-primary, #0f172a)",
-                                        color: "#ffffff",
-                                        border: "none",
-                                        borderRadius: "4px",
-                                        padding: "4px 10px",
-                                        fontSize: "0.75rem",
-                                        cursor: "pointer",
-                                        fontWeight: 600,
-                                      }}
-                                    >
-                                      {quote.commission_status === "PAID" ? "View History" : "Pay Installment"}
-                                    </button>
-                                  </div>
-                                  <div style={{ display: "flex", gap: "16px", flexWrap: "wrap", fontSize: "0.8rem" }}>
-                                    <span>Rate: <strong>{quote.commission_type === "PERCENTAGE" ? `${quote.commission_rate}%` : `Fixed ₹${quote.commission_rate}`}</strong></span>
-                                    <span>Total Commission: <strong>₹{Number(quote.commission_amount || 0).toLocaleString("en-IN")}</strong></span>
-                                    <span style={{ color: "#047857" }}>Paid So Far: <strong>₹{Number(quote.paid_amount || 0).toLocaleString("en-IN")}</strong></span>
-                                    <span style={{ color: "#b45309" }}>
-                                      Balance Due: <strong>₹{Number(quote.balance_amount !== undefined ? quote.balance_amount : Math.max(0, (quote.commission_amount || 0) - (quote.paid_amount || 0))).toLocaleString("en-IN")}</strong>
-                                    </span>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {editingQuote && (
-        <QuoteBuilderDialog
-          open={true}
-          onClose={() => setEditingQuote(null)}
-          enquiryId={editingQuote.enquiryId}
-          existingQuoteId={editingQuote.quoteId}
-        />
-      )}
+      {/* ---- Dialogs (unchanged) ---- */}
 
       {viewingQuote && (
         <QuotationPreviewDialog
@@ -555,8 +357,8 @@ export function QuotationsScreen() {
           onClose={() => setViewingQuote(null)}
           quotation={viewingQuote.quote}
           enquiry={viewingQuote.enquiry}
-          onEdit={
-            () => setEditingQuote({ enquiryId: viewingQuote.enquiry.id, quoteId: viewingQuote.quote.id })
+          onEdit={() =>
+            openQuoteForm({ enquiryId: viewingQuote.enquiry.id, quoteId: viewingQuote.quote.id })
           }
         />
       )}
@@ -573,90 +375,113 @@ export function QuotationsScreen() {
         }}
         onCancel={() => setConfirmState(null)}
       />
+
       <RecordPayoutModal
         open={payingCommissionRecord !== null}
         onClose={() => setPayingCommissionRecord(null)}
         record={payingCommissionRecord}
-        onSuccess={() => refetch()}
+        onSuccess={() => void refetch()}
       />
     </div>
   );
 }
 
-function matches(title: string, no: string, customer: string, query: string): boolean {
+// ---- Row -------------------------------------------------------------------
+
+function QuoteRowView({
+  row,
+  basePath,
+  isOpen,
+  onSelect,
+  menu,
+}: {
+  row: QuoteRow;
+  basePath: string;
+  isOpen: boolean;
+  onSelect: () => void;
+  menu: ReactNode;
+}) {
+  const { quote, enquiry } = row;
+  const status = quoteShownStatus(quote, enquiry);
+
+  return (
+    <tr className={listStyles.row} data-open={isOpen || undefined} onClick={onSelect}>
+      <th scope="row">
+        <div className={listStyles.stack}>
+          <Link
+            to={`${basePath}/${quote.id}`}
+            className={listStyles.primary}
+            aria-current={isOpen ? "page" : undefined}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {quote.title}
+          </Link>
+          <span className={`${listStyles.sub} ${styles.nowrap}`}>{quote.quote_no}</span>
+        </div>
+      </th>
+      <td>{QUOTE_TYPE_LABEL[quote.type]}</td>
+      <td>
+        <div className={listStyles.stack}>
+          <span>{enquiry.customer_name}</span>
+          <span className={`${listStyles.sub} ${styles.nowrap}`}>
+            {quote.reference_no ?? enquiry.enquiry_no}
+          </span>
+        </div>
+      </td>
+      <td className={styles.numericCell}>
+        <div className={listStyles.stack}>
+          <span className={styles.amount}>{money(quote.amount)}</span>
+          {quote.agent_name && (
+            <span className={listStyles.sub}>Agent: {quote.agent_name}</span>
+          )}
+        </div>
+      </td>
+      <td className={styles.nowrap}>{formatDate(quote.date)}</td>
+      <td>
+        <div className={listStyles.stack}>
+          <span>
+            <span className={styles.status} data-status={status}>
+              {QUOTE_STATUS_LABEL[status]}
+            </span>
+          </span>
+          {shownOcNumber(quote) && (
+            <span className={`${listStyles.sub} ${styles.nowrap}`}>{shownOcNumber(quote)}</span>
+          )}
+        </div>
+      </td>
+      {/* Stops clicks from the ⋮ and its dialogs (portals, which React still
+          bubbles) reaching the row and opening it. */}
+      <td className={listStyles.actions} onClick={(event) => event.stopPropagation()}>
+        {menu}
+      </td>
+    </tr>
+  );
+}
+
+// ---- Helpers ----------------------------------------------------------------
+
+/** Case-insensitive, across what somebody would type: title, numbers, customer. */
+function matches({ quote, enquiry }: QuoteRow, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return `${title} ${no} ${customer}`.toLowerCase().includes(needle);
+  return [
+    quote.title,
+    quote.quote_no,
+    quote.reference_no,
+    shownOcNumber(quote),
+    enquiry.customer_name,
+    enquiry.enquiry_no,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+    .includes(needle);
 }
 
-function SearchIcon() {
+function PlusIcon() {
   return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="m10.4 10.4 3.1 3.1" />
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
     </svg>
   );
 }
-
-function PlusCircleIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="10" />
-      <line x1="12" y1="8" x2="12" y2="16" />
-      <line x1="8" y1="12" x2="16" y2="12" />
-    </svg>
-  );
-}
-
-function EyeIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-function PencilIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 6h18" />
-      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-    </svg>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
-  );
-}
-
-function ChevronDownIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="6 9 12 15 18 9" />
-    </svg>
-  );
-}
-
-function ChevronUpIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <polyline points="18 15 12 9 6 15" />
-    </svg>
-  );
-}
-
-

@@ -1,0 +1,56 @@
+/**
+ * Sales -> Customers (the owner, 2026-11-26).
+ *
+ *   GET   customers/directory/   every customer you may see, with counts
+ *   POST  customers/directory/   New Customer
+ *   GET   customers/<id>/        one customer
+ *   PATCH customers/<id>/        Edit customer
+ *
+ * `fetchCustomers()` in `enquiries.ts` is the enquiry form's picker: the same
+ * customers (your territory and everything below it), without the counts.
+ */
+
+import { request } from "../../shared/api/request";
+import type { Customer } from "./types";
+
+export interface CustomerRecord extends Customer {
+  updated_at: string;
+  /** Enquiries that name this customer. */
+  enquiry_count: number;
+  /** Confirmed orders (sites) for this customer. */
+  order_count: number;
+}
+
+/** What New Customer / Edit sends. Only `name` is required. */
+export type CustomerInput = Pick<
+  Customer,
+  "name" | "contact_person" | "phone" | "email" | "address" | "pincode"
+>;
+
+const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales/customers`;
+
+export function fetchCustomerDirectory(orgSlug: string): Promise<CustomerRecord[]> {
+  return request<CustomerRecord[]>(`${base(orgSlug)}/directory/`);
+}
+
+export function fetchCustomerRecord(orgSlug: string, customerId: string): Promise<CustomerRecord> {
+  return request<CustomerRecord>(`${base(orgSlug)}/${customerId}/`);
+}
+
+export function createCustomer(orgSlug: string, body: CustomerInput): Promise<CustomerRecord> {
+  return request<CustomerRecord>(`${base(orgSlug)}/directory/`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function updateCustomer(
+  orgSlug: string,
+  customerId: string,
+  body: Partial<CustomerInput>,
+): Promise<CustomerRecord> {
+  return request<CustomerRecord>(`${base(orgSlug)}/${customerId}/`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+}

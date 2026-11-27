@@ -65,7 +65,7 @@ export function SalesDashboardScreen() {
               urgentFollowups.push({
                 enquiryId: enquiry.id,
                 customerName: enquiry.customer_name,
-                phone: enquiry.phone || "No phone",
+                phone: enquiry.customer.phone || "No phone",
                 date: fu.next_followup_date,
                 remarks: fu.remarks || "Follow-up scheduled",
                 isOverdue,
@@ -353,8 +353,8 @@ export function SalesDashboardScreen() {
                 {metrics.recent.map((e) => (
                   <tr key={e.id}>
                     <td style={{ fontWeight: 600 }}>{e.customer_name}</td>
-                    <td>{e.contact_person || "—"}</td>
-                    <td>{e.phone || "—"}</td>
+                    <td>{e.customer.contact_person || "—"}</td>
+                    <td>{e.customer.phone || "—"}</td>
                     <td>
                       <span
                         className={`${styles.kpiBadge} ${

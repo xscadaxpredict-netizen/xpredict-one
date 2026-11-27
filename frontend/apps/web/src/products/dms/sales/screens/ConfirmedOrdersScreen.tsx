@@ -1,59 +1,110 @@
 /**
- * Sales → Confirmed Orders screen.
+ * Sales -> CONFIRMED ORDERS, in the shared list format (the owner, 2026-11-26).
  *
- * Shows only enquiries with status === "CONFIRMED", with the ability to
- * unconfirm and add followups. Mirrors the dummy UI's confirmed-orders view.
+ * AN ORDER IS A CONFIRMED QUOTE, and takes the quote's type: a standard order
+ * or an AMC contract (2026-11-27: spares quotes became standard). Each has its
+ * own OC number from the one OC series. Standard orders are the enquiries that
+ * were won; AMC contracts are the confirmed AMC quotes, raised on an order.
+ *
+ * Toolbar: the type filter on the left. Each row's ⋮ and an order opening
+ * beside the list at its own address (`sales/orders/<quoteId>`) with Details
+ * and -- for a machine order -- AMC, where an AMC quote is created (the quote
+ * page, its type fixed to AMC and its Reference the order's OC). Replaces the
+ * AMC page, which is gone.
+ *
+ * AN ORDER'S REFERENCE IS THE QUOTE IT CONFIRMED (the owner, 2026-11-26): its
+ * quote number, which opens the quote. No Edit order details (it edited the
+ * enquiry) and no follow-ups: an order is not followed up.
  */
 
 import { useState, type ReactNode } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
-import { EmptyState, ErrorState, TableSkeleton, ConfirmDialog } from "@xpredict/ui";
+import {
+  ConfirmDialog,
+  ErrorState,
+  ListFilter,
+  RowMenu,
+  TableSkeleton,
+  listPageStyles as listStyles,
+} from "@xpredict/ui";
 
-import { useEnquiries, useUnconfirmOrder, useAddFollowup, useUpdateEnquiry } from "../hooks/useEnquiries";
-import { FollowupDialog } from "../components/FollowupDialog";
-import { QuoteBuilderDialog } from "../components/QuoteBuilderDialog";
+import { useShellContext } from "../../../../shell/context";
+import { usePageSearch } from "../../../../stores/pageSearchStore";
+import { useEnquiries, useUnconfirmAmcQuote, useUnconfirmOrder } from "../hooks/useEnquiries";
 import { QuotationPreviewDialog } from "../components/QuotationPreviewDialog";
-import { NewEnquiryDialog } from "../components/NewEnquiryDialog";
 import { RecordPayoutModal, type PayoutTargetRecord } from "../components/RecordPayoutModal";
-import type { Enquiry, NewFollowup, NewEnquiry, Quotation } from "../api/types";
-import { useDialog } from "../../shared/hooks/useDialog";
-import styles from "./ConfirmedOrdersScreen.module.css";
-import { formatDate, formatDateTime } from "../../shared/format/date";
+import { ConfirmedOrderPanel, type ConfirmedOrder } from "../components/ConfirmedOrderPanel";
+import { QUOTE_TYPE_LABEL, money } from "../components/salesWords";
+import type { Enquiry, Quotation, QuoteType } from "../api/types";
+import { formatDate } from "../../shared/format/date";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { quoteFormPath } from "../quoteFormPath";
+import styles from "./Sales.module.css";
+
+type Filter = "all" | QuoteType;
+
+const FILTERS = [
+  { value: "all", label: "All types" },
+  { value: "STANDARD", label: "Standard" },
+  { value: "AMC", label: "AMC" },
+] as const;
+
+const FILTER_WORD: Record<Filter, string> = {
+  all: "",
+  STANDARD: "standard ",
+  AMC: "AMC ",
+};
+
+/** Every confirmed order: each won enquiry's confirmed quote, and every confirmed AMC. */
+export function confirmedOrdersOf(enquiries: readonly Enquiry[]): ConfirmedOrder[] {
+  const orders: ConfirmedOrder[] = [];
+  for (const enquiry of enquiries) {
+    for (const quote of enquiry.quotes) {
+      if (quote.type === "AMC") {
+        if (quote.status === "CONFIRMED") {
+          orders.push({ quote, enquiry, oc: quote.oc_number ?? "—" });
+        }
+      } else if (enquiry.status === "CONFIRMED" && enquiry.confirmed_quote_id === quote.id) {
+        orders.push({ quote, enquiry, oc: quote.oc_number ?? enquiry.oc_number ?? "—" });
+      }
+    }
+  }
+  // Newest OC first: the numbers count up.
+  return orders.sort((a, b) => b.oc.localeCompare(a.oc));
+}
+
+/** Why a machine order cannot take a new AMC quote, or null when it can. */
+function amcBlockedFor(order: ConfirmedOrder): string | null {
+  if (order.quote.type !== "STANDARD") return "Only a standard order takes an AMC.";
+  const active = order.enquiry.quotes.find((q) => q.type === "AMC" && q.status === "CONFIRMED");
+  return active
+    ? `This order already has an active AMC (${active.oc_number ?? active.quote_no}). Unconfirm it first.`
+    : null;
+}
 
 export function ConfirmedOrdersScreen() {
+  const { membership } = useShellContext();
   const { data: enquiries, isPending, isError, error, refetch } = useEnquiries();
-  const [searchQuery, setSearchQuery] = useState("");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [expandedHistory, setExpandedHistory] = useState<string | null>(null);
-  const [editingQuote, setEditingQuote] = useState<{
-    enquiryId: string;
-    quoteId: string;
-  } | null>(null);
-  const [viewingQuote, setViewingQuote] = useState<{
-    enquiry: Enquiry;
-    quote: import("../api/types").Quotation;
-  } | null>(null);
-  const [editingOrder, setEditingOrder] = useState<Enquiry | null>(null);
+  // The TOPBAR's box searches this page ("Search orders", `NavItem.search`).
+  const query = usePageSearch((state) => state.query);
+  // `?type=AMC` opens the list filtered (the old AMC page's address lands here).
+  const [search] = useSearchParams();
+  const [filter, setFilter] = useState<Filter>(() => {
+    const type = search.get("type");
+    return type === "STANDARD" || type === "AMC" ? type : "all";
+  });
+
+  const { quoteId } = useParams<{ quoteId: string }>();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const basePath = `/${membership.org_slug}/dms/sales/orders`;
+
+  const unconfirmOrder = useUnconfirmOrder();
+  const unconfirmAmc = useUnconfirmAmcQuote();
+
+  const [viewingQuote, setViewingQuote] = useState<{ enquiry: Enquiry; quote: Quotation } | null>(null);
   const [payingCommissionRecord, setPayingCommissionRecord] = useState<PayoutTargetRecord | null>(null);
-
-  const handleOpenAgentPayout = (quote: Quotation, order: Enquiry) => {
-    setPayingCommissionRecord({
-      type: "COMMISSION",
-      reference_id: quote.id,
-      agent_name: quote.agent_name || order.agent_name || "",
-      customer_name: order.customer_name,
-      deal_title: quote.title || quote.quote_no,
-      amount: quote.commission_amount || 0,
-      paid_amount: quote.paid_amount || 0,
-      balance_amount: quote.balance_amount !== undefined 
-        ? quote.balance_amount 
-        : Math.max(0, (quote.commission_amount || 0) - (quote.paid_amount || 0)),
-      status: quote.commission_status || "PAYABLE",
-      payouts: quote.payouts,
-    });
-  };
-
   const [confirmState, setConfirmState] = useState<{
     title: string;
     message: string | ReactNode;
@@ -62,8 +113,7 @@ export function ConfirmedOrdersScreen() {
     onConfirm: () => void;
   } | null>(null);
 
-  /** A failed action, with the backend's actual reason (not the generic title). */
-  const showError = (title: string, err: unknown, fallback: string) => {
+  const showError = (title: string, err: unknown, fallback: string) =>
     setConfirmState({
       title,
       message: <span style={{ whiteSpace: "pre-line" }}>{apiErrorMessage(err, fallback)}</span>,
@@ -71,172 +121,250 @@ export function ConfirmedOrdersScreen() {
       confirmLabel: "OK",
       onConfirm: () => undefined,
     });
-  };
-  
-  const { DialogComponent } = useDialog();
 
-  // Followup dialog
-  const [followupOrderId, setFollowupOrderId] = useState<string | null>(null);
-  const addFollowup = useAddFollowup();
-  const unconfirm = useUnconfirmOrder();
-  const updateEnquiry = useUpdateEnquiry();
-
-  const confirmedOrders = enquiries?.filter(
-    (e) =>
-      e.status === "CONFIRMED" &&
-      (matches(e.customer_name, e.oc_number ?? "", searchQuery)),
+  const allOrders = enquiries ? confirmedOrdersOf(enquiries) : undefined;
+  const shown = allOrders?.filter(
+    (order) => (filter === "all" || order.quote.type === filter) && matches(order, query),
   );
+  const selected = quoteId ? allOrders?.find((order) => order.quote.id === quoteId) : undefined;
 
-  const handleUnconfirm = (enquiryId: string) => {
+  // ---- Actions ----
+
+  const openAmcQuote = (order: ConfirmedOrder) =>
+    void navigate(
+      quoteFormPath({
+        orgSlug: membership.org_slug,
+        enquiryId: order.enquiry.id,
+        types: ["AMC"],
+        back: pathname,
+      }),
+    );
+
+  const openAgentPayout = ({ quote, enquiry }: ConfirmedOrder) =>
+    setPayingCommissionRecord({
+      type: "COMMISSION",
+      reference_id: quote.id,
+      agent_name: quote.agent_name || enquiry.agent_name || "",
+      customer_name: enquiry.customer_name,
+      deal_title: quote.title || quote.quote_no,
+      amount: quote.commission_amount || 0,
+      paid_amount: quote.paid_amount || 0,
+      balance_amount:
+        quote.balance_amount !== undefined
+          ? quote.balance_amount
+          : Math.max(0, (quote.commission_amount || 0) - (quote.paid_amount || 0)),
+      status: quote.commission_status || "PAYABLE",
+      payouts: quote.payouts,
+    });
+
+  const afterUnconfirm = (order: ConfirmedOrder) => {
+    if (order.quote.id === selected?.quote.id) void navigate(basePath);
+  };
+
+  const handleUnconfirm = (order: ConfirmedOrder) => {
+    if (order.quote.type !== "AMC") {
+      setConfirmState({
+        title: "Unconfirm order",
+        message: `Unconfirm ${order.oc}? The enquiry goes back to Pending; the OC number stays with the order for when it is confirmed again.`,
+        intent: "danger",
+        confirmLabel: "Unconfirm",
+        onConfirm: () =>
+          unconfirmOrder.mutate(order.enquiry.id, {
+            onSuccess: () => afterUnconfirm(order),
+            onError: (err) => showError("Order not unconfirmed", err, "Failed to unconfirm order."),
+          }),
+      });
+      return;
+    }
+    // An AMC: refused once a visit was carried out; upcoming visits are
+    // cancelled only after a second yes (the server says how many).
+    const run = (confirm: boolean) =>
+      unconfirmAmc.mutate(
+        { enquiryId: order.enquiry.id, quoteId: order.quote.id, confirm },
+        {
+          onSuccess: () => afterUnconfirm(order),
+          onError: (err) => {
+            const problem = asProblem(err);
+            if (!confirm && problem.code === "has_dependents") {
+              setConfirmState({
+                title: "Cancel scheduled visits?",
+                message: `${problem.detail ?? "Scheduled visits under this AMC will be cancelled."} Continue?`,
+                intent: "danger",
+                confirmLabel: "Unconfirm and cancel visits",
+                onConfirm: () => run(true),
+              });
+              return;
+            }
+            showError("AMC not unconfirmed", err, "The AMC could not be unconfirmed.");
+          },
+        },
+      );
     setConfirmState({
-      title: "Unconfirm Order",
-      message: "Unconfirm this order? It will return to Pending status in Enquiries.",
+      title: "Unconfirm AMC",
+      message: `${order.oc} goes back to "Quote sent" and keeps its OC number. Another AMC quote for this order can then be confirmed.`,
       intent: "danger",
       confirmLabel: "Unconfirm",
-      onConfirm: () =>
-        unconfirm.mutate(enquiryId, {
-          onError: (err) => showError("Order not unconfirmed", err, "Failed to unconfirm order."),
-        })
+      onConfirm: () => run(false),
     });
   };
 
-  const handleFollowup = (body: NewFollowup) => {
-    if (!followupOrderId) return;
-    addFollowup.mutate(
-      { enquiryId: followupOrderId, body },
-      {
-        onSuccess: () => {
-          setFollowupOrderId(null);
-        },
-      },
-    );
-  };
-
-  const handleUpdateEnquiry = (body: NewEnquiry) => {
-    if (!editingOrder) return;
-    updateEnquiry.mutate(
-      { enquiryId: editingOrder.id, body },
-      {
-        onSuccess: () => {
-          setEditingOrder(null);
-        },
-      },
+  /** The ⋮ of a row, and of the open order's panel. */
+  const menu = (order: ConfirmedOrder) => {
+    const isAmc = order.quote.type === "AMC";
+    const amcBlocked = amcBlockedFor(order);
+    return (
+      <RowMenu
+        label={`More actions for ${order.oc}`}
+        items={[
+          { label: "View quote", onSelect: () => setViewingQuote(order) },
+          ...(order.quote.type === "STANDARD"
+            ? [{ label: "Create AMC quote", disabled: Boolean(amcBlocked), onSelect: () => openAmcQuote(order) }]
+            : []),
+          ...(order.quote.agent_name ? [{ label: "Agent payout", onSelect: () => openAgentPayout(order) }] : []),
+          { label: isAmc ? "Unconfirm AMC" : "Unconfirm", danger: true, onSelect: () => handleUnconfirm(order) },
+        ]}
+        note={order.quote.type === "STANDARD" && amcBlocked ? amcBlocked : undefined}
+      />
     );
   };
 
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.heading}>
-          <h1 className={styles.title}>Confirmed Orders</h1>
-          <p className={styles.subtitle}>
-            Manage confirmed orders and view Order Confirmation (OC) numbers.
-          </p>
-        </div>
+    <div className={listStyles.page}>
+      <div className={listStyles.heading}>
+        <h1 className={listStyles.title}>Confirmed Orders</h1>
+      </div>
 
-        {enquiries && enquiries.filter((e) => e.status === "CONFIRMED").length > 0 && (
-          <label className={styles.search}>
-            <span className={styles.srOnly}>Search orders</span>
-            <SearchIcon />
-            <input
-              type="search"
-              className={styles.searchInput}
-              placeholder="Search by name or OC No..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </label>
+      <div className={listStyles.toolbar}>
+        <ListFilter id="orders-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        {shown && (
+          <span className={listStyles.count} aria-live="polite">
+            {shown.length === 1 ? "1 order" : `${String(shown.length)} orders`}
+          </span>
         )}
-      </header>
+        <span className={listStyles.spacer} />
+      </div>
 
-      {/* ---- Four states ---- */}
+      <div className={listStyles.split} data-detail={selected ? "" : undefined}>
+        <div className={listStyles.listArea}>
+          {isPending && (
+            <TableSkeleton label="orders" columns={[200, 96, 200, 200, 120, 110, 56]} rows={5} />
+          )}
 
-      {isPending && (
-        <TableSkeleton label="orders" columns={[200, 120, 180, 140, "grow"]} rows={3} />
-      )}
+          {isError && (
+            <ErrorState
+              title="Could not load orders"
+              code={asProblem(error).code}
+              traceId={asProblem(error).trace_id}
+              onRetry={() => void refetch()}
+            />
+          )}
 
-      {isError && (
-        <ErrorState
-          title="Could not load orders"
-          code={asProblem(error).code}
-          traceId={asProblem(error).trace_id}
-          onRetry={() => void refetch()}
-        />
-      )}
+          {shown && (
+            <div className={listStyles.tableWrap}>
+              <table className={listStyles.table}>
+                <caption className={listStyles.visuallyHidden}>
+                  Confirmed orders: standard and AMC. Select one to see its details.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">OC number</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Reference</th>
+                    <th scope="col" className={styles.numericHead}>
+                      Amount
+                    </th>
+                    <th scope="col">Quote date</th>
+                    <th scope="col" className={listStyles.actions}>
+                      <span className={listStyles.visuallyHidden}>Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((order) => {
+                    const isOpen = order.quote.id === selected?.quote.id;
+                    return (
+                      <tr
+                        key={order.quote.id}
+                        className={listStyles.row}
+                        data-open={isOpen || undefined}
+                        onClick={() => void navigate(`${basePath}/${order.quote.id}`)}
+                      >
+                        <th scope="row">
+                          <div className={listStyles.stack}>
+                            <Link
+                              to={`${basePath}/${order.quote.id}`}
+                              className={`${listStyles.primary} ${styles.nowrap}`}
+                              aria-current={isOpen ? "page" : undefined}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              {order.oc}
+                            </Link>
+                            <span className={`${listStyles.sub} ${styles.clip}`}>{order.quote.title}</span>
+                          </div>
+                        </th>
+                        <td>{QUOTE_TYPE_LABEL[order.quote.type]}</td>
+                        <td>
+                          <div className={listStyles.stack}>
+                            <span>{order.enquiry.customer_name}</span>
+                            {order.enquiry.customer.contact_person && (
+                              <span className={listStyles.sub}>{order.enquiry.customer.contact_person}</span>
+                            )}
+                          </div>
+                        </td>
+                        {/* The reference is the quote the order confirmed. */}
+                        <td className={styles.nowrap}>{order.quote.quote_no}</td>
+                        <td className={styles.numericCell}>
+                          <span className={styles.amount}>{money(order.quote.amount)}</span>
+                        </td>
+                        <td className={styles.nowrap}>{formatDate(order.quote.date)}</td>
+                        <td className={listStyles.actions} onClick={(event) => event.stopPropagation()}>
+                          {menu(order)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
 
-      {confirmedOrders && confirmedOrders.length === 0 && !searchQuery && (
-        <EmptyState
-          title="No confirmed orders"
-          body="Confirm a quote in the Enquiries tab to see it here."
-        />
-      )}
+              {shown.length === 0 && (
+                <p className={listStyles.empty}>
+                  {allOrders && allOrders.length === 0
+                    ? "No confirmed orders yet. Confirm a quote on Quotations or Enquiries."
+                    : query.trim()
+                      ? `No ${FILTER_WORD[filter]}orders match “${query.trim()}”.`
+                      : `No ${FILTER_WORD[filter]}orders.`}
+                </p>
+              )}
+            </div>
+          )}
 
-      {confirmedOrders && confirmedOrders.length === 0 && searchQuery && (
-        <EmptyState
-          title="No orders match your search"
-          body="Try a different search term."
-          action={
-            <button type="button" className={styles.clearBtn} onClick={() => setSearchQuery("")}>
-              Clear search
-            </button>
-          }
-        />
-      )}
-
-      {confirmedOrders && confirmedOrders.length > 0 && (
-        <div className={styles.tableContainer}>
-          <table className={styles.table}>
-            <thead>
-              <tr>
-                <th className={styles.th}>Customer</th>
-                <th className={styles.th}>Contact</th>
-                <th className={styles.th}>Confirmed Quote</th>
-                <th className={styles.th}>OC Number</th>
-                <th className={`${styles.th} ${styles.thRight}`}>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {confirmedOrders.map((order) => (
-                <OrderRow
-                  key={order.id}
-                  order={order}
-                  isExpanded={expandedId === order.id}
-                  isHistoryExpanded={expandedHistory === order.id}
-                  onToggle={() => setExpandedId(expandedId === order.id ? null : order.id)}
-                  onToggleHistory={() => setExpandedHistory(expandedHistory === order.id ? null : order.id)}
-                  onFollowup={() => setFollowupOrderId(order.id)}
-                  onUnconfirm={() => handleUnconfirm(order.id)}
-                  onEditOrder={() => setEditingOrder(order)}
-                  onViewQuote={() => {
-                    const quote = order.quotes.find(q => q.id === order.confirmed_quote_id);
-                    if (quote) {
-                      setViewingQuote({ enquiry: order, quote });
-                    }
-                  }}
-                  onRecordAgentPayout={handleOpenAgentPayout}
-                />
-              ))}
-            </tbody>
-          </table>
+          {quoteId && allOrders && !selected && (
+            <p className={listStyles.missing} role="status">
+              That order is no longer confirmed.{" "}
+              <Link to={basePath} className={listStyles.linkButton}>
+                Back to all orders
+              </Link>
+            </p>
+          )}
         </div>
-      )}
 
-      <FollowupDialog
-        open={followupOrderId !== null}
-        onClose={() => setFollowupOrderId(null)}
-        onSubmit={handleFollowup}
-        isPending={addFollowup.isPending}
-      />
+        {selected && (
+          <div className={listStyles.panelSlot}>
+            <ConfirmedOrderPanel
+              key={selected.quote.id}
+              order={selected}
+              menu={menu(selected)}
+              onClose={() => void navigate(basePath)}
+              onCreateAmcQuote={() => openAmcQuote(selected)}
+              onViewQuote={(quote) => setViewingQuote({ enquiry: selected.enquiry, quote })}
+              amcBlocked={amcBlockedFor(selected)}
+            />
+          </div>
+        )}
+      </div>
 
-      {editingQuote && (
-        <QuoteBuilderDialog
-          open={true}
-          onClose={() => setEditingQuote(null)}
-          enquiryId={editingQuote.enquiryId}
-          existingQuoteId={editingQuote.quoteId}
-          allowedTypes={["NORMAL"]}
-        />
-      )}
+      {/* ---- Dialogs (the old ones, unchanged) ---- */}
 
       {viewingQuote && (
         <QuotationPreviewDialog
@@ -244,19 +372,17 @@ export function ConfirmedOrdersScreen() {
           onClose={() => setViewingQuote(null)}
           quotation={viewingQuote.quote}
           enquiry={viewingQuote.enquiry}
-          onEdit={
-            () => setEditingQuote({ enquiryId: viewingQuote.enquiry.id, quoteId: viewingQuote.quote.id })
+          onEdit={() =>
+            // The quote form is its own page; it comes back here (`back`).
+            void navigate(
+              quoteFormPath({
+                orgSlug: membership.org_slug,
+                enquiryId: viewingQuote.enquiry.id,
+                quoteId: viewingQuote.quote.id,
+                back: pathname,
+              }),
+            )
           }
-        />
-      )}
-
-      {editingOrder && (
-        <NewEnquiryDialog
-          open={true}
-          onClose={() => setEditingOrder(null)}
-          onSubmit={handleUpdateEnquiry}
-          isPending={updateEnquiry.isPending}
-          initialData={editingOrder}
         />
       )}
 
@@ -267,441 +393,30 @@ export function ConfirmedOrdersScreen() {
         intent={confirmState?.intent || "primary"}
         confirmLabel={confirmState?.confirmLabel}
         onConfirm={() => {
-          confirmState?.onConfirm();
+          const next = confirmState;
           setConfirmState(null);
+          next?.onConfirm();
         }}
         onCancel={() => setConfirmState(null)}
       />
+
       <RecordPayoutModal
         open={payingCommissionRecord !== null}
         onClose={() => setPayingCommissionRecord(null)}
         record={payingCommissionRecord}
-        onSuccess={() => refetch()}
+        onSuccess={() => void refetch()}
       />
-      <DialogComponent />
     </div>
   );
 }
 
-// ---- Row component ---------------------------------------------------------
-
-interface OrderRowProps {
-  order: Enquiry;
-  isExpanded: boolean;
-  isHistoryExpanded: boolean;
-  onToggle: () => void;
-  onToggleHistory: () => void;
-  onFollowup: () => void;
-  onUnconfirm: () => void;
-  onEditOrder: () => void;
-  onViewQuote: () => void;
-  onRecordAgentPayout?: (quote: Quotation, order: Enquiry) => void;
-}
-
-function OrderRow({ order, isExpanded, isHistoryExpanded, onToggle, onToggleHistory, onFollowup, onUnconfirm, onEditOrder, onViewQuote, onRecordAgentPayout }: OrderRowProps) {
-  const confirmedQuote = order.quotes.find((q) => q.id === order.confirmed_quote_id);
-
-  return (
-    <>
-      <tr
-        className={`${styles.row} ${isExpanded ? styles.rowExpanded : ""}`}
-        onClick={onToggle}
-      >
-        <td className={styles.td}>
-          <div className={styles.customerName}>{order.customer_name}</div>
-          <div className={styles.customerPhone}>
-            <PhoneIcon /> {order.phone}
-          </div>
-        </td>
-        <td className={`${styles.td} ${styles.textSecondary}`}>{order.contact_person}</td>
-        <td className={styles.td}>
-          {confirmedQuote ? (
-            <div>
-              <div className={styles.quoteTitle}>{confirmedQuote.title}</div>
-              <div className={styles.quoteAmount}>
-                ₹ {confirmedQuote.amount.toLocaleString("en-IN")}
-              </div>
-              {confirmedQuote.agent_name && (
-                <div style={{ marginTop: "6px", display: "flex", flexDirection: "column", gap: "2px" }}>
-                  <div style={{ fontSize: "0.78rem", fontWeight: 600, color: "var(--color-text, #0f172a)" }}>
-                    👤 Agent: {confirmedQuote.agent_name}
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", marginTop: "2px" }}>
-                    <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#047857" }}>
-                      Comm: ₹{Number(confirmedQuote.commission_amount || 0).toLocaleString("en-IN")}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: "0.7rem",
-                        padding: "1px 6px",
-                        borderRadius: "9999px",
-                        fontWeight: 600,
-                        background:
-                          confirmedQuote.commission_status === "PAID"
-                            ? "#f1f5f9"
-                            : confirmedQuote.commission_status === "PARTIALLY_PAID"
-                            ? "#fef3c7"
-                            : "#ecfdf5",
-                        color:
-                          confirmedQuote.commission_status === "PAID"
-                            ? "#475569"
-                            : confirmedQuote.commission_status === "PARTIALLY_PAID"
-                            ? "#92400e"
-                            : "#047857",
-                      }}
-                    >
-                      {confirmedQuote.commission_status === "PAID"
-                        ? "Paid"
-                        : confirmedQuote.commission_status === "PARTIALLY_PAID"
-                        ? `Partial (₹${Number(confirmedQuote.paid_amount || 0).toLocaleString("en-IN")} paid)`
-                        : "Payable"}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRecordAgentPayout?.(confirmedQuote, order);
-                    }}
-                    style={{
-                      background: "none",
-                      border: "none",
-                      color: "#2563eb",
-                      textDecoration: "underline",
-                      fontSize: "0.74rem",
-                      cursor: "pointer",
-                      textAlign: "left",
-                      padding: 0,
-                      marginTop: "3px",
-                    }}
-                  >
-                    {confirmedQuote.commission_status === "PAID" ? "View Proofs & History" : "Record Payout / Installment"}
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <span className={styles.muted}>—</span>
-          )}
-        </td>
-        <td className={styles.td}>
-          <div className={styles.ocNumber}>
-            <FileIcon />
-            <span>{order.oc_number ?? "Pending"}</span>
-          </div>
-        </td>
-        <td className={`${styles.td} ${styles.tdRight}`}>
-          <div className={styles.actions}>
-            {confirmedQuote?.agent_name && (
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                style={{ fontSize: "0.75rem", padding: "4px 8px" }}
-                title="Agent Payout & Installments"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRecordAgentPayout?.(confirmedQuote, order);
-                }}
-              >
-                Agent Payout
-              </button>
-            )}
-            <button
-              type="button"
-              className={styles.iconBtn}
-              title="Edit Order Details"
-              onClick={(e) => { e.stopPropagation(); onEditOrder(); }}
-            >
-              <PencilIcon />
-            </button>
-            {confirmedQuote && (
-              <button
-                type="button"
-                className={styles.iconBtn}
-                title="View Quote"
-                onClick={(e) => { e.stopPropagation(); onViewQuote(); }}
-              >
-                <EyeIcon />
-              </button>
-            )}
-            <button
-              type="button"
-              className={styles.btnPrimary}
-              onClick={(e) => { e.stopPropagation(); onFollowup(); }}
-            >
-              <PlusIcon /> Follow-up
-            </button>
-            <button
-              type="button"
-              className={styles.btnSecondary}
-              onClick={(e) => { e.stopPropagation(); onUnconfirm(); }}
-              title="Unconfirm Order (Revert to Pending)"
-            >
-              <ArrowLeftIcon /> Unconfirm
-            </button>
-            <button type="button" className={styles.expandBtn} aria-label="Toggle details">
-              {isExpanded ? <ChevronUpIcon /> : <ChevronDownIcon />}
-            </button>
-          </div>
-        </td>
-      </tr>
-
-      {isExpanded && (
-        <tr>
-          <td colSpan={5} className={styles.expandedCell}>
-            <div className={styles.expandedContent}>
-              <div className={styles.mobileActionsBar}>
-                {confirmedQuote?.agent_name && (
-                  <button
-                    type="button"
-                    className={styles.btnSecondary}
-                    style={{ fontSize: "0.8rem", padding: "6px 12px", minHeight: "36px", display: "inline-flex", alignItems: "center", gap: "4px" }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onRecordAgentPayout?.(confirmedQuote, order);
-                    }}
-                  >
-                    👤 Agent Payout
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={styles.btnPrimary}
-                  onClick={(e) => { e.stopPropagation(); onFollowup(); }}
-                >
-                  <PlusIcon /> Follow-up
-                </button>
-                {confirmedQuote && (
-                  <button
-                    type="button"
-                    className={styles.iconBtn}
-                    title="View Quote"
-                    onClick={(e) => { e.stopPropagation(); onViewQuote(); }}
-                  >
-                    <EyeIcon />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={styles.iconBtn}
-                  title="Edit Order"
-                  onClick={(e) => { e.stopPropagation(); onEditOrder(); }}
-                >
-                  <PencilIcon />
-                </button>
-                <button
-                  type="button"
-                  className={styles.btnSecondary}
-                  title="Unconfirm Order"
-                  onClick={(e) => { e.stopPropagation(); onUnconfirm(); }}
-                >
-                  <ArrowLeftIcon /> Unconfirm
-                </button>
-              </div>
-
-              <div className={styles.detailGrid}>
-                <div>
-                  <h4 className={styles.sectionTitle}>Order Details</h4>
-                  <div className={styles.infoRow}>
-                    <MapPinIcon /> <span>{order.address}</span>
-                  </div>
-                  <div className={styles.infoRow}>
-                    <MessageIcon /> <span>{order.remarks}</span>
-                  </div>
-                  {order.agent_name && (
-                    <div className={styles.infoRow} style={{ marginTop: "6px" }}>
-                      <UserIcon />
-                      <span>
-                        <strong>Agent / Referrer:</strong> {order.agent_name}
-                        {Number(order.lead_fee) > 0 ? (
-                          <span style={{ marginLeft: "8px", color: "#7e22ce", fontWeight: 600 }}>
-                            (Lead Sourcing Fee: ₹{Number(order.lead_fee).toLocaleString("en-IN")}{order.lead_fee_status ? ` • ${order.lead_fee_status}` : ""})
-                          </span>
-                        ) : null}
-                      </span>
-                    </div>
-                  )}
-
-                  {confirmedQuote?.agent_name && (
-                    <div style={{ marginTop: "12px", padding: "10px 12px", background: "var(--color-surface-subtle, #f8fafc)", border: "1px solid var(--color-border, #e2e8f0)", borderRadius: "8px" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
-                        <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "var(--color-text, #0f172a)" }}>
-                          Deal Commission ({confirmedQuote.agent_name})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRecordAgentPayout?.(confirmedQuote, order);
-                          }}
-                          style={{
-                            background: "var(--color-primary, #0f172a)",
-                            color: "#ffffff",
-                            border: "none",
-                            borderRadius: "4px",
-                            padding: "3px 8px",
-                            fontSize: "0.74rem",
-                            cursor: "pointer",
-                            fontWeight: 600,
-                          }}
-                        >
-                          {confirmedQuote.commission_status === "PAID" ? "View History" : "Record Payout / Installments"}
-                        </button>
-                      </div>
-                      <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", fontSize: "0.78rem" }}>
-                        <span>Total: <strong>₹{Number(confirmedQuote.commission_amount || 0).toLocaleString("en-IN")}</strong></span>
-                        <span style={{ color: "#047857" }}>Paid: <strong>₹{Number(confirmedQuote.paid_amount || 0).toLocaleString("en-IN")}</strong></span>
-                        <span style={{ color: "#b45309" }}>
-                          Balance Due: <strong>₹{Number(confirmedQuote.balance_amount !== undefined ? confirmedQuote.balance_amount : Math.max(0, (confirmedQuote.commission_amount || 0) - (confirmedQuote.paid_amount || 0))).toLocaleString("en-IN")}</strong>
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <h4 className={styles.sectionTitle}>Follow-up History</h4>
-                  {order.followups.length > 0 ? (
-                    <div className={styles.followupList}>
-                      {/* Latest */}
-                      <div className={styles.latestFollowup}>
-                        <div className={styles.followupHeader}>
-                          <span className={styles.followupDate}>
-                            {order.followups[0]!.next_followup_date ? `Due: ${formatDate(order.followups[0]!.next_followup_date)}` : "No date set"}
-                          </span>
-                          <span className={styles.followupAdded}>
-                            Added {formatDateTime(order.followups[0]!.entered_date)}
-                          </span>
-                        </div>
-                        <p className={styles.followupRemark}>
-                          {order.followups[0]!.remarks}
-                        </p>
-                      </div>
-
-                      {/* Older followups toggle */}
-                      {order.followups.length > 1 && (
-                        <div>
-                          <button
-                            type="button"
-                            className={styles.historyToggle}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleHistory();
-                            }}
-                          >
-                            {isHistoryExpanded ? (
-                              <ChevronUpIcon />
-                            ) : (
-                              <ChevronDownIcon />
-                            )}
-                            {isHistoryExpanded
-                              ? "Hide past"
-                              : `${String(order.followups.length - 1)} older follow-up${order.followups.length > 2 ? "s" : ""}`}
-                          </button>
-
-                          {isHistoryExpanded && (
-                            <div className={styles.pastFollowups}>
-                              {order.followups.slice(1).map((f) => (
-                                <div key={f.id} className={styles.pastItem}>
-                                  <div className={styles.followupHeader}>
-                                    <span className={styles.pastDate}>
-                                      {f.next_followup_date ? `Due: ${formatDate(f.next_followup_date)}` : "No date set"}
-                                    </span>
-                                    <span className={styles.followupAdded}>
-                                      Added {formatDateTime(f.entered_date)}
-                                    </span>
-                                  </div>
-                                  <p className={styles.followupRemark}>
-                                    {f.remarks}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <p className={styles.muted}>No follow-ups.</p>
-                  )}
-                </div>
-              </div>
-            </div>
-          </td>
-        </tr>
-      )}
-    </>
-  );
-}
-
-// ---- Helpers & icons -------------------------------------------------------
-
-function matches(name: string, oc: string, query: string): boolean {
+/** Case-insensitive, across what somebody would type: OC, reference, customer, quote. */
+function matches({ quote, enquiry, oc }: ConfirmedOrder, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return `${name} ${oc}`.toLowerCase().includes(needle);
+  return [oc, quote.reference_no, quote.title, quote.quote_no, enquiry.customer_name, enquiry.enquiry_no]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+    .includes(needle);
 }
-
-function SearchIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="m10.4 10.4 3.1 3.1" />
-    </svg>
-  );
-}
-
-function PhoneIcon() {
-  return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" /></svg>;
-}
-
-function PlusIcon() {
-  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>;
-}
-
-function ArrowLeftIcon() {
-  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><polyline points="12 8 8 12 12 16" /><line x1="16" y1="12" x2="8" y2="12" /></svg>;
-}
-
-function FileIcon() {
-  return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>;
-}
-
-function ChevronDownIcon() {
-  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>;
-}
-
-function ChevronUpIcon() {
-  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><polyline points="18 15 12 9 6 15" /></svg>;
-}
-
-function MapPinIcon() {
-  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className={styles.infoIcon}><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>;
-}
-
-function MessageIcon() {
-  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className={styles.infoIcon}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>;
-}
-
-function UserIcon() {
-  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={styles.infoIcon}><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>;
-}
-
-function EyeIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-function PencilIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-    </svg>
-  );
-}
-
-

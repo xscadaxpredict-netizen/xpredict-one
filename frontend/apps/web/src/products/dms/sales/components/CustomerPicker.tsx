@@ -1,6 +1,9 @@
 /**
- * Customer name field for the enquiry form: pick an existing customer of this
- * dealership, or type a new name.
+ * Customer field for the enquiry page: search and PICK a customer (the owner,
+ * 2026-11-27). Typing only searches; a name nobody has is offered as "+ Add new
+ * customer", which opens the New Customer dialog (`onAddNew`) -- the enquiry
+ * never makes a customer by itself any more, because the customer holds the
+ * contact details.
  *
  * Replaces a native <datalist>, which showed no arrow, appeared only while
  * typing, and gave no sign whether the name was new or existing. Here the list
@@ -18,12 +21,24 @@ interface CustomerPickerProps {
   selectedId: string | null;
   onType: (name: string) => void;
   onPick: (customer: Customer) => void;
+  /** "+ Add new customer": open New Customer with this name filled in. */
+  onAddNew: (name: string) => void;
+  /** Read only (a won enquiry keeps its customer). */
+  disabled?: boolean;
 }
 
 const MAX_SHOWN = 8;
 const norm = (s: string) => s.trim().toLowerCase();
 
-export function CustomerPicker({ customers, value, selectedId, onType, onPick }: CustomerPickerProps) {
+export function CustomerPicker({
+  customers,
+  value,
+  selectedId,
+  onType,
+  onPick,
+  onAddNew,
+  disabled = false,
+}: CustomerPickerProps) {
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -42,6 +57,7 @@ export function CustomerPicker({ customers, value, selectedId, onType, onPick }:
   const choose = (index: number) => {
     const picked = matches[index];
     if (picked) onPick(picked);
+    else if (showNew && index === matches.length) onAddNew(value.trim());
     setOpen(false);
   };
 
@@ -76,9 +92,10 @@ export function CustomerPicker({ customers, value, selectedId, onType, onPick }:
           aria-controls={listId}
           aria-autocomplete="list"
           className={styles.input}
-          placeholder={all.length ? "Type a new name or pick an existing customer" : "Type the customer's name"}
+          placeholder={all.length ? "Search and pick a customer" : "No customers yet: add one"}
           value={value}
-          onFocus={() => setOpen(true)}
+          disabled={disabled}
+          onFocus={() => setOpen(!disabled)}
           onBlur={() => setOpen(false)}
           onChange={(e) => {
             onType(e.target.value);
@@ -117,7 +134,7 @@ export function CustomerPicker({ customers, value, selectedId, onType, onPick }:
             >
               <span className={styles.name}>{c.name}</span>
               <span className={styles.meta}>
-                {[c.contact_person, c.phone, c.city].filter(Boolean).join(" · ")}
+                {[c.contact_person, c.phone, c.email].filter(Boolean).join(" · ")}
               </span>
             </li>
           ))}
@@ -143,11 +160,11 @@ export function CustomerPicker({ customers, value, selectedId, onType, onPick }:
         </ul>
       )}
 
-      {query.length > 0 &&
+      {!disabled && query.length > 0 &&
         (selectedId ? (
-          <div className={styles.existing}>✓ Existing customer, details filled in</div>
+          <div className={styles.existing}>✓ Customer picked</div>
         ) : (
-          <div className={styles.isNew}>New customer, will be created when you save</div>
+          <div className={styles.isNew}>Pick a customer from the list, or add a new one.</div>
         ))}
     </div>
   );

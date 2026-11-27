@@ -121,7 +121,7 @@ export function useNotifications(orgSlug: string) {
                 type: "followup",
                 title: `Follow-up: ${enquiry.customer_name}`,
                 subtitle: fu.remarks || "Sales enquiry follow-up required",
-                details: enquiry.phone ? `Phone: ${enquiry.phone}` : undefined,
+                details: enquiry.customer.phone ? `Phone: ${enquiry.customer.phone}` : undefined,
                 targetDate: fu.next_followup_date,
                 dueLabel,
                 urgency,

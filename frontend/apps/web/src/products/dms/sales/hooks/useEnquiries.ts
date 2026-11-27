@@ -81,7 +81,8 @@ export function useProductPresets() {
 export function useCreateEnquiry() {
   return useOrgMutation({
     mutationFn: (orgSlug, body: NewEnquiry) => createEnquiry(orgSlug, body),
-    invalidates: [salesKeys.enquiries(), salesKeys.customers()],
+    // Every "customers" key: a new name makes a customer (the picker, Sales -> Customers).
+    invalidates: [salesKeys.enquiries(), [...salesKeys.all(), "customers"]],
   });
 }
 

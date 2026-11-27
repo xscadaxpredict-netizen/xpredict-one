@@ -19,10 +19,6 @@ export interface Customer {
   email: string;
   address: string;
   pincode: string;
-  city: string;
-  state: string;
-  gst: string;
-  pan: string;
   created_at: string;
 }
 
@@ -30,12 +26,14 @@ export interface Enquiry {
   id: string;
   /** The enquiry's own number, e.g. ENQ/26-27/0042 --- unique per dealership. */
   enquiry_no: string;
-  customer_id?: string | null;
+  customer_id: string;
+  /** The name the enquiry was raised under. */
   customer_name: string;
-  contact_person: string;
-  address: string;
-  pincode: string;
-  phone: string;
+  /**
+   * WHO, AND HOW TO REACH THEM (2026-11-27): the customer's details. The
+   * enquiry keeps no contact person, phone, address or pincode of its own.
+   */
+  customer: Customer;
   remarks: string;
   source?: string;
   status: EnquiryStatus;
@@ -95,15 +93,13 @@ export interface Complaint {
 
 
 export interface NewEnquiry {
+  /** The picked customer (the New Enquiry page picks; it never types one). */
   customer_id?: string | null;
-  customer_name: string;
-  contact_person: string;
-  address: string;
-  pincode: string;
-  phone: string;
+  customer_name?: string;
   remarks: string;
   followup_remarks: string;
-  followup_next_date: string;
+  /** null: no next follow-up date. */
+  followup_next_date: string | null;
   agent_id?: string | null;
   agent_name?: string;
   lead_fee?: number;
@@ -125,7 +121,12 @@ export interface NewFollowup {
 
 // ---- Quotation -------------------------------------------------------------
 
-export type QuoteType = "NORMAL" | "AMC" | "SPARES";
+/** STANDARD or AMC (2026-11-27; STANDARD was NORMAL, and spares quotes became STANDARD). */
+export type QuoteType = "STANDARD" | "AMC";
+/** What a quote is for: an enquiry, or a confirmed order (its OC). Never neither. */
+export type QuoteReferenceType = "ENQUIRY" | "ORDER_CONFIRMATION";
+/** A PRODUCT's kind (unchanged): a machine, a spare part, or an AMC plan. */
+export type ProductType = "NORMAL" | "AMC" | "SPARES";
 export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
 
 
@@ -157,7 +158,17 @@ export interface Quotation {
   enquiry_id?: string;
   site_id?: string | null;
   site_name?: string | null;
+  /**
+   * WHAT THE QUOTE IS FOR, as a number (stored, 2026-11-26): the enquiry's
+   * number, or for an AMC on a confirmed order that order's OC. Null if none.
+   */
+  reference_no?: string | null;
+  /**
+   * The quote's OWN order confirmation number once confirmed -- one OC series
+   * for a machine order and an AMC contract (2026-11-26). Null until confirmed.
+   */
   oc_number?: string | null;
+  reference_type: QuoteReferenceType;
   title: string;
   quote_no: string;
   amount: number;
@@ -267,7 +278,7 @@ export interface ProductPreset {
   unit_id?: string | null;
   is_global?: boolean;
   ownership?: "OEM" | "DEALER";
-  type: QuoteType;
+  type: ProductType;
   name?: string;
   description: string;
   hsn: string;

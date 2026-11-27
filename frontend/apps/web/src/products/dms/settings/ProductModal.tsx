@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import type { ProductPreset, NewProductPreset, QuoteType } from "../sales/api/types";
+import type { ProductPreset, NewProductPreset, ProductType } from "../sales/api/types";
 import { useCreateProductPreset, useUpdateProductPreset } from "../sales/hooks/useEnquiries";
 import { useShellContext } from "../../../shell/context";
 import styles from "./SettingsDialog.module.css";
@@ -130,7 +130,7 @@ export function ProductModal({ open, onClose, product }: Props) {
               <select
                 className={styles.select}
                 value={formData.type}
-                onChange={(e) => setFormData(p => ({ ...p, type: e.target.value as QuoteType }))}
+                onChange={(e) => setFormData(p => ({ ...p, type: e.target.value as ProductType }))}
               >
                 <option value="NORMAL">NORMAL</option>
                 <option value="AMC">AMC</option>

@@ -148,17 +148,19 @@ export function QuotationPreviewDialog({
             </div>
             <div>
               <div className={styles.docTitle}>
-                {quotation?.type === "AMC" ? "AMC QUOTATION" : quotation?.type === "SPARES" ? "SPARES QUOTATION" : "QUOTATION"}
+                {quotation?.type === "AMC" ? "AMC QUOTATION" : "QUOTATION"}
               </div>
               <div className={styles.metaGrid}>
                 <span className={styles.metaLabel}>Quote No:</span>
                 <span>{quotation?.quote_no || quotation?.id || "-"}</span>
                 <span className={styles.metaLabel}>Date:</span>
                 <span>{formatDate(quotation?.date, "-")}</span>
-                {quotation?.oc_number ? (
+                {/* The quote's reference (stored, 2026-11-26): the order's OC for
+                    an AMC on a confirmed order, else the enquiry's number. */}
+                {quotation?.reference_no || quotation?.site_id ? (
                   <>
-                    <span className={styles.metaLabel}>Ref (OC):</span>
-                    <span>{quotation.oc_number}</span>
+                    <span className={styles.metaLabel}>{quotation?.site_id ? "Ref (OC):" : "Ref (Enquiry):"}</span>
+                    <span>{quotation?.reference_no || _enquiry?.oc_number || "-"}</span>
                   </>
                 ) : _enquiry?.enquiry_no ? (
                   <>
