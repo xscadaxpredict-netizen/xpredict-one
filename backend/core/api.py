@@ -18,7 +18,7 @@ from core.organizations.selectors import (
 )
 from core.permissions.models import AppCode
 from shared.base_models import allowed_territories, closed_territories, visible_people
-from shared.exceptions import ConflictError
+from shared.exceptions import AuthorizationError, ConflictError
 
 
 class TenantAPIView(OrgScopedAPIView):
@@ -110,6 +110,16 @@ class TenantAPIView(OrgScopedAPIView):
             requested=self.request.headers.get("X-Unit-Id"),
             app=self.app_code,
         )
+
+    def require_permissions(self, *codes: str) -> None:
+        """
+        Refuse with 403 unless the person holds every one of `codes` -- for a
+        check that depends on the request's CONTENT, which `method_permissions`
+        cannot see (one quote endpoint creates, edits and sends). The declared
+        `required_permissions` / `method_permissions` have already run.
+        """
+        if not permissions_for(self.membership).issuperset(codes):
+            raise AuthorizationError
 
     @property
     def is_manager_or_admin(self) -> bool:

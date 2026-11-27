@@ -1,0 +1,354 @@
+"""
+Sales checks its own permissions (`permissions/0029`, 2026-11-28).
+
+Before, several Sales actions borrowed another action's permission: deleting
+an enquiry was `dms.enquiry.close`, deleting a quote `dms.quotation.approve`,
+unconfirming and paying out `dms.order.confirm`, follow-ups
+`dms.enquiry.update`, editing a quote was checked as `create`. Each now has its
+own. Every test here gives a person a role holding EVERYTHING for the action
+except the one permission under test (refused, 403), then that one too
+(allowed: whatever the endpoint answers next, never 403).
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from rest_framework.test import APIClient
+
+from config.routers import current_tenant_db
+from conftest import TEST_GSTIN, TEST_TENANT_ALIAS, a_customer, code_for
+from core.accounts.models import User
+from core.organizations.models import ActivationCode, Membership, Organization, TerritoryKind
+from core.organizations.services import add_position, add_territory, grant_app_access, sign_up
+from core.permissions.models import AppCode, Permission, Role, RolePermission
+from products.dms.sales.models import BankAccount, Enquiry, Followup, Quotation
+from shared.base_models import people_scope, territory_scope
+
+pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
+
+
+@pytest.fixture
+def tenant_db():
+    token = current_tenant_db.set(TEST_TENANT_ALIAS)
+    try:
+        yield
+    finally:
+        current_tenant_db.reset(token)
+
+
+@pytest.fixture
+def org(tenant_db):
+    ActivationCode.objects.create(code="CODE-SALESPERM")
+    result = sign_up(
+        activation_code="CODE-SALESPERM",
+        organization_name="Apex Motors",
+        email="owner@apex.test",
+        password="correct horse battery staple",
+    )
+    Organization.objects.filter(pk=result.organization.pk).update(db_name=TEST_TENANT_ALIAS)
+    organization = Organization.objects.get(pk=result.organization.pk)
+    organization.dealer = add_territory(
+        organization=organization,
+        kind=TerritoryKind.DEALER,
+        name="Delhi Motors",
+        gstin=TEST_GSTIN,
+        code=code_for("Delhi Motors"),
+    )
+    organization.position = add_position(organization=organization, name="Sales Executive")
+    return organization
+
+
+def person(org, *codes):
+    """Somebody at the dealership whose DMS role holds exactly `codes`."""
+    role = Role.objects.create(
+        app_id=AppCode.DMS,
+        code=f"dms.test_{uuid.uuid4().hex[:8]}",
+        name="Test",
+        level="unit",
+        summary="Test",
+    )
+    for code in codes:
+        RolePermission.objects.create(role=role, permission=Permission.objects.get(code=code))
+    user = User.objects.create_user(email=f"{uuid.uuid4().hex[:8]}@apex.test", password="x")
+    membership = Membership.objects.create(user=user, organization=org)
+    grant_app_access(
+        membership=membership,
+        app=AppCode.DMS,
+        role=role,
+        territories=[org.dealer],
+        position=org.position,
+    )
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.user_id = user.id
+    return client
+
+
+def enquiry_of(org, client, **extra) -> Enquiry:
+    """Their own enquiry, so the people test lets it through."""
+    with territory_scope(None), people_scope(None):
+        return Enquiry.objects.create(
+            enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
+            territory_id=org.dealer.pk,
+            customer=a_customer(org.dealer.pk),
+            created_by_user_id=client.user_id,
+            **extra,
+        )
+
+
+def quote_on(enquiry, status="DRAFT", **extra) -> Quotation:
+    with territory_scope(None), people_scope(None):
+        return Quotation.objects.create(
+            enquiry=enquiry,
+            title="RO plant",
+            quote_no=f"QT/TEST/{uuid.uuid4().hex[:12]}",
+            status=status,
+            **extra,
+        )
+
+
+def base(org) -> str:
+    return f"/api/v1/orgs/{org.slug}/dms/sales"
+
+
+def quote_payload(org, status="DRAFT") -> dict:
+    with territory_scope(None), people_scope(None):
+        bank = BankAccount.objects.create(
+            territory_id=org.dealer.pk, bank_name="B", account_no="1", ifsc_code="I"
+        )
+    return {
+        "title": "RO plant",
+        "quote_no": "Q-1",
+        "type": "STANDARD",
+        "status": status,
+        "from_details": {},
+        "to_details": {},
+        "selected_bank_id": str(bank.pk),
+        "items": [
+            {
+                "description": "Plant",
+                "base_price": "100.00",
+                "margin": "10.00",
+                "gst_rate": "18.00",
+                "quantity": 1,
+            }
+        ],
+    }
+
+
+def refused_then_allowed(org, needs: str, holds: list[str], call) -> None:
+    without = person(org, *holds)
+    assert call(without).status_code == 403
+    allowed = person(org, *holds, needs)
+    assert call(allowed).status_code != 403
+
+
+class TestEnquiries:
+    def test_delete_needs_its_own_permission_not_close(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            return client.delete(f"{base(org)}/enquiries/{enquiry.pk}/")
+
+        refused_then_allowed(
+            org, "dms.enquiry.delete", ["dms.enquiry.view", "dms.enquiry.close"], call
+        )
+
+    def test_add_followup_needs_its_own_not_update(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            return client.post(
+                f"{base(org)}/enquiries/{enquiry.pk}/followups/", {"remarks": "Call"}, format="json"
+            )
+
+        refused_then_allowed(
+            org, "dms.enquiry.add_followup", ["dms.enquiry.view", "dms.enquiry.update"], call
+        )
+
+    def _followup(self, org, client):
+        enquiry = enquiry_of(org, client)
+        with territory_scope(None), people_scope(None):
+            followup = Followup.objects.create(enquiry=enquiry, remarks="First")
+        return f"{base(org)}/enquiries/{enquiry.pk}/followups/{followup.pk}/"
+
+    def test_edit_followup_needs_its_own(self, org):
+        refused_then_allowed(
+            org,
+            "dms.enquiry.edit_followup",
+            ["dms.enquiry.view", "dms.enquiry.update"],
+            lambda c: c.patch(self._followup(org, c), {"remarks": "Again"}, format="json"),
+        )
+
+    def test_delete_followup_needs_its_own(self, org):
+        refused_then_allowed(
+            org,
+            "dms.enquiry.delete_followup",
+            ["dms.enquiry.view", "dms.enquiry.update"],
+            lambda c: c.delete(self._followup(org, c)),
+        )
+
+
+class TestQuotations:
+    def test_a_new_quote_needs_create(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            return client.post(
+                f"{base(org)}/enquiries/{enquiry.pk}/quotations/",
+                quote_payload(org),
+                format="json",
+            )
+
+        refused_then_allowed(org, "dms.quotation.create", ["dms.quotation.view"], call)
+
+    def test_saving_over_a_quote_needs_update_not_create(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            quote = quote_on(enquiry)
+            return client.post(
+                f"{base(org)}/enquiries/{enquiry.pk}/quotations/?quote_id={quote.pk}",
+                quote_payload(org),
+                format="json",
+            )
+
+        refused_then_allowed(
+            org, "dms.quotation.update", ["dms.quotation.view", "dms.quotation.create"], call
+        )
+
+    def test_sending_a_new_quote_needs_send(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            return client.post(
+                f"{base(org)}/enquiries/{enquiry.pk}/quotations/",
+                quote_payload(org, status="QUOTE_SENT"),
+                format="json",
+            )
+
+        refused_then_allowed(
+            org, "dms.quotation.send", ["dms.quotation.view", "dms.quotation.create"], call
+        )
+
+    def test_sending_a_draft_needs_send(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            quote = quote_on(enquiry, status="DRAFT")
+            return client.post(
+                f"{base(org)}/enquiries/{enquiry.pk}/quotations/?quote_id={quote.pk}",
+                quote_payload(org, status="QUOTE_SENT"),
+                format="json",
+            )
+
+        refused_then_allowed(
+            org, "dms.quotation.send", ["dms.quotation.view", "dms.quotation.update"], call
+        )
+
+    def test_editing_a_quote_already_sent_needs_no_send(self, org):
+        client = person(org, "dms.quotation.view", "dms.quotation.update")
+        enquiry = enquiry_of(org, client)
+        quote = quote_on(enquiry, status="QUOTE_SENT")
+
+        response = client.post(
+            f"{base(org)}/enquiries/{enquiry.pk}/quotations/?quote_id={quote.pk}",
+            quote_payload(org, status="QUOTE_SENT"),
+            format="json",
+        )
+
+        assert response.status_code != 403, response.content
+
+    def test_delete_needs_its_own_permission_not_approve(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            quote = quote_on(enquiry)
+            return client.delete(f"{base(org)}/enquiries/{enquiry.pk}/quotations/{quote.pk}/")
+
+        refused_then_allowed(
+            org, "dms.quotation.delete", ["dms.quotation.view", "dms.quotation.approve"], call
+        )
+
+
+class TestOrders:
+    def test_unconfirm_needs_its_own_not_confirm(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client, status="CONFIRMED")
+            return client.post(f"{base(org)}/enquiries/{enquiry.pk}/unconfirm/", {}, format="json")
+
+        refused_then_allowed(
+            org, "dms.order.unconfirm", ["dms.order.view", "dms.order.confirm"], call
+        )
+
+    def test_unconfirming_an_amc_needs_unconfirm_too(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client, status="CONFIRMED")
+            quote = quote_on(enquiry, status="CONFIRMED", quote_type="AMC")
+            return client.post(
+                f"{base(org)}/enquiries/{enquiry.pk}/quotations/{quote.pk}/unconfirm-amc/",
+                {},
+                format="json",
+            )
+
+        refused_then_allowed(
+            org, "dms.order.unconfirm", ["dms.order.view", "dms.order.confirm"], call
+        )
+
+
+class TestCommissions:
+    def test_the_list_needs_commission_view_not_quotation_view(self, org):
+        refused_then_allowed(
+            org,
+            "dms.commission.view",
+            ["dms.quotation.view"],
+            lambda c: c.get(f"{base(org)}/commissions/"),
+        )
+
+    def test_a_payout_needs_record_payout_not_confirm(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            quote = quote_on(enquiry, commission_amount=500)
+            return client.post(
+                f"{base(org)}/commissions/record-payment/",
+                {"type": "COMMISSION", "reference_id": str(quote.pk), "payment_ref": "UTR-1"},
+                format="json",
+            )
+
+        refused_then_allowed(
+            org,
+            "dms.commission.record_payout",
+            ["dms.commission.view", "dms.order.confirm"],
+            call,
+        )
+
+
+class TestTechnoCommercial:
+    def test_the_list_needs_its_own_view(self, org):
+        refused_then_allowed(
+            org,
+            "dms.techno_commercial.view",
+            ["dms.enquiry.view"],
+            lambda c: c.get(f"{base(org)}/techno-commercial/"),
+        )
+
+    def test_delete_needs_its_own_not_quotation_update(self, org):
+        refused_then_allowed(
+            org,
+            "dms.techno_commercial.delete",
+            ["dms.techno_commercial.view", "dms.quotation.update", "dms.order.confirm"],
+            lambda c: c.delete(f"{base(org)}/techno-commercial/{uuid.uuid4()}/"),
+        )
+
+
+class TestBankAccounts:
+    def test_adding_one_needs_bank_account_create_not_confirm(self, org):
+        refused_then_allowed(
+            org,
+            "dms.bank_account.create",
+            ["dms.enquiry.view", "dms.order.confirm"],
+            lambda c: c.post(f"{base(org)}/banks/", {}, format="json"),
+        )
+
+    def test_editing_one_needs_bank_account_update(self, org):
+        refused_then_allowed(
+            org,
+            "dms.bank_account.update",
+            ["dms.bank_account.view", "dms.order.confirm"],
+            lambda c: c.patch(f"{base(org)}/banks/{uuid.uuid4()}/", {}, format="json"),
+        )

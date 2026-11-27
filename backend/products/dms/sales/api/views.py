@@ -1,7 +1,7 @@
 from typing import ClassVar
 
 from rest_framework import status
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -12,7 +12,7 @@ from core.permissions.models import AppCode
 from shared.exceptions import ConflictError
 
 from .. import selectors, services
-from ..models import Customer, Enquiry
+from ..models import Customer, Enquiry, QuotationStatus
 from .serializers import (
     BankAccountReadSerializer,
     BankAccountWriteSerializer,
@@ -136,7 +136,7 @@ class EnquiryDetailView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
         "PATCH": ["dms.enquiry.update"],
-        "DELETE": ["dms.enquiry.close"],
+        "DELETE": ["dms.enquiry.delete"],
     }
 
     def get(self, request: Request, org_slug: str, pk: str) -> Response:
@@ -162,7 +162,7 @@ class EnquiryDetailView(TenantAPIView):
 
 
 class EnquiryFollowupCreateView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.update"]
+    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view", "dms.enquiry.add_followup"]
 
     def post(self, request: Request, org_slug: str, pk: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
@@ -178,7 +178,11 @@ class EnquiryFollowupCreateView(TenantAPIView):
 
 
 class EnquiryFollowupDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.update"]
+    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.enquiry.edit_followup"],
+        "DELETE": ["dms.enquiry.delete_followup"],
+    }
 
     def patch(self, request: Request, org_slug: str, pk: str, followup_id: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
@@ -204,16 +208,35 @@ class EnquiryFollowupDetailView(TenantAPIView):
 
 class EnquiryQuotationListCreateView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.quotation.create"]}
+    # Create unless it names a quote: then update instead (checked in `post`).
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
 
     def post(self, request: Request, org_slug: str, pk: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
+        enquiry = _get_enquiry_or_404(self, request, pk)
+        # The quote form saves a new quote here, or over one it names.
+        existing_quote_id = request.query_params.get("quote_id")
+
+        # ONE ENDPOINT, THREE ACTS (`permissions/0029`): a new quote is CREATE;
+        # saving over one is UPDATE (it was checked as create before); and a
+        # quote BECOMING sent -- new, or a draft -- rather than saved as a
+        # draft is SEND. Editing a quote already sent keeps it sent: update only.
+        # Checked before the form is validated: a refusal is a 403, not a 400.
+        was = None
+        if existing_quote_id:
+            self.require_permissions("dms.quotation.update")
+            was = next(
+                (str(q.status) for q in enquiry.quotations.all() if str(q.id) == existing_quote_id),
+                None,
+            )
+        else:
+            self.require_permissions("dms.quotation.create")
         payload = QuotationCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-
-        # Check if updating existing quote (frontend sends PUT logic as POST or separate endpoint)
-        # We handle it via query param or dedicated PUT, but frontend passes existingQuoteId.
-        existing_quote_id = request.query_params.get("quote_id")
+        if (
+            payload.validated_data.get("status") == QuotationStatus.QUOTE_SENT
+            and was in (None, QuotationStatus.DRAFT)
+        ):
+            self.require_permissions("dms.quotation.send")
 
         enquiry = services.save_quotation(
             enquiry_id=pk,
@@ -230,7 +253,7 @@ class EnquiryQuotationListCreateView(TenantAPIView):
 
 class EnquiryQuotationDetailView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"DELETE": ["dms.quotation.approve"]}
+    method_permissions: ClassVar[dict[str, list[str]]] = {"DELETE": ["dms.quotation.delete"]}
 
     def delete(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
@@ -256,7 +279,7 @@ class EnquiryQuotationDependenciesView(TenantAPIView):
 
 
 class EnquiryConfirmView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
 
     def post(self, request: Request, org_slug: str, pk: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
@@ -271,7 +294,7 @@ class EnquiryConfirmView(TenantAPIView):
 
 
 class EnquiryUnconfirmView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.unconfirm"]
 
     def post(self, request: Request, org_slug: str, pk: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
@@ -284,8 +307,10 @@ class EnquiryUnconfirmView(TenantAPIView):
 
 
 class BankAccountListView(TenantAPIView):
+    # Read by the quote form's bank picker as well as Masters -> Bank Accounts,
+    # so reading stays on the enquiry's view (like the item picker).
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.confirm"]}
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.bank_account.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         is_org_admin = bool(
@@ -311,7 +336,11 @@ class BankAccountListView(TenantAPIView):
 
 
 class BankAccountDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+    required_permissions: ClassVar[list[str]] = ["dms.bank_account.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.bank_account.update"],
+        "DELETE": ["dms.bank_account.delete"],
+    }
 
     def patch(self, request: Request, org_slug: str, pk: str) -> Response:
         payload = BankAccountWriteSerializer(data=request.data, partial=True)
@@ -462,7 +491,8 @@ class ItemStatusView(_ItemView):
 
 
 class EnquiryConfirmAmcView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+    # The same Confirm as any quote (the owner, 2026-11-26).
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
 
     def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
@@ -478,7 +508,7 @@ class EnquiryConfirmAmcView(TenantAPIView):
 class EnquiryUnconfirmAmcView(TenantAPIView):
     """Unconfirm an AMC: back to "quote sent", so another can be confirmed."""
 
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.unconfirm"]
 
     def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
@@ -493,8 +523,10 @@ class EnquiryUnconfirmAmcView(TenantAPIView):
 
 
 class TechnoCommercialDocumentListCreateView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.quotation.create"]}
+    required_permissions: ClassVar[list[str]] = ["dms.techno_commercial.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["dms.techno_commercial.create"]
+    }
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request: Request, org_slug: str) -> Response:
@@ -538,10 +570,12 @@ class TechnoCommercialDocumentListCreateView(TenantAPIView):
 
 
 class TechnoCommercialDocumentDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.techno_commercial.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": ["dms.quotation.update"],
-        "DELETE": ["dms.quotation.update"],
+        "PATCH": ["dms.techno_commercial.update"],
+        # Its own permission (`permissions/0029`): it was `quotation.update`
+        # plus `is_manager_or_admin`, which the built-in roles' grants copied.
+        "DELETE": ["dms.techno_commercial.delete"],
     }
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
 
@@ -582,11 +616,6 @@ class TechnoCommercialDocumentDetailView(TenantAPIView):
         return Response(TechnoCommercialDocumentReadSerializer(doc_fetched).data)
 
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:
-        if not self.is_manager_or_admin:
-            raise PermissionDenied(
-                "Only sales managers or dealership administrators can delete "
-                "techno-commercial documents."
-            )
         services.delete_techno_commercial_document(
             document_id=pk,
             actor_user_id=request.user.id,
@@ -647,7 +676,7 @@ class CurrentDealerProfileView(TenantAPIView):
 
 
 class AgentCommissionListView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.commission.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
         is_org_admin = bool(
@@ -661,7 +690,11 @@ class AgentCommissionListView(TenantAPIView):
 
 
 class RecordCommissionPaymentView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+    # Write-only: the page's view beside the action (C81).
+    required_permissions: ClassVar[list[str]] = [
+        "dms.commission.view",
+        "dms.commission.record_payout",
+    ]
     parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     def post(self, request: Request, org_slug: str) -> Response:
