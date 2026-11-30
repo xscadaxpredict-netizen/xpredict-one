@@ -38,10 +38,12 @@ import type { NewEnquiry, NewFollowup, NewQuotation, BankAccount, ProductPreset 
 
 // ---- Queries ---------------------------------------------------------------
 
-export function useEnquiries() {
+/** `enabled: false` when the person may not see enquiries (a company's tabs). */
+export function useEnquiries({ enabled = true }: { enabled?: boolean } = {}) {
   return useOrgQuery({
     key: salesKeys.enquiryList(),
     queryFn: (orgSlug) => fetchEnquiries(orgSlug),
+    enabled,
   });
 }
 

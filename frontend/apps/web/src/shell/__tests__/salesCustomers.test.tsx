@@ -1,8 +1,9 @@
 /**
- * Sales -> Customers (the owner, 2026-11-26): first in the Sales sidebar, the
- * list format with NO filter, a table of Name / Contact person / Phone / Email
- * only, a panel with Details at its own address, and New Customer / Edit in a
- * white dialog. No delete.
+ * Sales -> Companies (the owner, 2026-11-26; reshaped 2026-11-30): first in the
+ * Sales sidebar, the list format with NO filter, ONE ROW PER COMPANY with its
+ * Territory (two companies may share a name in two territories), a panel at its
+ * own address with six tabs -- Details, Address, Contacts, Enquiries,
+ * Quotations, Sales Orders -- and New / Edit in a white dialog. No delete.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,11 +12,16 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import type * as customersApi from "../../products/dms/sales/api/customers";
+import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
+import type * as ordersApi from "../../products/dms/sales/api/salesOrders";
+import type { Enquiry, SalesOrder } from "../../products/dms/sales/api/types";
 import {
   createCustomer,
   updateCustomer,
   type CustomerRecord,
 } from "../../products/dms/sales/api/customers";
+import { fetchEnquiries } from "../../products/dms/sales/api/enquiries";
+import { fetchSalesOrders } from "../../products/dms/sales/api/salesOrders";
 import { ApiError } from "@xpredict/api-client";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
@@ -40,6 +46,7 @@ function customer(overrides: Partial<CustomerRecord>): CustomerRecord {
     updated_at: "2026-11-20T10:00:00Z",
     enquiry_count: 2,
     order_count: 1,
+    territory_name: "Delhi Motors",
     ...overrides,
   };
 }
@@ -59,6 +66,70 @@ vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
   fetchCustomerDirectory: vi.fn(() => Promise.resolve(CUSTOMERS)),
   createCustomer: vi.fn(() => Promise.resolve({ ...CUSTOMERS[1]!, id: "c9", name: "New One" })),
   updateCustomer: vi.fn(() => Promise.resolve(CUSTOMERS[0])),
+}));
+
+/*
+ * Two enquiries for Acme (one with two quotes) and one for Blue Hotels; one
+ * sales order each for Acme's first enquiry and Blue's. The company's tabs
+ * must show only Acme's.
+ */
+const ENQUIRIES = [
+  {
+    id: "e1",
+    enquiry_no: "ENQ/DLM/26-27/0001",
+    customer_id: "c1",
+    status: "CLOSED",
+    created_at: "2026-11-21T10:00:00Z",
+    quotes: [
+      { id: "q1", quote_no: "QT/DLM/26-27/0001", type: "STANDARD", status: "CONFIRMED", amount: 118000 },
+      { id: "q2", quote_no: "QT/DLM/26-27/0002", type: "AMC", status: "REJECTED", amount: 5000 },
+    ],
+  },
+  {
+    id: "e2",
+    enquiry_no: "ENQ/DLM/26-27/0002",
+    customer_id: "c1",
+    status: "OPEN",
+    created_at: "2026-11-22T10:00:00Z",
+    quotes: [],
+  },
+  {
+    id: "e3",
+    enquiry_no: "ENQ/DLM/26-27/0003",
+    customer_id: "c2",
+    status: "QUOTED",
+    created_at: "2026-11-23T10:00:00Z",
+    quotes: [{ id: "q3", quote_no: "QT/DLM/26-27/0003", type: "STANDARD", status: "SENT", amount: 1 }],
+  },
+] as unknown as Enquiry[];
+
+const ORDERS = [
+  {
+    id: "o1",
+    order_no: "OC/DLM/26-27/0001",
+    enquiry_id: "e1",
+    status: "CONFIRMED",
+    order_date: "2026-11-24",
+    amount: 118000,
+  },
+  {
+    id: "o3",
+    order_no: "OC/DLM/26-27/0003",
+    enquiry_id: "e3",
+    status: "DRAFT",
+    order_date: "2026-11-25",
+    amount: 1,
+  },
+] as unknown as SalesOrder[];
+
+vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
+  ...(await importOriginal<typeof enquiriesApi>()),
+  fetchEnquiries: vi.fn(() => Promise.resolve(ENQUIRIES)),
+}));
+
+vi.mock("../../products/dms/sales/api/salesOrders", async (importOriginal) => ({
+  ...(await importOriginal<typeof ordersApi>()),
+  fetchSalesOrders: vi.fn(() => Promise.resolve(ORDERS)),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -89,7 +160,13 @@ function signedInWith(permissions: string[]) {
   );
 }
 
-const EVERYTHING = ["dms.customer.view", "dms.customer.create", "dms.customer.update"];
+const EVERYTHING = [
+  "dms.customer.view",
+  "dms.customer.create",
+  "dms.customer.update",
+  "dms.enquiry.view",
+  "dms.order.view",
+];
 
 /*
  * jsdom has no `showModal()` / `close()` on <dialog>. Just enough of them for
@@ -127,12 +204,13 @@ describe("Sales -> Customers", () => {
     expect(customers.compareDocumentPosition(enquiries) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("shows just name, contact person, phone and email", async () => {
+  it("shows one row per company: name, territory, contact, phone and email", async () => {
     renderRoute({ path: BASE, children: screens });
 
     const table = await screen.findByRole("table");
     expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
       "Name",
+      "Territory",
       "Contact",
       "Phone",
       "Email",
@@ -140,6 +218,7 @@ describe("Sales -> Customers", () => {
     ]);
     expect(screen.getByText("2 companies")).toBeInTheDocument();
     const acme = within(table).getByRole("rowheader", { name: "Acme Foods" }).closest("tr")!;
+    expect(within(acme).getByText("Delhi Motors")).toBeInTheDocument();
     expect(within(acme).getByText("Ravi")).toBeInTheDocument();
     expect(within(acme).getByText("9000000001")).toBeInTheDocument();
     expect(within(acme).getByText("ravi@acme.example")).toBeInTheDocument();
@@ -156,12 +235,72 @@ describe("Sales -> Customers", () => {
     ).toEqual(["Blue Hotels"]);
   });
 
-  it("opens a customer beside the list with Details only", async () => {
+  it("opens a company beside the list with six tabs, Details first", async () => {
     renderRoute({ path: `${BASE}/c1`, children: screens });
 
     const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
-    expect(within(panel).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Details"]);
-    expect(within(panel).getByText("ravi@acme.example")).toBeInTheDocument();
+    expect(within(panel).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Details",
+      "Address",
+      "Contacts",
+      "Enquiries",
+      "Quotations",
+      "Sales Orders",
+    ]);
+    const details = within(panel).getByRole("tabpanel");
+    expect(within(details).getByText("ravi@acme.example")).toBeInTheDocument();
+    expect(within(details).getByText("Enquiries").nextSibling).toHaveTextContent("2");
+    expect(within(details).getByText("Sales orders").nextSibling).toHaveTextContent("1");
+  });
+
+  it("shows the billing and shipping addresses on Address", async () => {
+    renderRoute({ path: `${BASE}/c1`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+
+    fireEvent.click(within(panel).getByRole("tab", { name: "Address" }));
+    const tab = within(panel).getByRole("tabpanel");
+    expect(within(tab).getByText("Billing address")).toBeInTheDocument();
+    expect(within(tab).getByText(/12 Mill Road/)).toBeInTheDocument();
+    expect(within(tab).getByText("Shipping address")).toBeInTheDocument();
+  });
+
+  it("lists the company's contacts on Contacts", async () => {
+    renderRoute({ path: `${BASE}/c1`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+
+    fireEvent.click(within(panel).getByRole("tab", { name: "Contacts" }));
+    const tab = within(panel).getByRole("tabpanel");
+    expect(within(tab).getByRole("link", { name: "Ravi" })).toBeInTheDocument();
+  });
+
+  it("lists only this company's enquiries, quotations and sales orders", async () => {
+    renderRoute({ path: `${BASE}/c1`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+    const linksOn = async (name: string) => {
+      fireEvent.click(within(panel).getByRole("tab", { name }));
+      const tab = within(panel).getByRole("tabpanel");
+      await within(tab).findByRole("table");
+      return within(tab)
+        .getAllByRole("link")
+        .map((link) => link.textContent);
+    };
+
+    expect(await linksOn("Enquiries")).toEqual(["ENQ/DLM/26-27/0001", "ENQ/DLM/26-27/0002"]);
+    expect(await linksOn("Quotations")).toEqual(["QT/DLM/26-27/0001", "QT/DLM/26-27/0002"]);
+    expect(await linksOn("Sales Orders")).toEqual(["OC/DLM/26-27/0001"]);
+  });
+
+  it("says so, and loads nothing, when the person may not see enquiries or orders", async () => {
+    signedInWith(["dms.customer.view"]);
+    renderRoute({ path: `${BASE}/c1`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+
+    fireEvent.click(within(panel).getByRole("tab", { name: "Enquiries" }));
+    expect(within(panel).getByText("You cannot see enquiries.")).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("tab", { name: "Sales Orders" }));
+    expect(within(panel).getByText("You cannot see sales orders.")).toBeInTheDocument();
+    expect(fetchEnquiries).not.toHaveBeenCalled();
+    expect(fetchSalesOrders).not.toHaveBeenCalled();
   });
 
   it("has Edit and no Delete on a row", async () => {

@@ -251,3 +251,49 @@
   text-decoration: underline;
   cursor: pointer;
 }
+
+/*
+ * A side panel's tab row that never scrolls sideways (`OverflowTabs`,
+ * 2026-11-30): the tabs that fit, then a ⋮ holding the rest. The row carries
+ * the line under the tabs; the measuring copy is laid out but never seen.
+ */
+.tabStrip {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--color-border);
+  /* The measuring copy is as wide as every tab together: clipped here, or the
+     whole page grows a sideways scrollbar. (The ⋮'s menu is portalled out.) */
+  overflow: hidden;
+}
+
+.tabStripList {
+  flex: 1;
+  min-width: 0;
+  border-bottom: none;
+  overflow: hidden;
+}
+
+.tabStripMenu {
+  flex: none;
+  padding-left: var(--space-1);
+}
+
+.tabStripMeasure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  gap: var(--space-1);
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+/* Measured bold, as the open tab is drawn: a little room to spare, never short. */
+.tabStripMeasure > span {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 600;
+}

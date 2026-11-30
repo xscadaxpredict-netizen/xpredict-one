@@ -7,10 +7,11 @@
  *   sales/enquiries/new?back=…
  *   sales/enquiries/<enquiryId>/edit?back=…
  *
- * THE CUSTOMER IS PICKED, NOT TYPED (the owner, 2026-11-27): the customer holds
- * the contact person, phone, email, address and pincode, and the enquiry keeps
- * none of its own. The Customer card is the picker, "+ New Customer" (which
- * opens the customer dialog), and the picked customer's details, read only.
+ * THE COMPANY AND THE CONTACT ARE PICKED, NOT TYPED (the owner, 2026-11-27 and
+ * 2026-11-30): both are search-and-pick fields (`SearchPicker`). A name nobody
+ * has is offered in the list as "+ Add new company / contact", which opens that
+ * dialog with the name filled in -- there are no separate "+ New" buttons. The
+ * picked company's details show read only.
  *
  * A saved new enquiry opens beside the Enquiries list; an edit goes back to
  * where it came from. A refused save stays on the page and says why at the top.
@@ -25,6 +26,7 @@ import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { useCreateEnquiry, useCustomers, useEnquiries, useUpdateEnquiry } from "../hooks/useEnquiries";
 import { CustomerPicker } from "../components/CustomerPicker";
+import { SearchPicker } from "../components/SearchPicker";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
 import { ContactFormDialog } from "../components/ContactFormDialog";
 import { useContactPicker } from "../hooks/useContacts";
@@ -120,7 +122,12 @@ function EnquiryForm({
   const [typed, setTyped] = useState(existing?.customer?.name ?? "");
   // THE CONTACT (2026-11-30): with a company, one of its contacts; without, anybody.
   const [contactId, setContactId] = useState<string>(existing?.contact_id ?? "");
-  const [addingContact, setAddingContact] = useState(false);
+  // What is typed in the contact picker; the picked contact's name once picked.
+  const [contactTyped, setContactTyped] = useState(
+    existing?.contact_id ? (existing.contact?.name ?? "") : "",
+  );
+  // "+ Add new contact": open New Contact, with a name to start from.
+  const [addingContact, setAddingContact] = useState<{ name: string } | null>(null);
   const { data: allContacts } = useContactPicker();
   // "+ New Customer": open, with a name to start from.
   const [adding, setAdding] = useState<{ name: string } | null>(null);
@@ -135,10 +142,17 @@ function EnquiryForm({
   const set = <K extends keyof Fields>(field: K, value: Fields[K]) =>
     setFields((prev) => ({ ...prev, [field]: value }));
 
+  /** Choose the contact (or none): its id and the name shown in its field. */
+  const chooseContact = (id: string, name: string) => {
+    setContactId(id);
+    setContactTyped(name);
+    if (id) setCustomerError(null);
+  };
+
   /** Pick a company; a contact not attached to it is cleared (or kept, when given). */
-  const pick = (picked: Customer, keepContactId?: string) => {
-    if (keepContactId) setContactId(keepContactId);
-    else if (picked.id !== customer?.id) setContactId("");
+  const pick = (picked: Customer, keep?: { id: string; name: string }) => {
+    if (keep) chooseContact(keep.id, keep.name);
+    else if (picked.id !== customer?.id) chooseContact("", "");
     setCustomer(picked);
     setTyped(picked.name);
     setCustomerError(null);
@@ -148,9 +162,35 @@ function EnquiryForm({
   const handleType = (value: string) => {
     setTyped(value);
     const match = customers?.find((c) => c.name.trim().toLowerCase() === value.trim().toLowerCase());
-    if (match?.id !== customer?.id) setContactId("");
+    if (match?.id !== customer?.id) chooseContact("", "");
     setCustomer(match ?? null);
     if (match) setCustomerError(null);
+  };
+
+  // THE CONTACT'S CHOICES: the picked company's contacts, else everybody's
+  // (an enquiry may be for a person alone, 2026-11-30).
+  const contactChoices: ContactChoice[] = customer
+    ? customer.contacts.map((c) => ({ ...c, company: { id: customer.id, name: customer.name } }))
+    : (allContacts ?? []);
+
+  /** Typing searches; one contact of exactly that name picks it, anything else un-picks. */
+  const handleContactType = (value: string) => {
+    const named = contactChoices.filter((c) => c.name.trim().toLowerCase() === value.trim().toLowerCase());
+    const only = named.length === 1 ? named[0] : undefined;
+    setContactTyped(value);
+    setContactId(only?.id ?? "");
+    if (only) setCustomerError(null);
+  };
+
+  /**
+   * A contact attached to a company brings that company (when none is picked,
+   * or when New Contact attached it to another one); otherwise the company
+   * stays as it is.
+   */
+  const pickContact = (picked: ContactChoice) => {
+    const itsCompany = customers?.find((c) => c.id === picked.company?.id);
+    if (itsCompany && itsCompany.id !== customer?.id) pick(itsCompany, picked);
+    else chooseContact(picked.id, picked.name);
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -220,22 +260,9 @@ function EnquiryForm({
         )}
 
         <section className={page.card} aria-labelledby="enq-card-customer">
-          <div className={page.cardHeader}>
-            <h2 id="enq-card-customer" className={page.cardTitle}>
-              Company and contact
-            </h2>
-            <button
-              type="button"
-              className={page.btnSecondary}
-              aria-disabled={canAddCustomer && !customerLocked ? undefined : true}
-              title={canAddCustomer ? undefined : "You cannot add companies."}
-              onClick={() => {
-                if (canAddCustomer && !customerLocked) setAdding({ name: customer ? "" : typed.trim() });
-              }}
-            >
-              + New Company
-            </button>
-          </div>
+          <h2 id="enq-card-customer" className={page.cardTitle}>
+            Company and contact
+          </h2>
           <div className={page.pair}>
             {/* THE ENQUIRY NUMBER is the server's (ENQ/<code>/<FY>/<NNNN>): read
                 only when editing, left out while creating (2026-11-26). */}
@@ -257,9 +284,7 @@ function EnquiryForm({
                 selectedId={customer?.id ?? null}
                 onType={handleType}
                 onPick={pick}
-                onAddNew={(name) => {
-                  if (canAddCustomer) setAdding({ name });
-                }}
+                onAddNew={canAddCustomer ? (name) => setAdding({ name }) : undefined}
                 disabled={customerLocked}
               />
               {customerLocked && (
@@ -279,52 +304,30 @@ function EnquiryForm({
           {/* THE CONTACT: the company's contacts when one is picked, anybody's
               otherwise -- an enquiry may be for a person alone (2026-11-30). */}
           <div className={page.field}>
-            <div className={page.cardHeader}>
-              <label className={page.label} htmlFor="enq-contact">
-                Contact
-              </label>
-              <button
-                type="button"
-                className={page.btnSecondary}
-                aria-disabled={canAddContact ? undefined : true}
-                title={canAddContact ? undefined : "You cannot add contacts."}
-                onClick={() => {
-                  if (canAddContact) setAddingContact(true);
-                }}
-              >
-                + New Contact
-              </button>
-            </div>
-            <select
-              id="enq-contact"
-              className={page.select}
-              value={contactId}
-              onChange={(event) => {
-                const id = event.target.value;
-                setContactId(id);
-                setCustomerError(null);
-                // A contact attached to a company brings the company when none is picked.
-                const picked = allContacts?.find((c) => c.id === id);
-                const itsCompany = customers?.find((c) => c.id === picked?.company?.id);
-                if (!customer && itsCompany) pick(itsCompany, id);
-              }}
-            >
-              <option value="">
-                {customer
+            <label className={page.label} htmlFor="enq-contact">
+              Contact
+            </label>
+            <SearchPicker
+              items={contactChoices}
+              value={contactTyped}
+              selectedId={contactId || null}
+              onType={handleContactType}
+              onPick={pickContact}
+              onAddNew={canAddContact ? (name) => setAddingContact({ name }) : undefined}
+              meta={(c) =>
+                [c.phone, c.email, customer ? "" : c.company?.name].filter(Boolean).join(" · ")
+              }
+              searchText={(c) => [c.phone, c.email, c.company?.name].filter(Boolean).join(" ")}
+              noun={{ one: "contact", many: "contacts" }}
+              inputId="enq-contact"
+              emptyHint={
+                customer
                   ? customer.contacts.length === 0
-                    ? "No contacts attached to this company"
-                    : "Not chosen (shows the first)"
-                  : "No contact"}
-              </option>
-              {(customer
-                ? customer.contacts
-                : (allContacts ?? []).map((c) => ({ ...c, name: c.company ? `${c.name} (${c.company.name})` : c.name }))
-              ).map((contact) => (
-                <option key={contact.id} value={contact.id}>
-                  {[contact.name, contact.phone].filter(Boolean).join(" · ")}
-                </option>
-              ))}
-            </select>
+                    ? "No contacts attached to this company yet."
+                    : "None picked: the company's first contact is shown."
+                  : undefined
+              }
+            />
           </div>
           {customer && (
             <dl className={styles.details} aria-label="Company details">
@@ -440,12 +443,13 @@ function EnquiryForm({
 
       {addingContact && (
         <ContactFormDialog
+          initialName={addingContact.name}
           initialCompanyId={customer?.id ?? null}
-          onClose={() => setAddingContact(false)}
+          onClose={() => setAddingContact(null)}
           onSaved={(saved) => {
-            setAddingContact(false);
-            setContactId(saved.id);
-            setCustomerError(null);
+            setAddingContact(null);
+            // The new contact is the enquiry's; attached to a company, it brings it.
+            pickContact(saved);
           }}
         />
       )}
@@ -462,6 +466,15 @@ function EnquiryForm({
       )}
     </div>
   );
+}
+
+/** A contact the enquiry may name, with the company it is attached to. */
+interface ContactChoice {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  company: { id: string; name: string } | null;
 }
 
 function Fact({ label, wide, children }: { label: string; wide?: boolean; children: string }) {

@@ -45,7 +45,7 @@ describe("CustomerPicker", () => {
     fireEvent.focus(screen.getByRole("combobox"));
     fireEvent.mouseDown(screen.getByText("Kandhan Traders"));
     expect(screen.getByRole("combobox")).toHaveValue("Kandhan Traders");
-    expect(screen.getByText("✓ Customer picked")).toBeInTheDocument();
+    expect(screen.getByText("✓ Company picked")).toBeInTheDocument();
   });
 
   it("a typed unknown name is not a customer: it offers New Customer with that name", () => {
@@ -55,7 +55,7 @@ describe("CustomerPicker", () => {
     const input = screen.getByRole("combobox");
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "Sri Water" } });
-    expect(screen.getByText(/Pick a customer from the list, or add a new one/)).toBeInTheDocument();
+    expect(screen.getByText(/Pick a company from the list, or add a new one/)).toBeInTheDocument();
     fireEvent.mouseDown(screen.getByText(/Add new company “Sri Water”/));
     expect(onAddNew).toHaveBeenCalledWith("Sri Water");
   });
@@ -64,7 +64,7 @@ describe("CustomerPicker", () => {
     render(<Harness />);
     const input = screen.getByRole("combobox");
     fireEvent.change(input, { target: { value: "abc industries" } });
-    expect(screen.getByText("✓ Customer picked")).toBeInTheDocument();
+    expect(screen.getByText("✓ Company picked")).toBeInTheDocument();
   });
 
   it("with no customers yet it says so instead of showing nothing", () => {

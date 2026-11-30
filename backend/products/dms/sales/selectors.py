@@ -386,8 +386,9 @@ def get_contact(*, contact_id: uuid.UUID | str) -> Contact | None:
 def list_customer_directory() -> QuerySet[Company]:
     """
     Every customer the caller may see (the territory wall applies through the
-    manager), for Sales -> Customers, with how many enquiries and confirmed
-    orders point at each.
+    manager), for Sales -> Companies, with how many enquiries and sales orders
+    point at each. Sales orders of ANY status (2026-11-30): the panel's Sales
+    Orders tab lists drafts and voided ones too, and the count matches it.
 
     WHOSE (C72 piece 4, the owner, 2026-11-27): a customer is its creator's,
     seen by them and those above them on the chart (the manager). The counts
@@ -397,12 +398,7 @@ def list_customer_directory() -> QuerySet[Company]:
     visible = Q(enquiries__in=visible_enquiry_ids())
     return Company.objects.prefetch_related("contacts").annotate(
         enquiry_count=Count("enquiries", filter=visible, distinct=True),
-        # Confirmed sales orders, one per won enquiry (2026-11-28).
-        order_count=Count(
-            "enquiries__sales_orders",
-            filter=visible & Q(enquiries__sales_orders__status=SalesOrderStatus.CONFIRMED),
-            distinct=True,
-        ),
+        order_count=Count("enquiries__sales_orders", filter=visible, distinct=True),
     ).order_by("name")
 
 

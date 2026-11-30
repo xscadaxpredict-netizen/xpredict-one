@@ -17,6 +17,7 @@ import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS, add_dealer
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
@@ -28,6 +29,9 @@ from core.organizations.models import (
 )
 from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Role
+from products.dms.sales import services
+from products.dms.sales.models import Quotation, QuoteType
+from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
@@ -100,6 +104,44 @@ def world():
         "tech_a": _person(org, dealer_a, "tech.a@example.com", "dms.technician"),
         "base": f"/api/v1/orgs/{org.slug}/dms/sales",
     }
+
+
+def _draft_order(enquiry_id, actor_id):
+    """A sent quote on the enquiry, converted: a DRAFT sales order."""
+    token = current_tenant_db.set(TEST_TENANT_ALIAS)
+    try:
+        with territory_scope(None), people_scope(None):
+            services.save_quotation(
+                enquiry_id=enquiry_id,
+                actor_user_id=actor_id,
+                existing_quote_id=None,
+                quote_data={
+                    "type": QuoteType.STANDARD,
+                    "title": "Plant",
+                    "status": "SENT",
+                    "terms": "",
+                    "from_details": {},
+                    "to_details": {},
+                    "items": [
+                        {
+                            "description": "Plant",
+                            "base_price": 1000,
+                            "margin": 0,
+                            "gst_rate": 18,
+                            "quantity": 1,
+                        }
+                    ],
+                    "selected_bank_id": None,
+                    "amc_type": "",
+                    "service_interval": "",
+                },
+            )
+            quote = Quotation.objects.get(enquiry_id=enquiry_id)
+            return services.create_sales_order(
+                enquiry_id=enquiry_id, quote_id=quote.id, actor_user_id=actor_id
+            )
+    finally:
+        current_tenant_db.reset(token)
 
 
 def _as(user) -> APIClient:
@@ -343,6 +385,30 @@ class TestTheList:
         assert [(c["name"], c["enquiry_count"], c["order_count"]) for c in listed] == [
             ("Acme Foods", 1, 0)
         ]
+
+    def test_says_where_each_company_is_filed(self, world):
+        # Two companies may share a name in two territories (2026-11-30): the
+        # list tells them apart by the territory's name.
+        _as(world["rep_a"]).post(f"{world['base']}/customers/directory/", ACME, format="json")
+        _as(world["rep_b"]).post(f"{world['base']}/customers/directory/", ACME, format="json")
+
+        mine = _as(world["rep_a"]).get(f"{world['base']}/customers/directory/").json()
+
+        assert [(c["name"], c["territory_name"]) for c in mine] == [("Acme Foods", "Dealer A")]
+
+    def test_counts_every_sales_order_a_draft_too(self, world):
+        # The panel's Sales Orders tab lists drafts and voided orders, so the
+        # count is of every order, not only confirmed ones (2026-11-30).
+        client = _as(world["rep_a"])
+        customer = client.post(f"{world['base']}/customers/directory/", ACME, format="json").json()
+        enquiry = client.post(
+            f"{world['base']}/enquiries/", {"customer_id": customer["id"]}, format="json"
+        ).json()
+        _draft_order(enquiry["id"], world["rep_a"].id)
+
+        listed = client.get(f"{world['base']}/customers/directory/").json()
+
+        assert [(c["enquiry_count"], c["order_count"]) for c in listed] == [(1, 1)]
 
     def test_a_viewer_sees_the_list(self, world):
         _as(world["rep_a"]).post(f"{world['base']}/customers/directory/", ACME, format="json")

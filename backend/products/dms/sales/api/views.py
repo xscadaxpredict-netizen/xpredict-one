@@ -93,8 +93,9 @@ class CustomerDirectoryView(TenantAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.customer.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        customers = selectors.list_customer_directory()
-        return Response(CustomerRecordSerializer(customers, many=True).data)
+        customers = list(selectors.list_customer_directory())
+        context = company_context(self.organization, customers)
+        return Response(CustomerRecordSerializer(customers, many=True, context=context).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = CustomerWriteSerializer(data=request.data)
@@ -105,7 +106,24 @@ class CustomerDirectoryView(TenantAPIView):
             **payload.validated_data,
         )
         record = selectors.get_customer_record(customer_id=customer.id)
-        return Response(CustomerRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+        context = company_context(self.organization, [record])
+        return Response(
+            CustomerRecordSerializer(record, context=context).data, status=status.HTTP_201_CREATED
+        )
+
+
+def company_context(organization, companies) -> dict:
+    """
+    Where each company is filed, by name (2026-11-30: the list tells two
+    same-named companies apart by it). Territories live in the control plane,
+    so the names are looked up once here, never per row. Filtered by
+    organisation: every organisation's roots share one tree table.
+    """
+    ids = {company.territory_id for company in companies if company and company.territory_id}
+    names = dict(
+        Territory.objects.filter(organization=organization, pk__in=ids).values_list("pk", "name")
+    )
+    return {"territory_names": names, "organisation_name": organization.name}
 
 
 class CustomerDetailView(TenantAPIView):
@@ -118,7 +136,8 @@ class CustomerDetailView(TenantAPIView):
         record = selectors.get_customer_record(customer_id=pk)
         if not record:
             raise NotFound("Customer not found.")
-        return Response(CustomerRecordSerializer(record).data)
+        context = company_context(self.organization, [record])
+        return Response(CustomerRecordSerializer(record, context=context).data)
 
     def patch(self, request: Request, org_slug: str, pk) -> Response:
         payload = CustomerWriteSerializer(data=request.data, partial=True)
@@ -127,7 +146,8 @@ class CustomerDetailView(TenantAPIView):
             customer_id=pk, actor_user_id=request.user.id, **payload.validated_data
         )
         record = selectors.get_customer_record(customer_id=pk)
-        return Response(CustomerRecordSerializer(record).data)
+        context = company_context(self.organization, [record])
+        return Response(CustomerRecordSerializer(record, context=context).data)
 
 
 class ContactPickerView(TenantAPIView):

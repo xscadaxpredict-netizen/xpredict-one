@@ -5,8 +5,10 @@
  * address (`sales/customers/<id>`, `CustomerPanel`).
  *
  * The owner's choices: NO FILTER (the topbar's search narrows the list); the
- * table is Name, Contact person, Phone, Email and nothing else (a customer IS
- * only those, `dms_sales/0020`); New Customer and Edit are a white dialog
+ * table is Name, Territory, Contact, Phone, Email -- ONE ROW PER COMPANY, and
+ * Territory tells apart two companies of one name filed in two territories (a
+ * name is unique per territory only; the owner kept that, 2026-11-30); New
+ * Customer and Edit are a white dialog
  * (`CustomerFormDialog`); no delete yet. Customers made by an enquiry naming
  * somebody new are listed here too.
  */
@@ -97,7 +99,7 @@ export function CustomersScreen() {
 
       <div className={listStyles.split} data-detail={selected ? "" : undefined}>
         <div className={listStyles.listArea}>
-          {isPending && <TableSkeleton label="companies" columns={[240, 200, 150, 240, 56]} rows={5} />}
+          {isPending && <TableSkeleton label="companies" columns={[220, 160, 180, 140, 220, 56]} rows={5} />}
 
           {isError && (
             <ErrorState
@@ -117,6 +119,7 @@ export function CustomersScreen() {
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
+                    <th scope="col">Territory</th>
                     <th scope="col">Contact</th>
                     <th scope="col">Phone</th>
                     <th scope="col">Email</th>
@@ -215,6 +218,7 @@ function CustomerRow({
           {customer.name}
         </Link>
       </th>
+      <td>{customer.territory_name || "—"}</td>
       <td>{firstContact(customer)?.name || "—"}</td>
       <td className={styles.nowrap}>{firstContact(customer)?.phone || "—"}</td>
       <td>{customer.email || "—"}</td>
@@ -228,11 +232,16 @@ function CustomerRow({
 
 // ---- Helpers ----------------------------------------------------------------
 
-/** Case-insensitive, across the four things a customer is. */
+/** Case-insensitive, across what the row shows. */
 function matches(customer: CustomerRecord, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [customer.name, ...customer.contacts.flatMap((c) => [c.name, c.phone]), customer.email]
+  return [
+    customer.name,
+    customer.territory_name,
+    ...customer.contacts.flatMap((c) => [c.name, c.phone]),
+    customer.email,
+  ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase()

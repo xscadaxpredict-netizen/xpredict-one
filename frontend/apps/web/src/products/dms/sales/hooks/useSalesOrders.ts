@@ -20,10 +20,12 @@ import type { SalesOrderUpdate } from "../api/types";
 
 const AFTER_A_WRITE = [salesKeys.salesOrders(), salesKeys.enquiries(), ["site-services"]] as const;
 
-export function useSalesOrders() {
+/** `enabled: false` when the person may not see sales orders (a company's tabs). */
+export function useSalesOrders({ enabled = true }: { enabled?: boolean } = {}) {
   return useOrgQuery({
     key: salesKeys.salesOrders(),
     queryFn: (orgSlug) => fetchSalesOrders(orgSlug),
+    enabled,
   });
 }
 

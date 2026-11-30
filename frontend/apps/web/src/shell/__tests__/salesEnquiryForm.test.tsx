@@ -2,9 +2,10 @@
  * Sales -> Enquiries -> New Enquiry / Edit enquiry ON THEIR OWN PAGE (the owner,
  * 2026-11-27; they were a dialog), and the CUSTOMER PICKED, NOT TYPED: the
  * customer holds contact person, phone, email, address and pincode; the page
- * shows them read only and sends only `customer_id`. "+ New Company" (or the
- * picker's "+ Add new customer") opens the customer dialog, and the customer
- * it adds becomes the enquiry's.
+ * shows them read only and sends only `customer_id`. Company AND Contact are
+ * search-and-pick fields (2026-11-30), with no "+ New" buttons: a name nobody
+ * has is offered in the list as "+ Add new company / contact", which opens
+ * that dialog with the name, and what it adds becomes the enquiry's.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +15,8 @@ import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
 import type * as customersApi from "../../products/dms/sales/api/customers";
+import type * as contactsApi from "../../products/dms/sales/api/contacts";
+import { createContact } from "../../products/dms/sales/api/contacts";
 import { createEnquiry, fetchEnquiries, updateEnquiry } from "../../products/dms/sales/api/enquiries";
 import { createCustomer } from "../../products/dms/sales/api/customers";
 import type { Customer, Enquiry } from "../../products/dms/sales/api/types";
@@ -91,6 +94,29 @@ vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
   ),
 }));
 
+vi.mock("../../products/dms/sales/api/contacts", async (importOriginal) => ({
+  ...(await importOriginal<typeof contactsApi>()),
+  // Everybody's contacts, for an enquiry with no company picked yet.
+  fetchContactPicker: vi.fn(() =>
+    Promise.resolve([
+      { ...BLUE.contacts[0]!, company: { id: "c2", name: "Blue Hotels" }, enquiry_count: 0, created_at: "", updated_at: "" },
+      { id: "ct-solo", name: "Kiran", email: "", phone: "9000000009", company: null, enquiry_count: 0, created_at: "", updated_at: "" },
+    ]),
+  ),
+  createContact: vi.fn(() =>
+    Promise.resolve({
+      id: "ct-new",
+      name: "Lakshmi",
+      email: "",
+      phone: "",
+      company: { id: "c1", name: "Acme Foods" },
+      enquiry_count: 0,
+      created_at: "",
+      updated_at: "",
+    }),
+  ),
+}));
+
 vi.mock("../hooks/useNotifications", () => ({
   useNotifications: () => ({
     notifications: [],
@@ -104,8 +130,15 @@ vi.mock("../hooks/useNotifications", () => ({
 const screens = [{ path: "dms/*", element: <DmsRoutes /> }];
 const LIST = "/acme-motors/dms/sales/enquiries";
 
+const EVERYTHING = [
+  "dms.enquiry.create",
+  "dms.enquiry.update",
+  "dms.customer.create",
+  "dms.contact.create",
+];
+
 /** The owner, holding what the page uses (the real `/me` sends the owner all). */
-function signIn() {
+function signIn(permissions: string[] = EVERYTHING) {
   const owner = ownerMembership();
   vi.mocked(fetchMe).mockResolvedValue(
     me({
@@ -117,7 +150,7 @@ function signIn() {
               ? {
                   ...app,
                   // Edit is `dms.enquiry.update` (`permissions/0029`).
-                  permissions: ["dms.enquiry.create", "dms.enquiry.update", "dms.customer.create"],
+                  permissions,
                 }
               : app,
           ),
@@ -178,9 +211,9 @@ describe("New Enquiry, on its own page", () => {
     const shown = within(screen.getByLabelText("Company details"));
     expect(shown.getByText(/MG Road/)).toBeInTheDocument();
     // Its contacts are offered; the one picked goes with the enquiry (2026-11-30).
-    const contact = screen.getByLabelText("Contact");
-    expect(within(contact).getByRole("option", { name: /Meena/ })).toBeInTheDocument();
-    fireEvent.change(contact, { target: { value: "ct-Meena" } });
+    fireEvent.focus(contactBox());
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Meena/ }));
+    expect(contactBox()).toHaveValue("Meena");
     fireEvent.change(screen.getByLabelText(/Enquiry Remarks/), { target: { value: "Laundry water reuse" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Enquiry" }));
 
@@ -226,13 +259,75 @@ describe("New Enquiry, on its own page", () => {
 
     await waitFor(() => expect(createCustomer).toHaveBeenCalled());
     // The new company's attached contact is offered.
-    expect(await within(screen.getByLabelText("Contact")).findByRole("option", { name: "Anil" })).toBeInTheDocument();
     expect(customerBox()).toHaveValue("Sri Water");
+    fireEvent.focus(contactBox());
+    expect(await screen.findByRole("option", { name: /Anil/ })).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/Enquiry Remarks/), { target: { value: "RO plant" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Enquiry" }));
     await waitFor(() => expect(createEnquiry).toHaveBeenCalled());
     expect(vi.mocked(createEnquiry).mock.calls[0]![1]).toMatchObject({ customer_id: "c9" });
+  });
+
+  it("has no separate New Company or New Contact button", async () => {
+    renderRoute({ path: `${LIST}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Enquiry" });
+
+    expect(screen.queryByRole("button", { name: /New Company/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /New Contact/ })).not.toBeInTheDocument();
+  });
+
+  it("searches contacts, and a contact attached to a company brings the company", async () => {
+    renderRoute({ path: `${LIST}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Enquiry" });
+
+    // With no company picked, everybody's contacts are searched (by phone too).
+    fireEvent.focus(contactBox());
+    fireEvent.change(contactBox(), { target: { value: "0002" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Meena/ }));
+
+    expect(contactBox()).toHaveValue("Meena");
+    expect(customerBox()).toHaveValue("Blue Hotels");
+  });
+
+  it("adds a new contact from the picker, and the enquiry names them", async () => {
+    renderRoute({ path: `${LIST}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Enquiry" });
+    await pickCustomer("acme", /Acme Foods/);
+
+    fireEvent.focus(contactBox());
+    fireEvent.change(contactBox(), { target: { value: "Lakshmi" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new contact “Lakshmi”/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "New Contact" });
+    expect(within(dialog).getByLabelText(/^Name/)).toHaveValue("Lakshmi");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Contact" }));
+
+    await waitFor(() => expect(createContact).toHaveBeenCalled());
+    // Started attached to the picked company.
+    expect(vi.mocked(createContact).mock.calls[0]![1]).toMatchObject({ name: "Lakshmi", company_id: "c1" });
+    await waitFor(() => expect(contactBox()).toHaveValue("Lakshmi"));
+
+    fireEvent.change(screen.getByLabelText(/Enquiry Remarks/), { target: { value: "RO plant" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Enquiry" }));
+    await waitFor(() => expect(createEnquiry).toHaveBeenCalled());
+    expect(vi.mocked(createEnquiry).mock.calls[0]![1]).toMatchObject({
+      customer_id: "c1",
+      contact_id: "ct-new",
+    });
+  });
+
+  it("offers no Add to somebody who may not add companies or contacts", async () => {
+    signIn(["dms.enquiry.create", "dms.enquiry.update"]);
+    renderRoute({ path: `${LIST}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Enquiry" });
+
+    fireEvent.focus(customerBox());
+    fireEvent.change(customerBox(), { target: { value: "Sri Water" } });
+    expect(screen.queryByRole("option", { name: /Add new company/ })).not.toBeInTheDocument();
+    fireEvent.focus(contactBox());
+    fireEvent.change(contactBox(), { target: { value: "Lakshmi" } });
+    expect(screen.queryByRole("option", { name: /Add new contact/ })).not.toBeInTheDocument();
   });
 
   it("stays on the page and says why when the server refuses", async () => {
@@ -320,9 +415,13 @@ describe("Edit enquiry, on its own page", () => {
   });
 });
 
-/** The customer picker (the contact select is a combobox too, 2026-11-30). */
+/** The company picker and the contact picker: both comboboxes (2026-11-30). */
 function customerBox() {
   return document.getElementById("enq-customer") as HTMLInputElement;
+}
+
+function contactBox() {
+  return document.getElementById("enq-contact") as HTMLInputElement;
 }
 
 describe("a won enquiry keeps its customer (2026-11-27)", () => {
@@ -333,6 +432,7 @@ describe("a won enquiry keeps its customer (2026-11-27)", () => {
 
     expect(customerBox()).toBeDisabled();
     expect(screen.getByText(/has a confirmed order, so its company cannot change/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ New Company" })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.focus(customerBox());
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 });

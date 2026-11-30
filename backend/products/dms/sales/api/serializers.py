@@ -83,10 +83,26 @@ class CustomerRecordSerializer(CustomerSerializer):
     """A customer on Sales -> Customers: the details, and what points at it."""
 
     enquiry_count = serializers.IntegerField(read_only=True, default=0)
+    # Every sales order of its enquiries, any status (2026-11-30: the panel's
+    # Sales Orders tab lists them all, so the count matches it).
     order_count = serializers.IntegerField(read_only=True, default=0)
+    # WHERE IT IS FILED (2026-11-30): two companies may share a name in two
+    # territories, so the list tells them apart by this. The view passes the
+    # names (control plane); the root shows the organisation's name.
+    territory_name = serializers.SerializerMethodField()
 
     class Meta(CustomerSerializer.Meta):
-        fields = [*CustomerSerializer.Meta.fields, "updated_at", "enquiry_count", "order_count"]
+        fields = [
+            *CustomerSerializer.Meta.fields,
+            "updated_at",
+            "enquiry_count",
+            "order_count",
+            "territory_name",
+        ]
+
+    def get_territory_name(self, obj: Company) -> str:
+        names = self.context.get("territory_names", {})
+        return names.get(obj.territory_id) or self.context.get("organisation_name", "")
 
 
 class AddressBlockSerializer(serializers.Serializer):

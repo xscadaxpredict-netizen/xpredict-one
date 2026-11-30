@@ -17,8 +17,13 @@ export interface CustomerRecord extends Customer {
   updated_at: string;
   /** Enquiries that name this customer. */
   enquiry_count: number;
-  /** Confirmed orders (sites) for this customer. */
+  /** Sales orders of those enquiries, any status (draft, confirmed, void). */
   order_count: number;
+  /**
+   * Where it is filed, by name (2026-11-30): two companies may share a name
+   * in two territories, and the list tells them apart by this.
+   */
+  territory_name: string;
 }
 
 /** What New Company / Edit sends. Only `name` is required; contacts are their own records. */
