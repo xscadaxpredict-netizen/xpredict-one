@@ -249,7 +249,9 @@ class TestQuotations:
             org, "dms.quotation.send", ["dms.quotation.view", "dms.quotation.update"], call
         )
 
-    def test_editing_a_quote_already_sent_needs_no_send(self, org):
+    def test_editing_a_quote_already_sent_is_refused_as_a_state_not_a_permission(self, org):
+        # A sent quote is revised, never edited (2026-11-30): a 409 that says
+        # so, never a 403 asking for `send`.
         client = person(org, "dms.quotation.view", "dms.quotation.update")
         enquiry = enquiry_of(org, client)
         quote = quote_on(enquiry, status="SENT")
@@ -260,7 +262,22 @@ class TestQuotations:
             format="json",
         )
 
-        assert response.status_code != 403, response.content
+        assert response.status_code == 409, response.content
+        assert response.json()["code"] == "quote_sent"
+
+    def test_revise_needs_update(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            quote = quote_on(enquiry, status="SENT")
+            return client.post(
+                f"{base(org)}/enquiries/{enquiry.pk}/quotations/{quote.pk}/revise/",
+                {"reason": "New price"},
+                format="json",
+            )
+
+        refused_then_allowed(
+            org, "dms.quotation.update", ["dms.quotation.view", "dms.quotation.create"], call
+        )
 
     def test_delete_needs_its_own_permission_not_approve(self, org):
         def call(client):

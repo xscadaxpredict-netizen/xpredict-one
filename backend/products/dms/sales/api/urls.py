@@ -33,6 +33,7 @@ from .views import (
     QuotationConvertView,
     QuotationRejectView,
     QuotationReopenView,
+    QuotationReviseView,
     RecordCommissionPaymentView,
     SalesOrderConfirmView,
     SalesOrderDetailView,
@@ -79,6 +80,11 @@ urlpatterns = [
         "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/reject/",
         QuotationRejectView.as_view(),
         name="quotation-reject",
+    ),
+    path(
+        "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/revise/",
+        QuotationReviseView.as_view(),
+        name="quotation-revise",
     ),
     path(
         "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/reopen/",

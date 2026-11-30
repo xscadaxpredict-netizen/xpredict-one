@@ -5,7 +5,7 @@
  * Never imports useQuery or useMutation directly — ESLint refuses it.
  */
 
-import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
+import { useOrgMutation, useOrgQuery, useOrgQueryClient } from "@xpredict/api-client";
 
 import {
   addFollowup,
@@ -20,6 +20,7 @@ import {
   fetchProductPresets,
   saveQuotation,
   rejectQuotation,
+  reviseQuotation,
   reopenQuotation,
   deleteEnquiry,
   updateEnquiry,
@@ -143,6 +144,31 @@ export function useRejectQuotation() {
       variables: { enquiryId: string; quoteId: string; reason?: string },
     ) => rejectQuotation(orgSlug, variables.enquiryId, variables.quoteId, variables.reason),
     invalidates: [salesKeys.enquiries()],
+  });
+}
+
+/**
+ * Revise answers with the new draft, which the screen opens in the quote form
+ * at once -- and the form finds it in the enquiries list. So the list is
+ * refreshed BEFORE the call resolves, or the form would briefly say the quote
+ * does not exist.
+ */
+export function useReviseQuotation() {
+  const { invalidate } = useOrgQueryClient();
+  return useOrgMutation({
+    mutationFn: async (
+      orgSlug,
+      variables: { enquiryId: string; quoteId: string; reason: string },
+    ) => {
+      const revision = await reviseQuotation(
+        orgSlug,
+        variables.enquiryId,
+        variables.quoteId,
+        variables.reason,
+      );
+      await invalidate(salesKeys.enquiries());
+      return revision;
+    },
   });
 }
 

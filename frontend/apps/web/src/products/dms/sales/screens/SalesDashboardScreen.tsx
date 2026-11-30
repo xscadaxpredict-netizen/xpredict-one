@@ -79,6 +79,8 @@ export function SalesDashboardScreen() {
       // Quotations
       if (enquiry.quotes) {
         enquiry.quotes.forEach((quote) => {
+          // An earlier version is not another quote (2026-11-30).
+          if (quote.status === "REVISED") return;
           totalQuotesCount += 1;
           if (quote.status === "DRAFT") draftQuotes += 1;
           else if (quote.status === "SENT") sentQuotes += 1;

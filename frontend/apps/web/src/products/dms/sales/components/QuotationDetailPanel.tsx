@@ -8,26 +8,37 @@
  *   Items             its lines
  *   Agent commission  only when an agent brought the deal: rate, paid, due,
  *                     the payouts so far, and Record payout
+ *   Revisions         only once the quote has been revised (2026-11-30): every
+ *                     version, original first -- number, status, date,
+ *                     amount and why it was revised -- each opening here
+ *
+ * Tabs that do not fit go into a ⋮ (`OverflowTabs`).
  *
  * The printable quote itself is the ⋮'s View (the preview dialog, with
  * download and print), as before.
  */
 
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { Enquiry, Quotation } from "../api/types";
 import { formatDate } from "../../shared/format/date";
 import { QUOTE_STATUS_LABEL, QUOTE_TYPE_LABEL, money } from "./salesWords";
+import { OverflowTabs, type TabSpec } from "./OverflowTabs";
 import styles from "../screens/Sales.module.css";
 
-type Tab = "details" | "items" | "agent";
+type Tab = "details" | "items" | "agent" | "revisions";
 
 interface QuotationDetailPanelProps {
   quote: Quotation;
   enquiry: Enquiry;
   /** The row's ⋮, drawn again in the header. */
   menu: ReactNode;
+  /** Every version of this quote, original first (`versionsOf`). */
+  versions: Quotation[];
+  /** Where a version opens: `<basePath>/<quote id>`. */
+  basePath: string;
   onClose: () => void;
   onRecordPayout: () => void;
 }
@@ -36,11 +47,20 @@ export function QuotationDetailPanel({
   quote,
   enquiry,
   menu,
+  versions,
+  basePath,
   onClose,
   onRecordPayout,
 }: QuotationDetailPanelProps) {
   const [tab, setTab] = useState<Tab>("details");
   const hasAgent = Boolean(quote.agent_name);
+  const revised = versions.length > 1;
+  const tabs: TabSpec<Tab>[] = [
+    { id: "details", label: "Details" },
+    { id: "items", label: `Items (${String(quote.items?.length ?? 0)})` },
+    ...(hasAgent ? [{ id: "agent" as const, label: "Agent commission" }] : []),
+    ...(revised ? [{ id: "revisions" as const, label: `Revisions (${String(versions.length)})` }] : []),
+  ];
 
   return (
     <DetailPanel
@@ -56,18 +76,13 @@ export function QuotationDetailPanel({
         </>
       }
     >
-      <div className={panel.tabs} role="tablist" aria-label={`${quote.title} details`}>
-        <TabButton id="details" label="Details" current={tab} onSelect={setTab} />
-        <TabButton
-          id="items"
-          label={`Items (${String(quote.items?.length ?? 0)})`}
-          current={tab}
-          onSelect={setTab}
-        />
-        {hasAgent && (
-          <TabButton id="agent" label="Agent commission" current={tab} onSelect={setTab} />
-        )}
-      </div>
+      <OverflowTabs
+        tabs={tabs}
+        current={tab}
+        onSelect={setTab}
+        label={`${quote.title} details`}
+        idPrefix="quote"
+      />
 
       <div
         role="tabpanel"
@@ -80,35 +95,12 @@ export function QuotationDetailPanel({
           {tab === "details" && <DetailsTab quote={quote} enquiry={enquiry} />}
           {tab === "items" && <ItemsTab quote={quote} />}
           {tab === "agent" && hasAgent && <AgentTab quote={quote} onRecordPayout={onRecordPayout} />}
+          {tab === "revisions" && revised && (
+            <RevisionsTab quote={quote} versions={versions} basePath={basePath} />
+          )}
         </div>
       </div>
     </DetailPanel>
-  );
-}
-
-function TabButton({
-  id,
-  label,
-  current,
-  onSelect,
-}: {
-  id: Tab;
-  label: string;
-  current: Tab;
-  onSelect: (tab: Tab) => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      id={`quote-tab-${id}`}
-      aria-selected={current === id}
-      aria-controls={`quote-panel-${id}`}
-      className={panel.tab}
-      onClick={() => onSelect(id)}
-    >
-      {label}
-    </button>
   );
 }
 
@@ -137,6 +129,16 @@ function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry }) 
         </span>
       </Fact>
       <Fact label="Type">{QUOTE_TYPE_LABEL[quote.type]}</Fact>
+      {quote.status === "REVISED" && (
+        <Fact label="Version" wide>
+          An earlier version, replaced by a revision. Kept as the customer received it.
+        </Fact>
+      )}
+      {(quote.revision_no ?? 0) > 0 && (
+        <Fact label="Why it was revised" wide>
+          {quote.revision_reason}
+        </Fact>
+      )}
       {quote.sales_order && <Fact label="Sales order">{quote.sales_order.order_no}</Fact>}
       <Fact label="Date">{formatDate(quote.date)}</Fact>
       <Fact label="Amount">
@@ -257,5 +259,58 @@ function AgentTab({ quote, onRecordPayout }: { quote: Quotation; onRecordPayout:
         </table>
       )}
     </>
+  );
+}
+
+// ---- Revisions -------------------------------------------------------------
+
+function RevisionsTab({
+  quote,
+  versions,
+  basePath,
+}: {
+  quote: Quotation;
+  versions: Quotation[];
+  basePath: string;
+}) {
+  return (
+    <table className={styles.miniTable}>
+      <caption className={styles.nothing}>
+        Every version of this quote, the original first. Only the last is live.
+      </caption>
+      <thead>
+        <tr>
+          <th scope="col">Version</th>
+          <th scope="col">Status</th>
+          <th scope="col">Date</th>
+          <th scope="col" className={styles.numeric}>
+            Amount
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {versions.map((version) => (
+          <tr key={version.id}>
+            <td>
+              {version.id === quote.id ? (
+                <strong aria-current="true">{version.quote_no}</strong>
+              ) : (
+                <Link to={`${basePath}/${version.id}`}>{version.quote_no}</Link>
+              )}
+              {version.revision_reason && (
+                <div className={styles.itemMeta}>{version.revision_reason}</div>
+              )}
+            </td>
+            <td>
+              <span className={styles.status} data-status={version.status}>
+                {QUOTE_STATUS_LABEL[version.status]}
+              </span>
+            </td>
+            <td className={styles.nowrap}>{formatDate(version.date)}</td>
+            <td className={styles.numeric}>{money(version.amount)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

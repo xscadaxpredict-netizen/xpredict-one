@@ -233,6 +233,11 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "amc_type",
             "service_interval",
             "status",
+            # REVISIONS (2026-11-30): the version this one replaced, which
+            # revision it is (0 = the original) and why it was revised.
+            "revised_from_id",
+            "revision_no",
+            "revision_reason",
             "from_details",
             "to_details",
             "selected_bank_id",
@@ -672,6 +677,12 @@ class TechnoCommercialDocumentWriteSerializer(serializers.Serializer):
 
 
 # ---- Status moves and sales orders (2026-11-28) ------------------------------
+
+
+class ReviseSerializer(serializers.Serializer):
+    """Revise a quote: the reason is required (the owner, 2026-11-30)."""
+
+    reason = serializers.CharField(max_length=1000, trim_whitespace=True)
 
 
 class ReasonSerializer(serializers.Serializer):

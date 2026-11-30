@@ -183,10 +183,14 @@ class TestTheQuote:
         quote = save_quote(enquiry, status="SENT", quote=quote)
         assert quote.status == QuotationStatus.SENT
 
-    def test_a_sent_quote_saved_as_a_draft_stays_sent(self, delhi):
+    def test_a_sent_quote_is_not_edited_it_is_revised(self, delhi):
+        # 2026-11-30: the customer holds the sent quote; changing it is Revise.
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
-        quote = save_quote(enquiry, status="DRAFT", quote=quote)
+        with pytest.raises(ConflictError) as refused:
+            save_quote(enquiry, status="DRAFT", quote=quote)
+        assert refused.value.code == "quote_sent"
+        fresh(quote)
         assert quote.status == QuotationStatus.SENT
 
     def test_the_client_cannot_save_a_quote_as_confirmed(self, delhi):
@@ -227,10 +231,13 @@ class TestTheQuote:
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
         services.create_sales_order(enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR)
+        # (Saving it is refused anyway: it is sent -- `quote_sent`.)
         for act in (
-            lambda: save_quote(enquiry, quote=quote),
             lambda: services.reject_quotation(
                 enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
+            ),
+            lambda: services.revise_quotation(
+                enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR, reason="New price"
             ),
         ):
             with pytest.raises(ConflictError) as refused:

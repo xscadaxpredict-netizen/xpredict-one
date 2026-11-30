@@ -536,12 +536,17 @@ class QuotationStatus(models.TextChoices):
     Draft -> Sent -> Confirmed / Rejected (the owner, 2026-11-28), moved only by
     the services' allowed-moves table. CONFIRMED is set by confirming the quote's
     sales order, never by the quote itself; voiding that order sends it back.
+
+    REVISED (2026-11-30): a Sent or Rejected quote that has been REVISED -- a
+    newer version replaced it. Read only for good: it is what the customer was
+    sent, kept as they received it.
     """
 
     DRAFT = "DRAFT", "Draft"
     SENT = "SENT", "Sent"
     CONFIRMED = "CONFIRMED", "Confirmed"
     REJECTED = "REJECTED", "Rejected"
+    REVISED = "REVISED", "Revised"
 
 
 class Quotation(TerritoryScopedModel):
@@ -604,6 +609,23 @@ class Quotation(TerritoryScopedModel):
         default=QuotationStatus.DRAFT,
     )
 
+    # REVISIONS (the owner, 2026-11-30). A sent quote is never edited: Revise
+    # copies it into a new draft -- same enquiry, number + "-R1", "-R2" -- and
+    # the old one becomes Revised. `revised_from` is the version this one
+    # replaced (empty on an original); one revision per quote (constraint), so
+    # the versions are a single line and only the last is live. PROTECT: an
+    # earlier version is never deleted from under its revision.
+    revised_from = models.ForeignKey(
+        "self",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="revisions",
+    )
+    revision_no = models.PositiveSmallIntegerField(default=0)
+    # Why it was revised (required by Revise); empty on an original.
+    revision_reason = models.TextField(blank=True, default="")
+
     # ---- "From" snapshot (dealer details at time of quote) ----
     from_company_name = models.CharField(max_length=255, blank=True, default="")
     from_contact_person = models.CharField(max_length=255, blank=True, default="")
@@ -647,6 +669,9 @@ class Quotation(TerritoryScopedModel):
         constraints = [
             # ORGANISATION-WIDE (2026-11-26): QT/DLM/26-27/0001 carries its code.
             models.UniqueConstraint(fields=["quote_no"], name="uq_quotation_quote_no"),
+            # ONE REVISION PER QUOTE: the versions are a line, never a tree.
+            # (NULL on originals; MySQL lets a unique column hold many NULLs.)
+            models.UniqueConstraint(fields=["revised_from"], name="uq_quotation_one_revision"),
         ]
 
     @property

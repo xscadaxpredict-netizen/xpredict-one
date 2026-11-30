@@ -297,3 +297,9 @@
   align-items: center;
   font-weight: 600;
 }
+
+/* A quote a newer version replaced (2026-11-30): history, quietly drawn. */
+.status[data-status="REVISED"] {
+  background: var(--color-surface-alt);
+  color: var(--color-text-3);
+}

@@ -18,7 +18,14 @@ import { useAccess } from "../../../../shell/access";
 
 import type { Enquiry, Followup, Quotation } from "../api/types";
 import { formatDate, formatDateTime } from "../../shared/format/date";
-import { ENQUIRY_STATUS_LABEL, QUOTE_STATUS_LABEL, formatAddress, money } from "./salesWords";
+import {
+  ENQUIRY_STATUS_LABEL,
+  QUOTE_STATUS_LABEL,
+  canEditQuote,
+  formatAddress,
+  isLatestVersion,
+  money,
+} from "./salesWords";
 import styles from "../screens/Sales.module.css";
 
 type Tab = "details" | "followups" | "quotations";
@@ -65,7 +72,7 @@ export function EnquiryDetailPanel(props: EnquiryDetailPanelProps) {
         />
         <TabButton
           id="quotations"
-          label={`Quotations (${String(enquiry.quotes.length)})`}
+          label={`Quotations (${String(enquiry.quotes.filter(isLatestVersion).length)})`}
           current={tab}
           onSelect={setTab}
         />
@@ -255,11 +262,13 @@ function QuotationsTab({
         </button>
       </div>
 
-      {enquiry.quotes.length === 0 ? (
+      {/* Each quote once: its latest version (2026-11-30); earlier ones are on
+          the quote's Revisions tab. */}
+      {enquiry.quotes.filter(isLatestVersion).length === 0 ? (
         <p className={styles.nothing}>No quotations yet.</p>
       ) : (
         <ul className={styles.items}>
-          {enquiry.quotes.map((quote) => (
+          {enquiry.quotes.filter(isLatestVersion).map((quote) => (
             <QuoteItem
               key={quote.id}
               quote={quote}
@@ -289,7 +298,8 @@ function QuoteItem({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const editable = (quote.status === "DRAFT" || quote.status === "SENT") && !quote.sales_order;
+  // Only a draft is edited; a sent quote is revised, on Quotations (2026-11-30).
+  const editable = canEditQuote(quote);
   const access = useAccess();
   return (
     <li className={styles.item}>

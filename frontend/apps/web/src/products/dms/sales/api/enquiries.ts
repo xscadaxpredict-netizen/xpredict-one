@@ -13,6 +13,7 @@ import type {
   NewFollowup,
   NewQuotation,
   ProductPreset,
+  Quotation,
   QuotationDependencies,
 } from "./types";
 
@@ -95,6 +96,22 @@ export async function rejectQuotation(
 ): Promise<Enquiry> {
   return request<Enquiry>(
     `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/reject/`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}
+
+/**
+ * REVISE a sent or rejected quote (2026-11-30): a new draft version, numbered
+ * "-R1", "-R2"; the old one is kept as Revised. Answers with the new draft.
+ */
+export async function reviseQuotation(
+  orgSlug: string,
+  enquiryId: string,
+  quoteId: string,
+  reason: string,
+): Promise<Quotation> {
+  return request<Quotation>(
+    `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/revise/`,
     { method: "POST", body: JSON.stringify({ reason }) },
   );
 }

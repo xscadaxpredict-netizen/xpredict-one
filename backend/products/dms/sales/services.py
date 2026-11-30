@@ -605,9 +605,11 @@ def save_quotation(
 ) -> Enquiry:
     """
     Save a quote: "Save as Draft" (`status` DRAFT) or "Save and Send" (SENT).
-    The status is the server's: a sent quote stays sent; a confirmed or rejected
-    one, or one with a sales order, is not edited. Its reference is always its
-    enquiry's number. The enquiry's status follows (`sync_enquiry_status`).
+    The status is the server's. ONLY A DRAFT IS EDITED (2026-11-30): a sent
+    quote is what the customer holds, so changing it is `revise_quotation()`;
+    a confirmed, rejected or revised one, or one with a sales order, is not
+    edited either. Its reference is always its enquiry's number. The enquiry's
+    status follows (`sync_enquiry_status`).
     """
     enquiry = _locked_enquiry(enquiry_id)
 
@@ -671,10 +673,16 @@ def save_quotation(
         existing = Quotation.objects.filter(id=existing_quote_id, enquiry=enquiry).first()
         if not existing:
             raise not_found("Quotation")
-        if existing.status not in (QuotationStatus.DRAFT, QuotationStatus.SENT):
+        if existing.status == QuotationStatus.SENT:
+            raise ConflictError(
+                code="quote_sent",
+                message="A sent quote cannot be edited: revise it. "
+                "The customer's copy stays as it was sent.",
+            )
+        if existing.status != QuotationStatus.DRAFT:
             raise ConflictError(
                 code="quote_locked",
-                message="A confirmed or rejected quote cannot be edited.",
+                message="A confirmed, rejected or revised quote cannot be edited.",
             )
         if _live_order(quote=existing) is not None:
             raise ConflictError(
@@ -786,7 +794,7 @@ def save_quotation(
             created_by_user_id=actor_user_id,
         )
 
-    # "Save and Send" sends a draft; a sent quote edited stays sent.
+    # "Save and Send" sends the draft.
     if requested == QuotationStatus.SENT and quote.status == QuotationStatus.DRAFT:
         _move(quote, QuotationStatus.SENT, actor_user_id=actor_user_id)
     return sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
@@ -818,6 +826,13 @@ def _quotation_dependencies(enquiry: Enquiry, quote: Quotation) -> dict:
         deps["blocked_reason"] = (
             "Commission payments are recorded against this quotation, "
             "so it cannot be deleted."
+        )
+    # AN EARLIER VERSION IS A RECORD (2026-11-30): what the customer was sent.
+    # Only the latest version may go, which brings the one before it back.
+    elif quote.status == QuotationStatus.REVISED:
+        deps["blocked_reason"] = (
+            "This is an earlier version of a revised quote and stays on record. "
+            "Delete the latest version instead."
         )
     # A quote with a sales order on record -- draft, confirmed or void -- stays:
     # the order points at it. Delete the draft first; the others are records.
@@ -889,8 +904,44 @@ def delete_quotation(
         to_status="DELETED",
         actor_user_id=actor_user_id,
     )
+    previous = quote.revised_from
     quote.delete()
+    if previous is not None:
+        _restore_revised(previous, deleted=quote, actor_user_id=actor_user_id)
     return sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+
+
+def _restore_revised(previous: Quotation, *, deleted: Quotation, actor_user_id) -> None:
+    """
+    Its revision was deleted, so the version before it is the live one again,
+    in the status it had when it was revised (Sent or Rejected, read from the
+    history). THE ONLY WAY OUT OF REVISED, which is why it is not in
+    `QUOTE_MOVES`: no action on a quote may take a revised one anywhere.
+    """
+    revised = (
+        SalesStatusChange.objects.filter(
+            document=SalesDocument.QUOTATION,
+            document_id=previous.id,
+            to_status=QuotationStatus.REVISED,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    was = revised.from_status if revised else QuotationStatus.SENT
+    if was not in (QuotationStatus.SENT, QuotationStatus.REJECTED):
+        was = QuotationStatus.SENT
+    previous.status = was
+    previous.updated_by_user_id = actor_user_id
+    previous.save(update_fields=["status", "updated_by_user_id", "updated_at"])
+    _record_change(
+        enquiry=previous.enquiry,
+        document=SalesDocument.QUOTATION,
+        document_id=previous.id,
+        from_status=QuotationStatus.REVISED,
+        to_status=was,
+        actor_user_id=actor_user_id,
+        reason=f"Its revision {deleted.quote_no} was deleted.",
+    )
 
 
 #: Indian financial year runs April to March; OC numbers restart each year.
@@ -1003,11 +1054,18 @@ def _generate_quote_number(territory_id: uuid.UUID, quote_type: str) -> str:
 # end of every quote / order action, in the same transaction.
 
 #: What each quote status may become. CONFIRMED <-> SENT only through its order.
+#: REVISED (2026-11-30) is reached by Revise from Sent or Rejected and left by
+#: nothing -- only deleting its revision brings it back (`_restore_revised`).
 QUOTE_MOVES = {
     QuotationStatus.DRAFT: {QuotationStatus.SENT},
-    QuotationStatus.SENT: {QuotationStatus.CONFIRMED, QuotationStatus.REJECTED},
-    QuotationStatus.REJECTED: {QuotationStatus.SENT},
+    QuotationStatus.SENT: {
+        QuotationStatus.CONFIRMED,
+        QuotationStatus.REJECTED,
+        QuotationStatus.REVISED,
+    },
+    QuotationStatus.REJECTED: {QuotationStatus.SENT, QuotationStatus.REVISED},
     QuotationStatus.CONFIRMED: {QuotationStatus.SENT},
+    QuotationStatus.REVISED: set(),
 }
 
 #: What each sales order status may become. Void is the end.
@@ -1081,11 +1139,16 @@ def enquiry_status_for(enquiry: Enquiry) -> str:
     """
     THE ENQUIRY'S STATUS, worked out from its documents (the owner, 2026-11-28):
     Closed if it has a confirmed sales order; Lost if it has quotes and every
-    one is rejected; Quoted if any is a draft or sent; Open otherwise.
+    one is rejected; Quoted if any is a draft or sent; Open otherwise. Only
+    each quote's LATEST version counts (2026-11-30): a revised one is history.
     """
     if SalesOrder.objects.filter(enquiry=enquiry, status=SalesOrderStatus.CONFIRMED).exists():
         return EnquiryStatus.CLOSED
-    statuses = set(Quotation.objects.filter(enquiry=enquiry).values_list("status", flat=True))
+    statuses = set(
+        Quotation.objects.filter(enquiry=enquiry)
+        .exclude(status=QuotationStatus.REVISED)
+        .values_list("status", flat=True)
+    )
     if not statuses:
         return EnquiryStatus.OPEN
     if statuses == {QuotationStatus.REJECTED}:
@@ -1171,6 +1234,111 @@ def reopen_quotation(
         raise ConflictError(code="not_rejected", message="Only a rejected quote can be reopened.")
     _move(quote, QuotationStatus.SENT, actor_user_id=actor_user_id)
     return sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+
+
+#: Copied from a quote into its revision: everything it says, nothing about
+#: where it stands (status, number, who made it, its own revision fields).
+_NOT_COPIED_ON_REVISE = {
+    "id",
+    "quote_no",
+    "status",
+    "revised_from",
+    "revision_no",
+    "revision_reason",
+    "created_at",
+    "updated_at",
+    "created_by_user_id",
+    "updated_by_user_id",
+    "commission_payment_ref",
+    "commission_paid_at",
+}
+
+
+def _base_quote_no(quote: Quotation) -> str:
+    """The original's number: QT/DLM/26-27/0005 for 0005, 0005-R1, 0005-R2."""
+    if quote.revision_no == 0:
+        return quote.quote_no
+    return quote.quote_no.rsplit("-R", 1)[0]
+
+
+@tenant_atomic
+def revise_quotation(
+    *, enquiry_id: uuid.UUID, quote_id: uuid.UUID, actor_user_id: uuid.UUID, reason: str
+) -> Quotation:
+    """
+    REVISE A QUOTE (the owner, 2026-11-30): a sent or rejected quote is copied
+    into a new DRAFT on the same enquiry -- its lines, terms, addresses,
+    commission -- numbered as the original plus "-R1", "-R2", and the quote it
+    replaced becomes REVISED, kept exactly as the customer received it. The
+    reason is required and kept on the revision and in the history.
+
+    Refused: a draft (edit it instead), a confirmed quote (void its order
+    first), a revised one (revise the latest), on a closed enquiry, while the
+    quote has a draft sales order, or once commission has been paid on it.
+    """
+    enquiry = _locked_enquiry(enquiry_id)
+    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
+    if not quote:
+        raise not_found("Quotation")
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the quote is being revised.")
+    refusals = {
+        QuotationStatus.DRAFT: "A draft is not sent yet: edit it instead of revising it.",
+        QuotationStatus.CONFIRMED: "A confirmed quote has its sales order. Void the order first.",
+        QuotationStatus.REVISED: "This version has already been revised. Revise the latest one.",
+    }
+    if quote.status in refusals:
+        raise ConflictError(code="quote_not_revisable", message=refusals[quote.status])
+    _assert_enquiry_not_closed(enquiry)
+    if _live_order(quote=quote) is not None:
+        raise ConflictError(
+            code="quote_has_order",
+            message="This quote has a draft sales order. Delete the draft first.",
+        )
+    if quote.payouts.exists():
+        raise ConflictError(
+            code="quote_has_payouts",
+            message="Commission has been paid on this quote, so it cannot be revised.",
+        )
+
+    revision_no = quote.revision_no + 1
+    copied = {
+        field.attname: getattr(quote, field.attname)
+        for field in Quotation._meta.concrete_fields
+        if field.name not in _NOT_COPIED_ON_REVISE
+    }
+    revision = Quotation(
+        **copied,
+        quote_no=f"{_base_quote_no(quote)}-R{revision_no}",
+        status=QuotationStatus.DRAFT,
+        revised_from=quote,
+        revision_no=revision_no,
+        revision_reason=reason,
+        created_by_user_id=actor_user_id,
+    )
+    revision.save()
+    for item in quote.items.all():
+        # The same line on the revision: a new row, the prices as they were.
+        item.pk = uuid.uuid4()
+        item._state.adding = True
+        item.quotation = revision
+        item.created_by_user_id = actor_user_id
+        item.updated_by_user_id = None
+        item.save()
+
+    _move(quote, QuotationStatus.REVISED, actor_user_id=actor_user_id, reason=reason)
+    _record_change(
+        enquiry=enquiry,
+        document=SalesDocument.QUOTATION,
+        document_id=revision.id,
+        from_status="",
+        to_status=QuotationStatus.DRAFT,
+        actor_user_id=actor_user_id,
+        reason=f"Revision of {quote.quote_no}: {reason}",
+    )
+    sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+    return revision
 
 
 def _assert_enquiry_not_closed(enquiry: Enquiry) -> None:

@@ -12,7 +12,7 @@ from core.permissions.models import AppCode
 from shared.exceptions import ConflictError
 
 from .. import selectors, services
-from ..models import Company, Contact, Enquiry, QuotationStatus
+from ..models import Company, Contact, Enquiry, Quotation, QuotationStatus
 from .serializers import (
     BankAccountReadSerializer,
     BankAccountWriteSerializer,
@@ -30,7 +30,9 @@ from .serializers import (
     ItemWriteSerializer,
     ProductPresetReadSerializer,
     QuotationCreateSerializer,
+    QuotationReadSerializer,
     ReasonSerializer,
+    ReviseSerializer,
     SalesOrderConfirmSerializer,
     SalesOrderReadSerializer,
     SalesOrderWriteSerializer,
@@ -391,6 +393,35 @@ class QuotationRejectView(TenantAPIView):
             reason=payload.validated_data["reason"],
         )
         return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+
+
+class QuotationReviseView(TenantAPIView):
+    """
+    REVISE a sent or rejected quote (2026-11-30): a new draft version, the old
+    one kept as Revised. Changing a sent quote is editing it, so `update`.
+    Answers with the new draft, which the screen opens to edit.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.quotation.update"]
+
+    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
+        _get_enquiry_or_404(self, request, pk)
+        payload = ReviseSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        revision = services.revise_quotation(
+            enquiry_id=pk,
+            quote_id=quote_id,
+            actor_user_id=request.user.id,
+            reason=payload.validated_data["reason"],
+        )
+        return Response(
+            QuotationReadSerializer(
+                Quotation.objects.prefetch_related("items", "sales_orders", "payouts").get(
+                    pk=revision.pk
+                )
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class QuotationReopenView(TenantAPIView):

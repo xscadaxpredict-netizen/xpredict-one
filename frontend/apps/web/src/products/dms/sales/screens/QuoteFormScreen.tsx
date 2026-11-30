@@ -47,6 +47,23 @@ export function QuoteFormScreen() {
     );
   }
 
+  // ONLY A DRAFT IS EDITED (2026-11-30): a sent quote is revised instead, so
+  // an old Edit link to one says so rather than opening a form that cannot save.
+  const editing = owner?.quotes.find((q) => q.id === quoteId);
+  if (editing && editing.status !== "DRAFT") {
+    return (
+      <p className={listStyles.missing} role="status">
+        {editing.quote_no} is {editing.status.toLowerCase()}, so it is not edited.{" "}
+        {editing.status === "SENT" || editing.status === "REJECTED"
+          ? "Revise it from Quotations to change it. "
+          : ""}
+        <Link to={back} className={listStyles.linkButton}>
+          Go back
+        </Link>
+      </p>
+    );
+  }
+
   return (
     <QuoteForm
       // A fresh form per quote (and per new-quote target), never one carried over.

@@ -167,7 +167,8 @@ export interface NewFollowup {
 /** STANDARD or AMC (2026-11-27; STANDARD was NORMAL, and spares quotes became STANDARD). */
 export type QuoteType = "STANDARD" | "AMC";
 /** Draft -> Sent -> Confirmed (by its sales order) / Rejected (2026-11-28). */
-export type QuotationStatus = "DRAFT" | "SENT" | "CONFIRMED" | "REJECTED";
+/** REVISED (2026-11-30): a newer version replaced it; kept as it was sent. */
+export type QuotationStatus = "DRAFT" | "SENT" | "CONFIRMED" | "REJECTED" | "REVISED";
 /** A PRODUCT's kind (unchanged): a machine, a spare part, or an AMC plan. */
 export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
 
@@ -212,6 +213,12 @@ export interface Quotation {
   amc_type?: AmcType | null;
   service_interval?: string | null;
   status: QuotationStatus;
+  /** The version this one replaced (2026-11-30); null on an original. */
+  revised_from_id?: string | null;
+  /** 0 for the original, 1 for -R1, ... */
+  revision_no?: number;
+  /** Why it was revised; empty on an original. */
+  revision_reason?: string;
   from_details: AddressDetails;
   to_details: AddressDetails;
   selected_bank_id: string;

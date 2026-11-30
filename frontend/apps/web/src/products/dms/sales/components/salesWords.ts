@@ -7,7 +7,9 @@ import type {
   Address,
   Contact,
   Customer,
+  Enquiry,
   EnquiryStatus,
+  Quotation,
   QuotationStatus,
   QuoteType,
   SalesOrderStatus,
@@ -32,6 +34,7 @@ export const QUOTE_STATUS_LABEL: Record<QuotationStatus, string> = {
   SENT: "Sent",
   CONFIRMED: "Confirmed",
   REJECTED: "Rejected",
+  REVISED: "Revised",
 };
 
 export const ORDER_STATUS_LABEL: Record<SalesOrderStatus, string> = {
@@ -67,4 +70,53 @@ export function formatAddress(address: Address | null | undefined): string {
 /** A customer's first contact (the oldest): who to reach when none is named. */
 export function firstContact(customer: Customer | null | undefined): Contact | null {
   return customer?.contacts[0] ?? null;
+}
+
+// ---- Quote versions (2026-11-30) ---------------------------------------------
+
+/**
+ * ONLY A DRAFT IS EDITED: a sent quote is what the customer holds, so changing
+ * it is Revise. Nothing with a sales order is edited either.
+ */
+export function canEditQuote(quote: Quotation): boolean {
+  return quote.status === "DRAFT" && !quote.sales_order;
+}
+
+/** REVISE: a sent or rejected quote with no draft order, on an enquiry not closed. */
+export function canReviseQuote(quote: Quotation, enquiry: Enquiry): boolean {
+  return (
+    (quote.status === "SENT" || quote.status === "REJECTED") &&
+    !quote.sales_order &&
+    enquiry.status !== "CLOSED"
+  );
+}
+
+/** The live version of a quote: anything but one a newer version replaced. */
+export function isLatestVersion(quote: Quotation): boolean {
+  return quote.status !== "REVISED";
+}
+
+/**
+ * Every version of the quote `quote` belongs to, original first, found among
+ * its enquiry's quotes by following `revised_from_id` both ways.
+ */
+export function versionsOf(quote: Quotation, quotes: Quotation[]): Quotation[] {
+  const byId = new Map(quotes.map((q) => [q.id, q]));
+  let original = quote;
+  const seen = new Set<string>([quote.id]);
+  while (original.revised_from_id) {
+    const earlier = byId.get(original.revised_from_id);
+    if (!earlier || seen.has(earlier.id)) break;
+    seen.add(earlier.id);
+    original = earlier;
+  }
+  const line = [original];
+  let current = original;
+  for (;;) {
+    const next = quotes.find((q) => q.revised_from_id === current.id);
+    if (!next || line.includes(next)) break;
+    line.push(next);
+    current = next;
+  }
+  return line;
 }

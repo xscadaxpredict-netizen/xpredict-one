@@ -230,6 +230,9 @@ def list_agent_commissions(
     # people test comes from the enquiry's manager here.
     quotes_qs = (
         Quotation.objects.filter(commission_amount__gt=0, enquiry__in=visible_enquiry_ids())
+        # An earlier version of a revised quote owes nothing: its revision
+        # carries the commission (2026-11-30).
+        .exclude(status=QuotationStatus.REVISED)
         .select_related("enquiry__customer")
         .prefetch_related("payouts__attachments")
         .order_by("-created_at")

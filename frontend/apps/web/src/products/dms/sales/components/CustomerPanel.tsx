@@ -35,6 +35,7 @@ import {
   QUOTE_STATUS_LABEL,
   QUOTE_TYPE_LABEL,
   formatAddress,
+  isLatestVersion,
   money,
 } from "./salesWords";
 
@@ -204,7 +205,10 @@ function QuotationsTab({ customer }: { customer: CustomerRecord }) {
   const { membership } = useShellContext();
   const enquiries = useCompanyEnquiries(customer.id);
   if (enquiries.state !== "ready") return <Waiting state={enquiries.state} what="quotations" />;
-  const quotes: Quotation[] = enquiries.list.flatMap((enquiry) => enquiry.quotes);
+  // Each quote once: its latest version (an earlier one was revised, 2026-11-30).
+  const quotes: Quotation[] = enquiries.list
+    .flatMap((enquiry) => enquiry.quotes)
+    .filter(isLatestVersion);
   if (quotes.length === 0) {
     return <p className={styles.nothing}>No quotations for this company yet.</p>;
   }

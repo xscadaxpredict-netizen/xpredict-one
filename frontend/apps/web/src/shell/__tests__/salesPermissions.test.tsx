@@ -180,7 +180,7 @@ describe("buttons", () => {
     );
     expect(await menuOf("STP 10 KLD")).toEqual({
       View: false,
-      Edit: true,
+      Revise: true,
       "Convert to sales order": true,
       Reject: true,
       Delete: true,
@@ -200,7 +200,7 @@ describe("buttons", () => {
 
     expect(await menuOf("STP 10 KLD")).toEqual({
       View: false,
-      Edit: false,
+      Revise: false,
       "Convert to sales order": false,
       Reject: false,
       Delete: false,

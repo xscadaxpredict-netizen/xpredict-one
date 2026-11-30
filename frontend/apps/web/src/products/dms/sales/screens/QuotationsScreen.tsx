@@ -6,9 +6,14 @@
  * address (`sales/quotations/<id>`) with Details, Items and, when an agent
  * brought the deal, Agent commission (`QuotationDetailPanel`).
  *
- * THE QUOTE'S ACTIONS FOLLOW ITS STATUS (the owner, 2026-11-28): a Draft or
- * Sent quote is edited; a Sent one is Converted to a sales order or Rejected;
- * a Rejected one is marked sent again. Confirmed comes only from its order.
+ * THE QUOTE'S ACTIONS FOLLOW ITS STATUS (the owner, 2026-11-28): a Draft is
+ * edited; a Sent one is Converted to a sales order or Rejected; a Rejected one
+ * is marked sent again. Confirmed comes only from its order.
+ *
+ * REVISIONS (the owner, 2026-11-30): a Sent or Rejected quote is never edited
+ * -- Revise makes a new draft version ("-R1", "-R2") and keeps the old one as
+ * Revised. The list shows each quote's LATEST version only; the earlier ones
+ * are on the open quote's Revisions tab, and open from there.
  */
 
 import { useState, type ReactNode } from "react";
@@ -35,9 +40,18 @@ import {
 } from "../hooks/useEnquiries";
 import { useConvertToSalesOrder } from "../hooks/useSalesOrders";
 import { QuotationPreviewDialog } from "../components/QuotationPreviewDialog";
+import { ReviseQuoteDialog } from "../components/ReviseQuoteDialog";
 import { QuotationDetailPanel } from "../components/QuotationDetailPanel";
 import { RecordPayoutModal, type PayoutTargetRecord } from "../components/RecordPayoutModal";
-import { QUOTE_STATUS_LABEL, QUOTE_TYPE_LABEL, money } from "../components/salesWords";
+import {
+  QUOTE_STATUS_LABEL,
+  QUOTE_TYPE_LABEL,
+  canEditQuote,
+  canReviseQuote,
+  isLatestVersion,
+  money,
+  versionsOf,
+} from "../components/salesWords";
 import type { Enquiry, Quotation, QuoteType } from "../api/types";
 import { formatDate } from "../../shared/format/date";
 import { planQuotationDelete } from "../../shared/deleteChecks";
@@ -90,6 +104,7 @@ export function QuotationsScreen() {
   const ordersPath = `/${membership.org_slug}/dms/sales/orders`;
 
   const [viewingQuote, setViewingQuote] = useState<QuoteRow | null>(null);
+  const [revising, setRevising] = useState<QuoteRow | null>(null);
   const [payingCommissionRecord, setPayingCommissionRecord] = useState<PayoutTargetRecord | null>(
     null,
   );
@@ -122,7 +137,11 @@ export function QuotationsScreen() {
    * the quote somebody is reading.
    */
   const shown = allQuotes?.filter(
-    (row) => (filter === "all" || row.quote.type === filter) && matches(row, query),
+    (row) =>
+      // Each quote once: its latest version (2026-11-30).
+      isLatestVersion(row.quote) &&
+      (filter === "all" || row.quote.type === filter) &&
+      matches(row, query),
   );
   const selected = quoteId ? allQuotes?.find((row) => row.quote.id === quoteId) : undefined;
 
@@ -241,12 +260,22 @@ export function QuotationsScreen() {
         label={`More actions for ${quote.title}`}
         items={[
           { label: "View", onSelect: () => setViewingQuote(row) },
-          ...(isEditable(quote)
+          ...(canEditQuote(quote)
             ? [
                 {
                   label: "Edit",
                   disabled: !access.can("dms.quotation.update"),
                   onSelect: () => openQuoteForm({ enquiryId: enquiry.id, quoteId: quote.id }),
+                },
+              ]
+            : []),
+          // A sent quote is changed by revising it (2026-11-30).
+          ...(canReviseQuote(quote, enquiry)
+            ? [
+                {
+                  label: "Revise",
+                  disabled: !access.can("dms.quotation.update"),
+                  onSelect: () => setRevising(row),
                 },
               ]
             : []),
@@ -291,12 +320,17 @@ export function QuotationsScreen() {
                 },
               ]
             : []),
-          {
-            label: "Delete",
-            danger: true,
-            disabled: !access.can("dms.quotation.delete"),
-            onSelect: () => void handleDelete(enquiry.id, quote.id),
-          },
+          // An earlier version is a record: only the latest may be deleted.
+          ...(isLatestVersion(quote)
+            ? [
+                {
+                  label: "Delete",
+                  danger: true,
+                  disabled: !access.can("dms.quotation.delete"),
+                  onSelect: () => void handleDelete(enquiry.id, quote.id),
+                },
+              ]
+            : []),
         ]}
       />
     );
@@ -412,6 +446,8 @@ export function QuotationsScreen() {
               quote={selected.quote}
               enquiry={selected.enquiry}
               menu={menu(selected)}
+              versions={versionsOf(selected.quote, selected.enquiry.quotes)}
+              basePath={basePath}
               onClose={() => void navigate(basePath)}
               onRecordPayout={() => openAgentPayout(selected)}
             />
@@ -427,11 +463,27 @@ export function QuotationsScreen() {
           onClose={() => setViewingQuote(null)}
           quotation={viewingQuote.quote}
           enquiry={viewingQuote.enquiry}
-          onEdit={() =>
-            openQuoteForm({ enquiryId: viewingQuote.enquiry.id, quoteId: viewingQuote.quote.id })
+          onEdit={
+            canEditQuote(viewingQuote.quote)
+              ? () =>
+                  openQuoteForm({
+                    enquiryId: viewingQuote.enquiry.id,
+                    quoteId: viewingQuote.quote.id,
+                  })
+              : undefined
           }
         />
       )}
+
+      <ReviseQuoteDialog
+        target={revising}
+        onClose={() => setRevising(null)}
+        onRevised={(revision, enquiry) => {
+          setRevising(null);
+          // The new draft opens in the quote form, to change and send.
+          openQuoteForm({ enquiryId: enquiry.id, quoteId: revision.id });
+        }}
+      />
 
       <ConfirmDialog
         open={confirmState !== null}
@@ -547,11 +599,6 @@ function matches({ quote, enquiry }: QuoteRow, query: string): boolean {
     .join(" ")
     .toLowerCase()
     .includes(needle);
-}
-
-/** A draft or sent quote with no sales order is edited; anything further on is a record. */
-export function isEditable(quote: Quotation): boolean {
-  return (quote.status === "DRAFT" || quote.status === "SENT") && !quote.sales_order;
 }
 
 function PlusIcon() {

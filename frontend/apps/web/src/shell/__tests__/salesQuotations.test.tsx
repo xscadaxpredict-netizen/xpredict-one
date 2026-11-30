@@ -242,10 +242,10 @@ describe("Sales -> Quotations in the list format", () => {
     await screen.findByRole("table");
     const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
-    // Sent, not converted: edited, converted or rejected.
+    // Sent, not converted: revised (never edited, 2026-11-30), converted or rejected.
     expect(await menuOf("STP 10 KLD")).toEqual([
       "View",
-      "Edit",
+      "Revise",
       "Convert to sales order",
       "Reject",
       "Delete",
