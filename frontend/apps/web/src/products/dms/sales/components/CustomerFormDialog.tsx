@@ -1,13 +1,15 @@
 /**
- * New Customer / Edit customer -- a WHITE DIALOG (the owner, 2026-11-26: a
- * handful of fields, so the small-form format, `formDialogStyles`).
+ * New Company / Edit company -- a WHITE DIALOG (the owner, 2026-11-26),
+ * scrolling now that it holds more.
  *
- * Name (required), contact person, phone, email, address, pincode -- the
- * customer holds the contact details; enquiries read them (2026-11-27). Also
- * opened from the New Enquiry page's "+ New Customer". One name per territory: a
- * taken name comes back as 409 `customer_name_taken` and is shown on the Name
- * field. Editing changes the customer only -- enquiries and quotes keep what
- * they were written with.
+ * A COMPANY (2026-11-30): its name (the only required field), email, and a
+ * billing and a shipping address (Street 1, Street 2, City, State, Zip Code,
+ * Country -- Zoho's block; "Same as billing" copies it). Contacts are their
+ * own records, attached on Sales -> Contacts. Also opened from the New
+ * Enquiry page's "+ New Company". One name per
+ * territory: a taken name comes back as 409 `customer_name_taken` and is shown
+ * on the Name field. Editing changes the customer only -- enquiries and quotes
+ * keep what they were written with.
  *
  * Mounted only while open (the screen decides), so it starts from the
  * customer it is given and two copies never share field ids.
@@ -21,10 +23,29 @@ import { formDialogStyles as form } from "@xpredict/ui";
 import { useAccess } from "../../../../shell/access";
 import { useCreateCustomer, useUpdateCustomer } from "../hooks/useCustomerDirectory";
 import type { CustomerInput, CustomerRecord } from "../api/customers";
-import { serverFieldErrors } from "./quoteValidation";
+import type { Address } from "../api/types";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 
-type Errors = Partial<Record<keyof CustomerInput | "form", string>>;
+type AddressKind = "billing_address" | "shipping_address";
+
+const BLANK_ADDRESS: Address = {
+  street1: "",
+  street2: "",
+  city: "",
+  state: "",
+  zip_code: "",
+  country: "",
+};
+
+/** The block's parts in the order the form shows them (the owner's screenshot). */
+const ADDRESS_LABELS: [keyof Address, string][] = [
+  ["street1", "Street 1"],
+  ["street2", "Street 2"],
+  ["city", "City"],
+  ["state", "State"],
+  ["zip_code", "Zip Code"],
+  ["country", "Country"],
+];
 
 interface CustomerFormDialogProps {
   /** Editing this customer; left out for a new one. */
@@ -44,15 +65,13 @@ export function CustomerFormDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const access = useAccess();
   const allowed = access.can(existing ? "dms.customer.update" : "dms.customer.create");
-  const [values, setValues] = useState<CustomerInput>({
-    name: existing?.name ?? initialName ?? "",
-    contact_person: existing?.contact_person ?? "",
-    phone: existing?.phone ?? "",
-    email: existing?.email ?? "",
-    address: existing?.address ?? "",
-    pincode: existing?.pincode ?? "",
+  const [name, setName] = useState(existing?.name ?? initialName ?? "");
+  const [email, setEmail] = useState(existing?.email ?? "");
+  const [addresses, setAddresses] = useState<Record<AddressKind, Address>>({
+    billing_address: existing?.billing_address ?? BLANK_ADDRESS,
+    shipping_address: existing?.shipping_address ?? BLANK_ADDRESS,
   });
-  const [errors, setErrors] = useState<Errors>({});
+  const [errors, setErrors] = useState<{ name?: string; form?: string }>({});
   const create = useCreateCustomer();
   const update = useUpdateCustomer();
   const saving = create.isPending || update.isPending;
@@ -62,61 +81,51 @@ export function CustomerFormDialog({
     if (dialog && !dialog.open) dialog.showModal();
   }, []);
 
-  const set = (key: keyof CustomerInput) => (value: string) => {
-    setValues((current) => ({ ...current, [key]: value }));
-    setErrors((current) => ({ ...current, [key]: undefined, form: undefined }));
-  };
-
+  const setPart = (kind: AddressKind, part: keyof Address, value: string) =>
+    setAddresses((current) => ({ ...current, [kind]: { ...current[kind], [part]: value } }));
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!values.name.trim()) {
-      setErrors({ name: "A customer needs a name." });
+    if (!name.trim()) {
+      setErrors({ name: "A company needs a name." });
       return;
     }
+    const body: CustomerInput = {
+      name,
+      email,
+      ...addresses,
+    };
     const onError = (err: unknown) => {
       if (asProblem(err).code === "customer_name_taken") {
         setErrors({ name: apiErrorMessage(err, "That name is taken.") });
         return;
       }
-      setErrors(
-        (serverFieldErrors(err) as Errors | null) ?? {
-          form: apiErrorMessage(err, "The customer was not saved. Please try again."),
-        },
-      );
+      setErrors({ form: apiErrorMessage(err, "The company was not saved. Please try again.") });
     };
     if (existing) {
-      update.mutate({ customerId: existing.id, body: values }, { onSuccess: onSaved, onError });
+      update.mutate({ customerId: existing.id, body }, { onSuccess: onSaved, onError });
     } else {
-      create.mutate(values, { onSuccess: onSaved, onError });
+      create.mutate(body, { onSuccess: onSaved, onError });
     }
   };
 
-  const field = (
-    key: keyof CustomerInput,
-    label: string,
-    options: { required?: boolean; type?: string; placeholder?: string } = {},
-  ) => (
-    <div className={form.field}>
-      <label className={form.label} htmlFor={`customer-${key}`}>
-        {label}
-        {options.required && <span className={form.required}>*</span>}
-      </label>
-      <input
-        id={`customer-${key}`}
-        className={form.input}
-        type={options.type ?? "text"}
-        value={values[key]}
-        placeholder={options.placeholder}
-        aria-invalid={errors[key] ? true : undefined}
-        aria-describedby={errors[key] ? `customer-${key}-error` : undefined}
-        onChange={(event) => set(key)(event.target.value)}
-      />
-      {errors[key] && (
-        <p id={`customer-${key}-error`} className={form.error}>
-          {errors[key]}
-        </p>
-      )}
-    </div>
+  const addressBlock = (kind: AddressKind, title: string, extra?: React.ReactNode) => (
+    <fieldset className={form.section}>
+      <legend className={form.sectionTitle}>{title}</legend>
+      {extra}
+      {ADDRESS_LABELS.map(([part, label]) => (
+        <div key={part} className={form.field}>
+          <label className={form.label} htmlFor={`customer-${kind}-${part}`}>
+            {label}
+          </label>
+          <input
+            id={`customer-${kind}-${part}`}
+            className={form.input}
+            value={addresses[kind][part]}
+            onChange={(event) => setPart(kind, part, event.target.value)}
+          />
+        </div>
+      ))}
+    </fieldset>
   );
 
   return (
@@ -129,12 +138,12 @@ export function CustomerFormDialog({
       <div className={form.header}>
         <div>
           <h2 id="customer-dialog-title" className={form.title}>
-            {existing ? "Edit Customer" : "New Customer"}
+            {existing ? "Edit Company" : "New Company"}
           </h2>
           <p className={form.description}>
             {existing
               ? "Enquiries and quotes already written keep the details they had."
-              : "Enquiries can pick this customer once it is added."}
+              : "Enquiries can pick this company once it is added. Attach contacts on Sales → Contacts."}
           </p>
         </div>
         <button type="button" className={form.closeBtn} onClick={onClose} aria-label="Close">
@@ -145,27 +154,58 @@ export function CustomerFormDialog({
       <form className={form.form} onSubmit={handleSubmit} noValidate>
         <div className={form.body}>
           {!allowed && (
-            <p className={form.hint}>You can view customers but not {existing ? "edit" : "add"} them.</p>
+            <p className={form.hint}>You can view companies but not {existing ? "edit" : "add"} them.</p>
           )}
-          {field("name", "Name", { required: true, placeholder: "e.g. Acme Foods Pvt Ltd" })}
-          <div className={form.row}>
-            {field("contact_person", "Contact person")}
-            {field("phone", "Phone", { type: "tel" })}
-          </div>
-          {field("email", "Email", { type: "email" })}
           <div className={form.field}>
-            <label className={form.label} htmlFor="customer-address">
-              Address
+            <label className={form.label} htmlFor="customer-name">
+              Name<span className={form.required}>*</span>
             </label>
-            <textarea
-              id="customer-address"
-              className={form.textarea}
-              rows={2}
-              value={values.address}
-              onChange={(event) => set("address")(event.target.value)}
+            <input
+              id="customer-name"
+              className={form.input}
+              value={name}
+              placeholder="e.g. Acme Foods Pvt Ltd"
+              aria-invalid={errors.name ? true : undefined}
+              aria-describedby={errors.name ? "customer-name-error" : undefined}
+              onChange={(event) => {
+                setName(event.target.value);
+                setErrors({});
+              }}
+            />
+            {errors.name && (
+              <p id="customer-name-error" className={form.error}>
+                {errors.name}
+              </p>
+            )}
+          </div>
+          <div className={form.field}>
+            <label className={form.label} htmlFor="customer-email">
+              Email
+            </label>
+            <input
+              id="customer-email"
+              type="email"
+              className={form.input}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
             />
           </div>
-          {field("pincode", "Pincode", { placeholder: "e.g. 560001" })}
+
+          {addressBlock("billing_address", "Billing address")}
+          {addressBlock(
+            "shipping_address",
+            "Shipping address",
+            <button
+              type="button"
+              className={form.btnSecondary}
+              onClick={() =>
+                setAddresses((current) => ({ ...current, shipping_address: current.billing_address }))
+              }
+            >
+              Same as billing
+            </button>,
+          )}
+
           {errors.form && (
             <p className={form.error} role="alert">
               {errors.form}
@@ -178,7 +218,7 @@ export function CustomerFormDialog({
             Cancel
           </button>
           <button type="submit" className={form.btnPrimary} disabled={saving || !allowed}>
-            {saving ? "Saving…" : existing ? "Save" : "Add Customer"}
+            {saving ? "Saving…" : existing ? "Save" : "Add Company"}
           </button>
         </div>
       </form>

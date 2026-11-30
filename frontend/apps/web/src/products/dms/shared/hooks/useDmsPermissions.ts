@@ -37,13 +37,6 @@ export function useDmsPermissions() {
     canDeleteQuote: isManagerOrAdmin,
     canExportQuotes: isManagerOrAdmin || access.can("dms.quotation.export"),
 
-    // Sales: Confirmed Orders
-    canCreateOrder: isManagerOrAdmin || access.can("dms.order.create"),
-    canConfirmOrder: isManagerOrAdmin || access.can("dms.order.confirm"),
-    canUnconfirmOrder: isManagerOrAdmin,
-    canDeleteOrder: isManagerOrAdmin,
-    canExportOrders: isManagerOrAdmin || access.can("dms.order.export"),
-
     // Site Services: AMC
     canCreateAMC: isManagerOrAdmin || access.can("dms.appointment.create"),
     canEditAMC: isManagerOrAdmin || access.can("dms.appointment.update"),

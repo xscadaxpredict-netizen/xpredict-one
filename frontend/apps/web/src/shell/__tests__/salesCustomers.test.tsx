@@ -32,11 +32,10 @@ function customer(overrides: Partial<CustomerRecord>): CustomerRecord {
   return {
     id: "c1",
     name: "Acme Foods",
-    contact_person: "Ravi",
-    phone: "9000000001",
     email: "ravi@acme.example",
-    address: "12 Mill Road",
-    pincode: "560001",
+    billing_address: { street1: "12 Mill Road", street2: "", city: "", state: "", zip_code: "560001", country: "" },
+    shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+    contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
     created_at: "2026-11-20T10:00:00Z",
     updated_at: "2026-11-20T10:00:00Z",
     enquiry_count: 2,
@@ -47,7 +46,12 @@ function customer(overrides: Partial<CustomerRecord>): CustomerRecord {
 
 const CUSTOMERS: CustomerRecord[] = [
   customer({}),
-  customer({ id: "c2", name: "Blue Hotels", contact_person: "", email: "", phone: "9000000002" }),
+  customer({
+    id: "c2",
+    name: "Blue Hotels",
+    email: "",
+    contacts: [{ id: "ct-blue", name: "", email: "", phone: "9000000002" }],
+  }),
 ];
 
 vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
@@ -68,7 +72,7 @@ vi.mock("../hooks/useNotifications", () => ({
 }));
 
 const screens = [{ path: "dms/*", element: <DmsRoutes /> }];
-const BASE = "/acme-motors/dms/sales/customers";
+const BASE = "/acme-motors/dms/sales/companies";
 
 /** The owner, holding these DMS permissions (the real `/me` sends the owner all). */
 function signedInWith(permissions: string[]) {
@@ -118,7 +122,7 @@ describe("Sales -> Customers", () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
-    const customers = screen.getByRole("link", { name: "Customers" });
+    const customers = screen.getByRole("link", { name: "Companies" });
     const enquiries = screen.getByRole("link", { name: "Enquiries" });
     expect(customers.compareDocumentPosition(enquiries) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -129,12 +133,12 @@ describe("Sales -> Customers", () => {
     const table = await screen.findByRole("table");
     expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
       "Name",
-      "Contact person",
+      "Contact",
       "Phone",
       "Email",
       "Actions",
     ]);
-    expect(screen.getByText("2 customers")).toBeInTheDocument();
+    expect(screen.getByText("2 companies")).toBeInTheDocument();
     const acme = within(table).getByRole("rowheader", { name: "Acme Foods" }).closest("tr")!;
     expect(within(acme).getByText("Ravi")).toBeInTheDocument();
     expect(within(acme).getByText("9000000001")).toBeInTheDocument();
@@ -146,7 +150,7 @@ describe("Sales -> Customers", () => {
     await screen.findByRole("table");
 
     expect(screen.queryByLabelText("Show")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText("Search customers"), { target: { value: "0002" } });
+    fireEvent.change(screen.getByPlaceholderText("Search companies"), { target: { value: "0002" } });
     expect(
       within(screen.getByRole("table")).getAllByRole("rowheader").map((row) => row.textContent),
     ).toEqual(["Blue Hotels"]);
@@ -172,7 +176,7 @@ describe("Sales -> Customers", () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
-    expect(screen.getByRole("button", { name: "New Customer" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "New Company" })).toHaveAttribute("aria-disabled", "true");
     const [edit] = await menuOf("Acme Foods");
     expect(edit).toHaveAttribute("data-disabled");
   });
@@ -183,44 +187,38 @@ describe("New Customer and Edit, in a dialog", () => {
     const { router } = renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
-    fireEvent.click(screen.getByRole("button", { name: "New Customer" }));
-    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
-    // The customer's six fields (address and pincode back, 2026-11-27).
-    expect(within(dialog).getAllByRole("textbox").map((box) => box.id)).toEqual([
-      "customer-name",
-      "customer-contact_person",
-      "customer-phone",
-      "customer-email",
-      "customer-address",
-      "customer-pincode",
-    ]);
+    fireEvent.click(screen.getByRole("button", { name: "New Company" }));
+    const dialog = await screen.findByRole("dialog", { name: "New Company" });
+    // A company with contacts (2026-11-30): name, email, two address blocks, contacts.
+    expect(within(dialog).getByRole("group", { name: "Billing address" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("group", { name: "Shipping address" })).toBeInTheDocument();
+    expect(within(dialog).getAllByLabelText("Zip Code")).toHaveLength(2);
     fireEvent.change(within(dialog).getByLabelText(/^Name/), { target: { value: "New One" } });
-    fireEvent.change(within(dialog).getByLabelText("Phone"), { target: { value: "9000000009" } });
-    fireEvent.change(within(dialog).getByLabelText("Address"), { target: { value: "MG Road" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add Customer" }));
+    fireEvent.change(within(dialog).getAllByLabelText("Street 1")[0]!, { target: { value: "MG Road" } });
+    // "Same as billing" copies the block.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Same as billing" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Company" }));
 
     await waitFor(() => expect(createCustomer).toHaveBeenCalled());
     expect(vi.mocked(createCustomer).mock.calls[0]![1]).toEqual({
       name: "New One",
-      contact_person: "",
-      phone: "9000000009",
       email: "",
-      address: "MG Road",
-      pincode: "",
+      billing_address: { street1: "MG Road", street2: "", city: "", state: "", zip_code: "", country: "" },
+      shipping_address: { street1: "MG Road", street2: "", city: "", state: "", zip_code: "", country: "" },
     });
     await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/c9`));
-    expect(screen.queryByRole("dialog", { name: "New Customer" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "New Company" })).not.toBeInTheDocument();
   });
 
   it("asks for a name before sending anything", async () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
-    fireEvent.click(screen.getByRole("button", { name: "New Customer" }));
-    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add Customer" }));
+    fireEvent.click(screen.getByRole("button", { name: "New Company" }));
+    const dialog = await screen.findByRole("dialog", { name: "New Company" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Company" }));
 
-    expect(await within(dialog).findByText("A customer needs a name.")).toBeInTheDocument();
+    expect(await within(dialog).findByText("A company needs a name.")).toBeInTheDocument();
     expect(createCustomer).not.toHaveBeenCalled();
   });
 
@@ -238,10 +236,10 @@ describe("New Customer and Edit, in a dialog", () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
-    fireEvent.click(screen.getByRole("button", { name: "New Customer" }));
-    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    fireEvent.click(screen.getByRole("button", { name: "New Company" }));
+    const dialog = await screen.findByRole("dialog", { name: "New Company" });
     fireEvent.change(within(dialog).getByLabelText(/^Name/), { target: { value: "Acme Foods" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add Customer" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Company" }));
 
     const name = within(dialog).getByLabelText(/^Name/);
     await waitFor(() => expect(name).toHaveAttribute("aria-invalid", "true"));
@@ -253,18 +251,20 @@ describe("New Customer and Edit, in a dialog", () => {
     await screen.findByRole("table");
 
     fireEvent.click((await menuOf("Acme Foods")).find((item) => item.textContent === "Edit")!);
-    const dialog = await screen.findByRole("dialog", { name: "Edit Customer" });
+    const dialog = await screen.findByRole("dialog", { name: "Edit Company" });
     expect(within(dialog).getByLabelText(/^Name/)).toHaveValue("Acme Foods");
     expect(within(dialog).getByLabelText("Email")).toHaveValue("ravi@acme.example");
-    fireEvent.change(within(dialog).getByLabelText("Phone"), { target: { value: "9000000099" } });
+    fireEvent.change(within(dialog).getByLabelText("Email"), { target: { value: "accounts@acme.example" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(updateCustomer).toHaveBeenCalled());
     const [, id, body] = vi.mocked(updateCustomer).mock.calls[0]!;
     expect(id).toBe("c1");
-    expect(body).toMatchObject({ name: "Acme Foods", phone: "9000000099" });
+    expect(body).toMatchObject({ name: "Acme Foods", email: "accounts@acme.example" });
+    // Contacts are their own records (Sales -> Contacts), not sent from here.
+    expect(body).not.toHaveProperty("contacts");
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "Edit Customer" })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("dialog", { name: "Edit Company" })).not.toBeInTheDocument(),
     );
   });
 
@@ -272,12 +272,12 @@ describe("New Customer and Edit, in a dialog", () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
-    fireEvent.click(screen.getByRole("button", { name: "New Customer" }));
-    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    fireEvent.click(screen.getByRole("button", { name: "New Company" }));
+    const dialog = await screen.findByRole("dialog", { name: "New Company" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
     await waitFor(() =>
-      expect(screen.queryByRole("dialog", { name: "New Customer" })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("dialog", { name: "New Company" })).not.toBeInTheDocument(),
     );
     expect(createCustomer).not.toHaveBeenCalled();
   });

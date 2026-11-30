@@ -97,7 +97,7 @@ export function useNotifications(orgSlug: string) {
 
     // 1. Sales Follow-ups (2 days before, 1 day before, today, overdue)
     enquiries.forEach((enquiry) => {
-      if (enquiry.status === "PENDING" && enquiry.followups && enquiry.followups.length > 0) {
+      if ((enquiry.status === "OPEN" || enquiry.status === "QUOTED") && enquiry.followups && enquiry.followups.length > 0) {
         enquiry.followups.forEach((fu) => {
           if (fu.next_followup_date) {
             const diff = getDaysDiff(fu.next_followup_date);
@@ -121,7 +121,7 @@ export function useNotifications(orgSlug: string) {
                 type: "followup",
                 title: `Follow-up: ${enquiry.customer_name}`,
                 subtitle: fu.remarks || "Sales enquiry follow-up required",
-                details: enquiry.customer.phone ? `Phone: ${enquiry.customer.phone}` : undefined,
+                details: enquiry.contact?.phone ? `Phone: ${enquiry.contact?.phone}` : undefined,
                 targetDate: fu.next_followup_date,
                 dueLabel,
                 urgency,

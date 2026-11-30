@@ -86,24 +86,29 @@ export async function saveQuotation(
   });
 }
 
-export async function confirmOrder(
+/** The customer turned a sent quote down; the reason is kept in its history. */
+export async function rejectQuotation(
+  orgSlug: string,
+  enquiryId: string,
+  quoteId: string,
+  reason = "",
+): Promise<Enquiry> {
+  return request<Enquiry>(
+    `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/reject/`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}
+
+/** Mark a rejected quote as sent again. */
+export async function reopenQuotation(
   orgSlug: string,
   enquiryId: string,
   quoteId: string,
 ): Promise<Enquiry> {
-  return request<Enquiry>(`/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/confirm/`, {
-    method: "POST",
-    body: JSON.stringify({ quote_id: quoteId }),
-  });
-}
-
-export async function unconfirmOrder(
-  orgSlug: string,
-  enquiryId: string,
-): Promise<Enquiry> {
-  return request<Enquiry>(`/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/unconfirm/`, {
-    method: "POST",
-  });
+  return request<Enquiry>(
+    `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/reopen/`,
+    { method: "POST" },
+  );
 }
 
 /**
@@ -161,29 +166,6 @@ export async function fetchProductPresets(
   return request<ProductPreset[]>(`/api/v1/orgs/${orgSlug}/dms/sales/products/`);
 }
 
-
-export async function confirmAmcQuote(
-  orgSlug: string,
-  enquiryId: string,
-  quoteId: string,
-): Promise<Enquiry> {
-  return request<Enquiry>(`/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/confirm-amc/`, {
-    method: 'POST',
-  });
-}
-
-/** Take a confirmed AMC back to "quote sent". `confirm` acknowledges that its scheduled visits are cancelled. */
-export async function unconfirmAmcQuote(
-  orgSlug: string,
-  enquiryId: string,
-  quoteId: string,
-  confirm: boolean,
-): Promise<Enquiry> {
-  return request<Enquiry>(`/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/unconfirm-amc/`, {
-    method: "POST",
-    body: JSON.stringify({ confirm }),
-  });
-}
 
 // ---- Master Data (Bank Accounts & Products) --------------------------------
 

@@ -33,17 +33,19 @@ function enquiry(overrides: Partial<Enquiry>): Enquiry {
     customer: {
       id: "c1",
       name: "Acme Foods",
-      contact_person: "Ravi",
-      phone: "9000000001",
       email: "",
-      address: "Rajajinagar",
-      pincode: "560010",
+      billing_address: { street1: "Rajajinagar", street2: "", city: "", state: "", zip_code: "560010", country: "" },
+      shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+      contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
       created_at: "",
     },
     remarks: "Wants a 10 KLD plant",
-    status: "PENDING",
+    status: "OPEN",
     confirmed_quote_id: null,
+    contact_id: null,
+    contact: null,
     oc_number: null,
+    sales_order: null,
     followups: [],
     quotes: [],
     created_at: "2026-11-20T10:00:00Z",
@@ -67,16 +69,18 @@ const ENQUIRIES: Enquiry[] = [
     customer: {
       id: "c2",
       name: "Blue Hotels",
-      contact_person: "Meena",
-      phone: "",
       email: "",
-      address: "",
-      pincode: "",
+      billing_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+      shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+      contacts: [{ id: "ct-Meena", name: "Meena", email: "", phone: "" }],
       created_at: "",
     },
-    status: "CONFIRMED",
+    status: "CLOSED",
     confirmed_quote_id: "q1",
+    contact_id: null,
+    contact: null,
     oc_number: "OC/HO/26-27/0001",
+    sales_order: { id: "o1", order_no: "OC/HO/26-27/0001", status: "CONFIRMED" },
     quotes: [
       {
         id: "q1",
@@ -86,6 +90,7 @@ const ENQUIRIES: Enquiry[] = [
         date: "2026-11-21",
         type: "STANDARD",
         status: "CONFIRMED",
+        sales_order: { id: "o1", order_no: "OC/HO/26-27/0001", status: "CONFIRMED" },
       } as Enquiry["quotes"][number],
     ],
   }),
@@ -121,7 +126,7 @@ describe("Sales -> Enquiries in the list format", () => {
     const table = await screen.findByRole("table");
     expect(within(table).getByRole("rowheader", { name: /Acme Foods/ })).toBeInTheDocument();
     expect(within(table).getByRole("rowheader", { name: /Blue Hotels/ })).toBeInTheDocument();
-    expect(within(table).getByText("Pending")).toBeInTheDocument();
+    expect(within(table).getByText("Open")).toBeInTheDocument();
     expect(within(table).getByRole("button", { name: "More actions for Acme Foods" })).toBeInTheDocument();
     expect(screen.getByText("2 enquiries")).toBeInTheDocument();
     // The old Sales tab bar repeated the sidebar: each Sales page is linked once, from the sidebar.
@@ -132,7 +137,7 @@ describe("Sales -> Enquiries in the list format", () => {
     renderRoute({ path: "/acme-motors/dms/sales/enquiries", children: screens });
 
     await screen.findByRole("table");
-    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "CONFIRMED" } });
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "CLOSED" } });
 
     const table = screen.getByRole("table");
     expect(within(table).getByRole("rowheader", { name: /Blue Hotels/ })).toBeInTheDocument();
@@ -168,13 +173,14 @@ describe("Sales -> Enquiries in the list format", () => {
     expect(within(items[0]!).getByText("Call back after budget")).toBeInTheDocument();
   });
 
-  it("shows a won enquiry's confirmed quote, and offers no new quote for it", async () => {
+  it("shows a closed enquiry's confirmed quote and its order, and offers no new quote", async () => {
     renderRoute({ path: "/acme-motors/dms/sales/enquiries/e2", children: screens });
 
     const panel = await screen.findByRole("complementary", { name: "Blue Hotels" });
     fireEvent.click(within(panel).getByRole("tab", { name: "Quotations (1)" }));
     const tab = within(panel).getByRole("tabpanel");
-    expect(within(tab).getByText("Order confirmed")).toBeInTheDocument();
+    expect(within(tab).getByText("Confirmed")).toBeInTheDocument();
+    expect(within(tab).getByText(/OC\/HO\/26-27\/0001/)).toBeInTheDocument();
     expect(within(tab).getByRole("button", { name: "Create quote" })).toHaveAttribute("aria-disabled", "true");
 
     fireEvent.keyDown(within(tab).getByRole("button", { name: "More actions for STP 20 KLD" }), {
@@ -183,7 +189,6 @@ describe("Sales -> Enquiries in the list format", () => {
     const menu = await screen.findByRole("menu");
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "View",
-      "Edit",
       "Delete",
     ]);
   });

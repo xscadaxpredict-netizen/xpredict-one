@@ -158,7 +158,7 @@ class TestThroughTheDmsEndpoints:
 
     def test_an_open_territory_s_records_are_untouched_by_another_closing(self, client):
         result, north, delhi, priya = setting()
-        at_north = enquiry_at(north, name="North Customer", by=priya)
+        at_north = enquiry_at(north, name="North Company", by=priya)
         close_territory(territory=delhi)
         client.force_authenticate(user=priya.user)
 
@@ -170,7 +170,7 @@ class TestThroughTheDmsEndpoints:
 
     def test_closing_a_region_freezes_its_own_records_not_its_dealer_s(self, client):
         result, north, delhi, _priya = setting()
-        at_north = enquiry_at(north, name="North Customer")
+        at_north = enquiry_at(north, name="North Company")
         at_delhi = enquiry_at(delhi)
         close_territory(territory=north)
         client.force_authenticate(user=result.user)

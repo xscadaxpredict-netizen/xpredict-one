@@ -40,10 +40,13 @@ MUST_BE_ATOMIC = [
     "create_enquiry",
     "save_quotation",
     "delete_quotation",
-    "confirm_order",
-    "unconfirm_order",
-    "confirm_amc_quote",
-    "unconfirm_amc_quote",
+    "reject_quotation",
+    "reopen_quotation",
+    "create_sales_order",
+    "update_sales_order",
+    "delete_sales_order",
+    "confirm_sales_order",
+    "void_sales_order",
 ]
 
 

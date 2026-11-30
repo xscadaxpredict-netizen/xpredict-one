@@ -11,9 +11,6 @@ import {
   addFollowup,
   updateFollowup,
   deleteFollowup,
-  confirmOrder,
-  confirmAmcQuote,
-  unconfirmAmcQuote,
   createEnquiry,
   deleteQuotation,
   getQuotationDependencies,
@@ -22,7 +19,8 @@ import {
   fetchEnquiries,
   fetchProductPresets,
   saveQuotation,
-  unconfirmOrder,
+  rejectQuotation,
+  reopenQuotation,
   deleteEnquiry,
   updateEnquiry,
   createBank,
@@ -136,41 +134,21 @@ export function useSaveQuotation() {
   });
 }
 
-export function useConfirmOrder() {
+export function useRejectQuotation() {
   return useOrgMutation({
     mutationFn: (
       orgSlug,
-      variables: { enquiryId: string; quoteId: string },
-    ) => confirmOrder(orgSlug, variables.enquiryId, variables.quoteId),
-    invalidates: [salesKeys.enquiries(), ["site-services"]],
+      variables: { enquiryId: string; quoteId: string; reason?: string },
+    ) => rejectQuotation(orgSlug, variables.enquiryId, variables.quoteId, variables.reason),
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
-export function useConfirmAmcQuote() {
+export function useReopenQuotation() {
   return useOrgMutation({
-    mutationFn: (
-      orgSlug,
-      variables: { enquiryId: string; quoteId: string },
-    ) => confirmAmcQuote(orgSlug, variables.enquiryId, variables.quoteId),
-    invalidates: [salesKeys.enquiries(), ["site-services"]],
-  });
-}
-
-export function useUnconfirmAmcQuote() {
-  return useOrgMutation({
-    mutationFn: (
-      orgSlug,
-      variables: { enquiryId: string; quoteId: string; confirm: boolean },
-    ) => unconfirmAmcQuote(orgSlug, variables.enquiryId, variables.quoteId, variables.confirm),
-    invalidates: [salesKeys.enquiries(), ["site-services"]],
-  });
-}
-
-export function useUnconfirmOrder() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, enquiryId: string) =>
-      unconfirmOrder(orgSlug, enquiryId),
-    invalidates: [salesKeys.enquiries(), ["site-services"]],
+    mutationFn: (orgSlug, variables: { enquiryId: string; quoteId: string }) =>
+      reopenQuotation(orgSlug, variables.enquiryId, variables.quoteId),
+    invalidates: [salesKeys.enquiries()],
   });
 }
 

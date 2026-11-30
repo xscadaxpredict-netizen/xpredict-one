@@ -2,6 +2,8 @@
  * Sales -> Quotations in the shared list format (the owner, 2026-11-26): every
  * quote of every enquiry, a type filter, the topbar's search, a ⋮ per row, and
  * a quote opening beside the list with Details, Items and Agent commission.
+ * Its actions follow its status (2026-11-28): Convert / Reject while sent,
+ * its sales order once converted, Confirmed only through that order.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +12,8 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
+import type * as salesOrdersApi from "../../products/dms/sales/api/salesOrders";
+import { convertToSalesOrder } from "../../products/dms/sales/api/salesOrders";
 import type { Enquiry, Quotation } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
@@ -30,7 +34,8 @@ function quote(overrides: Partial<Quotation>): Quotation {
     amount: 150000,
     date: "2026-11-21",
     type: "STANDARD",
-    status: "QUOTE_SENT",
+    status: "SENT",
+    sales_order: null,
     items: [
       { id: "i1", product_id: null, description: "STP skid", hsn: "842121", base_price: 120000, margin: 0, gst_rate: 18, quantity: 1 },
     ],
@@ -50,17 +55,19 @@ function enquiry(overrides: Partial<Enquiry>): Enquiry {
     customer: {
       id: "c1",
       name: "Acme Foods",
-      contact_person: "Ravi",
-      phone: "9000000001",
       email: "",
-      address: "",
-      pincode: "",
+      billing_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+      shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+      contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
       created_at: "",
     },
     remarks: "",
-    status: "PENDING",
+    status: "QUOTED",
     confirmed_quote_id: null,
+    contact_id: null,
+    contact: null,
     oc_number: null,
+    sales_order: null,
     followups: [],
     quotes: [],
     created_at: "2026-11-20T10:00:00Z",
@@ -94,36 +101,42 @@ const ENQUIRIES: Enquiry[] = [
     id: "e2",
     enquiry_no: "ENQ/HO/26-27/0002",
     customer_name: "Blue Hotels",
-    status: "CONFIRMED",
+    status: "CLOSED",
     confirmed_quote_id: "q3",
+    contact_id: null,
+    contact: null,
+    oc_number: "OC/HO/26-27/0001",
+    sales_order: { id: "o1", order_no: "OC/HO/26-27/0001", status: "CONFIRMED" },
     quotes: [
       quote({
         id: "q3",
         title: "STP 20 KLD",
         quote_no: "QT/HO/26-27/0002",
         status: "CONFIRMED",
-        oc_number: "OC/HO/26-27/0001",
+        sales_order: { id: "o1", order_no: "OC/HO/26-27/0001", status: "CONFIRMED" },
       }),
-      // Confirmed once, then unconfirmed: the server keeps its number for
-      // confirming again, but it is not an order now and shows none.
       quote({
         id: "q5",
-        title: "AMC unconfirmed",
-        quote_no: "AMC/HO/26-27/0003",
+        title: "AMC rejected",
+        quote_no: "QT/HO/26-27/0003",
         type: "AMC",
-        status: "QUOTE_SENT",
-        site_id: "s1",
-        reference_no: "OC/HO/26-27/0001",
-        oc_number: "OC/HO/26-27/0009",
+        status: "REJECTED",
       }),
+    ],
+  }),
+  // An AMC renewal is its own enquiry (2026-11-28), converted to a draft order.
+  enquiry({
+    id: "e3",
+    enquiry_no: "ENQ/HO/26-27/0003",
+    customer_name: "Green Farms",
+    sales_order: { id: "o2", order_no: "OC/HO/26-27/0002", status: "DRAFT" },
+    quotes: [
       quote({
         id: "q4",
-        title: "AMC on the order",
-        quote_no: "AMC/HO/26-27/0002",
+        title: "AMC renewal",
+        quote_no: "QT/HO/26-27/0004",
         type: "AMC",
-        status: "QUOTE_SENT",
-        site_id: "s1",
-        reference_no: "OC/HO/26-27/0001",
+        sales_order: { id: "o2", order_no: "OC/HO/26-27/0002", status: "DRAFT" },
       }),
     ],
   }),
@@ -132,6 +145,12 @@ const ENQUIRIES: Enquiry[] = [
 vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   ...(await importOriginal<typeof enquiriesApi>()),
   fetchEnquiries: vi.fn(() => Promise.resolve(ENQUIRIES)),
+}));
+
+vi.mock("../../products/dms/sales/api/salesOrders", async (importOriginal) => ({
+  ...(await importOriginal<typeof salesOrdersApi>()),
+  convertToSalesOrder: vi.fn(() => Promise.resolve({ id: "o9" })),
+  fetchSalesOrders: vi.fn(() => Promise.resolve([])),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -146,6 +165,17 @@ vi.mock("../hooks/useNotifications", () => ({
 
 const screens = [{ path: "dms/*", element: <DmsRoutes /> }];
 const BASE = "/acme-motors/dms/sales/quotations";
+
+/* jsdom has no `showModal()` / `close()` on <dialog>: enough for the Convert question. */
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+});
 
 beforeEach(() => {
   vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerMembership()] }));
@@ -172,22 +202,23 @@ describe("Sales -> Quotations in the list format", () => {
     expect(within(amc).getByText("AMC")).toBeInTheDocument();
     expect(within(amc).getByText("Draft")).toBeInTheDocument();
     expect(within(amc).getByText("Agent: Suresh")).toBeInTheDocument();
-    // The quote its enquiry was won on says so.
+    // A confirmed quote shows its sales order's number; so does a converted one.
     const won = within(table).getByRole("rowheader", { name: /STP 20 KLD/ }).closest("tr")!;
-    expect(within(won).getByText("Order confirmed")).toBeInTheDocument();
-    // A confirmed quote shows its OC number; an AMC on an order shows the order's OC as its reference.
+    expect(within(won).getByText("Confirmed")).toBeInTheDocument();
     expect(within(won).getByText("OC/HO/26-27/0001")).toBeInTheDocument();
-    const onOrder = within(table).getByRole("rowheader", { name: /AMC on the order/ }).closest("tr")!;
-    expect(within(onOrder).getByText("OC/HO/26-27/0001")).toBeInTheDocument();
+    const renewal = within(table).getByRole("rowheader", { name: /AMC renewal/ }).closest("tr")!;
+    expect(within(renewal).getByText("Sent")).toBeInTheDocument();
+    expect(within(renewal).getByText("OC/HO/26-27/0002")).toBeInTheDocument();
+    // The reference is always the enquiry's number.
+    expect(within(renewal).getByText("ENQ/HO/26-27/0003")).toBeInTheDocument();
   });
 
-  it("shows no OC number on an AMC that was unconfirmed", async () => {
+  it("says a quote the customer turned down is rejected", async () => {
     renderRoute({ path: BASE, children: screens });
 
     const table = await screen.findByRole("table");
-    const row = within(table).getByRole("rowheader", { name: /AMC unconfirmed/ }).closest("tr")!;
-    expect(within(row).getByText("Sent")).toBeInTheDocument();
-    expect(within(row).queryByText("OC/HO/26-27/0009")).not.toBeInTheDocument();
+    const row = within(table).getByRole("rowheader", { name: /AMC rejected/ }).closest("tr")!;
+    expect(within(row).getByText("Rejected")).toBeInTheDocument();
   });
 
   it("filters by type and is searched from the topbar", async () => {
@@ -202,24 +233,49 @@ describe("Sales -> Quotations in the list format", () => {
     const rows = within(screen.getByRole("table")).getAllByRole("rowheader");
     expect(rows.map((row) => row.textContent)).toEqual([
       expect.stringContaining("STP 20 KLD"),
-      expect.stringContaining("AMC unconfirmed"),
-      expect.stringContaining("AMC on the order"),
+      expect.stringContaining("AMC rejected"),
     ]);
   });
 
-  it("offers one Confirm while a quote can be confirmed, and Agent payout only with an agent", async () => {
+  it("offers what each status allows, and Agent payout only with an agent", async () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
+    const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
-    expect(await menuOf("STP 10 KLD")).toEqual(["View", "Edit", "Confirm", "Delete"]);
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    // An AMC on an open enquiry (no confirmed order yet) cannot be confirmed.
+    // Sent, not converted: edited, converted or rejected.
+    expect(await menuOf("STP 10 KLD")).toEqual([
+      "View",
+      "Edit",
+      "Convert to sales order",
+      "Reject",
+      "Delete",
+    ]);
+    escape();
+    // A draft is edited (and sent from the form); nothing more yet.
     expect(await menuOf("AMC yearly")).toEqual(["View", "Edit", "Agent payout", "Delete"]);
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    // An AMC on a confirmed order is confirmed with the same Confirm.
-    expect(await menuOf("AMC on the order")).toEqual(["View", "Edit", "Confirm", "Delete"]);
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    expect(await menuOf("STP 20 KLD")).toEqual(["View", "Edit", "Delete"]);
+    escape();
+    // Confirmed through its order: a record, reached through the order.
+    expect(await menuOf("STP 20 KLD")).toEqual(["View", "Open sales order OC/HO/26-27/0001", "Delete"]);
+    escape();
+    // Converted: locked to its draft order.
+    expect(await menuOf("AMC renewal")).toEqual(["View", "Open sales order OC/HO/26-27/0002", "Delete"]);
+    escape();
+    // Rejected on a closed enquiry: not reopened -- a new sale is a new enquiry.
+    expect(await menuOf("AMC rejected")).toEqual(["View", "Delete"]);
+  });
+
+  it("converts a sent quote to a draft sales order and opens it", async () => {
+    const { router } = renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for STP 10 KLD" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Convert to sales order" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Convert" }));
+
+    await vi.waitFor(() =>
+      expect(router.state.location.pathname).toBe("/acme-motors/dms/sales/orders/o9"),
+    );
+    expect(vi.mocked(convertToSalesOrder)).toHaveBeenCalledWith("acme-motors", "e1", "q1");
   });
 
   it("opens a quote beside the list at its own address, with its items and the agent's commission", async () => {

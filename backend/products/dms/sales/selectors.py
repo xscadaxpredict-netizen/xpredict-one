@@ -19,11 +19,17 @@ from django.db.models import Count, Prefetch, Q
 
 from .models import (
     BankAccount,
-    Customer,
+    Company,
+    Contact,
     Enquiry,
     Followup,
     ProductCatalog,
     Quotation,
+    QuotationStatus,
+    QuoteType,
+    SalesOrder,
+    SalesOrderStatus,
+    SalesStatusChange,
     TechnoCommercialDocument,
 )
 
@@ -41,17 +47,19 @@ def list_enquiries() -> QuerySet[Enquiry]:
     piece 4). This replaced the stopgap that showed a person without
     `dms.enquiry.close` / `dms.order.confirm` only their own enquiries.
 
-    The Quotations, Confirmed Orders and Commissions screens are built from
-    this list, so a quote and an order are seen exactly when their enquiry is.
+    The Quotations and Commissions screens are built from this list, so a
+    quote is seen exactly when its enquiry is; Sales Orders filter by it too.
     """
-    # Its order too: a quote's order is its enquiry's (`Quotation.order`).
-    qs = Enquiry.objects.select_related("customer", "confirmed_site").prefetch_related(
+    # The customer's contacts too: the enquiry shows its contact, else the first.
+    qs = Enquiry.objects.select_related("customer", "contact").prefetch_related(
+        "customer__contacts",
         Prefetch("followups", queryset=Followup.objects.order_by("-created_at")),
         Prefetch(
             "quotations",
-            queryset=Quotation.objects.prefetch_related("items")
+            queryset=Quotation.objects.prefetch_related("items", "sales_orders")
             .order_by("-created_at"),
-        )
+        ),
+        Prefetch("sales_orders", queryset=SalesOrder.objects.order_by("-created_at")),
     )
     return qs.order_by("-created_at")
 
@@ -68,6 +76,70 @@ def visible_enquiry_ids() -> QuerySet[Enquiry]:
 def get_enquiry(*, enquiry_id: uuid.UUID | str) -> Enquiry | None:
     """One enquiry of `list_enquiries()`; None when out of reach (the view 404s)."""
     return list_enquiries().filter(pk=enquiry_id).first()
+
+
+def list_sales_orders() -> QuerySet[SalesOrder]:
+    """
+    Sales -> Sales Orders: every order whose enquiry the caller may see (both
+    walls come from the enquiry), newest first, with lines and quote.
+    """
+    return (
+        SalesOrder.objects.filter(enquiry__in=visible_enquiry_ids())
+        .select_related("enquiry", "quotation", "site")
+        .prefetch_related("items")
+        .order_by("-created_at")
+    )
+
+
+def party_sites(enquiry: Enquiry) -> Q:
+    """
+    THE SITES OF WHOEVER AN ENQUIRY IS FOR (2026-11-30): its company's, or for
+    an enquiry with no company its contact's -- the sites an AMC order may cover.
+    """
+    if enquiry.customer_id:
+        return Q(enquiry__customer_id=enquiry.customer_id)
+    return Q(enquiry__contact_id=enquiry.contact_id, enquiry__customer__isnull=True)
+
+
+def get_sales_order(*, order_id: uuid.UUID | str) -> SalesOrder | None:
+    """One order of `list_sales_orders()`; None when out of reach (the view 404s)."""
+    return list_sales_orders().filter(pk=order_id).first()
+
+
+def status_history(*, document_id: uuid.UUID) -> QuerySet[SalesStatusChange]:
+    """A document's status changes, newest first (its enquiry is already checked)."""
+    return SalesStatusChange.objects.filter(document_id=document_id).order_by("-created_at")
+
+
+def amc_site_choices(*, order: SalesOrder):
+    """
+    The sites an AMC order may cover: the customer's active sites (made by
+    any of their enquiries' confirmed orders). Empty means a new site is made.
+    """
+    from .models import ConfirmedSite
+
+    return ConfirmedSite.objects.filter(
+        party_sites(order.enquiry), is_active=True
+    ).order_by("-created_at")
+
+
+def confirmed_amc_quotes(*, site_id: uuid.UUID) -> QuerySet[Quotation]:
+    """
+    The AMC quotes whose sales orders are confirmed on this site, latest
+    contract first -- Site Services' "does this site have an AMC?" (it books
+    visits under them). Public, so Site Services need not know how orders are
+    stored.
+    """
+    return (
+        Quotation.objects.filter(
+            quote_type=QuoteType.AMC,
+            status=QuotationStatus.CONFIRMED,
+            sales_orders__site_id=site_id,
+            sales_orders__status=SalesOrderStatus.CONFIRMED,
+        )
+        .order_by("-sales_orders__amc_start")
+        .distinct()
+    )
 
 
 def list_banks(
@@ -208,7 +280,7 @@ def list_agent_commissions(
                 "deal_title": q.title or q.quote_no,
                 "quote_no": q.quote_no,
                 "customer_name": q.to_company_name
-                or (q.enquiry.customer.name if q.enquiry else ""),
+                or (q.enquiry.party_name if q.enquiry else ""),
                 "agent_id": str(q.agent_id) if q.agent_id else None,
                 "agent_name": q.agent_name,
                 "amount": total_amount,
@@ -259,9 +331,9 @@ def list_agent_commissions(
                 "id": f"lead-{e.id}",
                 "reference_id": str(e.id),
                 "enquiry_id": str(e.id),
-                "deal_title": f"Lead Fee: {e.customer.name}",
+                "deal_title": f"Lead Fee: {e.party_name}",
                 "quote_no": "-",
-                "customer_name": e.customer.name,
+                "customer_name": e.party_name,
                 "agent_id": str(e.agent_id) if e.agent_id else None,
                 "agent_name": e.agent_name,
                 "amount": total_amount,
@@ -280,15 +352,38 @@ def list_agent_commissions(
     return results
 
 
-def list_customers(*, search: str = "") -> QuerySet[Customer]:
+def list_customers(*, search: str = "") -> QuerySet[Company]:
     """Dealer-scoped list of customers."""
-    qs = Customer.objects.all().order_by("name")
+    qs = Company.objects.prefetch_related("contacts").order_by("name")
     if search:
         qs = qs.filter(name__icontains=search)
     return qs
 
 
-def list_customer_directory() -> QuerySet[Customer]:
+def list_contacts(*, search: str = "") -> QuerySet[Contact]:
+    """
+    Sales -> Contacts (2026-11-30): every contact the person may see (both walls
+    are the manager's), with its company and how many of their enquiries name it.
+    """
+    qs = (
+        Contact.objects.select_related("company")
+        .annotate(
+            enquiry_count=Count(
+                "enquiries", filter=Q(enquiries__in=visible_enquiry_ids()), distinct=True
+            )
+        )
+        .order_by("name")
+    )
+    if search:
+        qs = qs.filter(Q(name__icontains=search) | Q(company__name__icontains=search))
+    return qs
+
+
+def get_contact(*, contact_id: uuid.UUID | str) -> Contact | None:
+    return list_contacts().filter(id=contact_id).first()
+
+
+def list_customer_directory() -> QuerySet[Company]:
     """
     Every customer the caller may see (the territory wall applies through the
     manager), for Sales -> Customers, with how many enquiries and confirmed
@@ -300,13 +395,17 @@ def list_customer_directory() -> QuerySet[Customer]:
     table directly and would otherwise count a colleague's hidden enquiries.
     """
     visible = Q(enquiries__in=visible_enquiry_ids())
-    return Customer.objects.annotate(
+    return Company.objects.prefetch_related("contacts").annotate(
         enquiry_count=Count("enquiries", filter=visible, distinct=True),
-        # An order is its enquiry's (one-to-one; the order links nothing else).
-        order_count=Count("enquiries__confirmed_site", filter=visible, distinct=True),
+        # Confirmed sales orders, one per won enquiry (2026-11-28).
+        order_count=Count(
+            "enquiries__sales_orders",
+            filter=visible & Q(enquiries__sales_orders__status=SalesOrderStatus.CONFIRMED),
+            distinct=True,
+        ),
     ).order_by("name")
 
 
-def get_customer_record(*, customer_id: uuid.UUID) -> Customer | None:
+def get_customer_record(*, customer_id: uuid.UUID) -> Company | None:
     """One customer of the directory, counts included; None when out of reach."""
     return list_customer_directory().filter(id=customer_id).first()

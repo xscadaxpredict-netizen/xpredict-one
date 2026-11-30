@@ -26,6 +26,9 @@ import { useAccess } from "../../../../shell/access";
 import { useCreateEnquiry, useCustomers, useEnquiries, useUpdateEnquiry } from "../hooks/useEnquiries";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
+import { ContactFormDialog } from "../components/ContactFormDialog";
+import { useContactPicker } from "../hooks/useContacts";
+import { formatAddress } from "../components/salesWords";
 import type { Customer, Enquiry, NewEnquiry } from "../api/types";
 import { enquiryBack } from "../enquiryFormPath";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
@@ -107,13 +110,18 @@ function EnquiryForm({
 }) {
   const access = useAccess();
   const canAddCustomer = access.can("dms.customer.create");
-  // A WON ENQUIRY KEEPS ITS CUSTOMER (2026-11-27): its order reads the customer
-  // through it. The server refuses a change too (409 customer_locked).
-  const customerLocked = existing?.status === "CONFIRMED";
+  // A WON ENQUIRY KEEPS ITS COMPANY (2026-11-27): its order reads it through
+  // the enquiry. The server refuses a change too (409 customer_locked).
+  const customerLocked = existing?.status === "CLOSED";
+  const canAddContact = access.can("dms.contact.create");
   const [fields, setFields] = useState<Fields>(existing ? fieldsOf(existing) : EMPTY);
   // The picked customer, and what is typed in the picker while searching.
   const [customer, setCustomer] = useState<Customer | null>(existing?.customer ?? null);
-  const [typed, setTyped] = useState(existing?.customer.name ?? "");
+  const [typed, setTyped] = useState(existing?.customer?.name ?? "");
+  // THE CONTACT (2026-11-30): with a company, one of its contacts; without, anybody.
+  const [contactId, setContactId] = useState<string>(existing?.contact_id ?? "");
+  const [addingContact, setAddingContact] = useState(false);
+  const { data: allContacts } = useContactPicker();
   // "+ New Customer": open, with a name to start from.
   const [adding, setAdding] = useState<{ name: string } | null>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
@@ -127,7 +135,10 @@ function EnquiryForm({
   const set = <K extends keyof Fields>(field: K, value: Fields[K]) =>
     setFields((prev) => ({ ...prev, [field]: value }));
 
-  const pick = (picked: Customer) => {
+  /** Pick a company; a contact not attached to it is cleared (or kept, when given). */
+  const pick = (picked: Customer, keepContactId?: string) => {
+    if (keepContactId) setContactId(keepContactId);
+    else if (picked.id !== customer?.id) setContactId("");
     setCustomer(picked);
     setTyped(picked.name);
     setCustomerError(null);
@@ -137,6 +148,7 @@ function EnquiryForm({
   const handleType = (value: string) => {
     setTyped(value);
     const match = customers?.find((c) => c.name.trim().toLowerCase() === value.trim().toLowerCase());
+    if (match?.id !== customer?.id) setContactId("");
     setCustomer(match ?? null);
     if (match) setCustomerError(null);
   };
@@ -144,8 +156,9 @@ function EnquiryForm({
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     setFailure(null);
-    if (!customer) {
-      setCustomerError("Pick the customer this enquiry is for, or add a new one.");
+    // AN ENQUIRY IS FOR A COMPANY, A CONTACT, OR BOTH (2026-11-30).
+    if (!customer && !contactId) {
+      setCustomerError("Choose the company or the contact this enquiry is for.");
       return;
     }
     const onError = (err: unknown) => {
@@ -160,7 +173,8 @@ function EnquiryForm({
         {
           enquiryId: existing.id,
           body: {
-            customer_id: customer.id,
+            customer_id: customer?.id ?? null,
+            contact_id: contactId || null,
             remarks: fields.remarks,
             agent_name: fields.agent_name,
             lead_fee: fields.lead_fee,
@@ -170,7 +184,8 @@ function EnquiryForm({
       );
     } else {
       const body: NewEnquiry = {
-        customer_id: customer.id,
+        customer_id: customer?.id ?? null,
+        contact_id: contactId || null,
         remarks: fields.remarks,
         followup_remarks: fields.followup_remarks,
         followup_next_date: fields.followup_next_date || null,
@@ -191,7 +206,7 @@ function EnquiryForm({
           <div>
             <h1 className={page.title}>{existing ? "Edit Enquiry" : "New Enquiry"}</h1>
             <p className={page.subtitle}>
-              {existing ? existing.customer_name : "A customer's enquiry, and its first follow-up"}
+              {existing ? existing.customer_name : "A company's or a person's enquiry, and its first follow-up"}
             </p>
           </div>
         </div>
@@ -207,18 +222,18 @@ function EnquiryForm({
         <section className={page.card} aria-labelledby="enq-card-customer">
           <div className={page.cardHeader}>
             <h2 id="enq-card-customer" className={page.cardTitle}>
-              Customer
+              Company and contact
             </h2>
             <button
               type="button"
               className={page.btnSecondary}
               aria-disabled={canAddCustomer && !customerLocked ? undefined : true}
-              title={canAddCustomer ? undefined : "You cannot add customers."}
+              title={canAddCustomer ? undefined : "You cannot add companies."}
               onClick={() => {
                 if (canAddCustomer && !customerLocked) setAdding({ name: customer ? "" : typed.trim() });
               }}
             >
-              + New Customer
+              + New Company
             </button>
           </div>
           <div className={page.pair}>
@@ -234,8 +249,7 @@ function EnquiryForm({
             )}
             <div className={`${page.field} ${page.fieldWide}`}>
               <label className={page.label} htmlFor="enq-customer">
-                Customer
-                <span className={page.required}>*</span>
+                Company
               </label>
               <CustomerPicker
                 customers={customers}
@@ -250,8 +264,8 @@ function EnquiryForm({
               />
               {customerLocked && (
                 <p className={page.hint}>
-                  This enquiry has a confirmed order, so its customer cannot change. Unconfirm the
-                  order first.
+                  This enquiry has a confirmed order, so its company cannot change. Void the order
+                  first.
                 </p>
               )}
               {customerError && (
@@ -262,16 +276,61 @@ function EnquiryForm({
             </div>
           </div>
 
-          {/* The picked customer's details: theirs, read only. Edit them in
-              Sales -> Customers. */}
+          {/* THE CONTACT: the company's contacts when one is picked, anybody's
+              otherwise -- an enquiry may be for a person alone (2026-11-30). */}
+          <div className={page.field}>
+            <div className={page.cardHeader}>
+              <label className={page.label} htmlFor="enq-contact">
+                Contact
+              </label>
+              <button
+                type="button"
+                className={page.btnSecondary}
+                aria-disabled={canAddContact ? undefined : true}
+                title={canAddContact ? undefined : "You cannot add contacts."}
+                onClick={() => {
+                  if (canAddContact) setAddingContact(true);
+                }}
+              >
+                + New Contact
+              </button>
+            </div>
+            <select
+              id="enq-contact"
+              className={page.select}
+              value={contactId}
+              onChange={(event) => {
+                const id = event.target.value;
+                setContactId(id);
+                setCustomerError(null);
+                // A contact attached to a company brings the company when none is picked.
+                const picked = allContacts?.find((c) => c.id === id);
+                const itsCompany = customers?.find((c) => c.id === picked?.company?.id);
+                if (!customer && itsCompany) pick(itsCompany, id);
+              }}
+            >
+              <option value="">
+                {customer
+                  ? customer.contacts.length === 0
+                    ? "No contacts attached to this company"
+                    : "Not chosen (shows the first)"
+                  : "No contact"}
+              </option>
+              {(customer
+                ? customer.contacts
+                : (allContacts ?? []).map((c) => ({ ...c, name: c.company ? `${c.name} (${c.company.name})` : c.name }))
+              ).map((contact) => (
+                <option key={contact.id} value={contact.id}>
+                  {[contact.name, contact.phone].filter(Boolean).join(" · ")}
+                </option>
+              ))}
+            </select>
+          </div>
           {customer && (
-            <dl className={styles.details} aria-label="Customer details">
-              <Fact label="Contact person">{customer.contact_person}</Fact>
-              <Fact label="Phone">{customer.phone}</Fact>
+            <dl className={styles.details} aria-label="Company details">
               <Fact label="Email">{customer.email}</Fact>
-              <Fact label="Pincode">{customer.pincode}</Fact>
-              <Fact label="Address" wide>
-                {customer.address}
+              <Fact label="Billing address" wide>
+                {formatAddress(customer.billing_address)}
               </Fact>
             </dl>
           )}
@@ -379,6 +438,17 @@ function EnquiryForm({
         </button>
       </footer>
 
+      {addingContact && (
+        <ContactFormDialog
+          initialCompanyId={customer?.id ?? null}
+          onClose={() => setAddingContact(false)}
+          onSaved={(saved) => {
+            setAddingContact(false);
+            setContactId(saved.id);
+            setCustomerError(null);
+          }}
+        />
+      )}
       {adding && (
         <CustomerFormDialog
           initialName={adding.name}

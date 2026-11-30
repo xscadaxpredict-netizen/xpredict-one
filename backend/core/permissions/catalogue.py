@@ -128,6 +128,11 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.customer.view", "dms", "sales", "Customers", "See customers"),
     ("dms.customer.create", "dms", "sales", "Customers", "Add a customer"),
     ("dms.customer.update", "dms", "sales", "Customers", "Edit a customer"),
+    # Sales -> Contacts (`permissions/0031`, 2026-11-30).
+    ("dms.contact.view", "dms", "sales", "Contacts", "See contacts"),
+    ("dms.contact.create", "dms", "sales", "Contacts", "Add a contact"),
+    ("dms.contact.update", "dms", "sales", "Contacts", "Edit a contact"),
+    ("dms.contact.delete", "dms", "sales", "Contacts", "Delete a contact"),
     # --- DMS on the section tree (`permissions/0029`, 2026-11-28): what the
     # Sales screens do and nothing checked separately before.
     ("dms.dashboard.view", "dms", "home", "Dashboard", "See the dashboard"),
@@ -145,7 +150,11 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ),
     ("dms.quotation.download", "dms", "sales", "Quotations", "Download a quotation's PDF"),
     ("dms.quotation.print", "dms", "sales", "Quotations", "Print a quotation"),
-    ("dms.order.unconfirm", "dms", "sales", "Orders", "Unconfirm an order"),
+    # The sales order flow (`permissions/0030`, 2026-11-28): unconfirm became void.
+    ("dms.order.void", "dms", "sales", "Orders", "Void a confirmed sales order"),
+    ("dms.order.update", "dms", "sales", "Orders", "Edit a draft sales order"),
+    ("dms.order.delete", "dms", "sales", "Orders", "Delete a draft sales order"),
+    ("dms.quotation.reject", "dms", "sales", "Quotations", "Reject a quotation"),
     ("dms.techno_commercial.view", "dms", "sales", "Techno-Commercial", "See the documents"),
     ("dms.techno_commercial.create", "dms", "sales", "Techno-Commercial", "Upload a document"),
     ("dms.techno_commercial.update", "dms", "sales", "Techno-Commercial", "Edit a document"),
@@ -465,6 +474,10 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
             "dms.customer.view",
             "dms.customer.create",
             "dms.customer.update",
+            "dms.contact.view",
+            "dms.contact.create",
+            "dms.contact.update",
+            "dms.contact.delete",
             # What their checks opened before `permissions/0029` (2026-11-28).
             "dms.dashboard.view",
             "dms.enquiry.add_followup",
@@ -478,6 +491,10 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
             "dms.techno_commercial.update",
             "dms.techno_commercial.download",
             "dms.commission.view",
+            # The sales order flow (`permissions/0030`): a draft's Edit and Delete.
+            "dms.order.update",
+            "dms.order.delete",
+            "dms.quotation.reject",
         ],
     ),
     "dms.service_advisor": (
@@ -500,6 +517,7 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
             "dms.vehicle.create",
             "dms.vehicle.update",
             "dms.customer.view",
+            "dms.contact.view",
             "dms.dashboard.view",
         ],
     ),
@@ -521,7 +539,7 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
         "dms",
         "unit",
         "Support tickets.",
-        [*_TICKETS, "dms.customer.view", "dms.dashboard.view"],
+        [*_TICKETS, "dms.customer.view", "dms.contact.view", "dms.dashboard.view"],
     ),
     "dms.fleet_viewer": (
         "Fleet viewer",

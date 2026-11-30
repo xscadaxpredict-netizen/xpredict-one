@@ -6,9 +6,9 @@
  * address (`sales/quotations/<id>`) with Details, Items and, when an agent
  * brought the deal, Agent commission (`QuotationDetailPanel`).
  *
- * Was a table of expanding rows with icon buttons and an "All enquiries"
- * picker; the topbar's search finds a customer or enquiry now. Every dialog
- * and every rule behind an action is the old one, unchanged.
+ * THE QUOTE'S ACTIONS FOLLOW ITS STATUS (the owner, 2026-11-28): a Draft or
+ * Sent quote is edited; a Sent one is Converted to a sales order or Rejected;
+ * a Rejected one is marked sent again. Confirmed comes only from its order.
  */
 
 import { useState, type ReactNode } from "react";
@@ -29,21 +29,15 @@ import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
   useEnquiries,
   useDeleteQuotation,
-  useConfirmAmcQuote,
-  useConfirmOrder,
   useQuotationDependencies,
+  useRejectQuotation,
+  useReopenQuotation,
 } from "../hooks/useEnquiries";
+import { useConvertToSalesOrder } from "../hooks/useSalesOrders";
 import { QuotationPreviewDialog } from "../components/QuotationPreviewDialog";
 import { QuotationDetailPanel } from "../components/QuotationDetailPanel";
 import { RecordPayoutModal, type PayoutTargetRecord } from "../components/RecordPayoutModal";
-import {
-  QUOTE_STATUS_LABEL,
-  QUOTE_TYPE_LABEL,
-  canConfirmQuote,
-  money,
-  shownOcNumber,
-  quoteShownStatus,
-} from "../components/salesWords";
+import { QUOTE_STATUS_LABEL, QUOTE_TYPE_LABEL, money } from "../components/salesWords";
 import type { Enquiry, Quotation, QuoteType } from "../api/types";
 import { formatDate } from "../../shared/format/date";
 import { planQuotationDelete } from "../../shared/deleteChecks";
@@ -90,8 +84,10 @@ export function QuotationsScreen() {
 
   const deleteQuote = useDeleteQuotation();
   const quotationDependencies = useQuotationDependencies();
-  const confirmOrder = useConfirmOrder();
-  const confirmAmc = useConfirmAmcQuote();
+  const rejectQuote = useRejectQuotation();
+  const reopenQuote = useReopenQuotation();
+  const convert = useConvertToSalesOrder();
+  const ordersPath = `/${membership.org_slug}/dms/sales/orders`;
 
   const [viewingQuote, setViewingQuote] = useState<QuoteRow | null>(null);
   const [payingCommissionRecord, setPayingCommissionRecord] = useState<PayoutTargetRecord | null>(
@@ -197,26 +193,45 @@ export function QuotationsScreen() {
   };
 
   /**
-   * ONE CONFIRM (the owner, 2026-11-26): the confirmed order takes the quote's
-   * type. A standard quote confirms its enquiry's order; an AMC
-   * becomes its order's AMC contract. Either way it gets an OC number.
+   * CONVERT TO SALES ORDER (2026-11-28): a draft order copying this quote. The
+   * quote stays Sent until the order is confirmed on Sales Orders.
    */
-  const handleConfirm = ({ quote, enquiry }: QuoteRow) => {
-    const amc = quote.type === "AMC";
+  const handleConvert = ({ quote, enquiry }: QuoteRow) => {
     setConfirmState({
-      title: amc ? "Confirm AMC" : "Confirm order",
-      message: amc
-        ? `Confirm ${quote.title}? It becomes the active AMC for ${quote.reference_no ?? "this order"}, gets an OC number, and its service visits are scheduled.`
-        : `Confirm ${quote.title}? The enquiry is marked won and the order gets an OC number.`,
+      title: "Convert to sales order",
+      message: `Make a draft sales order from ${quote.quote_no}? Check it, then confirm it to close ${enquiry.enquiry_no}.`,
       intent: "primary",
-      confirmLabel: "Confirm",
+      confirmLabel: "Convert",
       onConfirm: () =>
-        (amc ? confirmAmc : confirmOrder).mutate(
+        convert.mutate(
           { enquiryId: enquiry.id, quoteId: quote.id },
-          { onError: (err) => showError("Not confirmed", err, "Failed to confirm.") },
+          {
+            onSuccess: (order) => void navigate(`${ordersPath}/${order.id}`),
+            onError: (err) => showError("Not converted", err, "Failed to convert the quote."),
+          },
         ),
     });
   };
+
+  const handleReject = ({ quote, enquiry }: QuoteRow) => {
+    setConfirmState({
+      title: "Reject quote",
+      message: `Mark ${quote.quote_no} as rejected by the customer? If every quote on ${enquiry.enquiry_no} is rejected, the enquiry is lost.`,
+      intent: "danger",
+      confirmLabel: "Reject",
+      onConfirm: () =>
+        rejectQuote.mutate(
+          { enquiryId: enquiry.id, quoteId: quote.id },
+          { onError: (err) => showError("Not rejected", err, "Failed to reject the quote.") },
+        ),
+    });
+  };
+
+  const handleReopen = ({ quote, enquiry }: QuoteRow) =>
+    reopenQuote.mutate(
+      { enquiryId: enquiry.id, quoteId: quote.id },
+      { onError: (err) => showError("Not reopened", err, `Failed to reopen ${quote.quote_no}.`) },
+    );
 
   /** The ⋮ of a row, and of the open quote's panel. */
   const menu = (row: QuoteRow) => {
@@ -226,17 +241,44 @@ export function QuotationsScreen() {
         label={`More actions for ${quote.title}`}
         items={[
           { label: "View", onSelect: () => setViewingQuote(row) },
-          {
-            label: "Edit",
-            disabled: !access.can("dms.quotation.update"),
-            onSelect: () => openQuoteForm({ enquiryId: enquiry.id, quoteId: quote.id }),
-          },
-          ...(canConfirmQuote(quote, enquiry)
+          ...(isEditable(quote)
             ? [
                 {
-                  label: "Confirm",
-                  disabled: !access.can("dms.order.confirm"),
-                  onSelect: () => handleConfirm(row),
+                  label: "Edit",
+                  disabled: !access.can("dms.quotation.update"),
+                  onSelect: () => openQuoteForm({ enquiryId: enquiry.id, quoteId: quote.id }),
+                },
+              ]
+            : []),
+          ...(quote.status === "SENT" && !quote.sales_order && enquiry.status !== "CLOSED"
+            ? [
+                {
+                  label: "Convert to sales order",
+                  disabled: !access.can("dms.order.create"),
+                  onSelect: () => handleConvert(row),
+                },
+                {
+                  label: "Reject",
+                  disabled: !access.can("dms.quotation.reject"),
+                  onSelect: () => handleReject(row),
+                },
+              ]
+            : []),
+          ...(quote.sales_order
+            ? [
+                {
+                  label: `Open sales order ${quote.sales_order.order_no}`,
+                  disabled: !access.can("dms.order.view"),
+                  onSelect: () => void navigate(`${ordersPath}/${quote.sales_order?.id ?? ""}`),
+                },
+              ]
+            : []),
+          ...(quote.status === "REJECTED" && enquiry.status !== "CLOSED"
+            ? [
+                {
+                  label: "Mark as sent",
+                  disabled: !access.can("dms.quotation.send"),
+                  onSelect: () => handleReopen(row),
                 },
               ]
             : []),
@@ -313,7 +355,7 @@ export function QuotationsScreen() {
                   <tr>
                     <th scope="col">Quotation</th>
                     <th scope="col">Type</th>
-                    <th scope="col">Customer</th>
+                    <th scope="col">Company / Contact</th>
                     <th scope="col" className={styles.numericHead}>
                       Amount
                     </th>
@@ -430,7 +472,6 @@ function QuoteRowView({
   menu: ReactNode;
 }) {
   const { quote, enquiry } = row;
-  const status = quoteShownStatus(quote, enquiry);
 
   return (
     <tr className={listStyles.row} data-open={isOpen || undefined} onClick={onSelect}>
@@ -468,12 +509,14 @@ function QuoteRowView({
       <td>
         <div className={listStyles.stack}>
           <span>
-            <span className={styles.status} data-status={status}>
-              {QUOTE_STATUS_LABEL[status]}
+            <span className={styles.status} data-status={quote.status}>
+              {QUOTE_STATUS_LABEL[quote.status]}
             </span>
           </span>
-          {shownOcNumber(quote) && (
-            <span className={`${listStyles.sub} ${styles.nowrap}`}>{shownOcNumber(quote)}</span>
+          {quote.sales_order && (
+            <span className={`${listStyles.sub} ${styles.nowrap}`}>
+              {quote.sales_order.order_no}
+            </span>
           )}
         </div>
       </td>
@@ -496,7 +539,7 @@ function matches({ quote, enquiry }: QuoteRow, query: string): boolean {
     quote.title,
     quote.quote_no,
     quote.reference_no,
-    shownOcNumber(quote),
+    quote.sales_order?.order_no,
     enquiry.customer_name,
     enquiry.enquiry_no,
   ]
@@ -504,6 +547,11 @@ function matches({ quote, enquiry }: QuoteRow, query: string): boolean {
     .join(" ")
     .toLowerCase()
     .includes(needle);
+}
+
+/** A draft or sent quote with no sales order is edited; anything further on is a record. */
+export function isEditable(quote: Quotation): boolean {
+  return (quote.status === "DRAFT" || quote.status === "SENT") && !quote.sales_order;
 }
 
 function PlusIcon() {

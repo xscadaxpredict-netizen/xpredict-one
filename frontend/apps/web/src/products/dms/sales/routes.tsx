@@ -4,9 +4,11 @@ import { allows, useAccess, type Gate } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { NotFoundRoute } from "../../../shell/routing";
 import { CustomersScreen } from "./screens/CustomersScreen";
+import { ContactsScreen } from "./screens/ContactsScreen";
 import { EnquiryListScreen } from "./screens/EnquiryListScreen";
 import { EnquiryFormScreen } from "./screens/EnquiryFormScreen";
-import { ConfirmedOrdersScreen } from "./screens/ConfirmedOrdersScreen";
+import { SalesOrdersScreen } from "./screens/SalesOrdersScreen";
+import { SalesOrderFormScreen } from "./screens/SalesOrderFormScreen";
 import { QuotationsScreen } from "./screens/QuotationsScreen";
 import { QuoteFormScreen } from "./screens/QuoteFormScreen";
 import { TechnoCommercialScreen } from "./screens/TechnoCommercialScreen";
@@ -28,8 +30,11 @@ function ToConsolidatedDashboard({ view }: { view: string }) {
  * buttons and the server check the create / update permissions.
  */
 const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
-  { path: "customers", section: "customer", element: <CustomersScreen /> },
-  { path: "customers/:customerId", section: "customer", element: <CustomersScreen /> },
+  // COMPANIES and CONTACTS, separate sub-modules (2026-11-30); the screen code keeps "customer".
+  { path: "companies", section: "customer", element: <CustomersScreen /> },
+  { path: "companies/:customerId", section: "customer", element: <CustomersScreen /> },
+  { path: "contacts", section: "contact", element: <ContactsScreen /> },
+  { path: "contacts/:contactId", section: "contact", element: <ContactsScreen /> },
   { path: "enquiries", section: "enquiry", element: <EnquiryListScreen /> },
   { path: "enquiries/new", section: "enquiry", element: <EnquiryFormScreen /> },
   { path: "enquiries/:enquiryId/edit", section: "enquiry", element: <EnquiryFormScreen /> },
@@ -38,8 +43,9 @@ const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
   { path: "quotations/new", section: "quotation", element: <QuoteFormScreen /> },
   { path: "quotations/:quoteId/edit", section: "quotation", element: <QuoteFormScreen /> },
   { path: "quotations/:quoteId", section: "quotation", element: <QuotationsScreen /> },
-  { path: "orders", section: "order", element: <ConfirmedOrdersScreen /> },
-  { path: "orders/:quoteId", section: "order", element: <ConfirmedOrdersScreen /> },
+  { path: "orders", section: "order", element: <SalesOrdersScreen /> },
+  { path: "orders/:orderId/edit", section: "order", element: <SalesOrderFormScreen /> },
+  { path: "orders/:orderId", section: "order", element: <SalesOrdersScreen /> },
   { path: "techno-commercial", section: "techno_commercial", element: <TechnoCommercialScreen /> },
   {
     path: "techno-commercial/:documentId",
@@ -59,6 +65,8 @@ export default function SalesRoutes() {
       <Route path="/" element={<SalesLayout />}>
         <Route index element={first ? <Navigate to={first.path} replace /> : <NotFoundRoute />} />
         <Route path="dashboard" element={<ToConsolidatedDashboard view="sales" />} />
+        {/* Sales -> Customers became Companies (2026-11-30): old links still land. */}
+        <Route path="customers/*" element={<Navigate to="../companies" replace />} />
         {permitted.map((page) => (
           <Route key={page.path} path={page.path} element={page.element} />
         ))}

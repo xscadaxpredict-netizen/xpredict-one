@@ -146,7 +146,7 @@ export function RecordPayoutModal({
             </div>
             {record.customer_name && (
               <div className={styles.summaryRow}>
-                <span className={styles.summaryLabel}>Customer / Deal:</span>
+                <span className={styles.summaryLabel}>Company / Deal:</span>
                 <span>{record.customer_name} {record.deal_title ? `(${record.deal_title})` : ""}</span>
               </div>
             )}

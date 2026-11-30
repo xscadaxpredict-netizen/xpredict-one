@@ -234,10 +234,11 @@ export const APP_CATALOG: AppDefinition[] = [
         items: [
           // First (the owner, 2026-11-26): a customer comes before their enquiries.
           // Each on DMS's section tree (`permissions/0029`): shown with its `view`.
-          { label: "Customers", path: "sales/customers", icon: "user", section: "customer", search: "customers" },
+          { label: "Companies", path: "sales/companies", icon: "building", section: "customer", search: "companies" },
+          { label: "Contacts", path: "sales/contacts", icon: "user", section: "contact", search: "contacts" },
           { label: "Enquiries", path: "sales/enquiries", icon: "users", section: "enquiry", search: "enquiries" },
           { label: "Quotations", path: "sales/quotations", icon: "file-text", section: "quotation", search: "quotations" },
-          { label: "Confirmed orders", path: "sales/orders", icon: "clipboard-check", section: "order", search: "orders" },
+          { label: "Sales Orders", path: "sales/orders", icon: "clipboard-check", section: "order", search: "sales orders" },
           { label: "Techno-Commercial", path: "sales/techno-commercial", icon: "file-text", section: "techno_commercial", search: "documents" },
           { label: "Commissions", path: "sales/commissions", icon: "percent", section: "commission" },
         ],

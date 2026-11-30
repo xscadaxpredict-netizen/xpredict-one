@@ -19,7 +19,7 @@ from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS
 from core.organizations.models import Organization, Territory, TerritoryKind
 from core.permissions.models import AppCode
-from products.dms.sales.models import Customer
+from products.dms.sales.models import Company
 from shared.base_models import people_scope, territory_scope
 from tests.test_subtrees import build_tree, found, person
 
@@ -48,7 +48,7 @@ def customers_at(territory_id) -> list[str]:
     try:
         with territory_scope(None), people_scope(None):
             return sorted(
-                Customer.objects.filter(territory_id=territory_id).values_list("name", flat=True)
+                Company.objects.filter(territory_id=territory_id).values_list("name", flat=True)
             )
     finally:
         current_tenant_db.reset(token)
@@ -58,7 +58,7 @@ def file_customer(name, territory_id) -> None:
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:
         with territory_scope(None), people_scope(None):
-            Customer.objects.create(name=name, territory_id=territory_id)
+            Company.objects.create(name=name, territory_id=territory_id)
     finally:
         current_tenant_db.reset(token)
 

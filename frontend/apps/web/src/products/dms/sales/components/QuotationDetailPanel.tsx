@@ -18,13 +18,7 @@ import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { Enquiry, Quotation } from "../api/types";
 import { formatDate } from "../../shared/format/date";
-import {
-  QUOTE_STATUS_LABEL,
-  QUOTE_TYPE_LABEL,
-  money,
-  quoteShownStatus,
-  shownOcNumber,
-} from "./salesWords";
+import { QUOTE_STATUS_LABEL, QUOTE_TYPE_LABEL, money } from "./salesWords";
 import styles from "../screens/Sales.module.css";
 
 type Tab = "details" | "items" | "agent";
@@ -131,23 +125,19 @@ function Fact({ label, wide, children }: { label: string; wide?: boolean; childr
 // ---- Details ---------------------------------------------------------------
 
 function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry }) {
-  const status = quoteShownStatus(quote, enquiry);
-  // What the quote is for: always the enquiry; AMC quotes also the confirmed site.
-  const reference = quote.reference_no ?? enquiry.enquiry_no;
-  const forWhat = quote.site_id
-    ? `${reference}${quote.site_name ? ` · ${quote.site_name}` : ""}`
-    : `${reference} · ${enquiry.customer_name}`;
+  // What the quote is for: always its enquiry (2026-11-28).
+  const forWhat = `${quote.reference_no ?? enquiry.enquiry_no} · ${enquiry.customer_name}`;
 
   return (
     <dl className={styles.details}>
       <Fact label="Quote number">{quote.quote_no}</Fact>
       <Fact label="Status">
-        <span className={styles.status} data-status={status}>
-          {QUOTE_STATUS_LABEL[status]}
+        <span className={styles.status} data-status={quote.status}>
+          {QUOTE_STATUS_LABEL[quote.status]}
         </span>
       </Fact>
       <Fact label="Type">{QUOTE_TYPE_LABEL[quote.type]}</Fact>
-      {shownOcNumber(quote) && <Fact label="OC number">{shownOcNumber(quote)}</Fact>}
+      {quote.sales_order && <Fact label="Sales order">{quote.sales_order.order_no}</Fact>}
       <Fact label="Date">{formatDate(quote.date)}</Fact>
       <Fact label="Amount">
         <span className={styles.amount}>{money(quote.amount)}</span>
@@ -157,9 +147,9 @@ function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry }) 
       <Fact label="Reference" wide>
         {forWhat}
       </Fact>
-      <Fact label="Customer">{enquiry.customer_name}</Fact>
+      <Fact label="Company / Contact">{enquiry.customer_name}</Fact>
       <Fact label="Contact">
-        {[enquiry.customer.contact_person, enquiry.customer.phone].filter(Boolean).join(" · ")}
+        {[enquiry.contact?.name, enquiry.contact?.phone].filter(Boolean).join(" · ")}
       </Fact>
       {quote.terms && (
         <Fact label="Terms" wide>

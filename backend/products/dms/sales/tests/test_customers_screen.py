@@ -108,11 +108,31 @@ def _as(user) -> APIClient:
     return client
 
 
-ACME = {
-    "name": "Acme Foods",
-    "contact_person": "Ravi",
-    "phone": "9000000001",
-    "email": "ravi@acme.example",
+# A customer is a COMPANY; its contacts are their own records (2026-11-30).
+ACME = {"name": "Acme Foods", "email": "ravi@acme.example"}
+RAVI = {"name": "Ravi", "phone": "9000000001", "email": "ravi@acme.example"}
+
+
+def new_company(client, world, body=None, contacts=()):
+    """A company, then each contact made on Sales -> Contacts and attached to it."""
+    company = client.post(
+        f"{world['base']}/customers/directory/", body or ACME, format="json"
+    ).json()
+    made = [
+        client.post(
+            f"{world['base']}/contacts/", {**contact, "company_id": company["id"]}, format="json"
+        ).json()
+        for contact in contacts
+    ]
+    return company, made
+
+MILL_ROAD = {
+    "street1": "12 Mill Road",
+    "street2": "Peenya",
+    "city": "Bengaluru",
+    "state": "Karnataka",
+    "zip_code": "560058",
+    "country": "India",
 }
 
 
@@ -168,51 +188,135 @@ class TestNewCustomer:
         assert resp.status_code == status.HTTP_403_FORBIDDEN
 
 
-class TestTheCustomerHoldsTheContact:
-    def test_a_customer_is_name_contact_phone_email_address_and_pincode(self, world):
-        """City, state, GST and PAN went (2026-11-26); address and pincode came back (27th)."""
+class TestCompaniesAndContacts:
+    def test_a_company_is_name_email_and_two_addresses(self, world):
         resp = _as(world["rep_a"]).post(
             f"{world['base']}/customers/directory/",
-            {**ACME, "address": "12 Mill Road", "pincode": "560001", "gst": "29ABCDE1234F1Z5"},
+            {**ACME, "billing_address": MILL_ROAD, "shipping_address": {"city": "Mysuru"}},
             format="json",
         )
 
         assert resp.status_code == status.HTTP_201_CREATED, resp.content
-        assert set(resp.json()) == {
-            "id",
-            "name",
-            "contact_person",
-            "phone",
-            "email",
-            "address",
-            "pincode",
-            "created_at",
-            "updated_at",
-            "enquiry_count",
-            "order_count",
-        }
-        assert resp.json()["address"] == "12 Mill Road"
+        body = resp.json()
+        assert body["billing_address"] == MILL_ROAD
+        assert body["shipping_address"]["city"] == "Mysuru"
+        assert body["contacts"] == []
 
-    def test_an_enquiry_has_no_contact_details_of_its_own(self, world):
-        """2026-11-27: it reads its customer's; whatever contact fields are sent are ignored."""
+    def test_a_contact_is_made_on_its_own_and_attached_later(self, world):
         client = _as(world["rep_a"])
-        customer = client.post(
-            f"{world['base']}/customers/directory/",
-            {**ACME, "address": "12 Mill Road", "pincode": "560001"},
+        alone = client.post(f"{world['base']}/contacts/", RAVI, format="json")
+        assert alone.status_code == status.HTTP_201_CREATED, alone.content
+        assert alone.json()["company"] is None
+
+        company, _ = new_company(client, world)
+        attached = client.patch(
+            f"{world['base']}/contacts/{alone.json()['id']}/",
+            {"company_id": company["id"]},
             format="json",
-        ).json()
+        )
+
+        assert attached.json()["company"] == {"id": company["id"], "name": "Acme Foods"}
+        listed = client.get(f"{world['base']}/customers/{company['id']}/").json()
+        assert [c["name"] for c in listed["contacts"]] == ["Ravi"]
+
+    def test_a_contact_needs_a_name(self, world):
+        resp = _as(world["rep_a"]).post(
+            f"{world['base']}/contacts/", {"name": "", "phone": "1"}, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    def test_contacts_need_their_own_permission(self, world):
+        resp = _as(world["advisor_a"]).post(f"{world['base']}/contacts/", RAVI, format="json")
+
+        assert resp.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_another_dealers_contact_is_not_found(self, world):
+        mine = _as(world["rep_a"]).post(f"{world['base']}/contacts/", RAVI, format="json").json()
+
+        resp = _as(world["rep_b"]).get(f"{world['base']}/contacts/{mine['id']}/")
+
+        assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_an_enquiry_may_be_for_a_contact_alone(self, world):
+        client = _as(world["rep_a"])
+        ravi = client.post(f"{world['base']}/contacts/", RAVI, format="json").json()
 
         enquiry = client.post(
-            f"{world['base']}/enquiries/",
-            {"customer_id": customer["id"], "phone": "1111111111", "address": "Elsewhere"},
-            format="json",
+            f"{world['base']}/enquiries/", {"contact_id": ravi["id"]}, format="json"
         ).json()
 
-        for field in ("contact_person", "phone", "address", "pincode"):
-            assert field not in enquiry
-        assert enquiry["customer_name"] == "Acme Foods"
-        assert enquiry["customer"]["phone"] == "9000000001"
-        assert enquiry["customer"]["address"] == "12 Mill Road"
+        assert enquiry["customer_id"] is None
+        assert enquiry["customer"] is None
+        assert enquiry["customer_name"] == "Ravi"
+        assert enquiry["contact"]["phone"] == "9000000001"
+
+    def test_an_enquiry_needs_a_company_or_a_contact(self, world):
+        resp = _as(world["rep_a"]).post(
+            f"{world['base']}/enquiries/", {"remarks": "Someone rang"}, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    def test_a_contact_with_a_company_brings_the_company(self, world):
+        client = _as(world["rep_a"])
+        company, (ravi,) = new_company(client, world, contacts=[RAVI])
+
+        enquiry = client.post(
+            f"{world['base']}/enquiries/", {"contact_id": ravi["id"]}, format="json"
+        ).json()
+
+        assert enquiry["customer_id"] == company["id"]
+        assert enquiry["contact_id"] == ravi["id"]
+
+    def test_with_both_the_contact_must_be_attached_to_the_company(self, world):
+        client = _as(world["rep_a"])
+        _acme, (ravi,) = new_company(client, world, contacts=[RAVI])
+        blue, _ = new_company(client, world, {"name": "Blue Hotels"})
+
+        resp = client.post(
+            f"{world['base']}/enquiries/",
+            {"customer_id": blue["id"], "contact_id": ravi["id"]},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    def test_with_no_contact_named_an_enquiry_shows_the_companys_first(self, world):
+        client = _as(world["rep_a"])
+        company, _ = new_company(client, world, contacts=[RAVI, {"name": "Meena"}])
+
+        enquiry = client.post(
+            f"{world['base']}/enquiries/", {"customer_id": company["id"]}, format="json"
+        ).json()
+
+        assert enquiry["contact_id"] is None
+        assert enquiry["contact"]["name"] == "Ravi"
+
+    def test_a_contact_an_enquiry_is_for_alone_cannot_be_deleted(self, world):
+        client = _as(world["rep_a"])
+        ravi = client.post(f"{world['base']}/contacts/", RAVI, format="json").json()
+        client.post(f"{world['base']}/enquiries/", {"contact_id": ravi["id"]}, format="json")
+
+        resp = client.delete(f"{world['base']}/contacts/{ravi['id']}/")
+
+        assert resp.status_code == status.HTTP_409_CONFLICT
+
+    def test_moving_a_contact_away_from_its_enquirys_company_is_refused(self, world):
+        client = _as(world["rep_a"])
+        acme, (ravi,) = new_company(client, world, contacts=[RAVI])
+        blue, _ = new_company(client, world, {"name": "Blue Hotels"})
+        client.post(
+            f"{world['base']}/enquiries/",
+            {"customer_id": acme["id"], "contact_id": ravi["id"]},
+            format="json",
+        )
+
+        resp = client.patch(
+            f"{world['base']}/contacts/{ravi['id']}/", {"company_id": blue["id"]}, format="json"
+        )
+
+        assert resp.status_code == status.HTTP_409_CONFLICT
 
     def test_an_enquiry_needs_a_customer(self, world):
         resp = _as(world["rep_a"]).post(
@@ -288,20 +392,20 @@ class TestEditCustomer:
 
         resp = client.patch(
             f"{world['base']}/customers/{customer['id']}/",
-            {"name": "Acme Foods Pvt Ltd", "phone": "9000000099"},
+            {"name": "Acme Foods Pvt Ltd", "billing_address": {"city": "Hubli"}},
             format="json",
         )
 
         assert resp.status_code == status.HTTP_200_OK, resp.content
         assert resp.json()["name"] == "Acme Foods Pvt Ltd"
-        assert resp.json()["phone"] == "9000000099"
+        assert resp.json()["billing_address"]["city"] == "Hubli"
         assert resp.json()["email"] == "ravi@acme.example"  # untouched fields stay
         assert resp.json()["enquiry_count"] == 1
-        # The enquiry reads its customer (2026-11-27): the new phone AND the new
-        # name show there (it keeps no copy of either, `0022`).
+        # The enquiry reads its customer (2026-11-27): the new name and address
+        # show there (it keeps no copy, `0022`).
         after = client.get(f"{world['base']}/enquiries/{enquiry['id']}/").json()
         assert after["customer_name"] == "Acme Foods Pvt Ltd"
-        assert after["customer"]["phone"] == "9000000099"
+        assert after["customer"]["billing_address"]["city"] == "Hubli"
 
     def test_renaming_onto_another_customers_name_is_refused(self, world):
         client = _as(world["rep_a"])
@@ -390,8 +494,8 @@ class TestTheEnquiryPicker:
 
         assert resp.status_code == status.HTTP_201_CREATED, resp.content
         assert resp.json()["customer_id"] == acme["id"]
-        # The picked customer fills what was left empty.
-        assert resp.json()["customer"]["phone"] == "9000000001"
+        # No contact attached to it: none to show.
+        assert resp.json()["contact"] is None
 
     def test_a_dealership_is_offered_only_its_own(self, world):
         self._two_dealers_customers(world)

@@ -14,6 +14,9 @@ import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 import type { CustomerRecord } from "../api/customers";
 import { formatDate } from "../../shared/format/date";
 import styles from "../screens/Sales.module.css";
+import { firstContact, formatAddress } from "./salesWords";
+import { Link } from "react-router-dom";
+import { useShellContext } from "../../../../shell/context";
 
 interface CustomerPanelProps {
   customer: CustomerRecord;
@@ -23,6 +26,7 @@ interface CustomerPanelProps {
 }
 
 export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
+  const { membership } = useShellContext();
   return (
     <DetailPanel
       label={customer.name}
@@ -31,7 +35,9 @@ export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
         <>
           <div className={panel.heading}>
             <h2 className={panel.name}>{customer.name}</h2>
-            {customer.contact_person && <p className={panel.description}>{customer.contact_person}</p>}
+            {firstContact(customer) && (
+              <p className={panel.description}>{firstContact(customer)?.name}</p>
+            )}
           </div>
           {menu}
         </>
@@ -59,19 +65,45 @@ export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
         {/* THE ONLY PART THAT SCROLLS: header and tabs stay where they are. */}
         <div className={panel.scroll}>
           <dl className={styles.details}>
-            <Fact label="Contact person">{customer.contact_person}</Fact>
-            <Fact label="Phone">{customer.phone}</Fact>
             <Fact label="Email" wide>
               {customer.email}
             </Fact>
-            <Fact label="Address" wide>
-              {customer.address}
+            <Fact label="Billing address" wide>
+              {formatAddress(customer.billing_address)}
             </Fact>
-            <Fact label="Pincode">{customer.pincode}</Fact>
+            <Fact label="Shipping address" wide>
+              {formatAddress(customer.shipping_address)}
+            </Fact>
             <Fact label="Enquiries">{customer.enquiry_count}</Fact>
             <Fact label="Orders">{customer.order_count}</Fact>
             <Fact label="Added">{formatDate(customer.created_at)}</Fact>
           </dl>
+
+          {/* Its contacts (2026-11-30), oldest first: the first is who enquiries show by
+              default. Attached on Sales -> Contacts, each opens there. */}
+          <h3 className={styles.sectionHeading}>Contacts</h3>
+          {customer.contacts.length === 0 ? (
+            <p className={styles.nothing}>
+              No contacts yet. Add one on Sales → Contacts and pick this company.
+            </p>
+          ) : (
+            <ul className={styles.items}>
+              {customer.contacts.map((contact) => (
+                <li key={contact.id} className={styles.item}>
+                  <div className={styles.itemBody}>
+                    <p className={styles.itemTitle}>
+                      <Link to={`/${membership.org_slug}/dms/sales/contacts/${contact.id}`}>
+                        {contact.name}
+                      </Link>
+                    </p>
+                    <p className={styles.itemMeta}>
+                      {[contact.phone, contact.email].filter(Boolean).join(" · ") || "No phone or email"}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </DetailPanel>

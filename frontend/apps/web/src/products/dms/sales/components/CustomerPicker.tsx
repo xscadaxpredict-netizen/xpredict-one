@@ -13,6 +13,7 @@
 
 import { useId, useMemo, useState } from "react";
 import type { Customer } from "../api/types";
+import { firstContact } from "./salesWords";
 import styles from "./CustomerPicker.module.css";
 
 interface CustomerPickerProps {
@@ -92,7 +93,7 @@ export function CustomerPicker({
           aria-controls={listId}
           aria-autocomplete="list"
           className={styles.input}
-          placeholder={all.length ? "Search and pick a customer" : "No customers yet: add one"}
+          placeholder={all.length ? "Search and pick a company" : "No companies yet: add one"}
           value={value}
           disabled={disabled}
           onFocus={() => setOpen(!disabled)}
@@ -134,7 +135,7 @@ export function CustomerPicker({
             >
               <span className={styles.name}>{c.name}</span>
               <span className={styles.meta}>
-                {[c.contact_person, c.phone, c.email].filter(Boolean).join(" · ")}
+                {[firstContact(c)?.name, firstContact(c)?.phone, c.email].filter(Boolean).join(" · ")}
               </span>
             </li>
           ))}
@@ -149,12 +150,12 @@ export function CustomerPicker({
               }}
               onMouseEnter={() => setActive(matches.length)}
             >
-              + Add new customer “{value.trim()}”
+              + Add new company “{value.trim()}”
             </li>
           )}
           {count === 0 && (
             <li className={styles.empty}>
-              {all.length ? "No match." : "No customers yet. Type a name to add the first one."}
+              {all.length ? "No match." : "No companies yet. Type a name to add the first one."}
             </li>
           )}
         </ul>

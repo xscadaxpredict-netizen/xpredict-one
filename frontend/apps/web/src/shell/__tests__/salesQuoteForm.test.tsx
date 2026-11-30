@@ -33,17 +33,19 @@ const ENQUIRY: Enquiry = {
   customer: {
     id: "c1",
     name: "Acme Foods",
-    contact_person: "Ravi",
-    phone: "9000000001",
     email: "",
-    address: "Rajajinagar",
-    pincode: "560010",
+    billing_address: { street1: "Rajajinagar", street2: "", city: "", state: "", zip_code: "560010", country: "" },
+    shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+    contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
     created_at: "",
   },
   remarks: "",
-  status: "PENDING",
+  status: "OPEN",
   confirmed_quote_id: null,
+  contact_id: null,
+  contact: null,
   oc_number: null,
+  sales_order: null,
   followups: [],
   quotes: [],
   created_at: "2026-11-20T10:00:00Z",
@@ -133,63 +135,49 @@ describe("the quote form, opened from an enquiry", () => {
   });
 });
 
-describe("Reference Type and Reference (the owner, 2026-11-27)", () => {
+describe("every quote is for an enquiry; Standard or AMC (the owner, 2026-11-28)", () => {
   const FROM_QUOTATIONS = `/acme-motors/dms/sales/quotations/new?back=${encodeURIComponent(
     "/acme-motors/dms/sales/quotations",
   )}`;
 
-  it("a standard quote is for an enquiry, picked as its Reference", async () => {
+  it("picks the enquiry, and the reference is that enquiry's number", async () => {
     renderRoute({ path: FROM_QUOTATIONS, children: screens });
     const details = await screen.findByRole("region", { name: "Quote details" });
 
-    const referenceType = within(details).getByRole("combobox", { name: "Reference Type" });
-    expect(referenceType).toHaveValue("ENQUIRY");
-    expect(referenceType).toBeDisabled();
-    const reference = within(details).getByRole("combobox", { name: /Reference \*/ });
-    expect(reference).toHaveAttribute("id", "quote-reference-enquiry");
-    expect(await within(reference).findByRole("option", { name: /ENQ\/HO\/26-27\/0007/ })).toBeInTheDocument();
+    expect(within(details).queryByRole("combobox", { name: "Reference Type" })).not.toBeInTheDocument();
+    const enquiry = within(details).getByRole("combobox", { name: /Enquiry \*/ });
+    expect(await within(enquiry).findByRole("option", { name: /ENQ\/HO\/26-27\/0007/ })).toBeInTheDocument();
+    fireEvent.change(enquiry, { target: { value: "e1" } });
+    expect(await within(details).findByLabelText("Reference")).toHaveValue("ENQ/HO/26-27/0007");
   });
 
-  it("an AMC chooses: a confirmed order (the default) or an enquiry", async () => {
-    renderRoute({ path: FROM_QUOTATIONS, children: screens });
-    const details = await screen.findByRole("region", { name: "Quote details" });
-    // Once the form has loaded (it resets itself on load; Q86).
-    await within(details).findByRole("option", { name: /ENQ\/HO\/26-27\/0007/ });
-    await waitFor(() => expect(within(details).getByRole("combobox", { name: "Quote Type" })).toBeEnabled());
-
-    fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
-      target: { value: "AMC" },
-    });
-    const referenceType = within(details).getByRole("combobox", { name: "Reference Type" });
-    expect(referenceType).toBeEnabled();
-    expect(within(referenceType).getAllByRole("option").map((o) => o.textContent)).toEqual([
-      "Order confirmation (OC)",
-      "Enquiry",
-    ]);
-    expect(referenceType).toHaveValue("ORDER_CONFIRMATION");
-    expect(within(details).getByRole("combobox", { name: /Reference \*/ })).toHaveAttribute(
-      "id",
-      "quote-reference-order",
-    );
-
-    fireEvent.change(referenceType, { target: { value: "ENQUIRY" } });
-    expect(within(details).getByRole("combobox", { name: /Reference \*/ })).toHaveAttribute(
-      "id",
-      "quote-reference-enquiry",
-    );
-  });
-
-  it("opened from an enquiry, both are fixed and read only", async () => {
+  it("switches the AMC fields on only for an AMC, on the same enquiry", async () => {
     renderRoute({
       path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
       children: screens,
     });
     const details = await screen.findByRole("region", { name: "Quote details" });
+    await waitFor(() => expect(within(details).getByRole("combobox", { name: "Quote Type" })).toBeEnabled());
 
-    const referenceType = within(details).getByRole("combobox", { name: "Reference Type" });
-    expect(referenceType).toHaveValue("ENQUIRY");
-    expect(referenceType).toBeDisabled();
-    expect(await within(details).findByLabelText("Reference")).toHaveValue("ENQ/HO/26-27/0007");
+    expect(within(details).getByLabelText("AMC Type")).toBeDisabled();
+    expect(within(details).getByLabelText(/Service Interval/)).toBeDisabled();
+
+    fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
+      target: { value: "AMC" },
+    });
+    expect(within(details).getByLabelText("AMC Type")).toBeEnabled();
+    expect(within(details).getByLabelText(/Service Interval/)).toBeEnabled();
+    // Still for the same enquiry, whatever the type.
+    expect(within(details).getByLabelText("Reference")).toHaveValue("ENQ/HO/26-27/0007");
+  });
+
+  it("saves as a draft or sends", async () => {
+    renderRoute({
+      path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
+      children: screens,
+    });
+    expect(await screen.findByRole("button", { name: "Save as Draft" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save and Send" })).toBeInTheDocument();
   });
 });
 

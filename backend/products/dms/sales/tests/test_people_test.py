@@ -46,7 +46,7 @@ from core.organizations.selectors import GRANTS_PREFETCH, resolve_visible_people
 from core.organizations.services import add_position, add_territory, grant_app_access, sign_up
 from core.permissions.models import AppCode, Role
 from products.dms.sales import selectors, services
-from products.dms.sales.models import Customer, Enquiry, Quotation
+from products.dms.sales.models import Company, Enquiry, Quotation
 from shared.base_models import (
     NOT_SET,
     PeopleScopeMissingError,
@@ -452,7 +452,7 @@ class TestCustomers:
         assert response.status_code == 409
         assert response.json()["code"] == "customer_name_taken"
         with territory_scope(None), people_scope(None):
-            assert Customer.objects.filter(name__iexact="Acme Foods").count() == 1
+            assert Company.objects.filter(name__iexact="Acme Foods").count() == 1
 
 
 # ---------------------------------------------------------------------------
@@ -466,7 +466,7 @@ class TestTheScope:
             with pytest.raises(PeopleScopeMissingError):
                 list(Enquiry.objects.all())
             with pytest.raises(PeopleScopeMissingError):
-                list(Customer.objects.all())
+                list(Company.objects.all())
 
     def test_all_territories_skips_both_walls(self, tenant_db):
         w = world()

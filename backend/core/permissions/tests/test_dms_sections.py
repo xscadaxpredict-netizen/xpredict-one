@@ -42,7 +42,17 @@ LINKED = {
     "dms.quotation.print": ("quotation", "print"),
     "dms.order.view": ("order", "view"),
     "dms.order.confirm": ("order", "confirm"),
-    "dms.order.unconfirm": ("order", "unconfirm"),
+    "dms.order.void": ("order", "void"),
+    # The sales order flow (`permissions/0030`, 2026-11-28).
+    "dms.order.create": ("order", "create"),
+    "dms.order.update": ("order", "update"),
+    "dms.order.delete": ("order", "delete"),
+    "dms.quotation.reject": ("quotation", "reject"),
+    # Sales -> Contacts (`permissions/0031`, 2026-11-30).
+    "dms.contact.view": ("contact", "view"),
+    "dms.contact.create": ("contact", "create"),
+    "dms.contact.update": ("contact", "update"),
+    "dms.contact.delete": ("contact", "delete"),
     "dms.techno_commercial.view": ("techno_commercial", "view"),
     "dms.techno_commercial.create": ("techno_commercial", "create"),
     "dms.techno_commercial.update": ("techno_commercial", "update"),
@@ -116,10 +126,11 @@ class TestTheTree:
             ("module", "items", "Items", None),
             ("sub_module", "item", "Items", "items"),
             ("module", "sales", "Sales", None),
-            ("sub_module", "customer", "Customers", "sales"),
+            ("sub_module", "customer", "Companies", "sales"),
+            ("sub_module", "contact", "Contacts", "sales"),
             ("sub_module", "enquiry", "Enquiries", "sales"),
             ("sub_module", "quotation", "Quotations", "sales"),
-            ("sub_module", "order", "Confirmed Orders", "sales"),
+            ("sub_module", "order", "Sales Orders", "sales"),
             ("sub_module", "techno_commercial", "Techno-Commercial", "sales"),
             ("sub_module", "commission", "Commissions", "sales"),
             ("module", "users_and_roles", "Users & Roles", None),
@@ -171,7 +182,6 @@ class TestThePermissions:
             "dms.calculator.manage",
             "dms.enquiry.close",
             "dms.quotation.approve",
-            "dms.order.create",
         } <= unlinked
         assert not unlinked & set(LINKED)
 
@@ -208,14 +218,15 @@ class TestWhoHoldsThem:
             "dms.enquiry.delete",
             "dms.quotation.delete",
             "dms.order.confirm",
-            "dms.order.unconfirm",
+            "dms.order.void",
             "dms.commission.record_payout",
             "dms.techno_commercial.delete",
         } & rep
 
     def test_a_manager_holds_every_sales_permission(self):
         sales = {code for code, (section, _a) in LINKED.items() if section in {
-            "customer", "enquiry", "quotation", "order", "techno_commercial", "commission"
+            "customer", "contact", "enquiry", "quotation", "order", "techno_commercial",
+            "commission",
         }}
 
         assert sales <= held("dms.manager")

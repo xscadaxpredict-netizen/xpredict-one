@@ -27,6 +27,9 @@ export const salesKeys = {
   dealerProfile: () => [...salesKeys.all(), "dealer-profile"] as const,
   products: () => [...salesKeys.all(), "products"] as const,
   commissions: () => [...salesKeys.all(), "commissions"] as const,
+  salesOrders: () => [...salesKeys.all(), "sales-orders"] as const,
+  salesOrder: (orderId: string) => [...salesKeys.salesOrders(), orderId] as const,
+  siteChoices: (orderId: string) => [...salesKeys.salesOrders(), orderId, "sites"] as const,
   technoCommercial: () => [...salesKeys.all(), "techno-commercial"] as const,
   technoCommercialList: (filters?: ListTechnoCommercialFilters) =>
     [...salesKeys.technoCommercial(), "list", filters] as const,

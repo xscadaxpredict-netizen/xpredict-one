@@ -3,7 +3,7 @@ Sales checks its own permissions (`permissions/0029`, 2026-11-28).
 
 Before, several Sales actions borrowed another action's permission: deleting
 an enquiry was `dms.enquiry.close`, deleting a quote `dms.quotation.approve`,
-unconfirming and paying out `dms.order.confirm`, follow-ups
+voiding and paying out `dms.order.confirm`, follow-ups
 `dms.enquiry.update`, editing a quote was checked as `create`. Each now has its
 own. Every test here gives a person a role holding EVERYTHING for the action
 except the one permission under test (refused, 403), then that one too
@@ -23,7 +23,14 @@ from core.accounts.models import User
 from core.organizations.models import ActivationCode, Membership, Organization, TerritoryKind
 from core.organizations.services import add_position, add_territory, grant_app_access, sign_up
 from core.permissions.models import AppCode, Permission, Role, RolePermission
-from products.dms.sales.models import BankAccount, Enquiry, Followup, Quotation
+from products.dms.sales.models import (
+    BankAccount,
+    ConfirmedSite,
+    Enquiry,
+    Followup,
+    Quotation,
+    SalesOrder,
+)
 from shared.base_models import people_scope, territory_scope
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
@@ -220,7 +227,7 @@ class TestQuotations:
             enquiry = enquiry_of(org, client)
             return client.post(
                 f"{base(org)}/enquiries/{enquiry.pk}/quotations/",
-                quote_payload(org, status="QUOTE_SENT"),
+                quote_payload(org, status="SENT"),
                 format="json",
             )
 
@@ -234,7 +241,7 @@ class TestQuotations:
             quote = quote_on(enquiry, status="DRAFT")
             return client.post(
                 f"{base(org)}/enquiries/{enquiry.pk}/quotations/?quote_id={quote.pk}",
-                quote_payload(org, status="QUOTE_SENT"),
+                quote_payload(org, status="SENT"),
                 format="json",
             )
 
@@ -245,11 +252,11 @@ class TestQuotations:
     def test_editing_a_quote_already_sent_needs_no_send(self, org):
         client = person(org, "dms.quotation.view", "dms.quotation.update")
         enquiry = enquiry_of(org, client)
-        quote = quote_on(enquiry, status="QUOTE_SENT")
+        quote = quote_on(enquiry, status="SENT")
 
         response = client.post(
             f"{base(org)}/enquiries/{enquiry.pk}/quotations/?quote_id={quote.pk}",
-            quote_payload(org, status="QUOTE_SENT"),
+            quote_payload(org, status="SENT"),
             format="json",
         )
 
@@ -266,29 +273,108 @@ class TestQuotations:
         )
 
 
+def order_on(enquiry, quote, status="DRAFT"):
+    """A sales order on `quote`, made directly (the service is tested elsewhere)."""
+    with territory_scope(None), people_scope(None):
+        # A confirmed order has its site (a database check).
+        site = ConfirmedSite.objects.create(enquiry=enquiry) if status == "CONFIRMED" else None
+        return SalesOrder.objects.create(
+            enquiry=enquiry,
+            quotation=quote,
+            site=site,
+            order_no=f"OC/TEST/{uuid.uuid4().hex[:12]}",
+            order_type="STANDARD",
+            status=status,
+        )
+
+
+class TestQuoteMoves:
+    def test_reject_needs_its_own_not_update(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            quote = quote_on(enquiry, status="SENT")
+            url = f"{base(org)}/enquiries/{enquiry.pk}/quotations/{quote.pk}/reject/"
+            return client.post(url, {}, format="json")
+
+        refused_then_allowed(
+            org, "dms.quotation.reject", ["dms.quotation.view", "dms.quotation.update"], call
+        )
+
+    def test_reopen_is_sending_again(self, org):
+        def call(client):
+            enquiry = enquiry_of(org, client)
+            quote = quote_on(enquiry, status="REJECTED")
+            url = f"{base(org)}/enquiries/{enquiry.pk}/quotations/{quote.pk}/reopen/"
+            return client.post(url, {}, format="json")
+
+        refused_then_allowed(
+            org, "dms.quotation.send", ["dms.quotation.view", "dms.quotation.reject"], call
+        )
+
+
 class TestOrders:
-    def test_unconfirm_needs_its_own_not_confirm(self, org):
+    def test_convert_needs_order_create(self, org):
         def call(client):
-            enquiry = enquiry_of(org, client, status="CONFIRMED")
-            return client.post(f"{base(org)}/enquiries/{enquiry.pk}/unconfirm/", {}, format="json")
+            enquiry = enquiry_of(org, client)
+            quote = quote_on(enquiry, status="SENT")
+            url = f"{base(org)}/enquiries/{enquiry.pk}/quotations/{quote.pk}/convert/"
+            return client.post(url, {}, format="json")
 
         refused_then_allowed(
-            org, "dms.order.unconfirm", ["dms.order.view", "dms.order.confirm"], call
+            org, "dms.order.create", ["dms.quotation.view", "dms.quotation.update"], call
         )
 
-    def test_unconfirming_an_amc_needs_unconfirm_too(self, org):
-        def call(client):
-            enquiry = enquiry_of(org, client, status="CONFIRMED")
-            quote = quote_on(enquiry, status="CONFIRMED", quote_type="AMC")
-            return client.post(
-                f"{base(org)}/enquiries/{enquiry.pk}/quotations/{quote.pk}/unconfirm-amc/",
-                {},
-                format="json",
-            )
-
+    def test_the_list_needs_order_view(self, org):
         refused_then_allowed(
-            org, "dms.order.unconfirm", ["dms.order.view", "dms.order.confirm"], call
+            org,
+            "dms.order.view",
+            ["dms.quotation.view"],
+            lambda c: c.get(f"{base(org)}/sales-orders/"),
         )
+
+    def _order(self, org, client, status="DRAFT"):
+        enquiry = enquiry_of(org, client)
+        quote = quote_on(enquiry, status="SENT")
+        return f"{base(org)}/sales-orders/{order_on(enquiry, quote, status).pk}/"
+
+    def test_editing_a_draft_needs_order_update(self, org):
+        refused_then_allowed(
+            org,
+            "dms.order.update",
+            ["dms.order.view", "dms.order.create"],
+            lambda c: c.patch(self._order(org, c), {"notes": "x"}, format="json"),
+        )
+
+    def test_deleting_a_draft_needs_order_delete(self, org):
+        refused_then_allowed(
+            org,
+            "dms.order.delete",
+            ["dms.order.view", "dms.order.update"],
+            lambda c: c.delete(self._order(org, c)),
+        )
+
+    def test_confirm_needs_order_confirm(self, org):
+        refused_then_allowed(
+            org,
+            "dms.order.confirm",
+            ["dms.order.view", "dms.order.update"],
+            lambda c: c.post(f"{self._order(org, c)}confirm/", {}, format="json"),
+        )
+
+    def test_void_needs_its_own_not_confirm(self, org):
+        refused_then_allowed(
+            org,
+            "dms.order.void",
+            ["dms.order.view", "dms.order.confirm"],
+            lambda c: c.post(f"{self._order(org, c, 'CONFIRMED')}void/", {}, format="json"),
+        )
+
+    def test_another_persons_order_is_not_found(self, org):
+        owner_of_it = person(org, "dms.order.view")
+        url = self._order(org, owner_of_it)
+        stranger = person(org, "dms.order.view")
+        assert owner_of_it.get(url).status_code == 200
+        assert stranger.get(url).status_code == 404
 
 
 class TestCommissions:

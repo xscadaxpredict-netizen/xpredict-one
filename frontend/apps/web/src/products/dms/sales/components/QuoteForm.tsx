@@ -13,7 +13,6 @@ import type {
   Enquiry,
   QuotationItem,
   QuoteType,
-  QuoteReferenceType,
   AmcType,
 } from "../api/types";
 import {
@@ -24,7 +23,6 @@ import {
   useSaveQuotation,
 } from "../hooks/useEnquiries";
 import { useDialog } from "../../shared/hooks/useDialog";
-import { useSites } from "../../site-services/hooks/useSiteServices";
 import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { ArrowLeftIcon } from "lucide-react";
@@ -33,31 +31,22 @@ import styles from "./QuoteForm.module.css";
 import { fieldLabel, serverFieldErrors, validateQuote, type FieldErrors } from "./quoteValidation";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { formatDate } from "../../shared/format/date";
+import { formatAddress } from "./salesWords";
 
 interface QuoteFormProps {
   /** Cancel, the back arrow, and a successful save: back where the person came from. */
   onClose: () => void;
   enquiryId?: string; // Optional: If missing, show enquiry selector
-  /** AMC quotes: the confirmed site (OC) the quote is for. */
-  siteId?: string;
   existingQuoteId?: string; // If provided, we are editing.
   /**
-   * The quote types this screen may create; the first is preselected. WHAT A
-   * QUOTE IS FOR follows its type: a standard quote is raised on an open
-   * enquiry (["STANDARD"]). An AMC quote is for a confirmed order / OC
-   * (["AMC"]) or, from the Quotations page (both types), for a
-   * confirmed order OR an open enquiry --- the user chooses. The server enforces
-   * the same rules. Editing keeps the saved type and reference.
+   * The quote types this screen may create; the first is preselected. EVERY
+   * QUOTE IS FOR AN ENQUIRY (the owner, 2026-11-28), Standard or AMC alike, and
+   * its reference is that enquiry's number. Editing keeps the saved type.
    */
   allowedTypes?: readonly QuoteType[];
 }
 
 const ALL_QUOTE_TYPES: readonly QuoteType[] = ["STANDARD", "AMC"];
-
-const REFERENCE_TYPE_LABELS: Record<QuoteReferenceType, string> = {
-  ENQUIRY: "Enquiry",
-  ORDER_CONFIRMATION: "Order confirmation (OC)",
-};
 
 // The picker's words (the owner, 2026-11-27: "Standard Quote", not "Quotation").
 const QUOTE_TYPE_LABELS: Record<QuoteType, string> = {
@@ -80,7 +69,6 @@ const EMPTY_ITEM: QuotationItem = {
 export function QuoteForm({
   onClose,
   enquiryId,
-  siteId,
   existingQuoteId,
   allowedTypes = ALL_QUOTE_TYPES,
 }: QuoteFormProps) {
@@ -95,13 +83,6 @@ export function QuoteForm({
   const { membership } = useShellContext();
 
   const [selectedEnquiryId, setSelectedEnquiryId] = useState(enquiryId || "");
-  // AN AMC FROM THE QUOTATIONS PAGE is for either a confirmed order (its site,
-  // referenced by OC number) or an open enquiry (a site we have not sold,
-  // referenced by enquiry number). Standard quotes are always for an
-  // open enquiry.
-  const [amcTarget, setAmcTarget] = useState<"site" | "enquiry">("site");
-  const [selectedSiteId, setSelectedSiteId] = useState(siteId || "");
-  const { data: sites } = useSites();
   const currentEnquiry = enquiries?.find((e) => e.id === selectedEnquiryId);
   const existingQuote = currentEnquiry?.quotes.find((q) => q.id === existingQuoteId);
   // SENDING is its own permission (`permissions/0029`): a new quote or a draft
@@ -114,43 +95,9 @@ export function QuoteForm({
   // and the form-reset effect below must not re-run (and wipe input) because of it.
   const defaultType: QuoteType = allowedTypes[0] ?? "STANDARD";
   const [quoteType, setQuoteType] = useState<QuoteType>(defaultType);
-  // An AMC quote references a site when the page passed one, the user picked a
-  // confirmed order, or the saved quote already has one.
-  // A won enquiry's AMC is always on its order (the server attaches the site),
-  // so Create AMC quote from Confirmed Orders reads as "on the order" too.
-  const amcOnSite =
-    quoteType === "AMC" &&
-    Boolean(
-      siteId ||
-        selectedSiteId ||
-        existingQuote?.site_id ||
-        (enquiryId && currentEnquiry?.status === "CONFIRMED"),
-    );
+  /** Standard or AMC: the AMC fields below are on only for an AMC (2026-11-28). */
+  const changeQuoteType = (next: QuoteType) => setQuoteType(next);
 
-  // REFERENCE TYPE (the owner, 2026-11-27): what the quote is for, shown as its
-  // own field. A standard quote is always for an enquiry; an AMC is for a
-  // confirmed order (OC) or an enquiry. Fixed when the page fixed the quote.
-  const referenceFixed = Boolean(enquiryId || existingQuote);
-  const referenceType: QuoteReferenceType =
-    quoteType === "AMC" && (referenceFixed ? amcOnSite : amcTarget === "site")
-      ? "ORDER_CONFIRMATION"
-      : "ENQUIRY";
-
-  /** Switching type changes what the quote is for, so a picked target is cleared. */
-  const changeQuoteType = (next: QuoteType) => {
-    setQuoteType(next);
-    if (!enquiryId && !existingQuote) {
-      setSelectedEnquiryId("");
-      setSelectedSiteId("");
-      setAmcTarget("site");
-    }
-  };
-
-  const chooseAmcTarget = (next: "site" | "enquiry") => {
-    setAmcTarget(next);
-    setSelectedEnquiryId("");
-    setSelectedSiteId("");
-  };
   // Agent / channel-partner commission is for standard quotes only --- never an
   // AMC. The backend enforces the same rule on save.
   const commissionApplies = quoteType === "STANDARD";
@@ -197,8 +144,8 @@ export function QuoteForm({
   // The VALUE is never read -- `submitStatusRef` below is what the submit
   // handler reads, because a state update is not visible to the handler that
   // triggered it. Only the setter is kept, so the state still drives renders.
-  const [, setSubmitStatus] = useState<"DRAFT" | "QUOTE_SENT">("QUOTE_SENT");
-  const submitStatusRef = useRef<"DRAFT" | "QUOTE_SENT">("QUOTE_SENT");
+  const [, setSubmitStatus] = useState<"DRAFT" | "SENT">("SENT");
+  const submitStatusRef = useRef<"DRAFT" | "SENT">("SENT");
 
   // ---- Initialise the form ONCE per opening -------------------------------
   // It used to re-run whenever the bank list, the profile or the enquiries
@@ -228,9 +175,9 @@ export function QuoteForm({
     setFromState(from?.state || dealerProfile?.state || "");
 
     setToName(enquiry?.customer_name || "");
-    setToAddress(to?.address || enquiry?.customer.address || "");
-    setToContactPerson(to?.contact_person || enquiry?.customer.contact_person || "");
-    setToPhone(to?.phone || enquiry?.customer.phone || "");
+    setToAddress(to?.address || formatAddress(enquiry?.customer?.billing_address));
+    setToContactPerson(to?.contact_person || enquiry?.contact?.name || "");
+    setToPhone(to?.phone || enquiry?.contact?.phone || "");
     setToEmail(to?.email || "");
     setToGst(to?.gst || "");
     setToPan(to?.pan || "");
@@ -406,13 +353,13 @@ export function QuoteForm({
         enquiryId: selectedEnquiryId,
         existingQuoteId,
         body: {
-          site_id: quoteType === "AMC" ? siteId || selectedSiteId || existingQuote?.site_id || null : null,
           title,
           quote_no: quoteNo,
           type: quoteType,
           amc_type: quoteType === "AMC" ? amcType : undefined,
           service_interval: quoteType === "AMC" ? serviceInterval : "",
-          status: existingQuote?.status === "DRAFT" ? submitStatusRef.current : (existingQuote?.status || submitStatusRef.current),
+          // "Save as Draft" or "Save and Send"; a sent quote stays sent (the server's rule).
+          status: submitStatusRef.current,
           from_details: { 
             company_name: fromName, 
             address: fromAddress,
@@ -507,31 +454,8 @@ export function QuoteForm({
                 ))}
               </select>
             </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="quote-reference-type">Reference Type</label>
-              <select
-                id="quote-reference-type"
-                className={styles.select}
-                value={referenceType}
-                onChange={(e) =>
-                  chooseAmcTarget(e.target.value === "ORDER_CONFIRMATION" ? "site" : "enquiry")
-                }
-                // Only an AMC being created chooses; a standard quote is always
-                // for an enquiry, and a saved quote keeps what it is for.
-                disabled={referenceFixed || quoteType !== "AMC"}
-              >
-                {quoteType === "AMC" && (
-                  <option value="ORDER_CONFIRMATION">{REFERENCE_TYPE_LABELS.ORDER_CONFIRMATION}</option>
-                )}
-                <option value="ENQUIRY">{REFERENCE_TYPE_LABELS.ENQUIRY}</option>
-              </select>
-            </div>
-            {/* REFERENCE: what the quote is for, when the page that opened the
-                form fixed it (an enquiry, or for an AMC on the AMC page a
-                confirmed order). Read only; it replaces the box that sat above
-                the form (the owner, 2026-11-26). When nothing is fixed, the
-                pickers below choose it instead. */}
-            {(enquiryId || existingQuote) && currentEnquiry && (
+            {/* REFERENCE: always the enquiry's number (the owner, 2026-11-28), read only. */}
+            {currentEnquiry && (
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="quote-reference">
                   Reference
@@ -539,11 +463,7 @@ export function QuoteForm({
                 <input
                   id="quote-reference"
                   className={styles.input}
-                  value={
-                    amcOnSite
-                      ? `${existingQuote?.reference_no || currentEnquiry.oc_number || "—"} (confirmed order)`
-                      : existingQuote?.reference_no || currentEnquiry.enquiry_no || "—"
-                  }
+                  value={existingQuote?.reference_no || currentEnquiry.enquiry_no || "—"}
                   readOnly
                   disabled
                 />
@@ -560,47 +480,10 @@ export function QuoteForm({
               </div>
             )}
             
-            {/* REFERENCE, when the page did not fix it: the picker for the chosen
-                Reference Type -- a confirmed order or an open enquiry. */}
-            {!enquiryId && !existingQuote && quoteType === "AMC" && amcTarget === "site" && (
-              <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
-                <label className={styles.label} htmlFor="quote-reference-order">
-                  Reference <span style={{ color: "red" }}>*</span>
-                </label>
-                <select
-                  id="quote-reference-order"
-                  required
-                  className={styles.select}
-                  {...inv("enquiry")}
-                  value={selectedSiteId}
-                  onChange={(e) => {
-                    const site = sites?.find((x) => x.id === e.target.value);
-                    setSelectedSiteId(site?.id ?? "");
-                    setSelectedEnquiryId(site?.enquiry_id ?? "");
-                  }}
-                >
-                  <option value="" disabled>Select a confirmed order...</option>
-                  {/* Confirmed orders with no active AMC: one confirmed AMC per site. */}
-                  {(sites ?? [])
-                    .filter(
-                      (site) =>
-                        site.oc_number &&
-                        !site.quotes.some((q) => q.type === "AMC" && q.status === "CONFIRMED"),
-                    )
-                    .map((site) => (
-                      <option key={site.id} value={site.id}>
-                        {[site.oc_number, site.customer_name, site.site_name].filter(Boolean).join(" · ")}
-                      </option>
-                    ))}
-                </select>
-                {msg("enquiry")}
-              </div>
-            )}
-
-            {!enquiryId && !existingQuote && (quoteType !== "AMC" || amcTarget === "enquiry") && (
+            {!enquiryId && !existingQuote && (
               <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
                 <label className={styles.label} htmlFor="quote-reference-enquiry">
-                  Reference <span style={{ color: "red" }}>*</span>
+                  Enquiry <span style={{ color: "red" }}>*</span>
                 </label>
                 <select
                   id="quote-reference-enquiry"
@@ -611,7 +494,7 @@ export function QuoteForm({
                   onChange={(e) => setSelectedEnquiryId(e.target.value)}
                 >
                   <option value="" disabled>Select an enquiry...</option>
-                  {/* Only open enquiries (a won one takes no new sales quote), grouped by
+                  {/* Only enquiries not closed (a won one takes no new quote), grouped by
                       customer, newest first. The enquiry number tells a customer's
                       several enquiries apart; date, contact and remark help recognise them. */}
                   {groupOpenEnquiries(enquiries ?? []).map(([customer, list]) => (
@@ -621,7 +504,7 @@ export function QuoteForm({
                           {[
                             enq.enquiry_no,
                             formatDate(enq.created_at),
-                            enq.customer.contact_person,
+                            enq.contact?.name,
                             enq.remarks ? `"${enq.remarks}"` : "",
                           ].filter(Boolean).join(" · ")}
                         </option>
@@ -633,36 +516,39 @@ export function QuoteForm({
               </div>
             )}
 
-            {/* AMC Specific Fields */}
-            {quoteType === "AMC" && (
+            {/* AMC FIELDS: on for an AMC, greyed for a Standard quote (2026-11-28). */}
               <>
                 <div className={styles.field}>
-                  <label className={styles.label}>AMC Type</label>
+                  <label className={styles.label} htmlFor="quote-amc-type">AMC Type</label>
                   <select
+                    id="quote-amc-type"
                     className={styles.select}
-                    value={amcType}
+                    value={quoteType === "AMC" ? amcType : ""}
                     onChange={(e) => setAmcType(e.target.value as AmcType)}
+                    disabled={quoteType !== "AMC"}
                   >
+                    {quoteType !== "AMC" && <option value="">Not an AMC</option>}
                     <option value="COMPREHENSIVE">Comprehensive</option>
                     <option value="NON_COMPREHENSIVE">Non-Comprehensive</option>
                   </select>
                 </div>
                 <div className={styles.field}>
-                  <label className={styles.label}>
-                                      Service Interval <span style={{ color: "red" }}>*</span>
-                                  </label>
+                  <label className={styles.label} htmlFor="quote-service-interval">
+                    Service Interval {quoteType === "AMC" && <span style={{ color: "red" }}>*</span>}
+                  </label>
                   <input
-                    required
+                    id="quote-service-interval"
+                    required={quoteType === "AMC"}
                     className={styles.input}
                     {...inv("service_interval")}
-                    value={serviceInterval}
+                    value={quoteType === "AMC" ? serviceInterval : ""}
                     onChange={(e) => setServiceInterval(e.target.value)}
-                    placeholder="e.g. 3 Months"
+                    placeholder={quoteType === "AMC" ? "e.g. 3 Months" : "Not an AMC"}
+                    disabled={quoteType !== "AMC"}
                   />
                   {msg("service_interval")}
                 </div>
               </>
-            )}
             
             <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
               <label className={styles.label}>
@@ -732,12 +618,12 @@ export function QuoteForm({
             {/* To Details */}
             <div className={page.card}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h3 className={page.cardTitle}>To (Customer)</h3>
+                <h3 className={page.cardTitle}>To (Company / Contact)</h3>
                 <span style={{ fontSize: "0.72rem", color: "var(--color-text-3, #64748b)" }}>Name from the enquiry · other details editable</span>
               </div>
               <div className={styles.field}>
                 <label className={styles.label}>
-                  Customer Name <span style={{ color: "red" }}>*</span>
+                  Company / Contact Name <span style={{ color: "red" }}>*</span>
                 </label>
                 <input
                   {...inv("to_details.company_name")}
@@ -1112,11 +998,15 @@ export function QuoteForm({
               type="submit"
               form="quote-form"
               className={page.btnPrimary}
-              onClick={() => { submitStatusRef.current = "QUOTE_SENT"; setSubmitStatus("QUOTE_SENT"); }}
+              onClick={() => { submitStatusRef.current = "SENT"; setSubmitStatus("SENT"); }}
               disabled={saveQuote.isPending || !canFinalize}
               title={canFinalize ? undefined : "You can save drafts but not send quotes."}
             >
-              {saveQuote.isPending ? "Saving..." : "Save & Finalize"}
+              {saveQuote.isPending
+                ? "Saving..."
+                : existingQuote && existingQuote.status !== "DRAFT"
+                  ? "Save"
+                  : "Save and Send"}
             </button>
           </div>
           <button type="button" className={page.btnSecondary} onClick={onClose} disabled={saveQuote.isPending}>
@@ -1138,10 +1028,10 @@ function TrashIcon() {
   );
 }
 
-/** Open enquiries grouped by customer name; customers and their enquiries newest first. */
+/** Enquiries not closed, grouped by customer name; customers and their enquiries newest first. */
 function groupOpenEnquiries(enquiries: readonly Enquiry[]): [string, Enquiry[]][] {
   const open = enquiries
-    .filter((e) => e.status !== "CONFIRMED")
+    .filter((e) => e.status !== "CLOSED")
     .slice()
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
   const groups = new Map<string, Enquiry[]>();

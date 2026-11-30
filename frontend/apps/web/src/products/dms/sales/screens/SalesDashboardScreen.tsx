@@ -29,8 +29,9 @@ export function SalesDashboardScreen() {
   // Metrics computation
   const metrics = useMemo(() => {
     const total = enquiries.length;
-    const pending = enquiries.filter((e) => e.status === "PENDING").length;
-    const confirmed = enquiries.filter((e) => e.status === "CONFIRMED").length;
+    // Still in play: open or quoted (2026-11-28).
+    const pending = enquiries.filter((e) => e.status === "OPEN" || e.status === "QUOTED").length;
+    const confirmed = enquiries.filter((e) => e.status === "CLOSED").length;
     const lost = enquiries.filter((e) => e.status === "LOST").length;
     const conversionRate = total > 0 ? ((confirmed / total) * 100).toFixed(1) : "0.0";
 
@@ -56,7 +57,7 @@ export function SalesDashboardScreen() {
 
     enquiries.forEach((enquiry) => {
       // Followups
-      if (enquiry.status === "PENDING" && enquiry.followups && enquiry.followups.length > 0) {
+      if ((enquiry.status === "OPEN" || enquiry.status === "QUOTED") && enquiry.followups && enquiry.followups.length > 0) {
         enquiry.followups.forEach((fu) => {
           if (fu.next_followup_date) {
             const isOverdue = fu.next_followup_date < todayStr;
@@ -65,7 +66,7 @@ export function SalesDashboardScreen() {
               urgentFollowups.push({
                 enquiryId: enquiry.id,
                 customerName: enquiry.customer_name,
-                phone: enquiry.customer.phone || "No phone",
+                phone: enquiry.contact?.phone || "No phone",
                 date: fu.next_followup_date,
                 remarks: fu.remarks || "Follow-up scheduled",
                 isOverdue,
@@ -80,16 +81,16 @@ export function SalesDashboardScreen() {
         enquiry.quotes.forEach((quote) => {
           totalQuotesCount += 1;
           if (quote.status === "DRAFT") draftQuotes += 1;
-          else if (quote.status === "QUOTE_SENT") sentQuotes += 1;
+          else if (quote.status === "SENT") sentQuotes += 1;
           else if (quote.status === "CONFIRMED") confirmedQuotes += 1;
-          else if (quote.status === "REJECTED" || quote.status === "EXPIRED") rejectedQuotes += 1;
+          else if (quote.status === "REJECTED") rejectedQuotes += 1;
 
           // Estimate quote amount
           const quoteTotal = Number(quote.amount) || (quote.items ? quote.items.reduce((sum: number, item) => sum + (Number(item.base_price || 0) * (Number(item.quantity) || 1)), 0) : 0);
 
           if (quote.status === "CONFIRMED") {
             bookedRevenue += quoteTotal;
-          } else if (quote.status !== "REJECTED" && quote.status !== "EXPIRED") {
+          } else if (quote.status !== "REJECTED") {
             pipelineValue += quoteTotal;
           }
         });
@@ -151,7 +152,7 @@ export function SalesDashboardScreen() {
             <TagIcon size={15} /> All Enquiries
           </Link>
           <Link to={`${modulePath}/orders`} className={styles.secondaryBtn}>
-            <CheckSquareIcon size={15} /> Confirmed Orders
+            <CheckSquareIcon size={15} /> Sales Orders
           </Link>
           <button onClick={() => void navigate(`${modulePath}/enquiries`)} className={styles.primaryBtn}>
             <PlusIcon size={15} /> New Enquiry
@@ -171,7 +172,7 @@ export function SalesDashboardScreen() {
           </div>
           <div className={styles.kpiValue}>{metrics.total}</div>
           <div className={styles.kpiFooter}>
-            <span className={`${styles.kpiBadge} ${styles.badgePending}`}>{metrics.pending} Pending</span>
+            <span className={`${styles.kpiBadge} ${styles.badgePending}`}>{metrics.pending} Open</span>
             <span className={`${styles.kpiBadge} ${styles.badgeSuccess}`}>{metrics.confirmed} Confirmed</span>
             {metrics.lost > 0 && (
               <span className={`${styles.kpiBadge} ${styles.badgeLost}`}>{metrics.lost} Lost</span>
@@ -341,7 +342,7 @@ export function SalesDashboardScreen() {
             <table className={styles.table}>
               <thead>
                 <tr>
-                  <th>Customer Name</th>
+                  <th>Company / Contact</th>
                   <th>Contact Person</th>
                   <th>Phone</th>
                   <th>Status</th>
@@ -353,12 +354,12 @@ export function SalesDashboardScreen() {
                 {metrics.recent.map((e) => (
                   <tr key={e.id}>
                     <td style={{ fontWeight: 600 }}>{e.customer_name}</td>
-                    <td>{e.customer.contact_person || "—"}</td>
-                    <td>{e.customer.phone || "—"}</td>
+                    <td>{e.contact?.name || "—"}</td>
+                    <td>{e.contact?.phone || "—"}</td>
                     <td>
                       <span
                         className={`${styles.kpiBadge} ${
-                          e.status === "CONFIRMED"
+                          e.status === "CLOSED"
                             ? styles.badgeSuccess
                             : e.status === "LOST"
                             ? styles.badgeLost

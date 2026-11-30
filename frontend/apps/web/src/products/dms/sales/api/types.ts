@@ -9,16 +9,50 @@
 
 // ---- Enquiry ---------------------------------------------------------------
 
-export type EnquiryStatus = "PENDING" | "CONFIRMED" | "LOST";
+/**
+ * WORKED OUT BY THE SERVER, never set by a screen (2026-11-28): Closed with a
+ * confirmed sales order, Lost when every quote is rejected, Quoted with a draft
+ * or sent quote, Open otherwise.
+ */
+export type EnquiryStatus = "OPEN" | "QUOTED" | "CLOSED" | "LOST";
 
+/** The live (draft or confirmed) sales order of an enquiry or a quote. */
+export interface SalesOrderSummary {
+  id: string;
+  order_no: string;
+  status: SalesOrderStatus;
+}
+
+/** An address block, Zoho's (2026-11-30). Every part may be blank. */
+export interface Address {
+  street1: string;
+  street2: string;
+  city: string;
+  state: string;
+  zip_code: string;
+  country: string;
+}
+
+/** A person at a customer: the minimal set the owner chose (2026-11-30). */
+export interface Contact {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+}
+
+/**
+ * A CUSTOMER IS A COMPANY WITH CONTACTS (2026-11-30): its name (the only
+ * required field), email, billing and shipping addresses, and contacts
+ * (oldest first). Screens keep saying "Customer".
+ */
 export interface Customer {
   id: string;
   name: string;
-  contact_person: string;
-  phone: string;
   email: string;
-  address: string;
-  pincode: string;
+  billing_address: Address;
+  shipping_address: Address;
+  contacts: Contact[];
   created_at: string;
 }
 
@@ -26,19 +60,26 @@ export interface Enquiry {
   id: string;
   /** The enquiry's own number, e.g. ENQ/26-27/0042 --- unique per dealership. */
   enquiry_no: string;
-  customer_id: string;
-  /** The name the enquiry was raised under. */
+  /** Its company; null for an enquiry for a contact alone (2026-11-30). */
+  customer_id: string | null;
+  /** WHO IT IS FOR, by name: the company's, else the contact's. */
   customer_name: string;
   /**
    * WHO, AND HOW TO REACH THEM (2026-11-27): the customer's details. The
    * enquiry keeps no contact person, phone, address or pincode of its own.
    */
-  customer: Customer;
+  customer: Customer | null;
+  /** The contact named on the enquiry, else the company's first; null with none. */
+  contact: Contact | null;
+  /** The contact actually named (null: none chosen, the first is shown). */
+  contact_id: string | null;
   remarks: string;
   source?: string;
   status: EnquiryStatus;
   confirmed_quote_id: string | null;
+  /** The confirmed sales order's number; null until the enquiry is closed. */
   oc_number: string | null;
+  sales_order: SalesOrderSummary | null;
   agent_id?: string | null;
   agent_name?: string;
   lead_fee?: number;
@@ -96,6 +137,8 @@ export interface NewEnquiry {
   /** The picked customer (the New Enquiry page picks; it never types one). */
   customer_id?: string | null;
   customer_name?: string;
+  /** One of the customer's contacts (optional). */
+  contact_id?: string | null;
   remarks: string;
   followup_remarks: string;
   /** null: no next follow-up date. */
@@ -123,8 +166,8 @@ export interface NewFollowup {
 
 /** STANDARD or AMC (2026-11-27; STANDARD was NORMAL, and spares quotes became STANDARD). */
 export type QuoteType = "STANDARD" | "AMC";
-/** What a quote is for: an enquiry, or a confirmed order (its OC). Never neither. */
-export type QuoteReferenceType = "ENQUIRY" | "ORDER_CONFIRMATION";
+/** Draft -> Sent -> Confirmed (by its sales order) / Rejected (2026-11-28). */
+export type QuotationStatus = "DRAFT" | "SENT" | "CONFIRMED" | "REJECTED";
 /** A PRODUCT's kind (unchanged): a machine, a spare part, or an AMC plan. */
 export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
 
@@ -155,21 +198,12 @@ export interface AddressDetails {
 
 export interface Quotation {
   id: string;
-  /** What the quote is for: always the enquiry; AMC quotes also the confirmed site (OC). */
+  /** What the quote is for: always its enquiry (2026-11-28). */
   enquiry_id?: string;
-  site_id?: string | null;
-  site_name?: string | null;
-  /**
-   * WHAT THE QUOTE IS FOR, as a number (stored, 2026-11-26): the enquiry's
-   * number, or for an AMC on a confirmed order that order's OC. Null if none.
-   */
+  /** Its enquiry's number, Standard and AMC alike. */
   reference_no?: string | null;
-  /**
-   * The quote's OWN order confirmation number once confirmed -- one OC series
-   * for a machine order and an AMC contract (2026-11-26). Null until confirmed.
-   */
-  oc_number?: string | null;
-  reference_type: QuoteReferenceType;
+  /** Its live sales order, once converted. */
+  sales_order: SalesOrderSummary | null;
   title: string;
   quote_no: string;
   amount: number;
@@ -177,7 +211,7 @@ export interface Quotation {
   type: QuoteType;
   amc_type?: AmcType | null;
   service_interval?: string | null;
-  status: "DRAFT" | "QUOTE_SENT" | "CONFIRMED" | "REJECTED" | "EXPIRED";
+  status: QuotationStatus;
   from_details: AddressDetails;
   to_details: AddressDetails;
   selected_bank_id: string;
@@ -197,14 +231,13 @@ export interface Quotation {
 }
 
 export interface NewQuotation {
-  /** AMC quotes only: the confirmed site the quote is for. */
-  site_id?: string | null;
   title: string;
   quote_no: string;
   type: QuoteType;
   amc_type?: AmcType | null;
   service_interval?: string | null;
-  status: "DRAFT" | "QUOTE_SENT" | "CONFIRMED" | "REJECTED" | "EXPIRED";
+  /** "Save as Draft" or "Save and Send"; the server decides the rest. */
+  status: "DRAFT" | "SENT";
   from_details: AddressDetails;
   to_details: AddressDetails;
   selected_bank_id: string;
@@ -320,4 +353,97 @@ export interface QuotationDependencies {
   /** Set when the quote cannot be deleted at all; the reason is shown as-is. */
   blocked_reason: string | null;
   has_dependents: boolean;
+}
+
+// ---- Sales order (the CO, 2026-11-28) ---------------------------------------
+
+/** Draft -> Confirmed -> Void. Invoiced and Paid come with invoices. */
+export type SalesOrderStatus = "DRAFT" | "CONFIRMED" | "VOID";
+
+export interface SalesOrderItem extends QuotationItem {
+  taxable_amount: number;
+  gst_amount: number;
+  total_amount: number;
+}
+
+export interface StatusChange {
+  id: string;
+  document: "ENQUIRY" | "QUOTATION" | "SALES_ORDER";
+  from_status: string;
+  to_status: string;
+  reason: string;
+  at: string;
+  by_user_id: string | null;
+}
+
+export interface SalesOrder {
+  id: string;
+  order_no: string;
+  type: QuoteType;
+  status: SalesOrderStatus;
+  enquiry_id: string;
+  enquiry_no: string;
+  quotation_id: string;
+  quote_no: string;
+  quote_title: string;
+  site_id: string | null;
+  site_name: string | null;
+  /** The seller as the quote printed it. */
+  from_details: AddressDetails;
+  order_date: string;
+  expected_date: string | null;
+  customer_name: string;
+  contact_person: string;
+  phone: string;
+  email: string;
+  gst: string;
+  billing_address: string;
+  shipping_address: string;
+  shipping_pincode: string;
+  amc_type: AmcType | "";
+  service_interval: string;
+  amc_start: string | null;
+  amc_end: string | null;
+  terms: string;
+  notes: string;
+  items: SalesOrderItem[];
+  amount: number;
+  confirmed_at: string | null;
+  voided_at: string | null;
+  void_reason: string;
+  created_at: string;
+  updated_at: string;
+  /** On the detail read only. */
+  history?: StatusChange[];
+}
+
+/** What Edit (a draft) may send; every field optional. */
+export type SalesOrderUpdate = Partial<
+  Pick<
+    SalesOrder,
+    | "order_date"
+    | "expected_date"
+    | "customer_name"
+    | "contact_person"
+    | "phone"
+    | "email"
+    | "gst"
+    | "billing_address"
+    | "shipping_address"
+    | "shipping_pincode"
+    | "amc_type"
+    | "service_interval"
+    | "amc_start"
+    | "amc_end"
+    | "terms"
+    | "notes"
+  >
+> & { items?: Omit<QuotationItem, "id">[] };
+
+/** A customer's site an AMC order may cover. */
+export interface SiteChoice {
+  id: string;
+  oc_number: string;
+  site_name: string;
+  address: string;
 }

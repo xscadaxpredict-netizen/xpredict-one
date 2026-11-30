@@ -33,6 +33,7 @@ Three parts:
 
 from __future__ import annotations
 
+import datetime
 import uuid
 from datetime import date
 
@@ -52,13 +53,15 @@ from products.dms.homes import DEALERSHIP_RECORD
 from products.dms.sales import services
 from products.dms.sales.models import (
     BankAccount,
+    Company,
     ConfirmedSite,
-    Customer,
     Enquiry,
     Followup,
     ProductCatalog,
     Quotation,
     QuotationItem,
+    SalesOrder,
+    SalesOrderItem,
 )
 from products.dms.site_services.models import (
     Complaint,
@@ -139,7 +142,9 @@ class TestEveryRecordTypeDeclaresItsHome:
         # not territory-scoped. `main`'s three new filed record types join.
         assert filed == {
             "Enquiry",
-            "Customer",
+            "Company",
+            # A contact is filed on its own, like a company (2026-11-30).
+            "Contact",
             "CallRequest",
             "TechnoCommercialDocument",
             "AgentPayout",
@@ -318,21 +323,30 @@ class TestAChildTakesItsParentsHome:
 def make_site(territory_id) -> ConfirmedSite:
     """
     A real site, as `main`'s site lifecycle counts one (merge, 2026-11-23): its
-    enquiry CONFIRMED, and a confirmed AMC -- no AMC, no visit.
+    enquiry CLOSED, and a confirmed AMC sales order on it -- no AMC, no visit.
     """
-    customer = Customer.objects.create(territory_id=territory_id, name="Customer")
+    customer = Company.objects.create(territory_id=territory_id, name="Company")
     enquiry = Enquiry.objects.create(
         enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-        territory_id=territory_id, customer=customer, status="CONFIRMED"
+        territory_id=territory_id, customer=customer, status="CLOSED"
     )
     site = ConfirmedSite.objects.create(enquiry=enquiry)
-    Quotation.objects.create(
+    amc = Quotation.objects.create(
         enquiry=enquiry,
-        reference_type="ORDER_CONFIRMATION",
         title="AMC",
         quote_no=f"AMC-{site.pk.hex[:8]}",
         quote_type="AMC",
         status="CONFIRMED",
+    )
+    SalesOrder.objects.create(
+        enquiry=enquiry,
+        quotation=amc,
+        site=site,
+        order_no=f"OC-{site.pk.hex[:8]}",
+        order_type="AMC",
+        status="CONFIRMED",
+        amc_start=datetime.date(2026, 4, 1),
+        amc_end=datetime.date(2027, 3, 31),
     )
     return site
 
@@ -384,7 +398,7 @@ class TestThroughTheApi:
                 "title": "RO plant",
                 "quote_no": "Q-1",
                 "type": "STANDARD",
-                "status": "DRAFT",
+                "status": "SENT",
                 "from_details": {},
                 "to_details": {},
                 "selected_bank_id": str(bank.pk),
@@ -406,14 +420,21 @@ class TestThroughTheApi:
         )
         with territory_scope(None), people_scope(None):
             quotation = Quotation.objects.get(enquiry=enquiry)
-        confirmed = client.post(f"{url}/confirm/", {"quote_id": str(quotation.pk)}, format="json")
+        # Convert to sales order, then confirm it (2026-11-28).
+        order = client.post(f"{url}/quotations/{quotation.pk}/convert/", {}, format="json")
+        assert order.status_code == 201, order.content
+        confirmed = client.post(
+            f"{base}/sales/sales-orders/{order.json()['id']}/confirm/", {}, format="json"
+        )
         assert confirmed.status_code == 200, confirmed.content
 
         assert self.homes(Followup, enquiry=enquiry) == {t.delhi_east.pk}
         assert self.homes(Quotation, enquiry=enquiry) == {t.delhi_east.pk}
         assert self.homes(QuotationItem, quotation__enquiry=enquiry) == {t.delhi_east.pk}
         assert self.homes(ConfirmedSite, enquiry=enquiry) == {t.delhi_east.pk}
-        assert self.homes(Customer, enquiries=enquiry) == {t.delhi_east.pk}
+        assert self.homes(SalesOrder, enquiry=enquiry) == {t.delhi_east.pk}
+        assert self.homes(SalesOrderItem, sales_order__enquiry=enquiry) == {t.delhi_east.pk}
+        assert self.homes(Company, enquiries=enquiry) == {t.delhi_east.pk}
 
     def test_everything_hanging_off_a_site(self, tenant_db):
         t, client, base = self.setup()

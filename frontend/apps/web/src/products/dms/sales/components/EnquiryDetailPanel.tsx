@@ -18,7 +18,7 @@ import { useAccess } from "../../../../shell/access";
 
 import type { Enquiry, Followup, Quotation } from "../api/types";
 import { formatDate, formatDateTime } from "../../shared/format/date";
-import { ENQUIRY_STATUS_LABEL, canConfirmQuote, money } from "./salesWords";
+import { ENQUIRY_STATUS_LABEL, QUOTE_STATUS_LABEL, formatAddress, money } from "./salesWords";
 import styles from "../screens/Sales.module.css";
 
 type Tab = "details" | "followups" | "quotations";
@@ -34,7 +34,6 @@ interface EnquiryDetailPanelProps {
   onCreateQuote: () => void;
   onViewQuote: (quoteId: string) => void;
   onEditQuote: (quoteId: string) => void;
-  onConfirmOrder: (quoteId: string) => void;
   onDeleteQuote: (quoteId: string) => void;
 }
 
@@ -118,7 +117,7 @@ function TabButton({
 // ---- Details ---------------------------------------------------------------
 
 function DetailsTab({ enquiry }: { enquiry: Enquiry }) {
-  const address = [enquiry.customer.address, enquiry.customer.pincode].filter(Boolean).join(" - ");
+  const address = formatAddress(enquiry.customer?.billing_address);
   const leadFee = Number(enquiry.lead_fee ?? 0);
 
   return (
@@ -129,8 +128,8 @@ function DetailsTab({ enquiry }: { enquiry: Enquiry }) {
           {ENQUIRY_STATUS_LABEL[enquiry.status]}
         </span>
       </Fact>
-      <Fact label="Contact person">{enquiry.customer.contact_person}</Fact>
-      <Fact label="Phone">{enquiry.customer.phone}</Fact>
+      <Fact label="Contact">{enquiry.contact?.name}</Fact>
+      <Fact label="Phone">{enquiry.contact?.phone}</Fact>
       <Fact label="Address" wide>
         {address}
       </Fact>
@@ -230,23 +229,22 @@ function QuotationsTab({
   onCreateQuote,
   onViewQuote,
   onEditQuote,
-  onConfirmOrder,
   onDeleteQuote,
 }: EnquiryDetailPanelProps) {
-  const won = enquiry.status === "CONFIRMED";
+  const won = enquiry.status === "CLOSED";
   const canCreate = useAccess().can("dms.quotation.create");
 
   return (
     <>
       <div className={styles.tabToolbar}>
-        {/* A won enquiry takes no new sales quote: a new sale is a new enquiry. */}
+        {/* A closed enquiry takes no new quote: a new sale or renewal is a new enquiry. */}
         <button
           type="button"
           className={styles.secondaryButton}
           aria-disabled={won || !canCreate ? "true" : undefined}
           title={
             won
-              ? "This enquiry is already won: a new sale is a new enquiry"
+              ? "This enquiry is closed: a new sale or an AMC renewal is a new enquiry"
               : canCreate
                 ? undefined
                 : "You cannot create quotes."
@@ -265,11 +263,8 @@ function QuotationsTab({
             <QuoteItem
               key={quote.id}
               quote={quote}
-              isTheOrder={won && enquiry.confirmed_quote_id === quote.id}
-              canConfirm={canConfirmQuote(quote, enquiry)}
               onView={() => onViewQuote(quote.id)}
               onEdit={() => onEditQuote(quote.id)}
-              onConfirm={() => onConfirmOrder(quote.id)}
               onDelete={() => onDeleteQuote(quote.id)}
             />
           ))}
@@ -279,42 +274,35 @@ function QuotationsTab({
   );
 }
 
+/**
+ * A quote on its enquiry: its status and, once converted, its sales order.
+ * Converting, rejecting and confirming happen on Quotations and Sales Orders.
+ */
 function QuoteItem({
   quote,
-  isTheOrder,
-  canConfirm,
   onView,
   onEdit,
-  onConfirm,
   onDelete,
 }: {
   quote: Quotation;
-  isTheOrder: boolean;
-  canConfirm: boolean;
   onView: () => void;
   onEdit: () => void;
-  onConfirm: () => void;
   onDelete: () => void;
 }) {
+  const editable = (quote.status === "DRAFT" || quote.status === "SENT") && !quote.sales_order;
   const access = useAccess();
   return (
     <li className={styles.item}>
       <div className={styles.itemBody}>
         <p className={styles.itemTitle}>
           {quote.title}
-          {quote.status === "DRAFT" && (
-            <span className={styles.pill} data-look="draft">
-              Draft
-            </span>
-          )}
-          {isTheOrder && (
-            <span className={styles.pill} data-look="won">
-              Order confirmed
-            </span>
-          )}
+          <span className={styles.status} data-status={quote.status}>
+            {QUOTE_STATUS_LABEL[quote.status]}
+          </span>
         </p>
         <p className={styles.itemMeta}>
           {quote.quote_no} · {formatDate(quote.date)}
+          {quote.sales_order && ` · ${quote.sales_order.order_no}`}
         </p>
         <p className={`${styles.itemText} ${styles.amount}`}>{money(quote.amount)}</p>
       </div>
@@ -322,9 +310,8 @@ function QuoteItem({
         label={`More actions for ${quote.title}`}
         items={[
           { label: "View", onSelect: onView },
-          { label: "Edit", disabled: !access.can("dms.quotation.update"), onSelect: onEdit },
-          ...(canConfirm
-            ? [{ label: "Confirm", disabled: !access.can("dms.order.confirm"), onSelect: onConfirm }]
+          ...(editable
+            ? [{ label: "Edit", disabled: !access.can("dms.quotation.update"), onSelect: onEdit }]
             : []),
           {
             label: "Delete",

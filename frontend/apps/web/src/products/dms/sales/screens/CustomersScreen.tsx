@@ -1,6 +1,6 @@
 /**
- * Sales -> CUSTOMERS (the owner, 2026-11-26: a sub-module of its own, first in
- * Sales), in the shared list format: every customer you may see, New Customer
+ * Sales -> COMPANIES (was Customers; the owner, 2026-11-30: Companies and
+ * Contacts are separate sub-modules, like Zoho), in the shared list format: every customer you may see, New Customer
  * on the right, a ⋮ per row, and a customer opening beside the list at its own
  * address (`sales/customers/<id>`, `CustomerPanel`).
  *
@@ -23,6 +23,7 @@ import { useCustomerDirectory } from "../hooks/useCustomerDirectory";
 import type { CustomerRecord } from "../api/customers";
 import { CustomerPanel } from "../components/CustomerPanel";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
+import { firstContact } from "../components/salesWords";
 import styles from "./Sales.module.css";
 
 /** Which dialog is open: none, New Customer, or Edit of one customer. */
@@ -41,7 +42,7 @@ export function CustomersScreen() {
 
   const { customerId } = useParams<{ customerId: string }>();
   const navigate = useNavigate();
-  const basePath = `/${membership.org_slug}/dms/sales/customers`;
+  const basePath = `/${membership.org_slug}/dms/sales/companies`;
 
   /*
    * `shown` is the LIST's view (the search); `selected` is what the URL says
@@ -62,20 +63,20 @@ export function CustomersScreen() {
           onSelect: () => setDialog({ mode: "edit", customer }),
         },
       ]}
-      note={canUpdate ? undefined : "You can view customers but not edit them."}
+      note={canUpdate ? undefined : "You can view companies but not edit them."}
     />
   );
 
   return (
     <div className={listStyles.page}>
       <div className={listStyles.heading}>
-        <h1 className={listStyles.title}>Customers</h1>
+        <h1 className={listStyles.title}>Companies</h1>
       </div>
 
       <div className={listStyles.toolbar}>
         {shown && (
           <span className={listStyles.count} aria-live="polite">
-            {shown.length === 1 ? "1 customer" : `${String(shown.length)} customers`}
+            {shown.length === 1 ? "1 company" : `${String(shown.length)} companies`}
           </span>
         )}
         <span className={listStyles.spacer} />
@@ -87,20 +88,20 @@ export function CustomersScreen() {
           onClick={() => {
             if (canCreate) setDialog({ mode: "new" });
           }}
-          title={canCreate ? undefined : "You can view customers but not add them."}
+          title={canCreate ? undefined : "You can view companies but not add them."}
         >
           <PlusIcon />
-          New Customer
+          New Company
         </button>
       </div>
 
       <div className={listStyles.split} data-detail={selected ? "" : undefined}>
         <div className={listStyles.listArea}>
-          {isPending && <TableSkeleton label="customers" columns={[240, 200, 150, 240, 56]} rows={5} />}
+          {isPending && <TableSkeleton label="companies" columns={[240, 200, 150, 240, 56]} rows={5} />}
 
           {isError && (
             <ErrorState
-              title="Could not load customers"
+              title="Could not load companies"
               code={asProblem(error).code}
               traceId={asProblem(error).trace_id}
               onRetry={() => void refetch()}
@@ -111,12 +112,12 @@ export function CustomersScreen() {
             <div className={listStyles.tableWrap}>
               <table className={listStyles.table}>
                 <caption className={listStyles.visuallyHidden}>
-                  Customers. Select one to see their details.
+                  Companies. Select one to see its details and contacts.
                 </caption>
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
-                    <th scope="col">Contact person</th>
+                    <th scope="col">Contact</th>
                     <th scope="col">Phone</th>
                     <th scope="col">Email</th>
                     <th scope="col" className={listStyles.actions}>
@@ -141,8 +142,8 @@ export function CustomersScreen() {
               {shown.length === 0 && (
                 <p className={listStyles.empty}>
                   {customers && customers.length === 0
-                    ? "No customers yet. Add one here, or they are added when an enquiry names somebody new."
-                    : `No customers match “${query.trim()}”.`}
+                    ? "No companies yet. Add one here, or they are added when an enquiry names a new one."
+                    : `No companies match “${query.trim()}”.`}
                 </p>
               )}
             </div>
@@ -152,9 +153,9 @@ export function CustomersScreen() {
               one out of reach. Said, not silently dropped. */}
           {customerId && customers && !selected && (
             <p className={listStyles.missing} role="status">
-              That customer does not exist.{" "}
+              That company does not exist.{" "}
               <Link to={basePath} className={listStyles.linkButton}>
-                Back to all customers
+                Back to all companies
               </Link>
             </p>
           )}
@@ -214,8 +215,8 @@ function CustomerRow({
           {customer.name}
         </Link>
       </th>
-      <td>{customer.contact_person || "—"}</td>
-      <td className={styles.nowrap}>{customer.phone || "—"}</td>
+      <td>{firstContact(customer)?.name || "—"}</td>
+      <td className={styles.nowrap}>{firstContact(customer)?.phone || "—"}</td>
       <td>{customer.email || "—"}</td>
       {/* Stops clicks from the ⋮ and its dialog reaching the row and opening it. */}
       <td className={listStyles.actions} onClick={(event) => event.stopPropagation()}>
@@ -231,7 +232,7 @@ function CustomerRow({
 function matches(customer: CustomerRecord, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [customer.name, customer.contact_person, customer.phone, customer.email]
+  return [customer.name, ...customer.contacts.flatMap((c) => [c.name, c.phone]), customer.email]
     .filter(Boolean)
     .join(" ")
     .toLowerCase()

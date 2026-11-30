@@ -172,19 +172,9 @@ export function QuotationPreviewDialog({
                 <span>{quotation?.quote_no || quotation?.id || "-"}</span>
                 <span className={styles.metaLabel}>Date:</span>
                 <span>{formatDate(quotation?.date, "-")}</span>
-                {/* The quote's reference (stored, 2026-11-26): the order's OC for
-                    an AMC on a confirmed order, else the enquiry's number. */}
-                {quotation?.reference_no || quotation?.site_id ? (
-                  <>
-                    <span className={styles.metaLabel}>{quotation?.site_id ? "Ref (OC):" : "Ref (Enquiry):"}</span>
-                    <span>{quotation?.reference_no || _enquiry?.oc_number || "-"}</span>
-                  </>
-                ) : _enquiry?.enquiry_no ? (
-                  <>
-                    <span className={styles.metaLabel}>Ref (Enquiry):</span>
-                    <span>{_enquiry.enquiry_no}</span>
-                  </>
-                ) : null}
+                {/* Its reference: always the enquiry's number (2026-11-28). */}
+                <span className={styles.metaLabel}>Ref (Enquiry):</span>
+                <span>{quotation?.reference_no || _enquiry?.enquiry_no || "-"}</span>
                 <span className={styles.metaLabel}>Valid Till:</span>
                 <span>{formatDatePlusDays(quotation?.date, VALIDITY_DAYS, `${VALIDITY_DAYS} days`)}</span>
               </div>

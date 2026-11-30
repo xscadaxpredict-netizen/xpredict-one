@@ -1,0 +1,209 @@
+/* The printable sales order (2026-11-28): a formal document, Zoho's layout. */
+
+.dialog {
+  width: min(880px, 96vw);
+  max-height: 94vh;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  background: var(--color-surface-alt);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+
+.toolbar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.button {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font: inherit;
+  cursor: pointer;
+}
+
+.primary {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-primary-700);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-700);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.paper {
+  margin: var(--space-4);
+  padding: var(--space-6);
+  background: #fff;
+  color: #1f2328;
+  font-size: 13px;
+  line-height: 1.5;
+  box-shadow: var(--shadow-sm);
+}
+
+.top {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding-bottom: var(--space-4);
+  border-bottom: 2px solid #1f2328;
+}
+
+.from strong {
+  display: block;
+  font-size: 16px;
+}
+
+.docTitle {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: right;
+}
+
+.number {
+  margin: 2px 0 0;
+  text-align: right;
+  font-weight: 600;
+}
+
+.stamp {
+  display: inline-block;
+  margin-top: var(--space-2);
+  padding: 2px 8px;
+  border: 2px solid currentColor;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.stamp[data-status="DRAFT"] {
+  color: #9a6700;
+}
+
+.stamp[data-status="CONFIRMED"] {
+  color: #1a7f37;
+}
+
+.stamp[data-status="VOID"] {
+  color: #cf222e;
+}
+
+.parties {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: var(--space-4);
+  padding: var(--space-4) 0;
+}
+
+.label {
+  margin: 0 0 2px;
+  color: #59636e;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.meta {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px var(--space-3);
+  margin: 0;
+}
+
+.meta dt {
+  color: #59636e;
+}
+
+.meta dd {
+  margin: 0;
+}
+
+.lines {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.lines th {
+  padding: 6px 8px;
+  background: #1f2328;
+  color: #fff;
+  font-size: 11px;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.lines td {
+  padding: 8px;
+  border-bottom: 1px solid #d1d9e0;
+  vertical-align: top;
+}
+
+.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.totals {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px var(--space-6);
+  justify-content: end;
+  margin: var(--space-3) 0 0;
+}
+
+.totals dd {
+  margin: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.grand {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.terms {
+  margin-top: var(--space-5);
+  white-space: pre-line;
+}
+
+.sign {
+  margin-top: var(--space-8);
+  text-align: right;
+}
+
+@media print {
+  .dialog {
+    width: auto;
+    max-height: none;
+    box-shadow: none;
+    background: #fff;
+  }
+
+  .toolbar {
+    display: none;
+  }
+
+  .paper {
+    margin: 0;
+    box-shadow: none;
+  }
+}

@@ -95,7 +95,7 @@ class TestTheFormat:
     def test_confirmed_orders_are_oc_without_stp(self, tenant):
         delhi = place(tenant, "Delhi Motors", "DLM")
 
-        assert services._generate_sequential_oc_number(delhi.pk) == f"OC/DLM/{FY}/0001"
+        assert services._generate_order_number(delhi.pk) == f"OC/DLM/{FY}/0001"
 
 
 class TestUniqueAcrossTheOrganisation:

@@ -45,7 +45,7 @@ export function GettingStarted() {
       screens: [
         { label: "Sales Dashboard", path: `${basePath}/dashboard?view=sales` },
         { label: "Enquiries & Leads", path: `${basePath}/sales/enquiries` },
-        { label: "Confirmed Orders", path: `${basePath}/sales/orders` },
+        { label: "Sales Orders", path: `${basePath}/sales/orders` },
         { label: "Quotations", path: `${basePath}/sales/quotations` },
       ],
     },

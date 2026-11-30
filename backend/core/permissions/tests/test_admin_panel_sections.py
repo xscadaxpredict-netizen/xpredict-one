@@ -87,9 +87,11 @@ class TestTheActions:
             ("download", ActionKind.SPECIAL),
             ("print", ActionKind.SPECIAL),
             ("confirm", ActionKind.SPECIAL),
-            ("unconfirm", ActionKind.SPECIAL),
             ("record_payout", ActionKind.SPECIAL),
             ("set_status", ActionKind.SPECIAL),
+            # The sales order flow (`permissions/0030`): unconfirm became void.
+            ("reject", ActionKind.SPECIAL),
+            ("void", ActionKind.SPECIAL),
         ]
 
 

@@ -13,7 +13,8 @@ from django.utils import timezone
 
 from config.transactions import tenant_atomic
 from core.organizations.selectors import dms_people_for_territory
-from products.dms.sales.models import ConfirmedSite, Quotation
+from products.dms.sales.models import ConfirmedSite
+from products.dms.sales.selectors import confirmed_amc_quotes
 from shared.exceptions import AuthorizationError, ConflictError, FieldError, InvalidInputError
 
 from .exceptions import not_found
@@ -148,16 +149,12 @@ def create_schedule(
     # AND NO AMC, NO VISIT: maintenance is what an AMC buys. A site whose AMC
     # is not confirmed cannot be scheduled -- the Scheduled Services screen
     # does not list it, and this refuses a request that bypasses the screen.
-    active_amc = (
-        # The order's AMCs are its enquiry's (one-to-one; Sales 2026-11-27).
-        Quotation.objects.filter(enquiry__confirmed_site=site, quote_type="AMC", status="CONFIRMED")
-        .order_by("-created_at")
-        .first()
-    )
+    # The site's confirmed AMC sales orders, latest contract first (2026-11-28).
+    active_amc = confirmed_amc_quotes(site_id=site.id).first()
     if active_amc is None:
         raise ConflictError(
             code="no_active_amc",
-            message="This site has no confirmed AMC. Confirm an AMC quote for it first.",
+            message="This site has no confirmed AMC. Confirm an AMC sales order for it first.",
         )
     if not kwargs.get("amc_quote_id"):
         kwargs["amc_quote_id"] = active_amc.id
@@ -279,9 +276,7 @@ def reschedule_visit(
             code="not_cancelled",
             message="Only a cancelled visit can be rescheduled. Edit this one's date instead.",
         )
-    if not Quotation.objects.filter(
-        enquiry__confirmed_site=schedule.site_id, quote_type="AMC", status="CONFIRMED"
-    ).exists():
+    if not confirmed_amc_quotes(site_id=schedule.site_id).exists():
         raise ConflictError(
             code="no_active_amc",
             message="This site no longer has a confirmed AMC, so the visit cannot be rescheduled.",

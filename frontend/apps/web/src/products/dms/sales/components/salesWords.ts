@@ -1,66 +1,70 @@
 /**
- * What Sales's list pages call things, written once: the Enquiries and
- * Quotations lists and their side panels read the same words.
+ * What Sales's list pages call things, written once: the Enquiries,
+ * Quotations and Sales Orders lists and their side panels read the same words.
  */
 
-import type { Enquiry, EnquiryStatus, Quotation, QuoteType } from "../api/types";
+import type {
+  Address,
+  Contact,
+  Customer,
+  EnquiryStatus,
+  QuotationStatus,
+  QuoteType,
+  SalesOrderStatus,
+} from "../api/types";
 
-/** What the Enquiries list and panel call each status. */
+/** What the Enquiries list and panel call each status (2026-11-28). */
 export const ENQUIRY_STATUS_LABEL: Record<EnquiryStatus, string> = {
-  PENDING: "Pending",
-  CONFIRMED: "Confirmed",
+  OPEN: "Open",
+  QUOTED: "Quoted",
+  CLOSED: "Closed",
   LOST: "Lost",
 };
 
-/** A quotation's type, as the Quotations list shows it. */
+/** A quotation's type, as the lists show it. */
 export const QUOTE_TYPE_LABEL: Record<QuoteType, string> = {
-  STANDARD: "Standard Quote",
+  STANDARD: "Standard",
   AMC: "AMC",
 };
 
-/** A quotation's status, plus "ORDER": the quote its enquiry was won on. */
-export type QuoteShownStatus = Quotation["status"] | "ORDER";
-
-export const QUOTE_STATUS_LABEL: Record<QuoteShownStatus, string> = {
+export const QUOTE_STATUS_LABEL: Record<QuotationStatus, string> = {
   DRAFT: "Draft",
-  QUOTE_SENT: "Sent",
+  SENT: "Sent",
   CONFIRMED: "Confirmed",
   REJECTED: "Rejected",
-  EXPIRED: "Expired",
-  ORDER: "Order confirmed",
 };
 
-/** The quote the enquiry was won on reads "Order confirmed", whatever its own status. */
-export function quoteShownStatus(quote: Quotation, enquiry: Enquiry): QuoteShownStatus {
-  return enquiry.confirmed_quote_id === quote.id ? "ORDER" : quote.status;
-}
-
-/**
- * ONE "Confirm" FOR EVERY QUOTE (the owner, 2026-11-26): the confirmed order
- * takes the quote's type. Offered while the quote is not confirmed and:
- * - a Quotation or Spares quote: its enquiry is not won yet (it confirms the order);
- * - an AMC: it is raised on a confirmed order (it becomes that order's AMC
- *   contract, with its own OC number). An AMC on an open enquiry cannot be
- *   confirmed yet -- the server refuses it, so it is not offered.
- */
-export function canConfirmQuote(quote: Quotation, enquiry: Enquiry): boolean {
-  if (quote.status === "CONFIRMED" || enquiry.confirmed_quote_id === quote.id) return false;
-  if (quote.type === "AMC") return Boolean(quote.site_id);
-  return enquiry.status !== "CONFIRMED";
-}
-
-/**
- * The OC number to SHOW for a quote: only while it is confirmed. An AMC keeps
- * its number through Unconfirm (the server holds it, so confirming it again
- * reuses it rather than using up a new one), but an unconfirmed quote is not
- * an order and shows none -- as a machine quote shows none (the owner,
- * 2026-11-26).
- */
-export function shownOcNumber(quote: Quotation): string | null {
-  return quote.status === "CONFIRMED" ? (quote.oc_number ?? null) : null;
-}
+export const ORDER_STATUS_LABEL: Record<SalesOrderStatus, string> = {
+  DRAFT: "Draft",
+  CONFIRMED: "Confirmed",
+  VOID: "Void",
+};
 
 /** Rupees, Indian grouping: ₹1,25,000. */
 export function money(value: number | string | undefined | null): string {
   return `₹${Number(value ?? 0).toLocaleString("en-IN")}`;
+}
+
+/** A date as the documents print it: 28 Nov 2026. */
+export function longDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  return new Date(value).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+/** An address block on one line, blank parts left out: "12 Mill Road, Bengaluru 560058, India". */
+export function formatAddress(address: Address | null | undefined): string {
+  if (!address) return "";
+  const place = [address.city, address.zip_code].filter(Boolean).join(" ");
+  return [address.street1, address.street2, place, address.state, address.country]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** A customer's first contact (the oldest): who to reach when none is named. */
+export function firstContact(customer: Customer | null | undefined): Contact | null {
+  return customer?.contacts[0] ?? null;
 }

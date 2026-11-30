@@ -5,7 +5,12 @@ import type { Customer } from "../api/types";
 import { CustomerPicker } from "./CustomerPicker";
 
 const c = (id: string, name: string): Customer => ({
-  id, name, contact_person: "Ravi", phone: "9", email: "ravi@example.com", address: "", pincode: "",
+  id,
+  name,
+  email: "ravi@example.com",
+  billing_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+  shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+  contacts: [{ id: `ct-${id}`, name: "Ravi", email: "", phone: "9" }],
   created_at: "",
 });
 const CUSTOMERS = [c("1", "ABC Industries"), c("2", "Kandhan Traders")];
@@ -51,7 +56,7 @@ describe("CustomerPicker", () => {
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "Sri Water" } });
     expect(screen.getByText(/Pick a customer from the list, or add a new one/)).toBeInTheDocument();
-    fireEvent.mouseDown(screen.getByText(/Add new customer “Sri Water”/));
+    fireEvent.mouseDown(screen.getByText(/Add new company “Sri Water”/));
     expect(onAddNew).toHaveBeenCalledWith("Sri Water");
   });
 
@@ -65,6 +70,6 @@ describe("CustomerPicker", () => {
   it("with no customers yet it says so instead of showing nothing", () => {
     render(<Harness customers={[]} />);
     fireEvent.focus(screen.getByRole("combobox"));
-    expect(screen.getByText(/No customers yet/)).toBeInTheDocument();
+    expect(screen.getByText(/No companies yet/)).toBeInTheDocument();
   });
 });

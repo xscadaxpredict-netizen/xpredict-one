@@ -46,7 +46,7 @@ class TestPermissions:
         comment saying the catalogue had grown and this test was not updated
         with them.
         """
-        assert Permission.objects.count() == 111
+        assert Permission.objects.count() == 118
 
     def test_split_by_app_as_decided(self):
         """
@@ -65,7 +65,7 @@ class TestPermissions:
         is asserted separately so a change to one cannot quietly reach another.
         """
         assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 23
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 87
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 94
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):

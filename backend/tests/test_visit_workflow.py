@@ -29,7 +29,7 @@ from core.organizations.models import (
 from core.organizations.selectors import dms_people_for_territory
 from core.organizations.services import grant_app_access
 from core.permissions.models import AppCode, Role
-from products.dms.sales.models import ConfirmedSite, Customer, Enquiry, Quotation
+from products.dms.sales.models import Company, ConfirmedSite, Enquiry, Quotation, SalesOrder
 from products.dms.site_services import selectors, services
 from products.dms.site_services.models import ServiceReport, SiteServiceProfile
 from shared.base_models import people_scope, territory_scope
@@ -113,18 +113,30 @@ def world():
     # And everybody's records (C72 piece 4): the same "on purpose" for the people test.
     everybody = people_scope(None)
     everybody.__enter__()
-    customer = _make(Customer, territory_id=dealer_a.id, name="Dell technologies")
-    enquiry = _make(Enquiry, territory_id=dealer_a.id, customer=customer, status="CONFIRMED")
+    customer = _make(Company, territory_id=dealer_a.id, name="Dell technologies")
+    enquiry = _make(Enquiry, territory_id=dealer_a.id, customer=customer, status="CLOSED")
     site = _make(
         ConfirmedSite, territory_id=dealer_a.id, enquiry=enquiry, is_active=True
     )
-    _make(
+    amc = _make(
         Quotation,
         territory_id=dealer_a.id,
         enquiry=enquiry,
-        reference_type="ORDER_CONFIRMATION",
         quote_type="AMC",
         status="CONFIRMED",
+    )
+    # A confirmed AMC is a confirmed AMC SALES ORDER on the site (2026-11-28).
+    _make(
+        SalesOrder,
+        territory_id=dealer_a.id,
+        enquiry=enquiry,
+        quotation=amc,
+        site=site,
+        order_no=f"OC/TEST/{uuid.uuid4().hex[:8]}",
+        order_type="AMC",
+        status="CONFIRMED",
+        amc_start=datetime.date(2026, 4, 1),
+        amc_end=datetime.date(2027, 3, 31),
     )
     try:
         yield {

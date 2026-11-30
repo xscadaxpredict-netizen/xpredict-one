@@ -12,10 +12,12 @@ from core.permissions.models import AppCode
 from shared.exceptions import ConflictError
 
 from .. import selectors, services
-from ..models import Customer, Enquiry, QuotationStatus
+from ..models import Company, Contact, Enquiry, QuotationStatus
 from .serializers import (
     BankAccountReadSerializer,
     BankAccountWriteSerializer,
+    ContactRecordSerializer,
+    ContactWriteSerializer,
     CustomerRecordSerializer,
     CustomerSerializer,
     CustomerWriteSerializer,
@@ -28,6 +30,12 @@ from .serializers import (
     ItemWriteSerializer,
     ProductPresetReadSerializer,
     QuotationCreateSerializer,
+    ReasonSerializer,
+    SalesOrderConfirmSerializer,
+    SalesOrderReadSerializer,
+    SalesOrderWriteSerializer,
+    SiteChoiceSerializer,
+    StatusChangeSerializer,
     TechnoCommercialDocumentReadSerializer,
     TechnoCommercialDocumentWriteSerializer,
 )
@@ -92,7 +100,7 @@ class CustomerDirectoryView(TenantAPIView):
         payload = CustomerWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         customer = services.create_customer(
-            territory_id=self.home_for(Customer),
+            territory_id=self.home_for(Company),
             actor_user_id=request.user.id,
             **payload.validated_data,
         )
@@ -120,6 +128,75 @@ class CustomerDetailView(TenantAPIView):
         )
         record = selectors.get_customer_record(customer_id=pk)
         return Response(CustomerRecordSerializer(record).data)
+
+
+class ContactPickerView(TenantAPIView):
+    """
+    The enquiry form's contact picker (2026-11-30): every contact the person may
+    see, on `dms.enquiry.view` -- somebody raising an enquiry may not hold
+    `dms.contact.view`, as with the company picker.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        search = request.query_params.get("search", "").strip()
+        contacts = selectors.list_contacts(search=search)
+        return Response(ContactRecordSerializer(contacts, many=True).data)
+
+
+class ContactListView(TenantAPIView):
+    """Sales -> Contacts (2026-11-30). GET: the list. POST: New Contact, filed where they file."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.contact.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.contact.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(ContactRecordSerializer(selectors.list_contacts(), many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = ContactWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        contact = services.create_contact(
+            territory_id=self.home_for(Contact),
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_contact(contact_id=contact.id)
+        return Response(ContactRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class ContactDetailView(TenantAPIView):
+    """One contact: GET, PATCH (incl. attaching it to a company), DELETE."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.contact.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.contact.update"],
+        "DELETE": ["dms.contact.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_contact(contact_id=pk)
+        if not record:
+            raise NotFound("Contact not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(ContactRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = ContactWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_contact(
+            contact_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(ContactRecordSerializer(self._record(pk)).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_contact(contact_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 def _get_enquiry_or_404(view: TenantAPIView, request: Request, pk: str):
@@ -233,7 +310,7 @@ class EnquiryQuotationListCreateView(TenantAPIView):
         payload = QuotationCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         if (
-            payload.validated_data.get("status") == QuotationStatus.QUOTE_SENT
+            payload.validated_data.get("status") == QuotationStatus.SENT
             and was in (None, QuotationStatus.DRAFT)
         ):
             self.require_permissions("dms.quotation.send")
@@ -278,32 +355,148 @@ class EnquiryQuotationDependenciesView(TenantAPIView):
         return Response(services.quotation_dependencies(enquiry_id=pk, quote_id=quote_id))
 
 
-class EnquiryConfirmView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
+class QuotationRejectView(TenantAPIView):
+    """The customer turned a sent quote down (2026-11-28)."""
 
-    def post(self, request: Request, org_slug: str, pk: str) -> Response:
+    required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.quotation.reject"]
+
+    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
-        quote_id = request.data.get("quote_id")
-        enquiry = services.confirm_order(
+        payload = ReasonSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.reject_quotation(
             enquiry_id=pk,
             quote_id=quote_id,
             actor_user_id=request.user.id,
+            reason=payload.validated_data["reason"],
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
+        return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
 
 
-class EnquiryUnconfirmView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.unconfirm"]
+class QuotationReopenView(TenantAPIView):
+    """Mark a rejected quote as sent again -- sending it, so `send`."""
 
-    def post(self, request: Request, org_slug: str, pk: str) -> Response:
+    required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.quotation.send"]
+
+    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
-        enquiry = services.unconfirm_order(
-            enquiry_id=pk,
-            actor_user_id=request.user.id,
+        services.reopen_quotation(enquiry_id=pk, quote_id=quote_id, actor_user_id=request.user.id)
+        return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+
+
+class QuotationConvertView(TenantAPIView):
+    """CONVERT TO SALES ORDER: a draft order from a sent quote."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.order.create"]
+
+    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
+        _get_enquiry_or_404(self, request, pk)
+        order = services.create_sales_order(
+            enquiry_id=pk, quote_id=quote_id, actor_user_id=request.user.id
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
+        return Response(
+            SalesOrderReadSerializer(selectors.get_sales_order(order_id=order.id)).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+def _get_order_or_404(order_id: str):
+    # Out of either wall (its enquiry's) is "not found", never "forbidden".
+    order = selectors.get_sales_order(order_id=order_id)
+    if not order:
+        raise NotFound("Sales order not found or access denied.")
+    return order
+
+
+class SalesOrderListView(TenantAPIView):
+    """Sales -> Sales Orders."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(SalesOrderReadSerializer(selectors.list_sales_orders(), many=True).data)
+
+
+class SalesOrderDetailView(TenantAPIView):
+    """One order: read; a draft's Edit (PATCH) and Delete."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.order.update"],
+        "DELETE": ["dms.order.delete"],
+    }
+
+    def get(self, request: Request, org_slug: str, order_id: str) -> Response:
+        order = _get_order_or_404(order_id)
+        data = SalesOrderReadSerializer(order).data
+        data["history"] = StatusChangeSerializer(
+            selectors.status_history(document_id=order.id), many=True
+        ).data
+        return Response(data)
+
+    def patch(self, request: Request, org_slug: str, order_id: str) -> Response:
+        _get_order_or_404(order_id)
+        payload = SalesOrderWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.update_sales_order(
+            order_id=order_id, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(SalesOrderReadSerializer(selectors.get_sales_order(order_id=order_id)).data)
+
+    def delete(self, request: Request, org_slug: str, order_id: str) -> Response:
+        _get_order_or_404(order_id)
+        services.delete_sales_order(order_id=order_id, actor_user_id=request.user.id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class SalesOrderConfirmView(TenantAPIView):
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
+
+    def post(self, request: Request, org_slug: str, order_id: str) -> Response:
+        _get_order_or_404(order_id)
+        payload = SalesOrderConfirmSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.confirm_sales_order(
+            order_id=order_id,
+            actor_user_id=request.user.id,
+            site_id=payload.validated_data["site_id"],
+        )
+        return Response(SalesOrderReadSerializer(selectors.get_sales_order(order_id=order_id)).data)
+
+
+class SalesOrderVoidView(TenantAPIView):
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.void"]
+
+    def post(self, request: Request, org_slug: str, order_id: str) -> Response:
+        _get_order_or_404(order_id)
+        payload = ReasonSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.void_sales_order(
+            order_id=order_id,
+            actor_user_id=request.user.id,
+            reason=payload.validated_data["reason"],
+            confirmed=payload.validated_data["confirm"],
+        )
+        return Response(SalesOrderReadSerializer(selectors.get_sales_order(order_id=order_id)).data)
+
+
+class SalesOrderSiteChoicesView(TenantAPIView):
+    """The customer's sites an AMC order may cover (for Confirm's picker)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
+
+    def get(self, request: Request, org_slug: str, order_id: str) -> Response:
+        order = _get_order_or_404(order_id)
+        sites = [
+            {
+                "id": site.id,
+                "oc_number": site.oc_number,
+                "site_name": site.site_name,
+                "address": site.address,
+            }
+            for site in selectors.amc_site_choices(order=order)
+        ]
+        return Response(SiteChoiceSerializer(sites, many=True).data)
 
 
 class BankAccountListView(TenantAPIView):
@@ -488,38 +681,6 @@ class ItemStatusView(_ItemView):
             active=payload.validated_data["active"],
         )
         return self.respond(request, pk)
-
-
-class EnquiryConfirmAmcView(TenantAPIView):
-    # The same Confirm as any quote (the owner, 2026-11-26).
-    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
-
-    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
-        enquiry = services.confirm_amc_quote(
-            enquiry_id=pk,
-            quote_id=quote_id,
-            actor_user_id=request.user.id,
-        )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
-
-
-class EnquiryUnconfirmAmcView(TenantAPIView):
-    """Unconfirm an AMC: back to "quote sent", so another can be confirmed."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.unconfirm"]
-
-    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
-        enquiry = services.unconfirm_amc_quote(
-            enquiry_id=pk,
-            quote_id=quote_id,
-            actor_user_id=request.user.id,
-            confirmed=bool(request.data.get("confirm")),
-        )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
 
 class TechnoCommercialDocumentListCreateView(TenantAPIView):

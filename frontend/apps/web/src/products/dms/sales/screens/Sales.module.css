@@ -4,7 +4,11 @@
  * side panel, and the follow-up and quotation items in its tabs.
  */
 
-/* Colour carries meaning only: green won, amber still open, grey lost. */
+/*
+ * Colour carries meaning only, the same for enquiries, quotes and sales orders
+ * (2026-11-28): amber not started (Open, Draft), blue in play (Quoted, Sent),
+ * green won (Closed, Confirmed), grey ended (Lost, Rejected, Void).
+ */
 .status {
   display: inline-block;
   padding: 2px var(--space-2);
@@ -14,17 +18,27 @@
   white-space: nowrap;
 }
 
-.status[data-status="PENDING"] {
+.status[data-status="OPEN"],
+.status[data-status="DRAFT"] {
   background: var(--color-attention-050);
   color: var(--color-attention-700);
 }
 
+.status[data-status="QUOTED"],
+.status[data-status="SENT"] {
+  background: var(--color-primary-050);
+  color: var(--color-primary-700);
+}
+
+.status[data-status="CLOSED"],
 .status[data-status="CONFIRMED"] {
   background: var(--color-success-100);
   color: var(--color-success-700);
 }
 
-.status[data-status="LOST"] {
+.status[data-status="LOST"],
+.status[data-status="REJECTED"],
+.status[data-status="VOID"] {
   background: var(--color-surface-alt);
   color: var(--color-text-2);
 }
@@ -177,28 +191,6 @@
 /* Numbers such as ENQ/NR-01/26-27/0001 never break at their hyphens. */
 .nowrap {
   white-space: nowrap;
-}
-
-/* A quotation's own status (Quotations). */
-.status[data-status="DRAFT"] {
-  background: var(--color-attention-050);
-  color: var(--color-attention-700);
-}
-
-.status[data-status="QUOTE_SENT"] {
-  background: var(--color-primary-050);
-  color: var(--color-primary-700);
-}
-
-.status[data-status="ORDER"] {
-  background: var(--color-success-100);
-  color: var(--color-success-700);
-}
-
-.status[data-status="REJECTED"],
-.status[data-status="EXPIRED"] {
-  background: var(--color-surface-alt);
-  color: var(--color-text-2);
 }
 
 /* A small table inside a side panel tab (a quotation's items, payouts). */

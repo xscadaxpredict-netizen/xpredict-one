@@ -13,7 +13,7 @@ function ToConsolidatedDashboard({ view }: { view: string }) {
 
 /**
  * THE AMC PAGE IS GONE (the owner, 2026-11-26): AMC quotes are made like any
- * quote, and confirmed AMCs are Confirmed Orders of type AMC. Old links land
+ * quote, and confirmed AMCs are Sales Orders of type AMC. Old links land
  * there, filtered.
  */
 function ToAmcOrders() {

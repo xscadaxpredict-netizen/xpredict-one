@@ -40,7 +40,7 @@ def place_order(
         site=site,
         customer=site.customer,
         order_number=order_number,
-        site_name=site.site_name or site.customer.name,
+        site_name=site.site_name or site.enquiry.party_name,
         oc_number=site.oc_number,
         status=OrderStatus.PENDING,
         total_amount=Decimal('0.00')

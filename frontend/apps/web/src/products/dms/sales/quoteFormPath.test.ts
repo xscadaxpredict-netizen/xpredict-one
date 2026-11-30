@@ -3,20 +3,19 @@ import { describe, expect, it } from "vitest";
 import { quoteFormPath, readQuoteTypes, safeBack } from "./quoteFormPath";
 
 describe("the quote form page's address", () => {
-  it("names a new quote's enquiry, site, types and where to go back to", () => {
+  it("names a new quote's enquiry, types and where to go back to", () => {
     const path = quoteFormPath({
       orgSlug: "acme",
       enquiryId: "e1",
-      siteId: "s1",
       types: ["AMC"],
-      back: "/acme/dms/site-services/amc",
+      back: "/acme/dms/sales/enquiries",
     });
     const url = new URL(path, "http://x");
     expect(url.pathname).toBe("/acme/dms/sales/quotations/new");
     expect(url.searchParams.get("enquiry")).toBe("e1");
-    expect(url.searchParams.get("site")).toBe("s1");
+    expect(url.searchParams.get("site")).toBeNull();
     expect(url.searchParams.get("types")).toBe("AMC");
-    expect(url.searchParams.get("back")).toBe("/acme/dms/site-services/amc");
+    expect(url.searchParams.get("back")).toBe("/acme/dms/sales/enquiries");
   });
 
   it("edits a quote at its own address", () => {

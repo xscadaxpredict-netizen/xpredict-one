@@ -2,7 +2,7 @@
  * Sales -> Enquiries -> New Enquiry / Edit enquiry ON THEIR OWN PAGE (the owner,
  * 2026-11-27; they were a dialog), and the CUSTOMER PICKED, NOT TYPED: the
  * customer holds contact person, phone, email, address and pincode; the page
- * shows them read only and sends only `customer_id`. "+ New Customer" (or the
+ * shows them read only and sends only `customer_id`. "+ New Company" (or the
  * picker's "+ Add new customer") opens the customer dialog, and the customer
  * it adds becomes the enquiry's.
  */
@@ -32,22 +32,20 @@ vi.mock("../api/auth", async (importOriginal) => ({
 const ACME_CUSTOMER: Customer = {
   id: "c1",
   name: "Acme Foods",
-  contact_person: "Ravi",
-  phone: "9000000001",
   email: "",
-  address: "Rajajinagar",
-  pincode: "560010",
+  billing_address: { street1: "Rajajinagar", street2: "", city: "", state: "", zip_code: "560010", country: "" },
+  shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+  contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
   created_at: "",
 };
 
 const BLUE: Customer = {
   id: "c2",
   name: "Blue Hotels",
-  contact_person: "Meena",
-  phone: "9000000002",
   email: "meena@blue.example",
-  address: "MG Road",
-  pincode: "560001",
+  billing_address: { street1: "MG Road", street2: "", city: "", state: "", zip_code: "560001", country: "" },
+  shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+  contacts: [{ id: "ct-Meena", name: "Meena", email: "", phone: "9000000002" }],
   created_at: "",
 };
 
@@ -58,9 +56,12 @@ const ACME: Enquiry = {
   customer_name: "Acme Foods",
   customer: ACME_CUSTOMER,
   remarks: "Wants a 10 KLD plant",
-  status: "PENDING",
+  status: "OPEN",
   confirmed_quote_id: null,
+  contact_id: null,
+  contact: null,
   oc_number: null,
+  sales_order: null,
   followups: [],
   quotes: [],
   created_at: "2026-11-20T10:00:00Z",
@@ -82,7 +83,7 @@ vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
       ...BLUE,
       id: "c9",
       name: "Sri Water",
-      contact_person: "Anil",
+      contacts: [{ id: "ct-anil", name: "Anil", email: "", phone: "" }],
       updated_at: "",
       enquiry_count: 0,
       order_count: 0,
@@ -145,7 +146,7 @@ beforeEach(() => {
 });
 
 async function pickCustomer(search: string, name: RegExp) {
-  const picker = screen.getByRole("combobox");
+  const picker = customerBox();
   fireEvent.focus(picker);
   fireEvent.change(picker, { target: { value: search } });
   fireEvent.mouseDown(await screen.findByRole("option", { name }));
@@ -174,10 +175,12 @@ describe("New Enquiry, on its own page", () => {
     await screen.findByRole("heading", { level: 1, name: "New Enquiry" });
 
     await pickCustomer("blue", /Blue Hotels/);
-    const shown = within(screen.getByLabelText("Customer details"));
-    expect(shown.getByText("Meena")).toBeInTheDocument();
-    expect(shown.getByText("MG Road")).toBeInTheDocument();
-    expect(shown.getByText("560001")).toBeInTheDocument();
+    const shown = within(screen.getByLabelText("Company details"));
+    expect(shown.getByText(/MG Road/)).toBeInTheDocument();
+    // Its contacts are offered; the one picked goes with the enquiry (2026-11-30).
+    const contact = screen.getByLabelText("Contact");
+    expect(within(contact).getByRole("option", { name: /Meena/ })).toBeInTheDocument();
+    fireEvent.change(contact, { target: { value: "ct-Meena" } });
     fireEvent.change(screen.getByLabelText(/Enquiry Remarks/), { target: { value: "Laundry water reuse" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Enquiry" }));
 
@@ -185,6 +188,7 @@ describe("New Enquiry, on its own page", () => {
     const body = vi.mocked(createEnquiry).mock.calls[0]![1];
     expect(body).toEqual({
       customer_id: "c2",
+      contact_id: "ct-Meena",
       remarks: "Laundry water reuse",
       followup_remarks: "",
       followup_next_date: null,
@@ -199,11 +203,11 @@ describe("New Enquiry, on its own page", () => {
     await screen.findByRole("heading", { level: 1, name: "New Enquiry" });
 
     // A name nobody has is not a customer.
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Nobody Ltd" } });
+    fireEvent.change(customerBox(), { target: { value: "Nobody Ltd" } });
     fireEvent.change(screen.getByLabelText(/Enquiry Remarks/), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Enquiry" }));
 
-    expect(await screen.findByText(/Pick the customer this enquiry is for/)).toBeInTheDocument();
+    expect(await screen.findByText(/Choose the company or the contact this enquiry is for/)).toBeInTheDocument();
     expect(createEnquiry).not.toHaveBeenCalled();
   });
 
@@ -211,19 +215,19 @@ describe("New Enquiry, on its own page", () => {
     renderRoute({ path: `${LIST}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Enquiry" });
 
-    const picker = screen.getByRole("combobox");
+    const picker = customerBox();
     fireEvent.focus(picker);
     fireEvent.change(picker, { target: { value: "Sri Water" } });
-    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new customer “Sri Water”/ }));
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new company “Sri Water”/ }));
 
-    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    const dialog = await screen.findByRole("dialog", { name: "New Company" });
     expect(within(dialog).getByLabelText(/^Name/)).toHaveValue("Sri Water");
-    fireEvent.change(within(dialog).getByLabelText("Contact person"), { target: { value: "Anil" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add Customer" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Company" }));
 
     await waitFor(() => expect(createCustomer).toHaveBeenCalled());
-    expect(await within(screen.getByLabelText("Customer details")).findByText("Anil")).toBeInTheDocument();
-    expect(screen.getByRole("combobox")).toHaveValue("Sri Water");
+    // The new company's attached contact is offered.
+    expect(await within(screen.getByLabelText("Contact")).findByRole("option", { name: "Anil" })).toBeInTheDocument();
+    expect(customerBox()).toHaveValue("Sri Water");
 
     fireEvent.change(screen.getByLabelText(/Enquiry Remarks/), { target: { value: "RO plant" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Enquiry" }));
@@ -267,8 +271,8 @@ describe("Edit enquiry, on its own page", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Edit Enquiry" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(`${LIST}/e1/edit`);
     expect(screen.getByLabelText("Enquiry Number")).toHaveAttribute("readonly");
-    expect(screen.getByRole("combobox")).toHaveValue("Acme Foods");
-    expect(within(screen.getByLabelText("Customer details")).getByText("Rajajinagar")).toBeInTheDocument();
+    expect(customerBox()).toHaveValue("Acme Foods");
+    expect(within(screen.getByLabelText("Company details")).getByText(/Rajajinagar/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Enquiry Remarks/)).toHaveValue("Wants a 10 KLD plant");
     expect(screen.queryByRole("heading", { name: "Initial Follow-up" })).not.toBeInTheDocument();
   });
@@ -289,6 +293,7 @@ describe("Edit enquiry, on its own page", () => {
     expect(id).toBe("e1");
     expect(body).toEqual({
       customer_id: "c1",
+      contact_id: null,
       remarks: "Wants a 20 KLD plant",
       agent_name: "",
       lead_fee: 0,
@@ -315,14 +320,19 @@ describe("Edit enquiry, on its own page", () => {
   });
 });
 
+/** The customer picker (the contact select is a combobox too, 2026-11-30). */
+function customerBox() {
+  return document.getElementById("enq-customer") as HTMLInputElement;
+}
+
 describe("a won enquiry keeps its customer (2026-11-27)", () => {
   it("shows the customer read only, and says why", async () => {
-    vi.mocked(fetchEnquiries).mockResolvedValueOnce([{ ...ACME, status: "CONFIRMED" }]);
+    vi.mocked(fetchEnquiries).mockResolvedValueOnce([{ ...ACME, status: "CLOSED" }]);
     renderRoute({ path: `${LIST}/e1/edit`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "Edit Enquiry" });
 
-    expect(screen.getByRole("combobox")).toBeDisabled();
-    expect(screen.getByText(/has a confirmed order, so its customer cannot change/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "+ New Customer" })).toHaveAttribute("aria-disabled", "true");
+    expect(customerBox()).toBeDisabled();
+    expect(screen.getByText(/has a confirmed order, so its company cannot change/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ New Company" })).toHaveAttribute("aria-disabled", "true");
   });
 });

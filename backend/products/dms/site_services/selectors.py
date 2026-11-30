@@ -25,13 +25,16 @@ from .models import Complaint, ServiceReport, ServiceSchedule, WaterReport
 def list_sites() -> QuerySet[ConfirmedSite]:
     return ConfirmedSite.objects.filter(
         is_active=True,
-        enquiry__status=EnquiryStatus.CONFIRMED,
+        # Made by a confirmed sales order (2026-11-28): its enquiry is Closed.
+        enquiry__status=EnquiryStatus.CLOSED,
     ).select_related(
         # Its customer is its enquiry's (Sales 2026-11-27: the order links only that).
         "service_profile", "enquiry__customer"
     ).prefetch_related(
-        # Its quotes, AMCs included, are its enquiry's (one-to-one; 2026-11-27).
+        # Its enquiry's quotes; booking visits reads `confirmed_amc_quotes()`.
         "enquiry__quotations",
+        # AMC renewals on the site come from other enquiries (`site_quotes`).
+        "sales_orders__quotation",
     ).annotate(
         # The last visit actually done, from signed service reports --- the
         # Deployed Sites table counts the next service date from it.

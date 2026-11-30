@@ -69,8 +69,10 @@ class SiteServiceProfileSerializer(serializers.ModelSerializer):
 class SiteReadSerializer(serializers.ModelSerializer):
     service_profile = SiteServiceProfileSerializer(read_only=True)
     # Read through the enquiry: the order links only that (Sales 2026-11-27).
-    customer_name = serializers.CharField(source="enquiry.customer.name", read_only=True)
-    quotes = QuotationReadSerializer(many=True, read_only=True, source="enquiry.quotations")
+    # Who the site is for: its enquiry's company, else its contact (2026-11-30).
+    customer_name = serializers.CharField(source="enquiry.party_name", read_only=True)
+    # Its enquiry's quotes and any AMC renewal on it (`ConfirmedSite.site_quotes`).
+    quotes = QuotationReadSerializer(many=True, read_only=True, source="site_quotes")
     followups = FollowupReadSerializer(many=True, read_only=True, source="enquiry.followups")
     enquiry_id = serializers.UUIDField(read_only=True)
     # The machine quote this site was confirmed on --- its title is the machine.

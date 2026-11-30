@@ -21,11 +21,13 @@ export interface CustomerRecord extends Customer {
   order_count: number;
 }
 
-/** What New Customer / Edit sends. Only `name` is required. */
-export type CustomerInput = Pick<
-  Customer,
-  "name" | "contact_person" | "phone" | "email" | "address" | "pincode"
->;
+/** What New Company / Edit sends. Only `name` is required; contacts are their own records. */
+export interface CustomerInput {
+  name: string;
+  email: string;
+  billing_address: Customer["billing_address"];
+  shipping_address: Customer["shipping_address"];
+}
 
 const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales/customers`;
 

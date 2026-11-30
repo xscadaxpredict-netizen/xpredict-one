@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from django.dispatch import Signal
 
-#: An AMC quote went from CONFIRMED back to QUOTE_SENT.
-#: Sent inside the unconfirm transaction with `quote_id` and `actor_user_id`;
+#: An AMC sales order was voided, so its quote went from CONFIRMED back to SENT.
+#: Sent inside the void transaction with `quote_id` and `actor_user_id`;
 #: site_services cancels the visits it had booked that have not happened yet.
 amc_quote_unconfirmed = Signal()

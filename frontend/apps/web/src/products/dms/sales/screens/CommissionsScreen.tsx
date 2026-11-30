@@ -189,7 +189,7 @@ export function CommissionsScreen() {
               <tr>
                 <th className={styles.th}>Type</th>
                 <th className={styles.th}>Agent Name</th>
-                <th className={styles.th}>Customer / Reference</th>
+                <th className={styles.th}>Company / Reference</th>
                 <th className={styles.th} style={{ textAlign: "right" }}>Total Commission</th>
                 <th className={styles.th} style={{ textAlign: "right" }}>Paid So Far</th>
                 <th className={styles.th} style={{ textAlign: "right" }}>Balance Due</th>

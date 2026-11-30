@@ -1,10 +1,10 @@
 /**
  * Sales -> New Quote / Edit Quote, ON ITS OWN PAGE (the owner, 2026-11-26: a
  * big form is a page, as New Role and New Territory). Opened from Enquiries,
- * Quotations, Confirmed Orders and AMC through `quoteFormPath()`; returns to
+ * and Quotations through `quoteFormPath()`; returns to
  * the page it came from (`back`).
  *
- *   sales/quotations/new?enquiry=…&site=…&types=…&back=…
+ *   sales/quotations/new?enquiry=…&types=…&back=…
  *   sales/quotations/<quoteId>/edit?back=…
  *
  * Editing needs the quote's enquiry; the address names only the quote, so it
@@ -53,7 +53,6 @@ export function QuoteFormScreen() {
       key={quoteId ?? `new-${search.toString()}`}
       onClose={goBack}
       enquiryId={owner?.id ?? search.get("enquiry") ?? undefined}
-      siteId={search.get("site") ?? undefined}
       existingQuoteId={quoteId}
       allowedTypes={readQuoteTypes(search.get("types"))}
     />

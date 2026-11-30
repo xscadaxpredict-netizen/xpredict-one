@@ -30,7 +30,8 @@ const QUOTE = {
   amount: 150000,
   date: "2026-11-21",
   type: "STANDARD",
-  status: "QUOTE_SENT",
+  status: "SENT",
+  sales_order: null,
   items: [],
   terms: "",
   selected_bank_id: "",
@@ -45,17 +46,19 @@ const ENQUIRIES: Enquiry[] = [
     customer: {
       id: "c1",
       name: "Acme Foods",
-      contact_person: "",
-      phone: "",
       email: "",
-      address: "",
-      pincode: "",
+      billing_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+      shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+      contacts: [],
       created_at: "",
     },
     remarks: "",
-    status: "PENDING",
+    status: "QUOTED",
     confirmed_quote_id: null,
+    contact_id: null,
+    contact: null,
     oc_number: null,
+    sales_order: null,
     followups: [],
     quotes: [QUOTE],
     created_at: "2026-11-20T10:00:00Z",
@@ -131,7 +134,7 @@ describe("pages", () => {
     if (sales.getAttribute("aria-expanded") !== "true") fireEvent.click(sales);
     expect(within(sidebar).getByRole("link", { name: "Enquiries" })).toBeInTheDocument();
     expect(within(sidebar).getByRole("link", { name: "Quotations" })).toBeInTheDocument();
-    for (const hidden of ["Customers", "Confirmed orders", "Techno-Commercial", "Commissions"]) {
+    for (const hidden of ["Customers", "Sales Orders", "Techno-Commercial", "Commissions"]) {
       expect(within(sidebar).queryByRole("link", { name: hidden })).not.toBeInTheDocument();
     }
   });
@@ -178,13 +181,19 @@ describe("buttons", () => {
     expect(await menuOf("STP 10 KLD")).toEqual({
       View: false,
       Edit: true,
-      Confirm: true,
+      "Convert to sales order": true,
+      Reject: true,
       Delete: true,
     });
   });
 
   it("offers each action once its permission is held", async () => {
-    const holder = lookerOnly(["dms.quotation.update", "dms.order.confirm", "dms.quotation.delete"]);
+    const holder = lookerOnly([
+      "dms.quotation.update",
+      "dms.order.create",
+      "dms.quotation.reject",
+      "dms.quotation.delete",
+    ]);
     vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [holder] }));
     renderRoute({ path: `${SALES}/quotations`, children: screens });
     await screen.findByRole("table");
@@ -192,7 +201,8 @@ describe("buttons", () => {
     expect(await menuOf("STP 10 KLD")).toEqual({
       View: false,
       Edit: false,
-      Confirm: false,
+      "Convert to sales order": false,
+      Reject: false,
       Delete: false,
     });
   });

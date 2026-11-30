@@ -28,8 +28,6 @@ import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
   useAddFollowup,
-  useConfirmAmcQuote,
-  useConfirmOrder,
   useDeleteQuotation,
   useQuotationDependencies,
   useEnquiries,
@@ -57,17 +55,20 @@ import { apiErrorMessage } from "../../shared/api/errorMessage";
 
 type Filter = "all" | EnquiryStatus;
 
+// The enquiry's status follows its quotes and sales order (2026-11-28).
 const FILTERS = [
   { value: "all", label: "All enquiries" },
-  { value: "PENDING", label: "Pending" },
-  { value: "CONFIRMED", label: "Confirmed" },
+  { value: "OPEN", label: "Open" },
+  { value: "QUOTED", label: "Quoted" },
+  { value: "CLOSED", label: "Closed" },
   { value: "LOST", label: "Lost" },
 ] as const;
 
 const FILTER_WORD: Record<Filter, string> = {
   all: "",
-  PENDING: "pending ",
-  CONFIRMED: "confirmed ",
+  OPEN: "open ",
+  QUOTED: "quoted ",
+  CLOSED: "closed ",
   LOST: "lost ",
 };
 
@@ -100,8 +101,6 @@ export function EnquiryListScreen() {
   const addFollowup = useAddFollowup();
   const updateFollowup = useUpdateFollowup();
   const deleteFollowup = useDeleteFollowup();
-  const confirmOrder = useConfirmOrder();
-  const confirmAmc = useConfirmAmcQuote();
   const deleteQuotation = useDeleteQuotation();
   const quotationDependencies = useQuotationDependencies();
   const deleteEnquiry = useDeleteEnquiry();
@@ -193,29 +192,6 @@ export function EnquiryListScreen() {
     });
   };
 
-  /**
-   * ONE CONFIRM (the owner, 2026-11-26): the confirmed order takes the quote's
-   * type. A Quotation or Spares quote marks the enquiry won; an AMC becomes
-   * its order's AMC contract. Either way it gets an OC number.
-   */
-  const handleConfirmOrder = (enquiryId: string, quoteId: string) => {
-    const quote = enquiries?.find((e) => e.id === enquiryId)?.quotes.find((q) => q.id === quoteId);
-    const amc = quote?.type === "AMC";
-    setConfirmState({
-      title: amc ? "Confirm AMC" : "Confirm order",
-      message: amc
-        ? "Confirm this AMC? It becomes the order's active AMC, gets an OC number, and its service visits are scheduled."
-        : "Confirm this order? The enquiry is marked won and the order gets an OC number.",
-      intent: "primary",
-      confirmLabel: "Confirm",
-      onConfirm: () =>
-        (amc ? confirmAmc : confirmOrder).mutate(
-          { enquiryId, quoteId },
-          { onError: (err) => showError("Not confirmed", err, "Failed to confirm.") },
-        ),
-    });
-  };
-
   const handleDeleteQuote = async (enquiryId: string, quoteId: string) => {
     // Ask the backend what depends on this quote and say so in the dialog.
     let plan;
@@ -259,9 +235,8 @@ export function EnquiryListScreen() {
   };
 
   const handleCreateQuote = (enquiryId: string) => {
-    // The quote form is its own page; it comes back here (`back`). Every type
-    // may be raised on an open enquiry -- Quotation, AMC (no site yet) or
-    // Spares -- and the person picks which (the owner, 2026-11-26).
+    // The quote form is its own page; it comes back here (`back`). Standard
+    // or AMC, the person picks; both are for this enquiry (2026-11-28).
     void navigate(quoteFormPath({ orgSlug: membership.org_slug, enquiryId, back: pathname }));
   };
 
@@ -280,7 +255,7 @@ export function EnquiryListScreen() {
 
   /** The ⋮ of a row, and of the open enquiry's panel: the same four actions. */
   const menu = (enq: Enquiry) => {
-    const won = enq.status === "CONFIRMED";
+    const won = enq.status === "CLOSED";
     return (
       <RowMenu
         label={`More actions for ${enq.customer_name}`}
@@ -308,7 +283,11 @@ export function EnquiryListScreen() {
             onSelect: () => handleDeleteEnquiry(enq.id),
           },
         ]}
-        note={won ? "A won enquiry takes no new quote: a new sale is a new enquiry." : undefined}
+        note={
+          won
+            ? "A closed enquiry takes no new quote: a new sale or an AMC renewal is a new enquiry."
+            : undefined
+        }
       />
     );
   };
@@ -364,7 +343,7 @@ export function EnquiryListScreen() {
                 </caption>
                 <thead>
                   <tr>
-                    <th scope="col">Customer</th>
+                    <th scope="col">Company / Contact</th>
                     <th scope="col">Contact</th>
                     <th scope="col">Latest follow-up</th>
                     <th scope="col">Latest quotation</th>
@@ -426,7 +405,6 @@ export function EnquiryListScreen() {
               onCreateQuote={() => handleCreateQuote(selected.id)}
               onViewQuote={(quoteId) => handleViewQuote(selected.id, quoteId)}
               onEditQuote={(quoteId) => handleEditQuote(selected.id, quoteId)}
-              onConfirmOrder={(quoteId) => handleConfirmOrder(selected.id, quoteId)}
               onDeleteQuote={(quoteId) => void handleDeleteQuote(selected.id, quoteId)}
             />
           </div>
@@ -516,8 +494,8 @@ function EnquiryRow({
       </th>
       <td>
         <div className={listStyles.stack}>
-          <span>{enquiry.customer.contact_person || <span className={listStyles.none}>—</span>}</span>
-          {enquiry.customer.phone && <span className={listStyles.sub}>{enquiry.customer.phone}</span>}
+          <span>{enquiry.contact?.name || <span className={listStyles.none}>—</span>}</span>
+          {enquiry.contact?.phone && <span className={listStyles.sub}>{enquiry.contact?.phone}</span>}
         </div>
       </td>
       <td>
@@ -569,7 +547,7 @@ function EnquiryRow({
 function matches(enq: Enquiry, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return `${enq.customer_name} ${enq.enquiry_no} ${enq.customer.contact_person} ${enq.customer.phone}`
+  return `${enq.customer_name} ${enq.enquiry_no} ${enq.contact?.name ?? ""} ${enq.contact?.phone ?? ""}`
     .toLowerCase()
     .includes(needle);
 }

@@ -75,3 +75,15 @@ class ItemCodeTakenError(ConflictError):
 
     def __init__(self, item_code: str) -> None:
         super().__init__(message=f"Another item already has the code “{item_code}”.")
+
+
+class InvalidStatusMoveError(ConflictError):
+    """
+    A quote or sales order was asked to move to a status its allowed-moves
+    table does not list (2026-11-28) -- a double click, or a screen gone stale.
+    """
+
+    code = "invalid_status_move"
+
+    def __init__(self, *, document: str, from_label: str, to_label: str) -> None:
+        super().__init__(message=f"A {document} that is {from_label} cannot become {to_label}.")
