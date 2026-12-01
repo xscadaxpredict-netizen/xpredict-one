@@ -144,6 +144,8 @@ class TestTheBuilder:
             "home",
             "items",
             "sales",
+            # Services -> Assets (`permissions/0032`, 2026-12-01): a role may carry `dms.asset.*`.
+            "services",
             "users_and_roles",
             "security_and_controls",
             "masters",
