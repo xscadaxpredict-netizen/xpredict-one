@@ -16,10 +16,85 @@ import uuid
 
 from django.db.models import Max, Q, QuerySet
 
-from products.dms.sales.models import ConfirmedSite, EnquiryStatus
+from products.dms.sales.models import (
+    Company,
+    ConfirmedSite,
+    Contact,
+    EnquiryStatus,
+    ItemType,
+    ProductCatalog,
+)
 
 from .exceptions import not_found
-from .models import Complaint, ServiceReport, ServiceSchedule, WaterReport
+from .models import Asset, AssetStatus, Complaint, ServiceReport, ServiceSchedule, WaterReport
+
+# ---------------------------------------------------------------------------
+# Assets (Services -> Assets, 2026-12-01)
+# ---------------------------------------------------------------------------
+
+#: How many rows a picker sends: enough to choose from, never the whole table.
+PICKER_LIMIT = 50
+
+
+def list_assets(
+    *,
+    search: str = "",
+    status: str = "",
+    item_id: uuid.UUID | str | None = None,
+    company_id: uuid.UUID | str | None = None,
+    contact_id: uuid.UUID | str | None = None,
+) -> QuerySet[Asset]:
+    """
+    Every asset the person may see (both walls are the manager's), by name.
+    `status` ACTIVE / INACTIVE narrows it ("" = all); `search` matches the name,
+    serial number, item, company or contact.
+    """
+    qs = Asset.objects.select_related("item", "company", "contact").order_by("name")
+    if status in AssetStatus.values:
+        qs = qs.filter(status=status)
+    if item_id:
+        qs = qs.filter(item_id=item_id)
+    if company_id:
+        qs = qs.filter(company_id=company_id)
+    if contact_id:
+        qs = qs.filter(contact_id=contact_id)
+    if search:
+        qs = qs.filter(
+            Q(name__icontains=search)
+            | Q(serial_number__icontains=search)
+            | Q(item__name__icontains=search)
+            | Q(company__name__icontains=search)
+            | Q(contact__name__icontains=search)
+        )
+    return qs
+
+
+def get_asset(*, asset_id: uuid.UUID | str) -> Asset | None:
+    return list_assets().filter(id=asset_id).first()
+
+
+def asset_item_choices(*, search: str = "") -> QuerySet[ProductCatalog]:
+    """What an asset may be: the active GOODS items the person may see."""
+    qs = ProductCatalog.objects.filter(item_type=ItemType.GOODS, is_active=True).order_by("name")
+    if search:
+        qs = qs.filter(Q(name__icontains=search) | Q(item_code__icontains=search))
+    return qs[:PICKER_LIMIT]
+
+
+def asset_company_choices(*, search: str = "") -> QuerySet[Company]:
+    """The companies the person may see, for the asset form's company picker."""
+    qs = Company.objects.order_by("name")
+    if search:
+        qs = qs.filter(name__icontains=search)
+    return qs[:PICKER_LIMIT]
+
+
+def asset_contact_choices(*, search: str = "") -> QuerySet[Contact]:
+    """The contacts the person may see, with their company, for the contact picker."""
+    qs = Contact.objects.select_related("company").order_by("name")
+    if search:
+        qs = qs.filter(Q(name__icontains=search) | Q(company__name__icontains=search))
+    return qs[:PICKER_LIMIT]
 
 
 def list_sites() -> QuerySet[ConfirmedSite]:

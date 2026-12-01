@@ -53,6 +53,11 @@ LINKED = {
     "dms.contact.create": ("contact", "create"),
     "dms.contact.update": ("contact", "update"),
     "dms.contact.delete": ("contact", "delete"),
+    # Services -> Assets (`permissions/0032`, 2026-12-01).
+    "dms.asset.view": ("asset", "view"),
+    "dms.asset.create": ("asset", "create"),
+    "dms.asset.update": ("asset", "update"),
+    "dms.asset.delete": ("asset", "delete"),
     "dms.techno_commercial.view": ("techno_commercial", "view"),
     "dms.techno_commercial.create": ("techno_commercial", "create"),
     "dms.techno_commercial.update": ("techno_commercial", "update"),
@@ -91,7 +96,7 @@ OWNER_ONLY = {
     code
     for code, (section, _action) in LINKED.items()
     if section
-    in {"item", "user", "role", "territory", "position", "sharing", "bank_account"}
+    in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "asset"}
 }
 
 
@@ -133,6 +138,8 @@ class TestTheTree:
             ("sub_module", "order", "Sales Orders", "sales"),
             ("sub_module", "techno_commercial", "Techno-Commercial", "sales"),
             ("sub_module", "commission", "Commissions", "sales"),
+            ("module", "services", "Services", None),
+            ("sub_module", "asset", "Assets", "services"),
             ("module", "users_and_roles", "Users & Roles", None),
             ("sub_module", "user", "Users", "users_and_roles"),
             ("sub_module", "role", "Roles", "users_and_roles"),

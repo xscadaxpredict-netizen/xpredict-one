@@ -2,6 +2,7 @@
 from typing import ClassVar
 
 from rest_framework import status
+from rest_framework.exceptions import NotFound
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -12,8 +13,13 @@ from core.organizations.selectors import dms_people_for_territory, permissions_f
 from shared.base_models import people_scope, territory_scope
 
 from .. import selectors, services
-from ..models import ServiceReport
+from ..models import Asset, ServiceReport
 from .serializers import (
+    AssetCompanyChoiceSerializer,
+    AssetContactChoiceSerializer,
+    AssetItemChoiceSerializer,
+    AssetRecordSerializer,
+    AssetWriteSerializer,
     ComplaintReadSerializer,
     ComplaintStatusSerializer,
     ScheduleCreateUpdateSerializer,
@@ -483,3 +489,94 @@ class PublicServiceReportSignView(APIView):
         )
 
         return Response({"detail": "Signature saved successfully"})
+
+
+# ============================================================================
+# Assets (Services -> Assets, 2026-12-01)
+# ============================================================================
+
+
+class AssetListView(TenantAPIView):
+    """
+    Services -> Assets. GET: the list (`search`, `status`, `item_id`,
+    `company_id`, `contact_id`). POST: New Asset, filed where the person files.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.asset.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.asset.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        assets = selectors.list_assets(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            item_id=params.get("item_id") or None,
+            company_id=params.get("company_id") or None,
+            contact_id=params.get("contact_id") or None,
+        )
+        return Response(AssetRecordSerializer(assets, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = AssetWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        asset = services.create_asset(
+            territory_id=self.home_for(Asset),
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_asset(asset_id=asset.id)
+        return Response(AssetRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class AssetDetailView(TenantAPIView):
+    """One asset: GET, PATCH (only the fields sent change), DELETE."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.asset.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.asset.update"],
+        "DELETE": ["dms.asset.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_asset(asset_id=pk)
+        if not record:
+            raise NotFound("Asset not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(AssetRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = AssetWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_asset(asset_id=pk, actor_user_id=request.user.id, **payload.validated_data)
+        return Response(AssetRecordSerializer(self._record(pk)).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_asset(asset_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AssetChoicesView(TenantAPIView):
+    """
+    The asset form's pickers: `kind` = item | company | contact, `search`.
+    On `dms.asset.view` -- whoever may add or edit an asset holds it (C79 rule
+    5) and may not hold `dms.item.view` / `dms.customer.view`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.asset.view"]
+
+    PICKERS: ClassVar[dict] = {
+        "item": (selectors.asset_item_choices, AssetItemChoiceSerializer),
+        "company": (selectors.asset_company_choices, AssetCompanyChoiceSerializer),
+        "contact": (selectors.asset_contact_choices, AssetContactChoiceSerializer),
+    }
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind not in self.PICKERS:
+            raise NotFound("No such picker.")
+        choose, serializer = self.PICKERS[kind]
+        rows = choose(search=request.query_params.get("search", "").strip())
+        return Response(serializer(rows, many=True).data)

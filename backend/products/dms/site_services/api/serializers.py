@@ -5,9 +5,12 @@ Serializers for Site Services.
 from rest_framework import serializers
 
 from products.dms.sales.api.serializers import FollowupReadSerializer, QuotationReadSerializer
-from products.dms.sales.models import ConfirmedSite
+from products.dms.sales.models import ConfirmedSite, quote_today
 
 from ..models import (
+    ASSET_ADDRESS_PARTS,
+    Asset,
+    AssetStatus,
     Complaint,
     ReportAttachment,
     ServiceReport,
@@ -284,3 +287,126 @@ class ComplaintReadSerializer(CompanyNameMixin, serializers.ModelSerializer):
 class ComplaintStatusSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=["IN_PROGRESS", "RESOLVED", "CLOSED", "OPEN"])
     notes = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
+
+# ============================================================================
+# Assets (Services -> Assets, 2026-12-01)
+# ============================================================================
+
+
+class AssetWriteSerializer(serializers.Serializer):
+    """
+    New Asset / Edit asset. Shape and length only: "the item is a goods item",
+    "a company or a contact", "unique serial" and the dates' order are the
+    services' rules. The address comes back FLAT (`street1`, ...).
+    """
+
+    name = serializers.CharField(max_length=255, allow_blank=True)
+    item_id = serializers.UUIDField(allow_null=True)
+    serial_number = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, allow_null=True
+    )
+    company_id = serializers.UUIDField(required=False, allow_null=True)
+    contact_id = serializers.UUIDField(required=False, allow_null=True)
+    street1 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    street2 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    state = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    zip_code = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    country = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    installed_on = serializers.DateField(required=False, allow_null=True)
+    warranty_expires_on = serializers.DateField(required=False, allow_null=True)
+    status = serializers.ChoiceField(choices=AssetStatus.choices, required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class AssetRecordSerializer(serializers.ModelSerializer):
+    """
+    An asset on Services -> Assets: the machine, which item it is, whose it
+    is, where it stands. `in_warranty` is worked out on every read against
+    India's today (true / false; null when no expiry is recorded), never stored.
+    """
+
+    item = serializers.SerializerMethodField()
+    company = serializers.SerializerMethodField()
+    contact = serializers.SerializerMethodField()
+    party_name = serializers.CharField(read_only=True)
+    address = serializers.SerializerMethodField()
+    in_warranty = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Asset
+        fields = [
+            "id",
+            "name",
+            "item",
+            "serial_number",
+            "company",
+            "contact",
+            "party_name",
+            "address",
+            "installed_on",
+            "warranty_expires_on",
+            "in_warranty",
+            "status",
+            "notes",
+            "territory_id",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_item(self, obj: Asset) -> dict:
+        item = obj.item
+        return {"id": str(item.id), "name": item.name, "item_code": item.item_code or ""}
+
+    def get_company(self, obj: Asset) -> dict | None:
+        company = obj.company
+        return {"id": str(company.id), "name": company.name} if company else None
+
+    def get_contact(self, obj: Asset) -> dict | None:
+        contact = obj.contact
+        return {"id": str(contact.id), "name": contact.name} if contact else None
+
+    def get_address(self, obj: Asset) -> dict:
+        return {part: getattr(obj, part) for part in ASSET_ADDRESS_PARTS}
+
+    def get_in_warranty(self, obj: Asset) -> bool | None:
+        if obj.warranty_expires_on is None:
+            return None
+        return quote_today() <= obj.warranty_expires_on
+
+
+class AssetItemChoiceSerializer(serializers.Serializer):
+    """An item the asset form offers: active goods only (the selector's rule)."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    item_code = serializers.SerializerMethodField()
+    unit = serializers.CharField()
+
+    def get_item_code(self, obj) -> str:
+        return obj.item_code or ""
+
+
+class AssetCompanyChoiceSerializer(serializers.Serializer):
+    """A company the asset form offers, with the shipping address it fills in."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    shipping_address = serializers.SerializerMethodField()
+
+    def get_shipping_address(self, obj) -> dict:
+        return {part: getattr(obj, f"shipping_{part}") for part in ASSET_ADDRESS_PARTS}
+
+
+class AssetContactChoiceSerializer(serializers.Serializer):
+    """A contact the asset form offers, with the company it brings."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    company = serializers.SerializerMethodField()
+
+    def get_company(self, obj) -> dict | None:
+        company = obj.company
+        return {"id": str(company.id), "name": company.name} if company else None

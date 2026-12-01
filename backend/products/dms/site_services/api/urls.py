@@ -1,6 +1,9 @@
 from django.urls import path
 
 from .views import (
+    AssetChoicesView,
+    AssetDetailView,
+    AssetListView,
     ComplaintDetailView,
     ComplaintListCreateView,
     ComplaintStatusView,
@@ -23,6 +26,11 @@ from .views import (
 app_name = "dms_site_services"
 
 urlpatterns = [
+    # Assets (Services -> Assets, 2026-12-01)
+    path("assets/", AssetListView.as_view(), name="asset-list"),
+    path("assets/choices/<str:kind>/", AssetChoicesView.as_view(), name="asset-choices"),
+    path("assets/<uuid:pk>/", AssetDetailView.as_view(), name="asset-detail"),
+
     # Sites
     path("sites/", SiteListView.as_view(), name="site-list"),
     path("sites/<uuid:pk>/profile/", SiteProfileUpdateView.as_view(), name="site-profile-update"),

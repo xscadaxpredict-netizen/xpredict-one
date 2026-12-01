@@ -46,7 +46,8 @@ class TestPermissions:
         comment saying the catalogue had grown and this test was not updated
         with them.
         """
-        assert Permission.objects.count() == 118
+        # 122: Services -> Assets' four (`0032`, 2026-12-01).
+        assert Permission.objects.count() == 122
 
     def test_split_by_app_as_decided(self):
         """
@@ -65,7 +66,8 @@ class TestPermissions:
         is asserted separately so a change to one cannot quietly reach another.
         """
         assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 23
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 94
+        # 98: Services -> Assets' four (`0032`, 2026-12-01).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 98
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
@@ -312,7 +314,8 @@ class TestModulesAreDerived:
         # owner's alone. (`users` is also the Admin panel's module name.)
         # Items too (2026-11-27), until DMS roles are re-mapped (C73 hold).
         # Masters -> Bank Accounts too (`0029`), like the rest of the gear.
-        by_owner_alone = {"territories", "positions", "items", "masters"}
+        # Services -> Assets too (`0032`, 2026-12-01): the owner alone at first.
+        by_owner_alone = {"territories", "positions", "items", "masters", "services"}
 
         assert all_modules == by_role | by_standing | by_owner_alone
 
