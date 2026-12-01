@@ -243,6 +243,16 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Commissions", path: "sales/commissions", icon: "percent", section: "commission" },
         ],
       },
+      // SERVICES (the owner, 2026-12-01): rebuilt after Zoho FSM, starting from
+      // the ASSET (one installed machine). On DMS's section tree (`permissions/0032`):
+      // shown with `dms.asset.view`. The old Site Services below stays until it is replaced.
+      {
+        label: "Services",
+        icon: "gauge",
+        items: [
+          { label: "Assets", path: "services/assets", icon: "gauge", section: "asset", search: "assets" },
+        ],
+      },
       {
         label: "Site Services",
         icon: "wrench",

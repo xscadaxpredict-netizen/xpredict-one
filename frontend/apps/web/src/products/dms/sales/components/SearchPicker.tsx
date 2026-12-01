@@ -101,6 +101,8 @@ export function SearchPicker<T extends PickerItem>({
   };
 
   const capital = noun.one.charAt(0).toUpperCase() + noun.one.slice(1);
+  // "an item", "a company" (the asset form's item picker, 2026-12-01).
+  const article = /^[aeiou]/i.test(noun.one) ? "an" : "a";
 
   return (
     <div className={styles.wrap}>
@@ -115,7 +117,7 @@ export function SearchPicker<T extends PickerItem>({
           aria-autocomplete="list"
           className={styles.input}
           placeholder={
-            all.length ? `Search and pick a ${noun.one}` : `No ${noun.many} yet: type a name to add one`
+            all.length ? `Search and pick ${article} ${noun.one}` : `No ${noun.many} yet: type a name to add one`
           }
           value={value}
           disabled={disabled}
@@ -194,8 +196,8 @@ export function SearchPicker<T extends PickerItem>({
           ) : (
             <div className={styles.isNew}>
               {onAddNew
-                ? `Pick a ${noun.one} from the list, or add a new one.`
-                : `Pick a ${noun.one} from the list.`}
+                ? `Pick ${article} ${noun.one} from the list, or add a new one.`
+                : `Pick ${article} ${noun.one} from the list.`}
             </div>
           )
         ) : (
