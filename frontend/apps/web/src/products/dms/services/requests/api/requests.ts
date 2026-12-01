@@ -92,8 +92,21 @@ export interface RequestAssetChoice extends Named {
 
 const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/requests`;
 
-export function fetchRequests(orgSlug: string): Promise<ServiceRequest[]> {
-  return request<ServiceRequest[]>(`${base(orgSlug)}/`);
+/** What the list may be narrowed to: one asset's, company's or contact's requests. */
+export interface RequestFilters {
+  asset_id?: string;
+  company_id?: string;
+  contact_id?: string;
+}
+
+export function fetchRequests(
+  orgSlug: string,
+  filters: RequestFilters = {},
+): Promise<ServiceRequest[]> {
+  const query = new URLSearchParams(
+    Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1])),
+  ).toString();
+  return request<ServiceRequest[]>(`${base(orgSlug)}/${query ? `?${query}` : ""}`);
 }
 
 export function createRequest(orgSlug: string, input: RequestInput): Promise<ServiceRequest> {

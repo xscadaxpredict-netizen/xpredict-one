@@ -40,12 +40,12 @@
 
 .priority[data-priority="HIGH"],
 .priority[data-priority="CRITICAL"] {
-  color: var(--color-danger-text);
+  color: var(--color-danger-700);
   font-weight: 600;
 }
 
 .overdue {
-  color: var(--color-danger-text);
+  color: var(--color-danger-700);
   font-weight: 600;
 }
 

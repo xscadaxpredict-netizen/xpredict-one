@@ -28,7 +28,7 @@
 }
 
 .warranty[data-in="false"] {
-  color: var(--color-danger-text);
+  color: var(--color-danger-700);
 }
 
 .nowrap {
@@ -82,4 +82,39 @@
   font-size: var(--text-sm);
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* The panel's Requests tab: a small table, like the company panel's. */
+.miniTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.miniTable th {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-align: left;
+}
+
+.miniTable td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text);
+  vertical-align: top;
+}
+
+.miniSub {
+  display: block;
+  color: var(--color-text-3);
+  font-size: var(--text-xs);
+}
+
+.nothing {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-3);
 }

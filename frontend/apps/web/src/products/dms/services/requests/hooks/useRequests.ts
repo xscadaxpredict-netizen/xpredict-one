@@ -15,18 +15,30 @@ import {
   fetchRequests,
   setRequestStatus,
   updateRequest,
+  type RequestFilters,
   type RequestInput,
   type RequestStatus,
 } from "../api/requests";
 
 export const requestKeys = {
+  /** Every list, narrowed or not: invalidating it refreshes them all. */
   list: () => ["dms", "requests", "list"] as const,
+  narrowed: (filters: RequestFilters) => ["dms", "requests", "list", filters] as const,
   choices: (kind: string, search: string) =>
     ["dms", "requests", "choices", kind, search] as const,
 };
 
 export function useRequests() {
   return useOrgQuery({ key: requestKeys.list(), queryFn: (orgSlug) => fetchRequests(orgSlug) });
+}
+
+/** One asset's requests (its panel's Requests tab); off while `enabled` is false. */
+export function useAssetRequests(assetId: string, enabled: boolean) {
+  return useOrgQuery({
+    key: requestKeys.narrowed({ asset_id: assetId }),
+    queryFn: (orgSlug) => fetchRequests(orgSlug, { asset_id: assetId }),
+    enabled,
+  });
 }
 
 export function useRequestAssetChoices(search: string) {

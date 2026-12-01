@@ -12,6 +12,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import type * as assetsApi from "../../products/dms/services/assets/api/assets";
+import type * as requestsApi from "../../products/dms/services/requests/api/requests";
+import { fetchRequests } from "../../products/dms/services/requests/api/requests";
 import {
   createAsset,
   deleteAsset,
@@ -102,6 +104,22 @@ vi.mock("../../products/dms/services/assets/api/assets", async (importOriginal) 
   deleteAsset: vi.fn(() => Promise.resolve(undefined)),
 }));
 
+// The asset panel's Requests tab reads the Requests list, narrowed to the asset.
+vi.mock("../../products/dms/services/requests/api/requests", async (importOriginal) => ({
+  ...(await importOriginal<typeof requestsApi>()),
+  fetchRequests: vi.fn(() =>
+    Promise.resolve([
+      {
+        id: "r1",
+        request_no: "REQ/HO/26-27/0001",
+        summary: "RO not producing water",
+        status: "IN_PROGRESS",
+        created_at: "2026-11-18T10:00:00Z",
+      },
+    ]),
+  ),
+}));
+
 vi.mock("../hooks/useNotifications", () => ({
   useNotifications: () => ({
     notifications: [],
@@ -116,14 +134,26 @@ const screens = [{ path: "dms/*", element: <DmsRoutes /> }];
 const BASE = "/acme-motors/dms/services/assets";
 const ALL = ["dms.asset.view", "dms.asset.create", "dms.asset.update", "dms.asset.delete"];
 
-function signedInWith(permissions: string[]) {
+/** `hide`: section codes `/me` leaves out of the tree (it sends only what they may see). */
+function signedInWith(permissions: string[], hide: string[] = []) {
   const owner = ownerMembership();
   vi.mocked(fetchMe).mockResolvedValue(
     me({
       memberships: [
         {
           ...owner,
-          apps: owner.apps.map((app) => (app.key === "dms" ? { ...app, permissions } : app)),
+          apps: owner.apps.map((app) =>
+            app.key === "dms"
+              ? {
+                  ...app,
+                  permissions,
+                  modules: app.modules.map((module) => ({
+                    ...module,
+                    sub_modules: module.sub_modules.filter((sub) => !hide.includes(sub.code)),
+                  })),
+                }
+              : app,
+          ),
         },
       ],
     }),
@@ -214,6 +244,34 @@ describe("the Assets list", () => {
     expect(within(panel).getByText("RO Plant 1000 LPH (RO-1000)")).toBeInTheDocument();
     expect(within(panel).getByText("Plot 4, Bengaluru 560058")).toBeInTheDocument();
     expect(within(panel).getByText("Roof-top")).toBeInTheDocument();
+  });
+
+  it("shows the machine's requests in its own tab", async () => {
+    signedInWith([...ALL, "dms.request.view"]);
+    renderRoute({ path: `${BASE}/a1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "Narang RO – Peenya" });
+    fireEvent.click(await within(panel).findByRole("tab", { name: "Requests (1)" }));
+
+    expect(within(panel).getByRole("link", { name: "REQ/HO/26-27/0001" })).toHaveAttribute(
+      "href",
+      "/acme-motors/dms/services/requests/r1",
+    );
+    expect(within(panel).getByText("In Progress")).toBeInTheDocument();
+    expect(vi.mocked(fetchRequests).mock.calls[0]![1]).toEqual({ asset_id: "a1" });
+  });
+
+  it("says so, and asks nothing, without dms.request.view", async () => {
+    signedInWith(ALL, ["request"]);
+    renderRoute({ path: `${BASE}/a1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "Narang RO – Peenya" });
+    fireEvent.click(within(panel).getByRole("tab", { name: "Requests" }));
+
+    expect(
+      within(panel).getByText("You do not have access to service requests."),
+    ).toBeInTheDocument();
+    expect(fetchRequests).not.toHaveBeenCalled();
   });
 
   it("deletes an asset from its ⋮ after asking", async () => {

@@ -168,7 +168,7 @@
 
 /* At or below the reorder point (2026-11-27). */
 .lowStock {
-  color: var(--color-danger-text);
+  color: var(--color-danger-700);
   font-size: var(--text-xs);
   font-weight: 600;
 }
