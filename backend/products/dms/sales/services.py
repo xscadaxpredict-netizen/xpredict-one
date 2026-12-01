@@ -13,19 +13,23 @@ import datetime
 import logging
 import uuid
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
+from products.dms.numbering import (
+    FY_ZONE,
+    financial_year_label,
+    next_number,
+    territory_code,
+)
 from shared.exceptions import AuthorizationError, ConflictError, InvalidInputError, not_found
 
 from .exceptions import (
     CustomerNameTakenError,
     InvalidStatusMoveError,
     ItemCodeTakenError,
-    TerritoryNeedsACodeError,
 )
 from .models import (
     ADDRESS_PARTS,
@@ -268,14 +272,25 @@ def update_contact(
             # The same rule for assets (Services, 2026-12-01). Read through the
             # reverse relation: Sales may not import Site Services' models.
             asset_clash = contact.assets(manager="all_territories").filter(company__isnull=False)
+            request_clash = contact.service_requests(manager="all_territories").filter(
+                company__isnull=False
+            )
             if company is not None:
                 asset_clash = asset_clash.exclude(company=company)
+                request_clash = request_clash.exclude(company=company)
             if asset_clash.exists():
                 raise ConflictError(
                     code="contact_on_assets",
                     message=f"{contact.name} is the contact of assets of "
                     f"{contact.company.name if contact.company else 'another company'}. "
                     "Change those assets first.",
+                )
+            if request_clash.exists():
+                raise ConflictError(
+                    code="contact_on_requests",
+                    message=f"{contact.name} is the contact of service requests of "
+                    f"{contact.company.name if contact.company else 'another company'}. "
+                    "Change those requests first.",
                 )
             contact.company = company
     cleaned = _clean_contact_fields(fields)
@@ -306,6 +321,12 @@ def delete_contact(*, contact_id: uuid.UUID) -> None:
             code="contact_has_assets",
             message=f"An asset names {contact.name} as its contact, so the contact cannot be "
             "deleted. Change or delete that asset first.",
+        )
+    if contact.service_requests(manager="all_territories").exists():
+        raise ConflictError(
+            code="contact_has_requests",
+            message=f"A service request names {contact.name} as its contact, so the contact "
+            "cannot be deleted. Change that request first.",
         )
     contact.delete()
 
@@ -976,81 +997,13 @@ def _restore_revised(previous: Quotation, *, deleted: Quotation, actor_user_id) 
     )
 
 
-#: Indian financial year runs April to March; OC numbers restart each year.
-_FY_ZONE = ZoneInfo("Asia/Kolkata")
-
-
-def _financial_year_label(today: datetime.date) -> str:
-    """26-27 for any date from 1 Apr 2026 to 31 Mar 2027."""
-    start = today.year if today.month >= 4 else today.year - 1
-    return f"{start % 100:02d}-{(start + 1) % 100:02d}"
-
-
-# ---------------------------------------------------------------------------
-# NUMBERS: <PREFIX>/<territory code>/<FY>/<NNNN> (the owner, 2026-11-26)
-#
-#   ENQ/DLM/26-27/0001   QT/DLM/26-27/0001   SPR/...   OC/DLM/26-27/0001
-#
-# AMC QUOTES ARE QT/ TOO (the owner, 2026-11-26): one quote series shared with
-# machine quotes (was AMC/...). The Type says which; nothing reads the prefix.
-#
-# Each territory counts its own 1, 2, 3 per prefix and financial year, and the
-# CODE makes every number unique in the organisation: Delete territory moves
-# records across territories and they keep their numbers without colliding.
-# Replaces `main`'s per-dealership `ENQ/26-27/0001` (PR #36) and the older
-# `STP/OC/26-27/001`.
-# ---------------------------------------------------------------------------
-
-
-def _territory_code(territory_id: uuid.UUID) -> str:
-    """The code of the territory a record is filed at (control database)."""
-    from core.organizations.models import Territory
-
-    territory = (
-        Territory.objects.using("default").select_related("organization").get(pk=territory_id)
-    )
-    if not territory.code:
-        raise TerritoryNeedsACodeError(territory.display_name)
-    return territory.code
-
-
-def _next_number(
-    model, field: str, prefix: str, territory_id: uuid.UUID, also: tuple = ()
-) -> str:
-    """
-    The next `<prefix>/<code>/<FY>/NNNN` for a record filed at `territory_id`.
-
-    Runs inside the creating transaction and locks the territory's rows of
-    `model` first, so two records saved at once queue up instead of reading
-    the same last number.
-
-    COUNTED BY THE NUMBER'S OWN PREFIX ACROSS THE WHOLE ORGANISATION (this
-    tenant database), not by the territory's rows: a record moved in from
-    elsewhere keeps its number, and a code once used by another territory can
-    never be handed out twice. `all_territories`, never `objects`: the scoped
-    manager would hide rows the caller may not see. The unique constraint on
-    the number is the backstop.
-
-    `also` names further (model, field) pairs that draw on the SAME series:
-    OC numbers live on sales orders and on the sites made before sales orders
-    existed (`ConfirmedSite.oc_number`), and must never repeat.
-    """
-    fy = _financial_year_label(timezone.now().astimezone(_FY_ZONE).date())
-    head = f"{prefix}/{_territory_code(territory_id)}/{fy}/"
-    # Evaluated for the lock it takes, not for the rows.
-    list(
-        model.all_territories.select_for_update()
-        .filter(territory_id=territory_id)
-        .values_list("id", flat=True)
-    )
-    max_seq = 0
-    for source, column in ((model, field), *also):
-        taken = source.all_territories.filter(**{f"{column}__startswith": head})
-        for number in taken.values_list(column, flat=True):
-            tail = number[len(head):]
-            if tail.isdigit():
-                max_seq = max(max_seq, int(tail))
-    return f"{head}{max_seq + 1:04d}"
+# NUMBERS: <PREFIX>/<territory code>/<FY>/<NNNN> -- the helper is DMS's own now
+# (`products/dms/numbering.py`, 2026-12-01: Services' requests use it too).
+# These names stay for the code and tests that read them here.
+_FY_ZONE = FY_ZONE
+_financial_year_label = financial_year_label
+_territory_code = territory_code
+_next_number = next_number
 
 
 def _generate_enquiry_number(territory_id: uuid.UUID) -> str:

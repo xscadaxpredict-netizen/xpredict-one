@@ -36,22 +36,9 @@ class DiscountExceedsLimitError(InvalidInputError):
     message = "The discount exceeds this dealer's limit."
 
 
-class TerritoryNeedsACodeError(ConflictError):
-    """
-    A record is being numbered at a territory with no code (2026-11-26). Codes
-    are required from then on, but territories made earlier may have none:
-    refused here, naming the territory, rather than a number with a hole in it.
-    """
-
-    code = "territory_code_missing"
-
-    def __init__(self, name: str) -> None:
-        super().__init__(
-            message=(
-                f"“{name}” has no code yet. Give it one in DMS settings → Territory "
-                "Management, then try again: every number carries it (ENQ/DLM/26-27/0001)."
-            )
-        )
+# `TerritoryNeedsACodeError` lives with the numbers it guards (`products/dms/numbering.py`,
+# 2026-12-01); named here too, for the code and tests that import it from Sales.
+from products.dms.numbering import TerritoryNeedsACodeError  # noqa: E402, F401
 
 
 class CustomerNameTakenError(ConflictError):

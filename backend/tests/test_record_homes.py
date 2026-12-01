@@ -147,6 +147,8 @@ class TestEveryRecordTypeDeclaresItsHome:
             "Contact",
             # An asset (one installed machine) is filed like a company (2026-12-01).
             "Asset",
+            # A service request, filed like an asset (2026-12-01).
+            "ServiceRequest",
             "CallRequest",
             "TechnoCommercialDocument",
             "AgentPayout",

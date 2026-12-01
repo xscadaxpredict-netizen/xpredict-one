@@ -133,6 +133,182 @@ class Asset(TerritoryScopedModel):
 
 
 # ============================================================================
+# Request -- a customer's ask for service (Services, 2026-12-01)
+# ============================================================================
+
+
+class RequestType(models.TextChoices):
+    BREAKDOWN = "BREAKDOWN", "Breakdown"
+    INSTALLATION = "INSTALLATION", "Installation"
+    GENERAL_SERVICE = "GENERAL_SERVICE", "General service"
+    OTHER = "OTHER", "Other"
+
+
+class RequestPriority(models.TextChoices):
+    LOW = "LOW", "Low"
+    MEDIUM = "MEDIUM", "Medium"
+    HIGH = "HIGH", "High"
+    CRITICAL = "CRITICAL", "Critical"
+
+
+class PreferredTime(models.TextChoices):
+    ANY = "ANY", "Any time"
+    MORNING = "MORNING", "Morning"
+    AFTERNOON = "AFTERNOON", "Afternoon"
+    EVENING = "EVENING", "Evening"
+
+
+class RaisedVia(models.TextChoices):
+    """
+    How the customer asked (the owner, 2026-12-01: staff raise requests now, a
+    customer portal later -- PORTAL joins this list with it).
+    """
+
+    PHONE = "PHONE", "Phone"
+    WHATSAPP = "WHATSAPP", "WhatsApp"
+    EMAIL = "EMAIL", "Email"
+    SITE_VISIT = "SITE_VISIT", "Site visit"
+    OTHER = "OTHER", "Other"
+
+
+class RequestStatus(models.TextChoices):
+    """
+    New -> In Progress -> Completed, or Cancelled with a reason (the owner,
+    2026-12-01). Moved by hand until work orders exist; then converting a
+    request and completing its work order will move it. Only services move it.
+    """
+
+    NEW = "NEW", "New"
+    IN_PROGRESS = "IN_PROGRESS", "In Progress"
+    COMPLETED = "COMPLETED", "Completed"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class ServiceRequest(TerritoryScopedModel):
+    """
+    A REQUEST (Zoho FSM's first step; the owner, 2026-12-01): the customer
+    asked for service. Replaces Site Services' complaints once it is in use.
+
+    Raised by STAFF on the customer's behalf for now (phone, WhatsApp, ...): a
+    customer portal comes later and will fill the company and contact from who
+    is signed in. Picking an asset fills the customer and the address.
+
+    - `request_no` REQ/<code>/<FY>/<NNNN>, given at creation, never changed;
+    - a summary (required), a description, a type, a priority;
+    - a company, a contact or both (at least one), and zero or more of THAT
+      customer's assets (`RequestAsset`) -- an installation may have none yet;
+    - where to go (the first asset's address, else the company's shipping one);
+    - when: due date, preferred date and time;
+    - NO TECHNICIAN: in Zoho the person goes on the visit, not the request.
+
+    Filed and seen like an asset: the creator's record, inside the territory wall.
+    """
+
+    home_kinds = DEALERSHIP_RECORD
+
+    request_no = models.CharField(max_length=50, unique=True)
+    summary = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    request_type = models.CharField(
+        max_length=20, choices=RequestType.choices, default=RequestType.BREAKDOWN
+    )
+    priority = models.CharField(
+        max_length=10, choices=RequestPriority.choices, default=RequestPriority.MEDIUM
+    )
+    raised_via = models.CharField(
+        max_length=12, choices=RaisedVia.choices, default=RaisedVia.PHONE
+    )
+
+    company = models.ForeignKey(
+        "dms_sales.Company",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="service_requests",
+    )
+    contact = models.ForeignKey(
+        "dms_sales.Contact",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="service_requests",
+    )
+
+    street1 = models.CharField(max_length=255, blank=True, default="")
+    street2 = models.CharField(max_length=255, blank=True, default="")
+    city = models.CharField(max_length=100, blank=True, default="")
+    state = models.CharField(max_length=100, blank=True, default="")
+    zip_code = models.CharField(max_length=20, blank=True, default="")
+    country = models.CharField(max_length=100, blank=True, default="")
+
+    due_date = models.DateField(null=True, blank=True)
+    preferred_date = models.DateField(null=True, blank=True)
+    preferred_time = models.CharField(
+        max_length=10, choices=PreferredTime.choices, default=PreferredTime.ANY
+    )
+
+    status = models.CharField(
+        max_length=12, choices=RequestStatus.choices, default=RequestStatus.NEW
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.TextField(blank=True, default="")
+    # WHAT HAPPENED TO IT, oldest first: each status move (when, by whom, from,
+    # to, why). Written only by services, like a visit's `history`.
+    history = models.JSONField(default=list, blank=True)
+
+    people_fields = ("created_by_user_id",)
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Company`).
+    all_territories = models.Manager()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "-created_at"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(company__isnull=False) | models.Q(contact__isnull=False),
+                name="request_has_company_or_contact",
+            ),
+        ]
+
+    @property
+    def party_name(self) -> str:
+        """Who asked, as lists show it: the company, else the contact."""
+        if self.company_id:
+            return self.company.name
+        return self.contact.name if self.contact_id else ""
+
+    def __str__(self) -> str:
+        return f"{self.request_no} {self.summary}"
+
+
+class RequestAsset(TerritoryScopedModel):
+    """
+    One asset a request is about. PROTECT on the asset: deleting an asset a
+    request names is refused by `delete_asset()` with a named error first.
+    """
+
+    home_follows = ("request",)
+
+    request = models.ForeignKey(
+        ServiceRequest, on_delete=models.CASCADE, related_name="request_assets"
+    )
+    asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="request_links")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["request", "asset"], name="uq_request_asset"),
+        ]
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.request_id} -> {self.asset_id}"
+
+
+# ============================================================================
 # SiteServiceProfile
 # ============================================================================
 
