@@ -53,7 +53,13 @@ export const DMS_TREE: AppModule[] = [
     ],
   },
   // Services -> Assets (`permissions/0032`, 2026-12-01).
-  { code: "services", sub_modules: [{ code: "asset", tabs: [] }] },
+  {
+    code: "services",
+    sub_modules: [
+      { code: "request", tabs: [] },
+      { code: "asset", tabs: [] },
+    ],
+  },
   {
     code: "users_and_roles",
     sub_modules: [
@@ -90,6 +96,11 @@ export const DMS_TREE_PERMISSIONS: string[] = [
   "dms.asset.create",
   "dms.asset.update",
   "dms.asset.delete",
+  "dms.request.view",
+  "dms.request.create",
+  "dms.request.update",
+  "dms.request.delete",
+  "dms.request.cancel",
   "dms.enquiry.view",
   "dms.enquiry.create",
   "dms.enquiry.update",

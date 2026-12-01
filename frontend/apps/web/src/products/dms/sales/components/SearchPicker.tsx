@@ -117,7 +117,11 @@ export function SearchPicker<T extends PickerItem>({
           aria-autocomplete="list"
           className={styles.input}
           placeholder={
-            all.length ? `Search and pick ${article} ${noun.one}` : `No ${noun.many} yet: type a name to add one`
+            all.length
+              ? `Search and pick ${article} ${noun.one}`
+              : onAddNew
+                ? `No ${noun.many} yet: type a name to add one`
+                : `No ${noun.many} to pick`
           }
           value={value}
           disabled={disabled}

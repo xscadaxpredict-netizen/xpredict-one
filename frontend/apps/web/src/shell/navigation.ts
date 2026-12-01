@@ -250,6 +250,8 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Services",
         icon: "gauge",
         items: [
+          // Requests first, Zoho's order (`permissions/0033`): the day's work.
+          { label: "Requests", path: "services/requests", icon: "alert-circle", section: "request", search: "requests" },
           { label: "Assets", path: "services/assets", icon: "gauge", section: "asset", search: "assets" },
         ],
       },
