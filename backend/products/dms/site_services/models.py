@@ -1,6 +1,10 @@
 """
-Site Services models: ServiceSchedule, ServiceReport, ReportAttachment,
+Site Services models: Asset, ServiceSchedule, ServiceReport, ReportAttachment,
 WaterReport, Complaint.
+
+`Asset` is the new base for Services (the owner, 2026-12-01, after Zoho FSM):
+one installed machine. The older models still hang off `ConfirmedSite`; each is
+deleted or reshaped when its replacement is built.
 
 All models inherit ``TerritoryScopedModel`` (schema review #01 — every table
 carries its own ``territory_id``).  Technician references use a plain UUID
@@ -14,7 +18,119 @@ import uuid
 
 from django.db import models
 
-from shared.base_models import TerritoryScopedModel
+from products.dms.homes import DEALERSHIP_RECORD
+from shared.base_models import PeopleScopedManager, TerritoryScopedModel
+
+# ============================================================================
+# Asset -- one installed machine (Services, 2026-12-01)
+# ============================================================================
+
+#: The parts of an asset's address -- the same block as a company's
+#: (`dms_sales.ADDRESS_PARTS`), repeated here because this module may not
+#: import Sales' models for a constant.
+ASSET_ADDRESS_PARTS = ("street1", "street2", "city", "state", "zip_code", "country")
+
+
+class AssetStatus(models.TextChoices):
+    ACTIVE = "ACTIVE", "Active"
+    INACTIVE = "INACTIVE", "Inactive"
+
+
+class Asset(TerritoryScopedModel):
+    """
+    AN ASSET IS ONE INSTALLED MACHINE (the owner, 2026-12-01). Its `item` says
+    WHICH PRODUCT it is -- the car's model, while the asset is the car with its
+    own number plate (`serial_number`), owner and address.
+
+    The owner's choices for step 1:
+    - the item is REQUIRED and must be a GOODS item;
+    - the serial number is OPTIONAL, unique in the organisation when given
+      (NULL when not, which the unique index lets repeat);
+    - it belongs to a company, a contact, or both -- at least one, and with
+      both the contact is attached to that company (the enquiry's rule);
+    - its own address, filled from the company's shipping address when none
+      is given;
+    - installed on, warranty expiry, Active / Inactive, notes.
+
+    Filed and seen like a company: at the creator's place, its creator's
+    record, seen by them and those above them on DMS's chart.
+    """
+
+    home_kinds = DEALERSHIP_RECORD
+
+    name = models.CharField(max_length=255)
+    item = models.ForeignKey(
+        "dms_sales.ProductCatalog",
+        on_delete=models.PROTECT,
+        related_name="assets",
+    )
+    serial_number = models.CharField(max_length=100, null=True, blank=True, unique=True)
+
+    # PROTECT: an asset never loses its customer quietly. Deleting a contact
+    # an asset names is refused by `delete_contact()` with a named error first.
+    company = models.ForeignKey(
+        "dms_sales.Company",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="assets",
+    )
+    contact = models.ForeignKey(
+        "dms_sales.Contact",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="assets",
+    )
+
+    street1 = models.CharField(max_length=255, blank=True, default="")
+    street2 = models.CharField(max_length=255, blank=True, default="")
+    city = models.CharField(max_length=100, blank=True, default="")
+    state = models.CharField(max_length=100, blank=True, default="")
+    zip_code = models.CharField(max_length=20, blank=True, default="")
+    country = models.CharField(max_length=100, blank=True, default="")
+
+    installed_on = models.DateField(null=True, blank=True)
+    warranty_expires_on = models.DateField(null=True, blank=True)
+    status = models.CharField(
+        max_length=10, choices=AssetStatus.choices, default=AssetStatus.ACTIVE
+    )
+    notes = models.TextField(blank=True, default="")
+
+    people_fields = ("created_by_user_id",)
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Company`).
+    all_territories = models.Manager()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "-created_at"]),
+            models.Index(fields=["territory_id", "item"], name="asset_unit_item"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(company__isnull=False) | models.Q(contact__isnull=False),
+                name="asset_has_company_or_contact",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(warranty_expires_on__isnull=True)
+                | models.Q(installed_on__isnull=True)
+                | models.Q(warranty_expires_on__gte=models.F("installed_on")),
+                name="asset_warranty_after_installation",
+            ),
+        ]
+
+    @property
+    def party_name(self) -> str:
+        """Who it belongs to, as lists show it: the company, else the contact."""
+        if self.company_id:
+            return self.company.name
+        return self.contact.name if self.contact_id else ""
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.serial_number})" if self.serial_number else self.name
+
 
 # ============================================================================
 # SiteServiceProfile

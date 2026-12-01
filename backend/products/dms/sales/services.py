@@ -265,6 +265,18 @@ def update_contact(
                     f"{contact.company.name if contact.company else 'another company'}. "
                     "Change those enquiries first.",
                 )
+            # The same rule for assets (Services, 2026-12-01). Read through the
+            # reverse relation: Sales may not import Site Services' models.
+            asset_clash = contact.assets(manager="all_territories").filter(company__isnull=False)
+            if company is not None:
+                asset_clash = asset_clash.exclude(company=company)
+            if asset_clash.exists():
+                raise ConflictError(
+                    code="contact_on_assets",
+                    message=f"{contact.name} is the contact of assets of "
+                    f"{contact.company.name if contact.company else 'another company'}. "
+                    "Change those assets first.",
+                )
             contact.company = company
     cleaned = _clean_contact_fields(fields)
     if "name" in cleaned and not cleaned["name"]:
@@ -287,6 +299,13 @@ def delete_contact(*, contact_id: uuid.UUID) -> None:
         raise ConflictError(
             code="contact_in_use",
             message=f"An enquiry is for {contact.name} alone, so the contact cannot be deleted.",
+        )
+    # An asset's contact is PROTECTed: refuse by name, never a bare ProtectedError.
+    if contact.assets(manager="all_territories").exists():
+        raise ConflictError(
+            code="contact_has_assets",
+            message=f"An asset names {contact.name} as its contact, so the contact cannot be "
+            "deleted. Change or delete that asset first.",
         )
     contact.delete()
 

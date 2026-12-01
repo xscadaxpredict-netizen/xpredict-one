@@ -145,6 +145,8 @@ class TestEveryRecordTypeDeclaresItsHome:
             "Company",
             # A contact is filed on its own, like a company (2026-11-30).
             "Contact",
+            # An asset (one installed machine) is filed like a company (2026-12-01).
+            "Asset",
             "CallRequest",
             "TechnoCommercialDocument",
             "AgentPayout",
