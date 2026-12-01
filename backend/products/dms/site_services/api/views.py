@@ -13,7 +13,7 @@ from core.organizations.selectors import dms_people_for_territory, permissions_f
 from shared.base_models import people_scope, territory_scope
 
 from .. import selectors, services
-from ..models import Asset, ServiceReport
+from ..models import Asset, RequestStatus, ServiceReport, ServiceRequest
 from .serializers import (
     AssetCompanyChoiceSerializer,
     AssetContactChoiceSerializer,
@@ -22,6 +22,10 @@ from .serializers import (
     AssetWriteSerializer,
     ComplaintReadSerializer,
     ComplaintStatusSerializer,
+    RequestAssetChoiceSerializer,
+    RequestRecordSerializer,
+    RequestStatusSerializer,
+    RequestWriteSerializer,
     ScheduleCreateUpdateSerializer,
     ScheduleReadSerializer,
     ServiceReportReadSerializer,
@@ -570,6 +574,128 @@ class AssetChoicesView(TenantAPIView):
 
     PICKERS: ClassVar[dict] = {
         "item": (selectors.asset_item_choices, AssetItemChoiceSerializer),
+        "company": (selectors.asset_company_choices, AssetCompanyChoiceSerializer),
+        "contact": (selectors.asset_contact_choices, AssetContactChoiceSerializer),
+    }
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind not in self.PICKERS:
+            raise NotFound("No such picker.")
+        choose, serializer = self.PICKERS[kind]
+        rows = choose(search=request.query_params.get("search", "").strip())
+        return Response(serializer(rows, many=True).data)
+
+
+# ============================================================================
+# Requests (Services -> Requests, 2026-12-01)
+# ============================================================================
+
+
+class RequestListView(TenantAPIView):
+    """
+    Services -> Requests. GET: the list (`search`, `status`, `company_id`,
+    `contact_id`, `asset_id`). POST: New Request, filed where the person files.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.request.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.request.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_requests(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            company_id=params.get("company_id") or None,
+            contact_id=params.get("contact_id") or None,
+            asset_id=params.get("asset_id") or None,
+        )
+        return Response(RequestRecordSerializer(rows, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = RequestWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_request(
+            territory_id=self.home_for(ServiceRequest),
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_request(request_id=made.id)
+        return Response(RequestRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class RequestDetailView(TenantAPIView):
+    """One request: GET, PATCH (only what is sent; open requests only), DELETE (New only)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.request.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.request.update"],
+        "DELETE": ["dms.request.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_request(request_id=pk)
+        if not record:
+            raise NotFound("Request not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(RequestRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = RequestWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_request(
+            request_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(RequestRecordSerializer(self._record(pk)).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_request(request_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RequestStatusView(TenantAPIView):
+    """
+    POST {status, reason}: move a request along. Cancelling needs
+    `dms.request.cancel`; every other move (In Progress, Completed, taking it
+    back) `dms.request.update` -- which one depends on what is sent, so it is
+    checked here (`require_permissions`), beside the page's `view`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.request.view"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_request(request_id=pk):
+            raise NotFound("Request not found.")
+        payload = RequestStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        wanted = payload.validated_data["status"]
+        self.require_permissions(
+            "dms.request.cancel" if wanted == RequestStatus.CANCELLED else "dms.request.update"
+        )
+        services.set_request_status(
+            request_id=pk,
+            actor_user_id=request.user.id,
+            status=wanted,
+            reason=payload.validated_data["reason"],
+        )
+        return Response(RequestRecordSerializer(selectors.get_request(request_id=pk)).data)
+
+
+class RequestChoicesView(TenantAPIView):
+    """
+    The request form's pickers: `kind` = asset | company | contact, `search`.
+    On `dms.request.view`: whoever raises requests may not hold
+    `dms.asset.view` or `dms.customer.view`. An asset brings its customer and
+    address, so picking one fills the rest (the owner, 2026-12-01).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.request.view"]
+
+    PICKERS: ClassVar[dict] = {
+        "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
         "company": (selectors.asset_company_choices, AssetCompanyChoiceSerializer),
         "contact": (selectors.asset_contact_choices, AssetContactChoiceSerializer),
     }

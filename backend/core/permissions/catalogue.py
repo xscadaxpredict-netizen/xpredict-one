@@ -138,6 +138,18 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.asset.create", "dms", "services", "Assets", "Add an asset"),
     ("dms.asset.update", "dms", "services", "Assets", "Edit an asset"),
     ("dms.asset.delete", "dms", "services", "Assets", "Delete an asset"),
+    # Services -> Requests (`permissions/0033`, 2026-12-01): owner only at first.
+    ("dms.request.view", "dms", "services", "Requests", "See service requests"),
+    ("dms.request.create", "dms", "services", "Requests", "Raise a service request"),
+    (
+        "dms.request.update",
+        "dms",
+        "services",
+        "Requests",
+        "Edit a service request and move it along",
+    ),
+    ("dms.request.delete", "dms", "services", "Requests", "Delete a new service request"),
+    ("dms.request.cancel", "dms", "services", "Requests", "Cancel a service request"),
     # --- DMS on the section tree (`permissions/0029`, 2026-11-28): what the
     # Sales screens do and nothing checked separately before.
     ("dms.dashboard.view", "dms", "home", "Dashboard", "See the dashboard"),
@@ -370,6 +382,11 @@ _OWNER_ONLY = [
     "dms.asset.create",
     "dms.asset.update",
     "dms.asset.delete",
+    "dms.request.view",
+    "dms.request.create",
+    "dms.request.update",
+    "dms.request.delete",
+    "dms.request.cancel",
 ]
 
 _DMS_READS = [
