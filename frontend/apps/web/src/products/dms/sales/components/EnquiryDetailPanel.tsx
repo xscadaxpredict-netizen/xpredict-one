@@ -20,8 +20,9 @@ import type { Enquiry, Followup, Quotation } from "../api/types";
 import { formatDate, formatDateTime } from "../../shared/format/date";
 import {
   ENQUIRY_STATUS_LABEL,
-  QUOTE_STATUS_LABEL,
   canEditQuote,
+  quoteStatusKey,
+  quoteStatusLabel,
   formatAddress,
   isLatestVersion,
   money,
@@ -306,8 +307,8 @@ function QuoteItem({
       <div className={styles.itemBody}>
         <p className={styles.itemTitle}>
           {quote.title}
-          <span className={styles.status} data-status={quote.status}>
-            {QUOTE_STATUS_LABEL[quote.status]}
+          <span className={styles.status} data-status={quoteStatusKey(quote)}>
+            {quoteStatusLabel(quote)}
           </span>
         </p>
         <p className={styles.itemMeta}>

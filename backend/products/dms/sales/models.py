@@ -16,6 +16,9 @@ so MySQL can index it.
 
 from __future__ import annotations
 
+import datetime
+from zoneinfo import ZoneInfo
+
 from django.db import models
 from django.db.models import F, Value
 from django.utils import timezone
@@ -549,6 +552,28 @@ class QuotationStatus(models.TextChoices):
     REVISED = "REVISED", "Revised"
 
 
+#: India: a quote's send date and its last valid day are India's days (the
+#: financial-year numbering uses the same zone).
+QUOTE_ZONE = ZoneInfo("Asia/Kolkata")
+
+
+def quote_today() -> datetime.date:
+    """Today, in India. The ONE clock validity is measured by (server side)."""
+    return timezone.now().astimezone(QUOTE_ZONE).date()
+
+
+class QuoteValidity(models.IntegerChoices):
+    """
+    How long a sent quote holds (the owner, 2026-11-30, like Zoho's payment
+    terms): Net 15 / 30 / 45 / 90 days from the day it is SENT.
+    """
+
+    NET_15 = 15, "Net 15"
+    NET_30 = 30, "Net 30"
+    NET_45 = 45, "Net 45"
+    NET_90 = 90, "Net 90"
+
+
 class Quotation(TerritoryScopedModel):
     """
     A price quotation, STANDARD or AMC, for an enquiry -- its only link and
@@ -647,6 +672,18 @@ class Quotation(TerritoryScopedModel):
     to_pan = models.CharField(max_length=15, blank=True, default="")
 
     terms = models.TextField(blank=True, default="")
+
+    # VALIDITY (the owner, 2026-11-30). The quote's term (Net 15/30/45/90) is
+    # chosen on the form; when it is SENT, `sent_on` (India's date) and
+    # `valid_until` (sent_on + the term, its last valid day) are stored and
+    # never change -- a revision gets its own when it is sent. "EXPIRED" is
+    # NOT stored: a Sent quote is expired once India's today is after
+    # `valid_until` (`is_expired`), worked out on the server every time, so it
+    # can never go stale. A draft has neither date.
+    validity_days = models.PositiveSmallIntegerField(
+        choices=QuoteValidity.choices, default=QuoteValidity.NET_30
+    )
+    sent_on = models.DateField(null=True, blank=True)
     valid_until = models.DateField(null=True, blank=True)
     notes = models.TextField(blank=True, default="")
 
@@ -673,6 +710,20 @@ class Quotation(TerritoryScopedModel):
             # (NULL on originals; MySQL lets a unique column hold many NULLs.)
             models.UniqueConstraint(fields=["revised_from"], name="uq_quotation_one_revision"),
         ]
+
+    def days_left(self, today: datetime.date | None = None) -> int | None:
+        """
+        Days until a SENT quote expires: 0 on its last valid day, negative once
+        expired. None for any other status -- only a sent quote can expire.
+        """
+        if self.status != QuotationStatus.SENT or self.valid_until is None:
+            return None
+        return (self.valid_until - (today or quote_today())).days
+
+    @property
+    def is_expired(self) -> bool:
+        left = self.days_left()
+        return left is not None and left < 0
 
     @property
     def total_commission_paid(self) -> float:

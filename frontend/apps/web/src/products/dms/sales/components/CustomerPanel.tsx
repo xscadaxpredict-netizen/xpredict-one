@@ -32,11 +32,11 @@ import styles from "../screens/Sales.module.css";
 import {
   ENQUIRY_STATUS_LABEL,
   ORDER_STATUS_LABEL,
-  QUOTE_STATUS_LABEL,
   QUOTE_TYPE_LABEL,
   formatAddress,
   isLatestVersion,
   money,
+  quoteStatusLabel,
 } from "./salesWords";
 
 type Tab = "details" | "address" | "contacts" | "enquiries" | "quotations" | "orders";
@@ -232,7 +232,7 @@ function QuotationsTab({ customer }: { customer: CustomerRecord }) {
               </Link>
             </td>
             <td>{QUOTE_TYPE_LABEL[quote.type]}</td>
-            <td>{QUOTE_STATUS_LABEL[quote.status]}</td>
+            <td>{quoteStatusLabel(quote)}</td>
             <td className={styles.nowrap}>{money(quote.amount)}</td>
           </tr>
         ))}

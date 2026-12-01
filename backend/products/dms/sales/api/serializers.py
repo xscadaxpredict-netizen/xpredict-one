@@ -13,6 +13,7 @@ from rest_framework import serializers
 from ..models import (
     ADDRESS_PARTS,
     LIVE_ORDER_STATUSES,
+    QUOTE_ZONE,
     BankAccount,
     Company,
     Contact,
@@ -21,6 +22,7 @@ from ..models import (
     ProductCatalog,
     Quotation,
     QuotationItem,
+    QuoteValidity,
     SalesOrder,
     SalesOrderItem,
     SalesStatusChange,
@@ -210,7 +212,13 @@ class QuotationReadSerializer(serializers.ModelSerializer):
     to_details = serializers.SerializerMethodField()
     selected_bank_id = serializers.CharField(source="bank_account_id")
     amount = serializers.SerializerMethodField()
-    date = serializers.DateTimeField(source="created_at")
+    # THE QUOTE'S DATE IS THE DAY IT WAS SENT (2026-11-30); a draft shows the
+    # day it was started.
+    date = serializers.SerializerMethodField()
+    # VALIDITY: the term, the stored dates, and -- worked out by the server on
+    # India's today, every read -- how many days a sent quote has left.
+    days_left = serializers.SerializerMethodField()
+    is_expired = serializers.SerializerMethodField()
     type = serializers.CharField(source="quote_type")
     paid_amount = serializers.SerializerMethodField()
     balance_amount = serializers.SerializerMethodField()
@@ -238,6 +246,11 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "revised_from_id",
             "revision_no",
             "revision_reason",
+            "validity_days",
+            "sent_on",
+            "valid_until",
+            "days_left",
+            "is_expired",
             "from_details",
             "to_details",
             "selected_bank_id",
@@ -262,6 +275,18 @@ class QuotationReadSerializer(serializers.ModelSerializer):
 
     def get_sales_order(self, obj: Quotation) -> dict | None:
         return _order_summary(obj.sales_orders.all())
+
+    def get_date(self, obj: Quotation) -> str:
+        if obj.sent_on:
+            return obj.sent_on.isoformat()
+        return obj.created_at.astimezone(QUOTE_ZONE).date().isoformat()
+
+    def get_days_left(self, obj: Quotation) -> int | None:
+        return obj.days_left(self.context.get("today"))
+
+    def get_is_expired(self, obj: Quotation) -> bool:
+        left = obj.days_left(self.context.get("today"))
+        return left is not None and left < 0
 
     def get_paid_amount(self, obj: Quotation) -> float:
         return float(sum((p.amount for p in obj.payouts.all()), 0))
@@ -622,6 +647,10 @@ class QuotationCreateSerializer(serializers.Serializer):
     to_details = AddressDetailsSerializer()
     selected_bank_id = serializers.UUIDField()
     terms = serializers.CharField(required=False, allow_blank=True)
+    # Net 15 / 30 / 45 / 90 (2026-11-30); counted from the day it is sent.
+    validity_days = serializers.ChoiceField(
+        choices=QuoteValidity.values, required=False, default=QuoteValidity.NET_30
+    )
     items = QuotationItemCreateSerializer(many=True)
     agent_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     agent_name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")

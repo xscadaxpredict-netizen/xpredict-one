@@ -12,8 +12,10 @@ import type {
   Quotation,
   QuotationStatus,
   QuoteType,
+  QuoteValidityDays,
   SalesOrderStatus,
 } from "../api/types";
+import { formatDate } from "../../shared/format/date";
 
 /** What the Enquiries list and panel call each status (2026-11-28). */
 export const ENQUIRY_STATUS_LABEL: Record<EnquiryStatus, string> = {
@@ -119,4 +121,39 @@ export function versionsOf(quote: Quotation, quotes: Quotation[]): Quotation[] {
     current = next;
   }
   return line;
+}
+
+// ---- Quote validity (2026-11-30) -------------------------------------------
+
+/** The terms a quote may have, as the form offers them. */
+export const VALIDITY_OPTIONS: { value: QuoteValidityDays; label: string }[] = [
+  { value: 15, label: "Net 15" },
+  { value: 30, label: "Net 30" },
+  { value: 45, label: "Net 45" },
+  { value: 90, label: "Net 90" },
+];
+
+/**
+ * The status a quote SHOWS: a Sent quote past its last valid day reads
+ * "Expired" -- the server says so (`is_expired`); nothing stores it.
+ */
+export function quoteStatusKey(quote: Quotation): QuotationStatus | "EXPIRED" {
+  return quote.is_expired ? "EXPIRED" : quote.status;
+}
+
+export function quoteStatusLabel(quote: Quotation): string {
+  return quote.is_expired ? "Expired" : QUOTE_STATUS_LABEL[quote.status];
+}
+
+/**
+ * A Sent quote's validity in a few words, from the server's `days_left`:
+ * "Expires 31 Dec 2026", "Expires today", "Expired 17 Dec 2026". Empty for
+ * anything not sent.
+ */
+export function validityNote(quote: Quotation): string {
+  if (quote.days_left === null || quote.days_left === undefined || !quote.valid_until) return "";
+  const day = formatDate(quote.valid_until);
+  if (quote.days_left < 0) return `Expired ${day}`;
+  if (quote.days_left === 0) return "Expires today";
+  return `Expires ${day}`;
 }

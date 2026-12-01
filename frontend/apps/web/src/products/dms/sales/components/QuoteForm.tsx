@@ -14,6 +14,7 @@ import type {
   QuotationItem,
   QuoteType,
   AmcType,
+  QuoteValidityDays,
 } from "../api/types";
 import {
   useBanks,
@@ -31,7 +32,7 @@ import styles from "./QuoteForm.module.css";
 import { fieldLabel, serverFieldErrors, validateQuote, type FieldErrors } from "./quoteValidation";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { formatDate } from "../../shared/format/date";
-import { formatAddress } from "./salesWords";
+import { VALIDITY_OPTIONS, formatAddress } from "./salesWords";
 
 interface QuoteFormProps {
   /** Cancel, the back arrow, and a successful save: back where the person came from. */
@@ -134,6 +135,8 @@ export function QuoteForm({
   const [items, setItems] = useState<QuotationItem[]>([]);
   const [bankId, setBankId] = useState("");
   const [terms, setTerms] = useState("");
+  // VALIDITY (2026-11-30): counted from the day the quote is sent.
+  const [validityDays, setValidityDays] = useState<QuoteValidityDays>(30);
 
   // Agent Commission State
   const [hasAgentCommission, setHasAgentCommission] = useState(false);
@@ -222,6 +225,7 @@ export function QuoteForm({
       setItems(existingQuote.items.map(i => ({ ...i })));
       setBankId(existingQuote.selected_bank_id);
       setTerms(existingQuote.terms);
+      setValidityDays(existingQuote.validity_days ?? 30);
       setHasAgentCommission(Boolean(existingQuote.agent_name || (existingQuote.commission_amount && existingQuote.commission_amount > 0)));
       setAgentName(existingQuote.agent_name || "");
       setCommissionType(existingQuote.commission_type || "PERCENTAGE");
@@ -245,7 +249,9 @@ export function QuoteForm({
     setItems([{ ...EMPTY_ITEM, id: window.crypto.randomUUID() }]);
     const defaultBank = banks?.find((b) => b.is_default) || banks?.[0];
     setBankId(defaultBank?.id || "");
-    setTerms("1. 100% Advance Payment\n2. Validity: 30 days");
+    // Validity is its own field now and prints as "Valid Till" (2026-11-30).
+    setTerms("1. 100% Advance Payment");
+    setValidityDays(30);
     setCommissionType("PERCENTAGE");
     setCommissionRate(0);
     initialisedRef.current = true;
@@ -355,6 +361,7 @@ export function QuoteForm({
         body: {
           title,
           quote_no: quoteNo,
+          validity_days: validityDays,
           type: quoteType,
           amc_type: quoteType === "AMC" ? amcType : undefined,
           service_interval: quoteType === "AMC" ? serviceInterval : "",
@@ -480,6 +487,30 @@ export function QuoteForm({
               </div>
             )}
             
+            {/* VALIDITY (the owner, 2026-11-30): Net 15 / 30 / 45 / 90, counted
+                from the day the quote is SENT -- never from the draft's start. */}
+            <div className={styles.field}>
+              <label className={styles.label} htmlFor="quote-validity">
+                Validity
+              </label>
+              <select
+                id="quote-validity"
+                className={styles.select}
+                value={validityDays}
+                onChange={(e) => setValidityDays(Number(e.target.value) as QuoteValidityDays)}
+                aria-describedby="quote-validity-hint"
+              >
+                {VALIDITY_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+              <span id="quote-validity-hint" className={page.hint}>
+                Valid for {validityDays} days from the day it is sent.
+              </span>
+            </div>
+
             {!enquiryId && !existingQuote && (
               <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
                 <label className={styles.label} htmlFor="quote-reference-enquiry">

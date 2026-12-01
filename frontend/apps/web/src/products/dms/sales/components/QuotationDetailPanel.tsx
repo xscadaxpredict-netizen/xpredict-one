@@ -24,7 +24,13 @@ import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { Enquiry, Quotation } from "../api/types";
 import { formatDate } from "../../shared/format/date";
-import { QUOTE_STATUS_LABEL, QUOTE_TYPE_LABEL, money } from "./salesWords";
+import {
+  QUOTE_TYPE_LABEL,
+  VALIDITY_OPTIONS,
+  money,
+  quoteStatusKey,
+  quoteStatusLabel,
+} from "./salesWords";
 import { OverflowTabs, type TabSpec } from "./OverflowTabs";
 import styles from "../screens/Sales.module.css";
 
@@ -124,8 +130,8 @@ function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry }) 
     <dl className={styles.details}>
       <Fact label="Quote number">{quote.quote_no}</Fact>
       <Fact label="Status">
-        <span className={styles.status} data-status={quote.status}>
-          {QUOTE_STATUS_LABEL[quote.status]}
+        <span className={styles.status} data-status={quoteStatusKey(quote)}>
+          {quoteStatusLabel(quote)}
         </span>
       </Fact>
       <Fact label="Type">{QUOTE_TYPE_LABEL[quote.type]}</Fact>
@@ -141,6 +147,15 @@ function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry }) 
       )}
       {quote.sales_order && <Fact label="Sales order">{quote.sales_order.order_no}</Fact>}
       <Fact label="Date">{formatDate(quote.date)}</Fact>
+      {/* VALIDITY (2026-11-30): counted from the day it was sent. */}
+      <Fact label="Validity">
+        {VALIDITY_OPTIONS.find((o) => o.value === quote.validity_days)?.label ?? "Net 30"}
+      </Fact>
+      <Fact label="Valid until">
+        {quote.valid_until
+          ? [formatDate(quote.valid_until), daysLeftNote(quote)].filter(Boolean).join(" ")
+          : `${String(quote.validity_days ?? 30)} days from the day it is sent`}
+      </Fact>
       <Fact label="Amount">
         <span className={styles.amount}>{money(quote.amount)}</span>
       </Fact>
@@ -160,6 +175,15 @@ function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry }) 
       )}
     </dl>
   );
+}
+
+/** Beside the last valid day: "(12 days left)", "(last day)", "(Expired)"; nothing unless sent. */
+function daysLeftNote(quote: Quotation): string {
+  const left = quote.days_left;
+  if (left === null || left === undefined) return "";
+  if (left < 0) return "(Expired)";
+  if (left === 0) return "(last day)";
+  return left === 1 ? "(1 day left)" : `(${String(left)} days left)`;
 }
 
 // ---- Items -----------------------------------------------------------------
@@ -302,8 +326,8 @@ function RevisionsTab({
               )}
             </td>
             <td>
-              <span className={styles.status} data-status={version.status}>
-                {QUOTE_STATUS_LABEL[version.status]}
+              <span className={styles.status} data-status={quoteStatusKey(version)}>
+                {quoteStatusLabel(version)}
               </span>
             </td>
             <td className={styles.nowrap}>{formatDate(version.date)}</td>

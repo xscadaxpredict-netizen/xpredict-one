@@ -219,6 +219,17 @@ export interface Quotation {
   revision_no?: number;
   /** Why it was revised; empty on an original. */
   revision_reason?: string;
+  /**
+   * VALIDITY (2026-11-30): Net 15 / 30 / 45 / 90, counted from the day it is
+   * sent. `sent_on` and `valid_until` (its last valid day) are set on sending;
+   * a draft has neither. `days_left` / `is_expired` are the SERVER's, on
+   * India's today, for a Sent quote only (null / false otherwise).
+   */
+  validity_days?: QuoteValidityDays;
+  sent_on?: string | null;
+  valid_until?: string | null;
+  days_left?: number | null;
+  is_expired?: boolean;
   from_details: AddressDetails;
   to_details: AddressDetails;
   selected_bank_id: string;
@@ -237,9 +248,13 @@ export interface Quotation {
   payouts?: AgentPayoutItem[];
 }
 
+/** A quote's validity, in days (2026-11-30). */
+export type QuoteValidityDays = 15 | 30 | 45 | 90;
+
 export interface NewQuotation {
   title: string;
   quote_no: string;
+  validity_days: QuoteValidityDays;
   type: QuoteType;
   amc_type?: AmcType | null;
   service_interval?: string | null;

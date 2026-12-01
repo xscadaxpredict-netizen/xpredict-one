@@ -4,10 +4,8 @@ import { useBanks } from "../hooks/useEnquiries";
 import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { amountInWords } from "../../shared/format/amountInWords";
-import { formatDate, formatDatePlusDays } from "../../shared/format/date";
+import { formatDate } from "../../shared/format/date";
 
-/** How long a quotation stays valid. The default terms say the same: "Validity: 30 days". */
-const VALIDITY_DAYS = 30;
 import styles from "./QuotationPreviewDialog.module.css";
 
 interface QuotationPreviewDialogProps {
@@ -176,7 +174,13 @@ export function QuotationPreviewDialog({
                 <span className={styles.metaLabel}>Ref (Enquiry):</span>
                 <span>{quotation?.reference_no || _enquiry?.enquiry_no || "-"}</span>
                 <span className={styles.metaLabel}>Valid Till:</span>
-                <span>{formatDatePlusDays(quotation?.date, VALIDITY_DAYS, `${VALIDITY_DAYS} days`)}</span>
+                {/* The stored last valid day (2026-11-30); a draft, not sent
+                    yet, says how long it will hold once it is. */}
+                <span>
+                  {quotation?.valid_until
+                    ? formatDate(quotation.valid_until)
+                    : `${String(quotation?.validity_days ?? 30)} days from sending`}
+                </span>
               </div>
             </div>
           </div>

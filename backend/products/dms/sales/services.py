@@ -52,6 +52,7 @@ from .models import (
     SalesOrderStatus,
     SalesStatusChange,
     TechnoCommercialDocument,
+    quote_today,
 )
 from .selectors import party_sites
 from .signals import amc_quote_unconfirmed
@@ -794,10 +795,22 @@ def save_quotation(
             created_by_user_id=actor_user_id,
         )
 
-    # "Save and Send" sends the draft.
+    # "Save and Send" sends the draft -- and its validity starts (2026-11-30).
     if requested == QuotationStatus.SENT and quote.status == QuotationStatus.DRAFT:
+        _stamp_validity(quote)
         _move(quote, QuotationStatus.SENT, actor_user_id=actor_user_id)
     return sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+
+
+def _stamp_validity(quote: Quotation) -> None:
+    """
+    THE DAY IT IS SENT IS ITS DATE (the owner, 2026-11-30): validity counts
+    from it, never from the day the draft was started. Stored once; marking a
+    rejected quote sent again keeps them -- fresh dates are a revision's.
+    """
+    quote.sent_on = quote_today()
+    quote.valid_until = quote.sent_on + datetime.timedelta(days=quote.validity_days)
+    quote.save(update_fields=["sent_on", "valid_until", "updated_at"])
 
 
 #: Statuses of a visit that has not happened yet (site_services' ScheduleStatus;
@@ -1251,6 +1264,9 @@ _NOT_COPIED_ON_REVISE = {
     "updated_by_user_id",
     "commission_payment_ref",
     "commission_paid_at",
+    # Its own dates come when IT is sent (the term is copied).
+    "sent_on",
+    "valid_until",
 }
 
 
@@ -1433,6 +1449,15 @@ def create_sales_order(
         raise ConflictError(
             code="quote_not_sent",
             message="Only a sent quote can be converted to a sales order. Send it first.",
+        )
+    # AN EXPIRED QUOTE IS NOT CONVERTED (the owner, 2026-11-30): its prices no
+    # longer hold. Revise it -- the revision is sent with a fresh validity. (A
+    # draft order made while it was valid may still be confirmed.)
+    if quote.is_expired:
+        raise ConflictError(
+            code="quote_expired",
+            message=f"Quote {quote.quote_no} expired on {quote.valid_until:%d %b %Y}. "
+            "Revise it to send fresh terms.",
         )
     existing = _live_order(enquiry=enquiry)
     if existing is not None:

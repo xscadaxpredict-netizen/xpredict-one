@@ -14,6 +14,11 @@
  * -- Revise makes a new draft version ("-R1", "-R2") and keeps the old one as
  * Revised. The list shows each quote's LATEST version only; the earlier ones
  * are on the open quote's Revisions tab, and open from there.
+ *
+ * VALIDITY (the owner, 2026-11-30): a Sent quote shows when it expires, and
+ * reads "Expired" once past -- the server's word, never stored. An expired
+ * quote is not converted: Revise it. The filter finds Expired ones and those
+ * expiring within 7 days, to chase.
  */
 
 import { useState, type ReactNode } from "react";
@@ -44,9 +49,11 @@ import { ReviseQuoteDialog } from "../components/ReviseQuoteDialog";
 import { QuotationDetailPanel } from "../components/QuotationDetailPanel";
 import { RecordPayoutModal, type PayoutTargetRecord } from "../components/RecordPayoutModal";
 import {
-  QUOTE_STATUS_LABEL,
   QUOTE_TYPE_LABEL,
   canEditQuote,
+  quoteStatusKey,
+  quoteStatusLabel,
+  validityNote,
   canReviseQuote,
   isLatestVersion,
   money,
@@ -64,19 +71,35 @@ interface QuoteRow {
   enquiry: Enquiry;
 }
 
-type Filter = "all" | QuoteType;
+type Filter = "all" | QuoteType | "EXPIRED" | "EXPIRING";
 
 const FILTERS = [
-  { value: "all", label: "All types" },
+  { value: "all", label: "All quotations" },
   { value: "STANDARD", label: "Standard quotes" },
   { value: "AMC", label: "AMC" },
+  { value: "EXPIRED", label: "Expired" },
+  { value: "EXPIRING", label: "Expiring in 7 days" },
 ] as const;
 
 const FILTER_WORD: Record<Filter, string> = {
   all: "",
   STANDARD: "standard ",
   AMC: "AMC ",
+  EXPIRED: "expired ",
+  EXPIRING: "soon-expiring ",
 };
+
+/** Whether a quote is in the filter's view (type, or how soon it expires). */
+function inFilter(quote: Quotation, filter: Filter): boolean {
+  if (filter === "all") return true;
+  if (filter === "EXPIRED") return Boolean(quote.is_expired);
+  if (filter === "EXPIRING") {
+    return quote.days_left !== null && quote.days_left !== undefined
+      ? quote.days_left >= 0 && quote.days_left <= 7
+      : false;
+  }
+  return quote.type === filter;
+}
 
 export function QuotationsScreen() {
   const { membership } = useShellContext();
@@ -140,7 +163,7 @@ export function QuotationsScreen() {
     (row) =>
       // Each quote once: its latest version (2026-11-30).
       isLatestVersion(row.quote) &&
-      (filter === "all" || row.quote.type === filter) &&
+      inFilter(row.quote, filter) &&
       matches(row, query),
   );
   const selected = quoteId ? allQuotes?.find((row) => row.quote.id === quoteId) : undefined;
@@ -283,7 +306,8 @@ export function QuotationsScreen() {
             ? [
                 {
                   label: "Convert to sales order",
-                  disabled: !access.can("dms.order.create"),
+                  // An expired quote's prices no longer hold: revise it (2026-11-30).
+                  disabled: !access.can("dms.order.create") || Boolean(quote.is_expired),
                   onSelect: () => handleConvert(row),
                 },
                 {
@@ -332,6 +356,11 @@ export function QuotationsScreen() {
               ]
             : []),
         ]}
+        note={
+          quote.is_expired && !quote.sales_order
+            ? `Expired on ${formatDate(quote.valid_until)}: revise it to send fresh terms.`
+            : undefined
+        }
       />
     );
   };
@@ -561,10 +590,14 @@ function QuoteRowView({
       <td>
         <div className={listStyles.stack}>
           <span>
-            <span className={styles.status} data-status={quote.status}>
-              {QUOTE_STATUS_LABEL[quote.status]}
+            <span className={styles.status} data-status={quoteStatusKey(quote)}>
+              {quoteStatusLabel(quote)}
             </span>
           </span>
+          {/* How long a sent quote holds (2026-11-30). */}
+          {!quote.sales_order && validityNote(quote) && (
+            <span className={`${listStyles.sub} ${styles.nowrap}`}>{validityNote(quote)}</span>
+          )}
           {quote.sales_order && (
             <span className={`${listStyles.sub} ${styles.nowrap}`}>
               {quote.sales_order.order_no}

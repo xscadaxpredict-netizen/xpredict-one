@@ -303,3 +303,9 @@
   background: var(--color-surface-alt);
   color: var(--color-text-3);
 }
+
+/* A sent quote past its last valid day (2026-11-30): worked out, not stored. */
+.status[data-status="EXPIRED"] {
+  background: var(--color-danger-100);
+  color: var(--color-danger-700);
+}

@@ -171,6 +171,28 @@ describe("every quote is for an enquiry; Standard or AMC (the owner, 2026-11-28)
     expect(within(details).getByLabelText("Reference")).toHaveValue("ENQ/HO/26-27/0007");
   });
 
+  it("offers Net 15 / 30 / 45 / 90 validity, Net 30 by default, counted from sending", async () => {
+    // 2026-11-30: validity is its own field; the default terms no longer say it.
+    renderRoute({
+      path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
+      children: screens,
+    });
+    const details = await screen.findByRole("region", { name: "Quote details" });
+    await screen.findByDisplayValue("Acme Foods");
+
+    const validity = within(details).getByRole("combobox", { name: "Validity" });
+    expect(within(validity).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Net 15",
+      "Net 30",
+      "Net 45",
+      "Net 90",
+    ]);
+    expect(validity).toHaveValue("30");
+    fireEvent.change(validity, { target: { value: "45" } });
+    expect(within(details).getByText("Valid for 45 days from the day it is sent.")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue(/Validity: 30 days/)).not.toBeInTheDocument();
+  });
+
   it("saves as a draft or sends", async () => {
     renderRoute({
       path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
