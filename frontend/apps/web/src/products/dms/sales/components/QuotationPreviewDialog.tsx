@@ -12,7 +12,8 @@ interface QuotationPreviewDialogProps {
   open: boolean;
   onClose: () => void;
   quotation: Quotation;
-  enquiry: Enquiry;
+  /** Null for a quote made with no enquiry (2026-12-02). */
+  enquiry: Enquiry | null;
   onEdit?: () => void;
 }
 
@@ -258,7 +259,11 @@ export function QuotationPreviewDialog({
                   <tr key={item.id || index}>
                     <td>{index + 1}</td>
                     <td>
-                      <div><strong>{item.description}</strong></div>
+                      {/* The item's name, then its description (optional, 2026-12-02). */}
+                      <div><strong>{item.item_name || item.description}</strong></div>
+                      {item.item_name && item.description && (
+                        <div style={{ fontSize: "0.85rem", color: "#444" }}>{item.description}</div>
+                      )}
                       {item.hsn && <div style={{ fontSize: "0.8rem", color: "#666" }}>HSN: {item.hsn}</div>}
                     </td>
                     <td className={styles.alignRight}>{qty}</td>

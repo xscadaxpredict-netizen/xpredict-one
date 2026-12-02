@@ -109,6 +109,7 @@ const ORDERS = [
     id: "o1",
     order_no: "OC/DLM/26-27/0001",
     enquiry_id: "e1",
+    customer_id: "c1",
     status: "CONFIRMED",
     order_date: "2026-11-24",
     amount: 118000,
@@ -117,6 +118,7 @@ const ORDERS = [
     id: "o3",
     order_no: "OC/DLM/26-27/0003",
     enquiry_id: "e3",
+    customer_id: "c2",
     status: "DRAFT",
     order_date: "2026-11-25",
     amount: 1,
@@ -126,6 +128,8 @@ const ORDERS = [
 vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   ...(await importOriginal<typeof enquiriesApi>()),
   fetchEnquiries: vi.fn(() => Promise.resolve(ENQUIRIES)),
+  // Quotes with no enquiry (2026-12-02): none unless a test says otherwise.
+  fetchQuotesWithoutEnquiry: vi.fn(() => Promise.resolve([])),
 }));
 
 vi.mock("../../products/dms/sales/api/salesOrders", async (importOriginal) => ({

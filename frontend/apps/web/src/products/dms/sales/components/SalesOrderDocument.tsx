@@ -94,8 +94,12 @@ export function SalesOrderDocument({ order, onClose }: SalesOrderDocumentProps) 
               <dd>{longDate(order.expected_date)}</dd>
               <dt>Quote</dt>
               <dd>{order.quote_no}</dd>
-              <dt>Enquiry</dt>
-              <dd>{order.enquiry_no}</dd>
+              {order.enquiry_no && (
+                <>
+                  <dt>Enquiry</dt>
+                  <dd>{order.enquiry_no}</dd>
+                </>
+              )}
               <dt>Type</dt>
               <dd>{QUOTE_TYPE_LABEL[order.type]}</dd>
               {order.type === "AMC" && (
@@ -137,7 +141,11 @@ export function SalesOrderDocument({ order, onClose }: SalesOrderDocumentProps) 
               {order.items.map((item, index) => (
                 <tr key={item.id}>
                   <td>{index + 1}</td>
-                  <td>{item.description}</td>
+                  <td>
+                    {/* The item's name, then its description (optional, 2026-12-02). */}
+                    {item.item_name ? <strong>{item.item_name}</strong> : item.description}
+                    {item.item_name && item.description && <div>{item.description}</div>}
+                  </td>
                   <td>{item.hsn || "—"}</td>
                   <td className={styles.num}>
                     {item.quantity} {item.unit}

@@ -36,6 +36,7 @@ function order(overrides: Partial<SalesOrder>): SalesOrder {
     status: "CONFIRMED",
     enquiry_id: "e1",
     enquiry_no: "ENQ/HO/26-27/0001",
+    customer_id: "c1",
     quotation_id: "q1",
     quote_no: "QT/HO/26-27/0001",
     quote_title: "STP 10 KLD",

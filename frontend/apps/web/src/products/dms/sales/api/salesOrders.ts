@@ -21,11 +21,13 @@ export async function fetchSalesOrder(orgSlug: string, orderId: string): Promise
 
 export async function convertToSalesOrder(
   orgSlug: string,
-  enquiryId: string,
+  enquiryId: string | null,
   quoteId: string,
 ): Promise<SalesOrder> {
+  // A quote with no enquiry has its own address (2026-12-02).
+  const quotes = enquiryId ? `enquiries/${enquiryId}/quotations` : "quotations";
   return request<SalesOrder>(
-    `${base(orgSlug)}/enquiries/${enquiryId}/quotations/${quoteId}/convert/`,
+    `${base(orgSlug)}/${quotes}/${quoteId}/convert/`,
     { method: "POST" },
   );
 }

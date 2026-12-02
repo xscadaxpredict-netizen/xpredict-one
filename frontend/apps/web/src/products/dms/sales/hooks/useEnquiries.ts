@@ -13,6 +13,7 @@ import {
   deleteFollowup,
   createEnquiry,
   deleteQuotation,
+  fetchQuotesWithoutEnquiry,
   getQuotationDependencies,
   fetchBanks,
   fetchDealerProfile,
@@ -44,6 +45,15 @@ export function useEnquiries({ enabled = true }: { enabled?: boolean } = {}) {
   return useOrgQuery({
     key: salesKeys.enquiryList(),
     queryFn: (orgSlug) => fetchEnquiries(orgSlug),
+    enabled,
+  });
+}
+
+/** Quotes made with no enquiry (2026-12-02); a quote of an enquiry comes with it. */
+export function useQuotesWithoutEnquiry({ enabled = true }: { enabled?: boolean } = {}) {
+  return useOrgQuery({
+    key: salesKeys.quotesWithoutEnquiry(),
+    queryFn: (orgSlug) => fetchQuotesWithoutEnquiry(orgSlug),
     enabled,
   });
 }
@@ -122,7 +132,7 @@ export function useSaveQuotation() {
     mutationFn: (
       orgSlug,
       variables: {
-        enquiryId: string;
+        enquiryId: string | null;
         body: NewQuotation;
         existingQuoteId?: string;
       },
@@ -141,7 +151,7 @@ export function useRejectQuotation() {
   return useOrgMutation({
     mutationFn: (
       orgSlug,
-      variables: { enquiryId: string; quoteId: string; reason?: string },
+      variables: { enquiryId: string | null; quoteId: string; reason?: string },
     ) => rejectQuotation(orgSlug, variables.enquiryId, variables.quoteId, variables.reason),
     invalidates: [salesKeys.enquiries()],
   });
@@ -158,7 +168,7 @@ export function useReviseQuotation() {
   return useOrgMutation({
     mutationFn: async (
       orgSlug,
-      variables: { enquiryId: string; quoteId: string; reason: string },
+      variables: { enquiryId: string | null; quoteId: string; reason: string },
     ) => {
       const revision = await reviseQuotation(
         orgSlug,
@@ -174,7 +184,7 @@ export function useReviseQuotation() {
 
 export function useReopenQuotation() {
   return useOrgMutation({
-    mutationFn: (orgSlug, variables: { enquiryId: string; quoteId: string }) =>
+    mutationFn: (orgSlug, variables: { enquiryId: string | null; quoteId: string }) =>
       reopenQuotation(orgSlug, variables.enquiryId, variables.quoteId),
     invalidates: [salesKeys.enquiries()],
   });
@@ -184,7 +194,7 @@ export function useDeleteQuotation() {
   return useOrgMutation({
     mutationFn: (
       orgSlug,
-      variables: { enquiryId: string; quoteId: string; confirm?: boolean },
+      variables: { enquiryId: string | null; quoteId: string; confirm?: boolean },
     ) =>
       deleteQuotation(orgSlug, variables.enquiryId, variables.quoteId, variables.confirm),
     invalidates: [salesKeys.enquiries(), ["site-services"]],
@@ -194,7 +204,7 @@ export function useDeleteQuotation() {
 /** Fetches what a delete would affect, for the confirmation dialog. Reads only. */
 export function useQuotationDependencies() {
   return useOrgMutation({
-    mutationFn: (orgSlug: string, variables: { enquiryId: string; quoteId: string }) =>
+    mutationFn: (orgSlug: string, variables: { enquiryId: string | null; quoteId: string }) =>
       getQuotationDependencies(orgSlug, variables.enquiryId, variables.quoteId),
   });
 }

@@ -37,6 +37,8 @@ interface SearchPickerProps<T extends PickerItem> {
   emptyHint?: string;
   /** Read only (a won enquiry keeps its company). */
   disabled?: boolean;
+  /** The field's name when no visible label points at it (a quote line's item). */
+  ariaLabel?: string;
 }
 
 const MAX_SHOWN = 8;
@@ -55,6 +57,7 @@ export function SearchPicker<T extends PickerItem>({
   inputId,
   emptyHint,
   disabled = false,
+  ariaLabel,
 }: SearchPickerProps<T>) {
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -111,6 +114,7 @@ export function SearchPicker<T extends PickerItem>({
           id={inputId}
           type="text"
           autoComplete="off"
+          aria-label={ariaLabel}
           role="combobox"
           aria-expanded={open}
           aria-controls={listId}

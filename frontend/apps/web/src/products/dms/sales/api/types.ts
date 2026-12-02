@@ -216,6 +216,9 @@ export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
 export interface QuotationItem {
   id: string;
   product_id: string | null;
+  /** The picked item's name as the line was written (2026-12-02); the server's. */
+  item_name?: string;
+  /** Optional beside an item (2026-12-02); a custom line needs it. */
   description: string;
   hsn: string;
   /** The item's unit when the line was written (2026-11-27); blank on older lines. */
@@ -239,9 +242,17 @@ export interface AddressDetails {
 
 export interface Quotation {
   id: string;
-  /** What the quote is for: always its enquiry (2026-11-28). */
-  enquiry_id?: string;
-  /** Its enquiry's number, Standard and AMC alike. */
+  /**
+   * The enquiry it was made from -- or null: a quote made with NO enquiry
+   * (the owner, 2026-12-02, Zoho's way).
+   */
+  enquiry_id?: string | null;
+  /** Who the quote is for: its enquiry's customer, or the one picked on it. */
+  customer_id: string;
+  customer_name: string;
+  /** One of the customer's contact persons, if one was named. */
+  contact_id?: string | null;
+  /** Its enquiry's number; on a quote with no enquiry, whatever was typed. */
   reference_no?: string | null;
   /** Its live sales order, once converted. */
   sales_order: SalesOrderSummary | null;
@@ -253,6 +264,8 @@ export interface Quotation {
   amc_type?: AmcType | null;
   service_interval?: string | null;
   status: QuotationStatus;
+  /** When it was started (the list sorts by it). */
+  created_at?: string;
   /** The version this one replaced (2026-11-30); null on an original. */
   revised_from_id?: string | null;
   /** 0 for the original, 1 for -R1, ... */
@@ -293,6 +306,13 @@ export type QuoteValidityDays = 15 | 30 | 45 | 90;
 
 export interface NewQuotation {
   title: string;
+  /**
+   * A QUOTE WITH NO ENQUIRY (2026-12-02): who it is for and the reference typed
+   * on it. Ignored for a quote made from an enquiry, which takes the enquiry's.
+   */
+  customer_id?: string | null;
+  contact_id?: string | null;
+  reference_no?: string;
   quote_no: string;
   validity_days: QuoteValidityDays;
   type: QuoteType;
@@ -443,8 +463,11 @@ export interface SalesOrder {
   order_no: string;
   type: QuoteType;
   status: SalesOrderStatus;
-  enquiry_id: string;
-  enquiry_no: string;
+  /** Null for an order made from a quote with no enquiry (2026-12-02). */
+  enquiry_id: string | null;
+  enquiry_no: string | null;
+  /** Who the order is for. */
+  customer_id: string;
   quotation_id: string;
   quote_no: string;
   quote_title: string;

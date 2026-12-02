@@ -251,15 +251,55 @@ class EnquiryFollowupDetailView(TenantAPIView):
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
 
+def _quote_in_reach(pk: str | None, quote_id: str | None = None) -> None:
+    """
+    A quote is acted on only when the caller may see it. Made from an enquiry
+    (`pk`): that enquiry must be in reach. Made with no enquiry (2026-12-02,
+    `pk` None): the quote itself must be -- filed in the caller's territories
+    and made by them or somebody below them. Out of reach is 404 (CLAUDE.md).
+    """
+    if pk is not None:
+        if not selectors.get_enquiry(enquiry_id=pk):
+            raise NotFound("Enquiry not found or access denied.")
+    elif quote_id is not None and not selectors.get_quote_without_enquiry(quote_id=quote_id):
+        raise NotFound("Quotation not found or access denied.")
+
+
+def _quote_data(quote_id) -> dict:
+    """One quote, read in full, as the screens show it."""
+    quote = (
+        Quotation.objects.select_related("customer")
+        .prefetch_related("items", "sales_orders", "payouts")
+        .get(pk=quote_id)
+    )
+    return QuotationReadSerializer(quote).data
+
+
+def _after_quote_action(pk: str | None, quote_id) -> Response:
+    """
+    What a quote action answers: the enquiry, refreshed, for a quote made from
+    one (as always); the quote itself for one with no enquiry.
+    """
+    if pk is not None:
+        return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+    return Response(_quote_data(quote_id))
+
+
 class EnquiryQuotationListCreateView(TenantAPIView):
+    """
+    Save a quote. Under `enquiries/<pk>/quotations/`: a quote made from that
+    enquiry. Under `quotations/` (2026-12-02): a quote with NO enquiry, for the
+    customer the form names (`customer_id`).
+    """
+
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
     # Create unless it names a quote: then update instead (checked in `post`).
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
 
-    def post(self, request: Request, org_slug: str, pk: str) -> Response:
-        enquiry = _get_enquiry_or_404(self, request, pk)
+    def post(self, request: Request, org_slug: str, pk: str | None = None) -> Response:
         # The quote form saves a new quote here, or over one it names.
         existing_quote_id = request.query_params.get("quote_id")
+        _quote_in_reach(pk, existing_quote_id)
 
         # ONE ENDPOINT, THREE ACTS (`permissions/0029`): a new quote is CREATE;
         # saving over one is UPDATE (it was checked as create before); and a
@@ -269,9 +309,10 @@ class EnquiryQuotationListCreateView(TenantAPIView):
         was = None
         if existing_quote_id:
             self.require_permissions("dms.quotation.update")
-            was = next(
-                (str(q.status) for q in enquiry.quotations.all() if str(q.id) == existing_quote_id),
-                None,
+            was = (
+                Quotation.objects.filter(id=existing_quote_id)
+                .values_list("status", flat=True)
+                .first()
             )
         else:
             self.require_permissions("dms.quotation.create")
@@ -283,34 +324,47 @@ class EnquiryQuotationListCreateView(TenantAPIView):
         ):
             self.require_permissions("dms.quotation.send")
 
-        enquiry = services.save_quotation(
+        quote = services.save_quotation(
             enquiry_id=pk,
             actor_user_id=request.user.id,
             quote_data=payload.validated_data,
             existing_quote_id=existing_quote_id,
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
-        return Response(
-            EnquiryReadSerializer(enquiry_fetched).data,
-            status=status.HTTP_200_OK if existing_quote_id else status.HTTP_201_CREATED,
-        )
+        response = _after_quote_action(pk, quote.id)
+        response.status_code = status.HTTP_200_OK if existing_quote_id else status.HTTP_201_CREATED
+        return response
+
+
+class QuotationListCreateView(EnquiryQuotationListCreateView):
+    """
+    `quotations/` -- QUOTES WITH NO ENQUIRY (2026-12-02). GET lists the ones
+    the caller may see (a quote of an enquiry comes with its enquiry, from
+    `enquiries/`); POST saves one (see the parent).
+    """
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        quotes = selectors.list_quotes_without_enquiry()
+        return Response(QuotationReadSerializer(quotes, many=True).data)
 
 
 class EnquiryQuotationDetailView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {"DELETE": ["dms.quotation.delete"]}
 
-    def delete(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
-        enquiry = services.delete_quotation(
+    def delete(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
+        services.delete_quotation(
             enquiry_id=pk,
             quote_id=quote_id,
             actor_user_id=request.user.id,
             # `?confirm=true` says the user has seen what depends on this quote.
             confirmed=request.query_params.get("confirm") == "true",
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
+        if pk is not None:
+            return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class EnquiryQuotationDependenciesView(TenantAPIView):
@@ -318,8 +372,10 @@ class EnquiryQuotationDependenciesView(TenantAPIView):
 
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
 
-    def get(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
+    def get(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
         return Response(services.quotation_dependencies(enquiry_id=pk, quote_id=quote_id))
 
 
@@ -328,8 +384,10 @@ class QuotationRejectView(TenantAPIView):
 
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.quotation.reject"]
 
-    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
+    def post(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
         payload = ReasonSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         services.reject_quotation(
@@ -338,7 +396,7 @@ class QuotationRejectView(TenantAPIView):
             actor_user_id=request.user.id,
             reason=payload.validated_data["reason"],
         )
-        return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+        return _after_quote_action(pk, quote_id)
 
 
 class QuotationReviseView(TenantAPIView):
@@ -350,8 +408,10 @@ class QuotationReviseView(TenantAPIView):
 
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.quotation.update"]
 
-    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
+    def post(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
         payload = ReviseSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         revision = services.revise_quotation(
@@ -360,14 +420,7 @@ class QuotationReviseView(TenantAPIView):
             actor_user_id=request.user.id,
             reason=payload.validated_data["reason"],
         )
-        return Response(
-            QuotationReadSerializer(
-                Quotation.objects.prefetch_related("items", "sales_orders", "payouts").get(
-                    pk=revision.pk
-                )
-            ).data,
-            status=status.HTTP_201_CREATED,
-        )
+        return Response(_quote_data(revision.pk), status=status.HTTP_201_CREATED)
 
 
 class QuotationReopenView(TenantAPIView):
@@ -375,10 +428,12 @@ class QuotationReopenView(TenantAPIView):
 
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.quotation.send"]
 
-    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
+    def post(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
         services.reopen_quotation(enquiry_id=pk, quote_id=quote_id, actor_user_id=request.user.id)
-        return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+        return _after_quote_action(pk, quote_id)
 
 
 class QuotationConvertView(TenantAPIView):
@@ -386,8 +441,11 @@ class QuotationConvertView(TenantAPIView):
 
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.order.create"]
 
-    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
+    def post(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
+        # A quote with no enquiry makes an order with none (2026-12-02, step B).
         order = services.create_sales_order(
             enquiry_id=pk, quote_id=quote_id, actor_user_id=request.user.id
         )

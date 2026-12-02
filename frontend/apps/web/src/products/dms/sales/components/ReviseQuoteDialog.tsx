@@ -17,9 +17,10 @@ import { apiErrorMessage } from "../../shared/api/errorMessage";
 
 interface ReviseQuoteDialogProps {
   /** The quote to revise; null keeps the dialog closed. */
-  target: { quote: Quotation; enquiry: Enquiry } | null;
+  /** `enquiry` null: a quote made with no enquiry (2026-12-02). */
+  target: { quote: Quotation; enquiry: Enquiry | null } | null;
   onClose: () => void;
-  onRevised: (revision: Quotation, enquiry: Enquiry) => void;
+  onRevised: (revision: Quotation, enquiry: Enquiry | null) => void;
 }
 
 export function ReviseQuoteDialog({ target, onClose, onRevised }: ReviseQuoteDialogProps) {
@@ -49,7 +50,7 @@ export function ReviseQuoteDialog({ target, onClose, onRevised }: ReviseQuoteDia
     }
     setError("");
     revise.mutate(
-      { enquiryId: target.enquiry.id, quoteId: target.quote.id, reason: reason.trim() },
+      { enquiryId: target.enquiry?.id ?? null, quoteId: target.quote.id, reason: reason.trim() },
       {
         onSuccess: (revision) => onRevised(revision, target.enquiry),
         onError: (err) => setError(apiErrorMessage(err, "The quote could not be revised.")),

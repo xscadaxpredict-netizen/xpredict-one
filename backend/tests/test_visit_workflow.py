@@ -122,6 +122,7 @@ def world():
         Quotation,
         territory_id=dealer_a.id,
         enquiry=enquiry,
+        customer=customer,
         quote_type="AMC",
         status="CONFIRMED",
     )
@@ -130,6 +131,7 @@ def world():
         SalesOrder,
         territory_id=dealer_a.id,
         enquiry=enquiry,
+        customer=customer,
         quotation=amc,
         site=site,
         order_no=f"OC/TEST/{uuid.uuid4().hex[:8]}",

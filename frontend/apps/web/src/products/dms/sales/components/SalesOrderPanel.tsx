@@ -122,7 +122,7 @@ function DetailsTab({ order }: { order: SalesOrder }) {
         <span className={styles.amount}>{money(order.amount)}</span>
       </Fact>
       <Fact label="Quote">{`${order.quote_no} · ${order.quote_title}`}</Fact>
-      <Fact label="Enquiry">{order.enquiry_no}</Fact>
+      <Fact label="Enquiry">{order.enquiry_no ?? "None: made from a quote on its own"}</Fact>
       {amc && (
         <Fact label="AMC period">
           {order.amc_start
@@ -184,7 +184,10 @@ function ItemsTab({ order }: { order: SalesOrder }) {
         {order.items.map((item) => (
           <tr key={item.id}>
             <td>
-              {item.description}
+              {item.item_name || item.description}
+              {item.item_name && item.description && (
+                <div className={styles.itemMeta}>{item.description}</div>
+              )}
               {item.hsn && <div className={styles.itemMeta}>HSN {item.hsn}</div>}
             </td>
             <td className={styles.numeric}>

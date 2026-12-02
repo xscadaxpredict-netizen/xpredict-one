@@ -14,6 +14,7 @@ import type * as authApi from "../api/auth";
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
 import type * as salesOrdersApi from "../../products/dms/sales/api/salesOrders";
 import { convertToSalesOrder } from "../../products/dms/sales/api/salesOrders";
+import { fetchQuotesWithoutEnquiry } from "../../products/dms/sales/api/enquiries";
 import type { Enquiry, Quotation } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
@@ -146,6 +147,8 @@ const ENQUIRIES: Enquiry[] = [
 vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   ...(await importOriginal<typeof enquiriesApi>()),
   fetchEnquiries: vi.fn(() => Promise.resolve(ENQUIRIES)),
+  // Quotes with no enquiry (2026-12-02): none unless a test says otherwise.
+  fetchQuotesWithoutEnquiry: vi.fn(() => Promise.resolve([])),
 }));
 
 vi.mock("../../products/dms/sales/api/salesOrders", async (importOriginal) => ({
@@ -263,6 +266,39 @@ describe("Sales -> Quotations in the list format", () => {
     escape();
     // Rejected on a closed enquiry: not reopened -- a new sale is a new enquiry.
     expect(await menuOf("AMC rejected")).toEqual(["View", "Delete"]);
+  });
+
+  it("lists a quote with no enquiry, by its customer and typed reference (2026-12-02)", async () => {
+    vi.mocked(fetchQuotesWithoutEnquiry).mockResolvedValueOnce([
+      quote({
+        id: "q-loose",
+        title: "Loose RO plant",
+        quote_no: "QT/HO/26-27/0042",
+        enquiry_id: null,
+        customer_id: "c7",
+        customer_name: "Sri Water",
+        reference_no: "PO-77",
+      }),
+    ]);
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    const row = screen.getByRole("link", { name: "Loose RO plant" }).closest("tr")!;
+    expect(within(row).getByText("Sri Water")).toBeInTheDocument();
+    expect(within(row).getByText("PO-77")).toBeInTheDocument();
+
+    // Revised, rejected, converted or deleted like any quote.
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for Loose RO plant" }), {
+      key: "Enter",
+    });
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Revise" })).not.toHaveAttribute("data-disabled");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Convert to sales order" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Convert" }));
+    // Converted through its own address: no enquiry (step B, 2026-12-02).
+    await vi.waitFor(() =>
+      expect(vi.mocked(convertToSalesOrder)).toHaveBeenCalledWith("acme-motors", null, "q-loose"),
+    );
   });
 
   it("converts a sent quote to a draft sales order and opens it", async () => {

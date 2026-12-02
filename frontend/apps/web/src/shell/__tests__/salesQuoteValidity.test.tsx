@@ -98,6 +98,8 @@ const ENQUIRY: Enquiry = {
 vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   ...(await importOriginal<typeof enquiriesApi>()),
   fetchEnquiries: vi.fn(() => Promise.resolve([ENQUIRY])),
+  // Quotes with no enquiry (2026-12-02): none unless a test says otherwise.
+  fetchQuotesWithoutEnquiry: vi.fn(() => Promise.resolve([])),
 }));
 
 vi.mock("../../products/dms/sales/api/salesOrders", async (importOriginal) => ({

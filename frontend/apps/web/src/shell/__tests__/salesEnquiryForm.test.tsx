@@ -81,6 +81,8 @@ const ACME: Enquiry = {
 vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   ...(await importOriginal<typeof enquiriesApi>()),
   fetchEnquiries: vi.fn(() => Promise.resolve([ACME])),
+  // Quotes with no enquiry (2026-12-02): none unless a test says otherwise.
+  fetchQuotesWithoutEnquiry: vi.fn(() => Promise.resolve([])),
   fetchCustomers: vi.fn(() => Promise.resolve([ACME_CUSTOMER, BLUE])),
   createEnquiry: vi.fn(() => Promise.resolve({ ...ACME, id: "e9" })),
   updateEnquiry: vi.fn(() => Promise.resolve(ACME)),
@@ -256,27 +258,29 @@ describe("New Enquiry, on its own page", () => {
   it("adds a new customer from the picker, and the enquiry is for them", async () => {
     renderRoute({ path: `${LIST}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Enquiry" });
+    // Typed BEFORE adding the customer: the dialog must not lose it (Q111).
+    fireEvent.change(screen.getByLabelText(/Enquiry Remarks/), { target: { value: "RO plant" } });
 
     const picker = customerBox();
     fireEvent.focus(picker);
     fireEvent.change(picker, { target: { value: "Sri Water" } });
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new customer “Sri Water”/ }));
 
-    // NEW CUSTOMER IS ITS OWN PAGE (2026-12-01), started with the typed name.
-    await screen.findByRole("heading", { level: 1, name: "New Customer" });
-    expect(screen.getByLabelText(/^Display Name/)).toHaveValue("Sri Water");
+    // NEW CUSTOMER IS A DIALOG OVER THE FORM (2026-12-02), started with the typed name.
+    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    expect(within(dialog).getByLabelText(/^Display Name/)).toHaveValue("Sri Water");
     // Once saved, the enquiry form's list has it.
     vi.mocked(fetchCustomers).mockResolvedValue([ACME_CUSTOMER, BLUE, SRI_WATER]);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(createCustomer).toHaveBeenCalled());
-    // Back on New Enquiry with the new customer picked, its contact person offered.
-    await screen.findByRole("heading", { level: 1, name: "New Enquiry" });
+    // Still on New Enquiry, nothing lost, the new customer picked, its contact person offered.
     await waitFor(() => expect(customerBox()).toHaveValue("Sri Water"));
+    expect(screen.getByRole("heading", { level: 1, name: "New Enquiry" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Enquiry Remarks/)).toHaveValue("RO plant");
     fireEvent.focus(contactBox());
     expect(await screen.findByRole("option", { name: /Anil/ })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Enquiry Remarks/), { target: { value: "RO plant" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Enquiry" }));
     await waitFor(() => expect(createEnquiry).toHaveBeenCalled());
     expect(vi.mocked(createEnquiry).mock.calls[0]![1]).toMatchObject({ customer_id: "c9" });

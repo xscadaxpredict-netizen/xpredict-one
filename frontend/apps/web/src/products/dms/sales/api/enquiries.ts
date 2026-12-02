@@ -71,17 +71,35 @@ export async function deleteFollowup(
   });
 }
 
+/**
+ * Where a quote's endpoints are: under its enquiry when it was made from one,
+ * or `quotations/` for a quote with NO enquiry (the owner, 2026-12-02).
+ */
+function quotesUrl(orgSlug: string, enquiryId: string | null): string {
+  return enquiryId
+    ? `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/`
+    : `/api/v1/orgs/${orgSlug}/dms/sales/quotations/`;
+}
+
+/** Quotes made with no enquiry (2026-12-02); a quote of an enquiry comes with it. */
+export async function fetchQuotesWithoutEnquiry(orgSlug: string): Promise<Quotation[]> {
+  return request<Quotation[]>(quotesUrl(orgSlug, null));
+}
+
+/**
+ * Save a quote. Answers with the enquiry (a quote made from one) or the quote
+ * itself (one with no enquiry).
+ */
 export async function saveQuotation(
   orgSlug: string,
-  enquiryId: string,
+  enquiryId: string | null,
   body: NewQuotation,
   existingQuoteId?: string,
-): Promise<Enquiry> {
-  const url = existingQuoteId 
-    ? `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/?quote_id=${existingQuoteId}`
-    : `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/`;
-    
-  return request<Enquiry>(url, {
+): Promise<Enquiry | Quotation> {
+  const url = existingQuoteId
+    ? `${quotesUrl(orgSlug, enquiryId)}?quote_id=${existingQuoteId}`
+    : quotesUrl(orgSlug, enquiryId);
+  return request<Enquiry | Quotation>(url, {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -90,14 +108,14 @@ export async function saveQuotation(
 /** The customer turned a sent quote down; the reason is kept in its history. */
 export async function rejectQuotation(
   orgSlug: string,
-  enquiryId: string,
+  enquiryId: string | null,
   quoteId: string,
   reason = "",
-): Promise<Enquiry> {
-  return request<Enquiry>(
-    `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/reject/`,
-    { method: "POST", body: JSON.stringify({ reason }) },
-  );
+): Promise<Enquiry | Quotation> {
+  return request<Enquiry | Quotation>(`${quotesUrl(orgSlug, enquiryId)}${quoteId}/reject/`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
 }
 
 /**
@@ -106,26 +124,25 @@ export async function rejectQuotation(
  */
 export async function reviseQuotation(
   orgSlug: string,
-  enquiryId: string,
+  enquiryId: string | null,
   quoteId: string,
   reason: string,
 ): Promise<Quotation> {
-  return request<Quotation>(
-    `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/revise/`,
-    { method: "POST", body: JSON.stringify({ reason }) },
-  );
+  return request<Quotation>(`${quotesUrl(orgSlug, enquiryId)}${quoteId}/revise/`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
 }
 
 /** Mark a rejected quote as sent again. */
 export async function reopenQuotation(
   orgSlug: string,
-  enquiryId: string,
+  enquiryId: string | null,
   quoteId: string,
-): Promise<Enquiry> {
-  return request<Enquiry>(
-    `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/reopen/`,
-    { method: "POST" },
-  );
+): Promise<Enquiry | Quotation> {
+  return request<Enquiry | Quotation>(`${quotesUrl(orgSlug, enquiryId)}${quoteId}/reopen/`, {
+    method: "POST",
+  });
 }
 
 /**
@@ -134,24 +151,22 @@ export async function reopenQuotation(
  */
 export async function deleteQuotation(
   orgSlug: string,
-  enquiryId: string,
+  enquiryId: string | null,
   quoteId: string,
   confirm = false,
-): Promise<Enquiry> {
+): Promise<Enquiry | void> {
   const query = confirm ? "?confirm=true" : "";
-  return request<Enquiry>(`/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/${query}`, {
+  return request<Enquiry | void>(`${quotesUrl(orgSlug, enquiryId)}${quoteId}/${query}`, {
     method: "DELETE",
   });
 }
 
 export async function getQuotationDependencies(
   orgSlug: string,
-  enquiryId: string,
+  enquiryId: string | null,
   quoteId: string,
 ): Promise<QuotationDependencies> {
-  return request<QuotationDependencies>(
-    `/api/v1/orgs/${orgSlug}/dms/sales/enquiries/${enquiryId}/quotations/${quoteId}/dependencies/`,
-  );
+  return request<QuotationDependencies>(`${quotesUrl(orgSlug, enquiryId)}${quoteId}/dependencies/`);
 }
 
 export async function deleteEnquiry(orgSlug: string, enquiryId: string): Promise<void> {

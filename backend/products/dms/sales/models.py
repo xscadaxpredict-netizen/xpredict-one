@@ -658,8 +658,10 @@ class QuoteValidity(models.IntegerChoices):
 
 class Quotation(TerritoryScopedModel):
     """
-    A price quotation, STANDARD or AMC, for an enquiry -- its only link and
-    always its reference (2026-11-28). Converted into a sales order.
+    A price quotation, STANDARD or AMC, for a CUSTOMER -- made from an enquiry
+    (then its reference is the enquiry's number) or ON ITS OWN, with no enquiry
+    (the owner, 2026-12-02, Zoho's way; then its reference is whatever was
+    typed). Converted into a sales order.
 
     Schema review #08: ``territory_id`` handles scoping. Snapshot fields
     (from_*, to_*) lock the printed address at creation time so the
@@ -670,14 +672,34 @@ class Quotation(TerritoryScopedModel):
     items, terms.
     """
 
-    # Lives wherever its enquiry lives.
-    home_follows = ("enquiry",)
+    # Lives wherever its enquiry lives; a quote with no enquiry, wherever its
+    # customer lives (the first parent that is set wins).
+    home_follows = ("enquiry", "customer")
 
-    # THE QUOTE'S ONLY LINK (2026-11-27). PROTECT, not SET_NULL: a quote is
-    # never left pointing at nothing; `delete_enquiry()` deletes quotes first.
+    # THE ENQUIRY IT WAS MADE FROM, IF ANY (optional since 2026-12-02). A quote
+    # is tied to an enquiry only by being made from it -- "Create quote" on the
+    # enquiry -- never attached afterwards. PROTECT: `delete_enquiry()` deletes
+    # its quotes first.
     enquiry = models.ForeignKey(
         Enquiry,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="quotations",
+    )
+    # WHO THE QUOTE IS FOR (2026-12-02): the enquiry's customer when made from
+    # one (kept in step when the enquiry's customer changes), else picked on the
+    # form. One of its contact persons, optionally.
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.PROTECT,
+        related_name="quotations",
+    )
+    contact = models.ForeignKey(
+        Contact,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="quotations",
     )
     bank_account = models.ForeignKey(
@@ -691,10 +713,10 @@ class Quotation(TerritoryScopedModel):
     title = models.CharField(max_length=255)
     quote_no = models.CharField(max_length=50)
 
-    # WHAT THE QUOTE IS FOR, AS A NUMBER: ALWAYS ITS ENQUIRY'S (the owner,
-    # 2026-11-28), Standard and AMC alike. STORED (the owner's choice,
-    # 2026-11-26), set by the service every time the quote is saved. The OC
-    # number is its sales order's (`SalesOrder.order_no`), not the quote's.
+    # WHAT THE QUOTE IS FOR, AS A NUMBER: its enquiry's (the owner,
+    # 2026-11-28), set by the service every time the quote is saved; on a quote
+    # with no enquiry, whatever the person typed, or nothing (2026-12-02). The
+    # OC number is its sales order's (`SalesOrder.order_no`), not the quote's.
     reference_no = models.CharField(max_length=50, null=True, blank=True)  # noqa: DJ001 -- NULL = none (the owner)
 
     quote_type = models.CharField(
@@ -793,6 +815,15 @@ class Quotation(TerritoryScopedModel):
             models.UniqueConstraint(fields=["revised_from"], name="uq_quotation_one_revision"),
         ]
 
+    def save(self, *args, **kwargs):
+        # A QUOTE OF AN ENQUIRY IS FOR THE ENQUIRY'S CUSTOMER (2026-12-02): when
+        # none is given, it is taken from the enquiry (and so is the contact).
+        if self.customer_id is None and self.enquiry_id is not None:
+            self.customer_id = self.enquiry.customer_id
+            if self.contact_id is None:
+                self.contact_id = self.enquiry.contact_id
+        super().save(*args, **kwargs)
+
     def days_left(self, today: datetime.date | None = None) -> int | None:
         """
         Days until a SENT quote expires: 0 on its last valid day, negative once
@@ -853,7 +884,11 @@ class QuotationItem(TerritoryScopedModel):
     )
 
     # Snapshot fields — locked at creation time.
-    description = models.CharField(max_length=500)
+    # THE ITEM'S NAME as the line was written (2026-12-02), set by the server
+    # from the picked item; blank on a custom line. The DESCRIPTION is optional
+    # beside it (the owner, 2026-12-02); a line has an item or a description.
+    item_name = models.CharField(max_length=255, blank=True, default="")
+    description = models.CharField(max_length=500, blank=True, default="")
     hsn_code = models.CharField(max_length=20, blank=True, default="")
     # The item's unit when the line was written (2026-11-27); blank on older lines.
     unit = models.CharField(max_length=20, blank=True, default="")
@@ -1019,15 +1054,26 @@ class SalesOrder(TerritoryScopedModel):
     the services enforce it under a lock on the enquiry (MySQL has no partial
     unique index, and a voided order stays on record beside its replacement).
 
-    A confirmed order always has its site (a database check): a STANDARD order
-    makes its enquiry's; an AMC covers one of the customer's, between
-    `amc_start` and `amc_end`, never overlapping another confirmed AMC there.
+    A confirmed order of an enquiry always has its site (a database check): a
+    STANDARD order makes its enquiry's; an AMC covers one of the customer's,
+    between `amc_start` and `amc_end`, never overlapping another confirmed AMC.
+
+    MADE FROM A QUOTE WITH NO ENQUIRY (the owner, 2026-12-02): it has no
+    enquiry either; it is for the quote's customer and lives where they live.
+    A standard one makes no site (sites belong to the old Site Services, which
+    Assets replace); an AMC one must cover one of the customer's sites.
     """
 
-    # Lives wherever its enquiry lives; reached through a visible enquiry.
-    home_follows = ("enquiry",)
+    # Lives wherever its enquiry lives -- or, with none, its customer.
+    home_follows = ("enquiry", "customer")
 
-    enquiry = models.ForeignKey(Enquiry, on_delete=models.PROTECT, related_name="sales_orders")
+    enquiry = models.ForeignKey(
+        Enquiry, on_delete=models.PROTECT, null=True, blank=True, related_name="sales_orders"
+    )
+    # WHO THE ORDER IS FOR (2026-12-02): its quote's customer.
+    customer = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, related_name="sales_orders"
+    )
     quotation = models.ForeignKey(
         Quotation, on_delete=models.PROTECT, related_name="sales_orders"
     )
@@ -1085,10 +1131,13 @@ class SalesOrder(TerritoryScopedModel):
         ]
         constraints = [
             models.UniqueConstraint(fields=["order_no"], name="uq_sales_order_no"),
-            # A confirmed order has its site.
+            # A confirmed order of an enquiry has its site (one with no
+            # enquiry, 2026-12-02, need not: a standard one makes none).
             models.CheckConstraint(
                 condition=(
-                    ~models.Q(status=SalesOrderStatus.CONFIRMED) | models.Q(site__isnull=False)
+                    ~models.Q(status=SalesOrderStatus.CONFIRMED)
+                    | models.Q(site__isnull=False)
+                    | models.Q(enquiry__isnull=True)
                 ),
                 name="sales_order_confirmed_has_site",
             ),
@@ -1111,6 +1160,12 @@ class SalesOrder(TerritoryScopedModel):
             ),
         ]
 
+    def save(self, *args, **kwargs):
+        # An order of an enquiry is for the enquiry's customer when none is given.
+        if self.customer_id is None and self.enquiry_id is not None:
+            self.customer_id = self.enquiry.customer_id
+        super().save(*args, **kwargs)
+
     @property
     def amount(self) -> float:
         return float(sum((item.total_amount for item in self.items.all()), 0))
@@ -1132,7 +1187,9 @@ class SalesOrderItem(TerritoryScopedModel):
         blank=True,
         related_name="sales_order_items",
     )
-    description = models.CharField(max_length=500)
+    # As on a quote's line (2026-12-02): the item's name, then an optional description.
+    item_name = models.CharField(max_length=255, blank=True, default="")
+    description = models.CharField(max_length=500, blank=True, default="")
     hsn_code = models.CharField(max_length=20, blank=True, default="")
     unit = models.CharField(max_length=20, blank=True, default="")
     locked_base_price = models.DecimalField(max_digits=12, decimal_places=2)
@@ -1185,13 +1242,19 @@ class SalesStatusChange(TerritoryScopedModel):
     """
     THE HISTORY OF EVERY STATUS CHANGE (the owner, 2026-11-28): which document,
     from what to what, who (`created_by_user_id`), when and why. Written only by
-    the services' status moves. Every Sales document belongs to an enquiry, so
-    the history hangs off it and lives where it does.
+    the services' status moves. A document made from an enquiry hangs its history
+    off that enquiry and lives where it does; one with no enquiry (a quote made
+    on its own, 2026-12-02) off its customer.
     """
 
-    home_follows = ("enquiry",)
+    home_follows = ("enquiry", "customer")
 
-    enquiry = models.ForeignKey(Enquiry, on_delete=models.CASCADE, related_name="status_changes")
+    enquiry = models.ForeignKey(
+        Enquiry, on_delete=models.CASCADE, null=True, blank=True, related_name="status_changes"
+    )
+    customer = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, null=True, blank=True, related_name="status_changes"
+    )
     document = models.CharField(max_length=20, choices=SalesDocument.choices)
     document_id = models.UUIDField()
     from_status = models.CharField(max_length=20, blank=True, default="")

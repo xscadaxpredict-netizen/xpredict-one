@@ -172,3 +172,12 @@
   font-size: var(--text-xs);
   font-weight: 600;
 }
+
+/* THE SAME FORM IN A DIALOG ("+ Add new item" on a quote line, 2026-12-02). */
+.dialogFrame {
+  --form-max-width: 900px;
+}
+
+.dialogBody {
+  gap: var(--space-4);
+}

@@ -222,7 +222,7 @@ export function SalesOrdersScreen() {
                           <div className={listStyles.stack}>
                             <span>{order.customer_name}</span>
                             <span className={`${listStyles.sub} ${styles.nowrap}`}>
-                              {order.enquiry_no}
+                              {order.enquiry_no ?? "No enquiry"}
                             </span>
                           </div>
                         </td>

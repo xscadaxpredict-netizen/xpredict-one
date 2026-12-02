@@ -10,8 +10,8 @@
  * THE CUSTOMER AND ITS CONTACT PERSON ARE PICKED, NOT TYPED (the owner,
  * 2026-11-27; Zoho Inventory's Customer since 2026-12-01): both are
  * search-and-pick fields (`SearchPicker`). A customer nobody has is offered as
- * "+ Add new customer", opening the New Customer PAGE with the name filled in
- * (2026-12-01); saving it comes back here with that customer picked. Contact
+ * "+ Add new customer", opening New Customer AS A DIALOG with the name filled in
+ * (2026-12-02; was the page); saving it picks that customer here. Contact
  * persons live inside their customer, so they are added there, not here; a
  * person picked alone brings their customer. The picked customer's details
  * show read only.
@@ -21,7 +21,7 @@
  */
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
@@ -30,7 +30,7 @@ import { useAccess } from "../../../../shell/access";
 import { useCreateEnquiry, useCustomers, useEnquiries, useUpdateEnquiry } from "../hooks/useEnquiries";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { SearchPicker } from "../components/SearchPicker";
-import { customerFormPath } from "../customerFormPath";
+import { CustomerFormDialog } from "../components/CustomerFormDialog";
 import { useContactPicker } from "../hooks/useContacts";
 import type { ContactChoice } from "../api/contacts";
 import { formatAddress } from "../components/salesWords";
@@ -129,12 +129,10 @@ function EnquiryForm({
     existing?.contact_id ? (existing.contact?.name ?? "") : "",
   );
   const { data: allContacts } = useContactPicker();
-  const { membership } = useShellContext();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [search, setSearch] = useSearchParams();
-  // A customer just made on the New Customer page comes back as `?customer=<id>`.
-  const returnedCustomerId = search.get("customer");
+  // "+ Add new customer" opens New Customer as a DIALOG (2026-12-02) with what was
+  // typed; null while closed. The customer it makes is picked once the list has it.
+  const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
+  const [returnedCustomerId, setReturnedCustomerId] = useState<string | null>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const bannerRef = useRef<HTMLParagraphElement>(null);
@@ -169,10 +167,8 @@ function EnquiryForm({
     // made: wait for the refreshed list rather than give up on it.
     if (!made && customersRefreshing) return;
     if (made) pick(made);
-    const next = new URLSearchParams(search);
-    next.delete("customer");
-    setSearch(next, { replace: true });
-    // Once per returned id: `pick` and `search` change on every render.
+    setReturnedCustomerId(null);
+    // Once per returned id: `pick` changes on every render.
   }, [returnedCustomerId, customers, customersRefreshing]);
 
   /** Typing searches; an exact name picks that customer, anything else un-picks. */
@@ -303,19 +299,7 @@ function EnquiryForm({
                 selectedId={customer?.id ?? null}
                 onType={handleType}
                 onPick={pick}
-                onAddNew={
-                  canAddCustomer
-                    ? (name) =>
-                        void navigate(
-                          customerFormPath({
-                            orgSlug: membership.org_slug,
-                            back: `${location.pathname}${location.search}`,
-                            name,
-                            pick: true,
-                          }),
-                        )
-                    : undefined
-                }
+                onAddNew={canAddCustomer ? (name) => setNewCustomerName(name) : undefined}
                 disabled={customerLocked}
               />
               {customerLocked && (
@@ -471,6 +455,14 @@ function EnquiryForm({
         </button>
       </footer>
 
+      <CustomerFormDialog
+        initialName={newCustomerName}
+        onClose={() => setNewCustomerName(null)}
+        onSaved={(saved) => {
+          setNewCustomerName(null);
+          setReturnedCustomerId(saved.id);
+        }}
+      />
     </div>
   );
 }

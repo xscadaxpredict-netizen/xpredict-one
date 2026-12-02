@@ -251,6 +251,7 @@ class QuotationItemReadSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "product_id",
+            "item_name",
             "description",
             "hsn",
             "unit",
@@ -279,9 +280,14 @@ class QuotationReadSerializer(serializers.ModelSerializer):
     paid_amount = serializers.SerializerMethodField()
     balance_amount = serializers.SerializerMethodField()
     payouts = serializers.SerializerMethodField()
-    # WHAT THE QUOTE IS FOR: always its enquiry (2026-11-28); `reference_no`
-    # is that enquiry's number. Its live sales order, if any, as a summary.
-    enquiry_id = serializers.UUIDField(read_only=True)
+    # WHAT THE QUOTE IS FOR: its enquiry, if it was made from one (then
+    # `reference_no` is that enquiry's number), and always its CUSTOMER and
+    # maybe one of their contact persons (2026-12-02: a quote may have no
+    # enquiry). Its live sales order, if any, as a summary.
+    enquiry_id = serializers.UUIDField(read_only=True, allow_null=True)
+    customer_id = serializers.UUIDField(read_only=True)
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    contact_id = serializers.UUIDField(read_only=True, allow_null=True)
     sales_order = serializers.SerializerMethodField()
 
     class Meta:
@@ -289,6 +295,9 @@ class QuotationReadSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "enquiry_id",
+            "customer_id",
+            "customer_name",
+            "contact_id",
             "reference_no",
             "sales_order",
             "title",
@@ -670,7 +679,12 @@ class AddressDetailsSerializer(serializers.Serializer):
 
 class QuotationItemCreateSerializer(serializers.Serializer):
     product_id = serializers.UUIDField(required=False, allow_null=True)
-    description = serializers.CharField(max_length=500)
+    # OPTIONAL (the owner, 2026-12-02): a line names an item, a description, or
+    # both -- the services refuse a line with neither. The item's name is the
+    # server's, from the item; a client cannot send it.
+    description = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
     hsn = serializers.CharField(max_length=20, required=False, allow_blank=True)
     unit = serializers.CharField(max_length=20, required=False, allow_blank=True)
     base_price = serializers.DecimalField(max_digits=12, decimal_places=2)
@@ -681,6 +695,14 @@ class QuotationItemCreateSerializer(serializers.Serializer):
 
 class QuotationCreateSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=255)
+    # A QUOTE WITH NO ENQUIRY (2026-12-02): who it is for, and the reference
+    # typed on it. Ignored on a quote made from an enquiry, which takes the
+    # enquiry's customer, contact and number.
+    customer_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    contact_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    reference_no = serializers.CharField(
+        max_length=50, required=False, allow_blank=True, allow_null=True, default=""
+    )
     # Assigned by the server (QT/26-27/0001); whatever a client sends is ignored.
     quote_no = serializers.CharField(max_length=50, required=False, allow_blank=True)
     type = serializers.CharField(max_length=10)
@@ -804,6 +826,7 @@ class SalesOrderItemReadSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "product_id",
+            "item_name",
             "description",
             "hsn",
             "unit",
@@ -822,7 +845,8 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
     items = SalesOrderItemReadSerializer(many=True)
     amount = serializers.SerializerMethodField()
     type = serializers.CharField(source="order_type")
-    enquiry_no = serializers.CharField(source="enquiry.enquiry_no")
+    # None for an order made from a quote with no enquiry (2026-12-02).
+    enquiry_no = serializers.CharField(source="enquiry.enquiry_no", allow_null=True, default=None)
     quote_no = serializers.CharField(source="quotation.quote_no")
     quote_title = serializers.CharField(source="quotation.title")
     site_name = serializers.SerializerMethodField()
@@ -839,6 +863,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "status",
             "enquiry_id",
             "enquiry_no",
+            "customer_id",
             "quotation_id",
             "quote_no",
             "quote_title",

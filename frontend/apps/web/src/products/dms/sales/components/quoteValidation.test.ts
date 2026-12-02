@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fieldLabel, validateQuote, type QuoteDraft } from "./quoteValidation";
 
 const OK: QuoteDraft = {
-  enquiryId: "e1", title: "Quotation", quoteNo: "QT-1", isAmc: false, serviceInterval: "",
+  enquiryId: "e1", customerId: "", title: "Quotation", quoteNo: "QT-1", isAmc: false, serviceInterval: "",
   fromName: "Sirish Motors", fromAddress: "Bengaluru", fromPhone: "234567890", fromEmail: "dsf@gmail.com",
   toName: "Dell technologies", toAddress: "Neelasandra", toPhone: "6363902388", toEmail: "",
   bankId: "b1", bankCount: 1, items: [{ description: "Machine", quantity: 1, base_price: 700000 }],

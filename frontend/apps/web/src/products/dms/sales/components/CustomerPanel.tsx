@@ -7,7 +7,7 @@
  *   Address       billing and shipping
  *   Contacts      its contact persons, the primary first (edited on the customer)
  *   Enquiries     its enquiries
- *   Quotations    the quotes on those enquiries
+ *   Quotations    the quotes on those enquiries, and its quotes with no enquiry
  *   Sales Orders  the sales orders of those enquiries, any status
  *
  * The last three are worked out from the Enquiries and Sales Orders lists the
@@ -24,7 +24,7 @@ import type { CustomerRecord } from "../api/customers";
 import { OverflowTabs, type TabSpec } from "./OverflowTabs";
 import type { CustomerAddress, Enquiry, Quotation, SalesOrder } from "../api/types";
 import { CUSTOMER_TYPE_LABEL, GST_TREATMENT_LABEL, PAYMENT_TERMS_LABEL } from "./customerWords";
-import { useEnquiries } from "../hooks/useEnquiries";
+import { useEnquiries, useQuotesWithoutEnquiry } from "../hooks/useEnquiries";
 import { useSalesOrders } from "../hooks/useSalesOrders";
 import { formatDate } from "../../shared/format/date";
 import { useShellContext } from "../../../../shell/context";
@@ -221,11 +221,16 @@ function EnquiriesTab({ customer }: { customer: CustomerRecord }) {
 function QuotationsTab({ customer }: { customer: CustomerRecord }) {
   const { membership } = useShellContext();
   const enquiries = useCompanyEnquiries(customer.id);
+  // Quotes made for this customer with no enquiry (2026-12-02).
+  const canSeeQuotes = useAccess().can("dms.quotation.view");
+  const loose = useQuotesWithoutEnquiry({ enabled: canSeeQuotes });
   if (enquiries.state !== "ready") return <Waiting state={enquiries.state} what="quotations" />;
+  if (canSeeQuotes && !loose.data && !loose.isError) return <Waiting state="loading" what="quotations" />;
   // Each quote once: its latest version (an earlier one was revised, 2026-11-30).
-  const quotes: Quotation[] = enquiries.list
-    .flatMap((enquiry) => enquiry.quotes)
-    .filter(isLatestVersion);
+  const quotes: Quotation[] = [
+    ...enquiries.list.flatMap((enquiry) => enquiry.quotes),
+    ...(loose.data ?? []).filter((quote) => quote.customer_id === customer.id),
+  ].filter(isLatestVersion);
   if (quotes.length === 0) {
     return <p className={styles.nothing}>No quotations for this customer yet.</p>;
   }
@@ -322,8 +327,8 @@ function useCompanyOrders(companyId: string): Loaded<SalesOrder> {
   if (enquiries.state !== "ready") return { state: enquiries.state };
   if (query.isError) return { state: "error" };
   if (!query.data) return { state: "loading" };
-  const ids = new Set(enquiries.list.map((e) => e.id));
-  return { state: "ready", list: query.data.filter((o) => ids.has(o.enquiry_id)) };
+  // Every order is for a customer now (2026-12-02), with or without an enquiry.
+  return { state: "ready", list: query.data.filter((o) => o.customer_id === companyId) };
 }
 
 function Waiting({ state, what }: { state: "forbidden" | "loading" | "error"; what: string }) {

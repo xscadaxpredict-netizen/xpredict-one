@@ -47,7 +47,7 @@ export function useSiteChoices(orderId: string | undefined, enabled: boolean) {
 
 export function useConvertToSalesOrder() {
   return useOrgMutation({
-    mutationFn: (orgSlug, variables: { enquiryId: string; quoteId: string }) =>
+    mutationFn: (orgSlug, variables: { enquiryId: string | null; quoteId: string }) =>
       convertToSalesOrder(orgSlug, variables.enquiryId, variables.quoteId),
     invalidates: AFTER_A_WRITE,
   });

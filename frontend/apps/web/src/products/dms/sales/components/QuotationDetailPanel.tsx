@@ -38,7 +38,8 @@ type Tab = "details" | "items" | "agent" | "revisions";
 
 interface QuotationDetailPanelProps {
   quote: Quotation;
-  enquiry: Enquiry;
+  /** The enquiry it was made from; null for a quote with no enquiry (2026-12-02). */
+  enquiry: Enquiry | null;
   /** The row's ⋮, drawn again in the header. */
   menu: ReactNode;
   /** Every version of this quote, original first (`versionsOf`). */
@@ -122,9 +123,14 @@ function Fact({ label, wide, children }: { label: string; wide?: boolean; childr
 
 // ---- Details ---------------------------------------------------------------
 
-function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry }) {
-  // What the quote is for: always its enquiry (2026-11-28).
-  const forWhat = `${quote.reference_no ?? enquiry.enquiry_no} · ${enquiry.customer_name}`;
+function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry | null }) {
+  // What the quote is for: its enquiry -- or, made with no enquiry (2026-12-02),
+  // whatever reference was typed on it.
+  const customerName = quote.customer_name || enquiry?.customer_name || "";
+  const reference = quote.reference_no ?? enquiry?.enquiry_no ?? "";
+  const forWhat = enquiry
+    ? `${reference} · ${customerName}`
+    : [reference || "No enquiry", customerName].filter(Boolean).join(" · ");
 
   return (
     <dl className={styles.details}>
@@ -164,9 +170,11 @@ function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry }) 
       <Fact label="Reference" wide>
         {forWhat}
       </Fact>
-      <Fact label="Company / Contact">{enquiry.customer_name}</Fact>
+      <Fact label="Company / Contact">{customerName}</Fact>
       <Fact label="Contact">
-        {[enquiry.contact?.name, enquiry.contact?.phone].filter(Boolean).join(" · ")}
+        {enquiry
+          ? [enquiry.contact?.name, enquiry.contact?.phone].filter(Boolean).join(" · ")
+          : [quote.to_details.contact_person, quote.to_details.phone].filter(Boolean).join(" · ")}
       </Fact>
       {quote.terms && (
         <Fact label="Terms" wide>
@@ -212,7 +220,10 @@ function ItemsTab({ quote }: { quote: Quotation }) {
         {items.map((item) => (
           <tr key={item.id}>
             <td>
-              {item.description}
+              {item.item_name || item.description}
+              {item.item_name && item.description && (
+                <div className={styles.itemMeta}>{item.description}</div>
+              )}
               {item.hsn && <div className={styles.itemMeta}>HSN {item.hsn}</div>}
             </td>
             <td className={styles.numeric}>{item.quantity}</td>

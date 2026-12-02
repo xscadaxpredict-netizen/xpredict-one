@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Count, Prefetch, Q
 
+from shared.base_models import NOT_SET, PeopleScopeMissingError, visible_people
+
 from .models import (
     BankAccount,
     Contact,
@@ -78,25 +80,58 @@ def get_enquiry(*, enquiry_id: uuid.UUID | str) -> Enquiry | None:
     return list_enquiries().filter(pk=enquiry_id).first()
 
 
+def list_quotes_without_enquiry() -> QuerySet[Quotation]:
+    """
+    QUOTES MADE WITH NO ENQUIRY (the owner, 2026-12-02), newest first. A quote
+    of an enquiry is seen with its enquiry (`list_enquiries()`); one with none
+    is seen by the same two walls an enquiry is: filed inside the caller's
+    territories (the manager) AND made by them or somebody below them on DMS's
+    chart (`visible_people`, as `PeopleScopedManager` does for an enquiry).
+    """
+    people = visible_people.get()
+    if people is NOT_SET:
+        raise PeopleScopeMissingError(
+            "Quotes were listed with nobody deciding whose records may be shown."
+        )
+    qs = Quotation.objects.filter(enquiry__isnull=True)
+    if people is not None:
+        qs = qs.filter(created_by_user_id__in=people)
+    return (
+        qs.select_related("customer", "contact")
+        .prefetch_related("items", "sales_orders", "payouts__attachments")
+        .order_by("-created_at")
+    )
+
+
+def get_quote_without_enquiry(*, quote_id: uuid.UUID | str) -> Quotation | None:
+    """One quote of `list_quotes_without_enquiry()`; None when out of reach (404)."""
+    return list_quotes_without_enquiry().filter(pk=quote_id).first()
+
+
 def list_sales_orders() -> QuerySet[SalesOrder]:
     """
     Sales -> Sales Orders: every order whose enquiry the caller may see (both
-    walls come from the enquiry), newest first, with lines and quote.
+    walls come from the enquiry) -- or, for an order with no enquiry
+    (2026-12-02), whose quote they may see -- newest first, with lines and quote.
     """
     return (
-        SalesOrder.objects.filter(enquiry__in=visible_enquiry_ids())
-        .select_related("enquiry", "quotation", "site")
+        SalesOrder.objects.filter(
+            Q(enquiry__in=visible_enquiry_ids())
+            | Q(enquiry__isnull=True, quotation__in=list_quotes_without_enquiry().values("pk"))
+        )
+        .select_related("enquiry", "customer", "quotation", "site")
         .prefetch_related("items")
         .order_by("-created_at")
     )
 
 
-def party_sites(enquiry: Enquiry) -> Q:
+def party_sites(record: Enquiry | SalesOrder) -> Q:
     """
-    THE SITES OF WHOEVER AN ENQUIRY IS FOR: its customer's (2026-12-01: every
-    enquiry has one) -- the sites an AMC order may cover.
+    THE SITES OF WHOEVER AN ENQUIRY (or a sales order) IS FOR: its customer's
+    (2026-12-01: every enquiry has one; every order too, 2026-12-02) -- the
+    sites an AMC order may cover.
     """
-    return Q(enquiry__customer_id=enquiry.customer_id)
+    return Q(enquiry__customer_id=record.customer_id)
 
 
 def get_sales_order(*, order_id: uuid.UUID | str) -> SalesOrder | None:
@@ -117,7 +152,7 @@ def amc_site_choices(*, order: SalesOrder):
     from .models import ConfirmedSite
 
     return ConfirmedSite.objects.filter(
-        party_sites(order.enquiry), is_active=True
+        party_sites(order), is_active=True
     ).order_by("-created_at")
 
 
@@ -226,8 +261,13 @@ def list_agent_commissions(
     # A QUOTE IS SEEN WHEN ITS ENQUIRY IS (C72 piece 4): `Quotation.objects` is
     # the territory wall only -- Site Services reads quotes through it -- so the
     # people test comes from the enquiry's manager here.
+    # A quote with no enquiry (2026-12-02) is seen by its own people test.
     quotes_qs = (
-        Quotation.objects.filter(commission_amount__gt=0, enquiry__in=visible_enquiry_ids())
+        Quotation.objects.filter(commission_amount__gt=0)
+        .filter(
+            Q(enquiry__in=visible_enquiry_ids())
+            | Q(pk__in=list_quotes_without_enquiry().values("pk"))
+        )
         # An earlier version of a revised quote owes nothing: its revision
         # carries the commission (2026-11-30).
         .exclude(status=QuotationStatus.REVISED)

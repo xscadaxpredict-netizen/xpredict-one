@@ -22,6 +22,8 @@ import { money } from "../components/salesWords";
 interface Line {
   key: string;
   product_id: string | null;
+  /** The item's name as the line was written (2026-12-02); blank on a custom line. */
+  item_name: string;
   description: string;
   hsn: string;
   unit: string;
@@ -76,6 +78,7 @@ export function SalesOrderFormScreen() {
         order.items.map((item) => ({
           key: item.id,
           product_id: item.product_id,
+          item_name: item.item_name ?? "",
           description: item.description,
           hsn: item.hsn,
           unit: item.unit ?? "",
@@ -122,8 +125,12 @@ export function SalesOrderFormScreen() {
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     setError("");
-    if (lines.length === 0 || lines.some((l) => !l.description.trim() || l.quantity < 1)) {
-      setError("Every line needs a description and a quantity of at least 1.");
+    // A line needs an item or a description (the description is optional, 2026-12-02).
+    if (
+      lines.length === 0 ||
+      lines.some((l) => (!l.product_id && !l.description.trim()) || l.quantity < 1)
+    ) {
+      setError("Every line needs an item or a description, and a quantity of at least 1.");
       return;
     }
     if (amc && fields.amc_start && fields.amc_end && fields.amc_end < fields.amc_start) {
@@ -209,7 +216,7 @@ export function SalesOrderFormScreen() {
           <div>
             <h1 className={page.title}>Edit {order.order_no}</h1>
             <p className={page.subtitle}>
-              Draft from {order.quote_no} · {order.enquiry_no}
+              Draft from {[order.quote_no, order.enquiry_no].filter(Boolean).join(" · ")}
             </p>
           </div>
         </div>
@@ -286,12 +293,13 @@ export function SalesOrderFormScreen() {
             <div key={line.key} className={page.pair}>
               <div className={page.fieldWide}>
                 <label className={page.label} htmlFor={`so-line-${line.key}`}>
-                  Line {index + 1}
+                  Line {index + 1}{line.item_name ? ` · ${line.item_name}` : ""}
                 </label>
                 <input
                   id={`so-line-${line.key}`}
                   className={page.input}
                   value={line.description}
+                  placeholder={line.product_id ? "Description (optional)" : "Description"}
                   onChange={(e) => setLine(line.key, { description: e.target.value })}
                 />
               </div>
@@ -320,6 +328,7 @@ export function SalesOrderFormScreen() {
                 {
                   key: `new-${String(Date.now())}`,
                   product_id: null,
+                  item_name: "",
                   description: "",
                   hsn: "",
                   unit: "nos",

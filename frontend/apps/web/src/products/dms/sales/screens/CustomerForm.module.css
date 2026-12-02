@@ -198,3 +198,14 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* THE SAME FORM IN A DIALOG ("+ Add new customer" from a picker, 2026-12-02):
+   wide enough for the label column and the Contact Persons table. */
+.dialogFrame {
+  --form-max-width: 960px;
+}
+
+/* The page's cards sit inside the dialog's white body as they do on the page. */
+.dialogBody {
+  gap: var(--space-4);
+}

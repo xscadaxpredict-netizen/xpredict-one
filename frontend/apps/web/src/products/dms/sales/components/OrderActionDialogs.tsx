@@ -79,9 +79,12 @@ export function ConfirmOrderDialog({
       <form className={styles.form} onSubmit={submit}>
         <div className={styles.body}>
           <p className={styles.description}>
-            {amc
-              ? `The AMC is confirmed, its quote ${order?.quote_no ?? ""} too, and enquiry ${order?.enquiry_no ?? ""} is closed.`
-              : `The order is confirmed, its quote ${order?.quote_no ?? ""} too, and enquiry ${order?.enquiry_no ?? ""} is closed. Its site is made for Site Services.`}
+            {/* An order with no enquiry (2026-12-02) closes none and makes no site. */}
+            {!order?.enquiry_no
+              ? `The order is confirmed, and its quote ${order?.quote_no ?? ""} too.`
+              : amc
+                ? `The AMC is confirmed, its quote ${order.quote_no} too, and enquiry ${order.enquiry_no} is closed.`
+                : `The order is confirmed, its quote ${order.quote_no} too, and enquiry ${order.enquiry_no} is closed. Its site is made for Site Services.`}
           </p>
           {amc && missingPeriod && (
             <p role="alert" className={styles.error}>Set the AMC&apos;s start and end dates (Edit) before confirming it.</p>
@@ -176,8 +179,8 @@ export function VoidOrderDialog({
       <form className={styles.form} onSubmit={submit}>
         <div className={styles.body}>
           <p className={styles.description}>
-            The order stays on record as Void; quote {order?.quote_no} goes back to Sent and enquiry{" "}
-            {order?.enquiry_no} to Quoted.
+            The order stays on record as Void; quote {order?.quote_no} goes back to Sent
+            {order?.enquiry_no ? ` and enquiry ${order.enquiry_no} to Quoted` : ""}.
           </p>
           <div className={styles.field}>
             <label className={styles.label} htmlFor="void-order-reason">

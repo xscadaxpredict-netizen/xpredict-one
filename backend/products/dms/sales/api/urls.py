@@ -29,6 +29,7 @@ from .views import (
     ItemStatusView,
     ProductPresetListView,
     QuotationConvertView,
+    QuotationListCreateView,
     QuotationRejectView,
     QuotationReopenView,
     QuotationReviseView,
@@ -93,6 +94,39 @@ urlpatterns = [
         "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/convert/",
         QuotationConvertView.as_view(),
         name="quotation-convert",
+    ),
+    # QUOTES WITH NO ENQUIRY (the owner, 2026-12-02): the same acts as above,
+    # on a quote made on its own for a customer.
+    path("quotations/", QuotationListCreateView.as_view(), name="quotation-list-create"),
+    path(
+        "quotations/<uuid:quote_id>/",
+        EnquiryQuotationDetailView.as_view(),
+        name="quotation-detail",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/dependencies/",
+        EnquiryQuotationDependenciesView.as_view(),
+        name="quotation-dependencies",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/reject/",
+        QuotationRejectView.as_view(),
+        name="standalone-quotation-reject",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/revise/",
+        QuotationReviseView.as_view(),
+        name="standalone-quotation-revise",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/reopen/",
+        QuotationReopenView.as_view(),
+        name="standalone-quotation-reopen",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/convert/",
+        QuotationConvertView.as_view(),
+        name="standalone-quotation-convert",
     ),
     # Sales Orders
     path("sales-orders/", SalesOrderListView.as_view(), name="sales-order-list"),
