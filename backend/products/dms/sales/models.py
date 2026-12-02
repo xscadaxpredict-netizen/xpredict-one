@@ -1060,6 +1060,11 @@ class SalesOrder(TerritoryScopedModel):
 
     MADE FROM A QUOTE WITH NO ENQUIRY (the owner, 2026-12-02): it has no
     enquiry either; it is for the quote's customer and lives where they live.
+
+    A DIRECT ORDER (the owner, 2026-12-02): made on Sales Orders with no quote
+    and no enquiry, for a customer picked on it, with a reference typed freely.
+    An enquiry and a quote are tied to an order only by CONVERTING the quote
+    (one live order per enquiry and per quote, as before).
     A standard one makes no site (sites belong to the old Site Services, which
     Assets replace); an AMC one must cover one of the customer's sites.
     """
@@ -1074,9 +1079,13 @@ class SalesOrder(TerritoryScopedModel):
     customer = models.ForeignKey(
         Customer, on_delete=models.PROTECT, related_name="sales_orders"
     )
+    # The quote it was converted from; none on a DIRECT order (2026-12-02).
     quotation = models.ForeignKey(
-        Quotation, on_delete=models.PROTECT, related_name="sales_orders"
+        Quotation, on_delete=models.PROTECT, null=True, blank=True, related_name="sales_orders"
     )
+    # A direct order's own reference, typed freely (2026-12-02); an order from a
+    # quote is referred to by its quote and enquiry instead.
+    reference_no = models.CharField(max_length=50, blank=True, default="")
     site = models.ForeignKey(
         ConfirmedSite,
         on_delete=models.PROTECT,

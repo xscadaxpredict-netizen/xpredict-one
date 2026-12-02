@@ -7,12 +7,20 @@
  */
 
 import { request } from "../../shared/api/request";
-import type { SalesOrder, SalesOrderUpdate, SiteChoice } from "./types";
+import type { NewSalesOrder, SalesOrder, SalesOrderUpdate, SiteChoice } from "./types";
 
 const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales`;
 
 export async function fetchSalesOrders(orgSlug: string): Promise<SalesOrder[]> {
   return request<SalesOrder[]>(`${base(orgSlug)}/sales-orders/`);
+}
+
+/** New Sales Order: a DIRECT order, with no quote and no enquiry (2026-12-02). */
+export async function createSalesOrder(orgSlug: string, body: NewSalesOrder): Promise<SalesOrder> {
+  return request<SalesOrder>(`${base(orgSlug)}/sales-orders/`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export async function fetchSalesOrder(orgSlug: string, orderId: string): Promise<SalesOrder> {

@@ -92,8 +92,8 @@ export function SalesOrderDocument({ order, onClose }: SalesOrderDocumentProps) 
               <dd>{longDate(order.order_date)}</dd>
               <dt>{order.type === "AMC" ? "Service from" : "Expected"}</dt>
               <dd>{longDate(order.expected_date)}</dd>
-              <dt>Quote</dt>
-              <dd>{order.quote_no}</dd>
+              <dt>{order.quote_no ? "Quote" : "Reference"}</dt>
+              <dd>{order.quote_no ?? (order.reference_no || "—")}</dd>
               {order.enquiry_no && (
                 <>
                   <dt>Enquiry</dt>

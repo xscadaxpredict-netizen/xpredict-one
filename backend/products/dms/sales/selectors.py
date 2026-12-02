@@ -115,13 +115,33 @@ def list_sales_orders() -> QuerySet[SalesOrder]:
     (2026-12-02), whose quote they may see -- newest first, with lines and quote.
     """
     return (
-        SalesOrder.objects.filter(
-            Q(enquiry__in=visible_enquiry_ids())
-            | Q(enquiry__isnull=True, quotation__in=list_quotes_without_enquiry().values("pk"))
-        )
+        SalesOrder.objects.filter(visible_orders_q())
         .select_related("enquiry", "customer", "quotation", "site")
         .prefetch_related("items")
         .order_by("-created_at")
+    )
+
+
+def visible_orders_q() -> Q:
+    """
+    WHICH SALES ORDERS THE CALLER MAY SEE (the territory wall is the manager's):
+    one of an enquiry when its enquiry is visible; one from a quote with no
+    enquiry when that quote is; a DIRECT order (no quote, no enquiry,
+    2026-12-02) when its maker is the caller or somebody below them on DMS's
+    chart -- the people test an enquiry gets.
+    """
+    people = visible_people.get()
+    if people is NOT_SET:
+        raise PeopleScopeMissingError(
+            "Sales orders were read with nobody deciding whose records may be shown."
+        )
+    direct = Q(enquiry__isnull=True, quotation__isnull=True)
+    if people is not None:
+        direct &= Q(created_by_user_id__in=people)
+    return (
+        Q(enquiry__in=visible_enquiry_ids())
+        | Q(enquiry__isnull=True, quotation__in=list_quotes_without_enquiry().values("pk"))
+        | direct
     )
 
 

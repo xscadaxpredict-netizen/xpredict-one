@@ -45,6 +45,8 @@ const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
   { path: "quotations/:quoteId/edit", section: "quotation", element: <QuoteFormScreen /> },
   { path: "quotations/:quoteId", section: "quotation", element: <QuotationsScreen /> },
   { path: "orders", section: "order", element: <SalesOrdersScreen /> },
+  // New Sales Order: a DIRECT order (2026-12-02). Before `orders/:orderId`.
+  { path: "orders/new", section: "order", element: <SalesOrderFormScreen /> },
   { path: "orders/:orderId/edit", section: "order", element: <SalesOrderFormScreen /> },
   { path: "orders/:orderId", section: "order", element: <SalesOrdersScreen /> },
   { path: "techno-commercial", section: "techno_commercial", element: <TechnoCommercialScreen /> },

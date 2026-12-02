@@ -468,9 +468,12 @@ export interface SalesOrder {
   enquiry_no: string | null;
   /** Who the order is for. */
   customer_id: string;
-  quotation_id: string;
-  quote_no: string;
-  quote_title: string;
+  /** The quote it was converted from; null on a DIRECT order (2026-12-02). */
+  quotation_id: string | null;
+  quote_no: string | null;
+  quote_title: string | null;
+  /** A direct order's own reference, typed freely; "" on an order from a quote. */
+  reference_no: string;
   site_id: string | null;
   site_name: string | null;
   /** The seller as the quote printed it. */
@@ -522,8 +525,20 @@ export type SalesOrderUpdate = Partial<
     | "amc_end"
     | "terms"
     | "notes"
+    | "reference_no"
   >
 > & { items?: Omit<QuotationItem, "id">[] };
+
+/**
+ * New Sales Order: a DIRECT order (2026-12-02), no quote and no enquiry, for
+ * the customer named. What the form leaves empty comes from the customer.
+ */
+export type NewSalesOrder = SalesOrderUpdate & {
+  customer_id: string;
+  contact_id?: string | null;
+  type: QuoteType;
+  items: Omit<QuotationItem, "id">[];
+};
 
 /** A customer's site an AMC order may cover. */
 export interface SiteChoice {

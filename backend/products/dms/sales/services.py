@@ -64,7 +64,7 @@ from .models import (
     TechnoCommercialDocument,
     quote_today,
 )
-from .selectors import list_quotes_without_enquiry, party_sites
+from .selectors import list_quotes_without_enquiry, party_sites, visible_orders_q
 from .signals import amc_quote_unconfirmed
 
 logger = logging.getLogger(__name__)
@@ -926,6 +926,36 @@ def save_quotation(
     return quote
 
 
+def seller_details(territory_id: uuid.UUID) -> dict:
+    """
+    WHO SELLS, from the territory a document lives at (its "from" block): the
+    root (the head office) shows the organisation's name. A quote keeps its own
+    copy of this; a DIRECT sales order (2026-12-02), which has no quote, reads
+    it here. Empty when the territory cannot be read.
+    """
+    from core.organizations.models import Territory
+
+    empty = {"company_name": "", "address": "", "state": "", "phone": "", "email": "",
+             "gst": "", "pan": ""}
+    unit = (
+        Territory.objects.using("default")
+        .select_related("organization")
+        .filter(id=territory_id)
+        .first()
+    )
+    if unit is None:
+        return empty
+    return {
+        "company_name": unit.display_name,
+        "address": ", ".join(p for p in [unit.city, unit.state, unit.postal_code] if p),
+        "state": unit.state or "",
+        "phone": unit.phone or "",
+        "email": unit.email or "",
+        "gst": unit.gstin or "",
+        "pan": unit.pan or "",
+    }
+
+
 def _stamp_validity(quote: Quotation) -> None:
     """
     THE DAY IT IS SENT IS ITS DATE (the owner, 2026-11-30): validity counts
@@ -1307,7 +1337,11 @@ def _lock_order_deal(order: SalesOrder) -> Enquiry | None:
     """
     if order.enquiry_id is not None:
         return _locked_enquiry(order.enquiry_id)
-    Quotation.objects.select_for_update().filter(id=order.quotation_id).first()
+    if order.quotation_id is not None:
+        Quotation.objects.select_for_update().filter(id=order.quotation_id).first()
+    else:
+        # A DIRECT order (2026-12-02) has no deal around it: it locks itself.
+        SalesOrder.objects.select_for_update().filter(id=order.id).first()
     return None
 
 
@@ -1492,6 +1526,8 @@ ORDER_EDITABLE = (
     "amc_end",
     "terms",
     "notes",
+    # A DIRECT order's reference (2026-12-02); ignored on an order from a quote.
+    "reference_no",
 )
 
 
@@ -1511,10 +1547,7 @@ def _get_order(order_id: uuid.UUID) -> SalesOrder:
     is the territory wall only, so the people test comes from the enquiry --
     or, for an order with no enquiry (2026-12-02), from its quote.
     """
-    orders = SalesOrder.objects.filter(id=order_id).filter(
-        Q(enquiry__in=Enquiry.objects.values("pk"))
-        | Q(enquiry__isnull=True, quotation__in=list_quotes_without_enquiry().values("pk"))
-    )
+    orders = SalesOrder.objects.filter(id=order_id).filter(visible_orders_q())
     order = orders.select_related("enquiry", "customer", "quotation").first()
     if not order:
         raise not_found("Sales order")
@@ -1639,6 +1672,91 @@ def create_sales_order(
     return order
 
 
+#: What a direct order takes from its customer when the form leaves it empty.
+_DIRECT_FROM_CUSTOMER = (
+    "customer_name",
+    "contact_person",
+    "phone",
+    "email",
+    "gst",
+    "billing_address",
+    "shipping_address",
+    "shipping_pincode",
+    "payment_terms",
+)
+
+
+@tenant_atomic
+def create_direct_sales_order(
+    *,
+    customer_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    order_type: str = QuoteType.STANDARD,
+    contact_id: uuid.UUID | None = None,
+    items: list[dict] | None = None,
+    **fields,
+) -> SalesOrder:
+    """
+    A DIRECT SALES ORDER (the owner, 2026-12-02): made on Sales Orders with no
+    quote and no enquiry, for a customer the person may see (and maybe one of
+    their contact persons), with a reference typed freely. A DRAFT, like a
+    converted order; the form's details win, and what it leaves empty is taken
+    from the customer (name, contact, addresses, GSTIN, payment terms). It lives
+    -- and is numbered -- where its customer lives.
+    """
+    customer = _get_customer(customer_id)
+    if customer is None:
+        raise InvalidInputError(message="Choose the customer this sales order is for.")
+    contact = _get_contact(contact_id)
+    if contact is not None and contact.customer_id != customer.id:
+        raise InvalidInputError(message="That contact person is not one of this customer's.")
+    if order_type not in QuoteType.values:
+        raise InvalidInputError(message="Unknown sales order type.", order_type=order_type)
+    if not items:
+        raise InvalidInputError(message="A sales order needs at least one line.")
+    contact = contact or customer.primary_contact
+    taken = {
+        "customer_name": customer.name,
+        "contact_person": contact.name if contact else "",
+        "phone": (contact.phone if contact else "") or customer.work_phone or customer.mobile,
+        "email": (contact.email if contact else "") or customer.email,
+        "gst": customer.gstin,
+        "billing_address": customer.address("billing"),
+        "shipping_address": customer.address("shipping") or customer.address("billing"),
+        "shipping_pincode": (customer.shipping_zip_code or customer.billing_zip_code)[:10],
+        "payment_terms": customer.payment_terms,
+    }
+    values = {key: value for key, value in fields.items() if key in ORDER_EDITABLE}
+    for key in _DIRECT_FROM_CUSTOMER:
+        if not values.get(key):
+            values[key] = taken[key]
+    for key, value in list(values.items()):
+        if value is None:
+            values[key] = _ORDER_FIELD_EMPTY.get(key)
+    if order_type != QuoteType.AMC:
+        values.update(amc_type="", service_interval="", amc_start=None, amc_end=None)
+    if values.get("order_date") is None:
+        values.pop("order_date", None)  # the model's default: today
+    order = SalesOrder.objects.create(
+        customer=customer,
+        order_no=_generate_order_number(customer.territory_id),
+        order_type=order_type,
+        created_by_user_id=actor_user_id,
+        **values,
+    )
+    _write_order_items(order, items, actor_user_id)
+    _record_change(
+        enquiry=None,
+        customer=customer,
+        document=SalesDocument.SALES_ORDER,
+        document_id=order.id,
+        from_status="",
+        to_status=SalesOrderStatus.DRAFT,
+        actor_user_id=actor_user_id,
+    )
+    return order
+
+
 @tenant_atomic
 def update_sales_order(
     *, order_id: uuid.UUID, actor_user_id: uuid.UUID, items: list[dict] | None = None, **fields
@@ -1651,6 +1769,8 @@ def update_sales_order(
         raise ConflictError(
             code="order_not_draft", message="Only a draft sales order can be edited."
         )
+    if order.quotation_id is not None:
+        fields.pop("reference_no", None)
     for key, value in fields.items():
         if key in ORDER_EDITABLE:
             setattr(order, key, value if value is not None else _ORDER_FIELD_EMPTY.get(key))
@@ -1772,14 +1892,15 @@ def confirm_sales_order(
     order = _get_order(order_id)
     enquiry = _lock_order_deal(order)
     order.refresh_from_db()
-    quote = Quotation.objects.get(id=order.quotation_id)
+    # None on a DIRECT order (2026-12-02): nothing else moves with it.
+    quote = Quotation.objects.filter(id=order.quotation_id).first() if order.quotation_id else None
     if order.status != SalesOrderStatus.DRAFT:
         raise InvalidStatusMoveError(
             document="sales order",
             from_label=SalesOrderStatus(order.status).label,
             to_label=SalesOrderStatus.CONFIRMED.label,
         )
-    if quote.status != QuotationStatus.SENT:
+    if quote is not None and quote.status != QuotationStatus.SENT:
         raise ConflictError(
             code="quote_not_sent",
             message=f"Quote {quote.quote_no} is no longer sent, so this order cannot be confirmed.",
@@ -1806,6 +1927,8 @@ def confirm_sales_order(
     order.confirmed_at = timezone.now()
     order.save(update_fields=["site", "confirmed_at", "updated_at"])
     _move(order, SalesOrderStatus.CONFIRMED, actor_user_id=actor_user_id)
+    if quote is None:
+        return order
     _move(quote, QuotationStatus.CONFIRMED, actor_user_id=actor_user_id)
     if (
         quote.commission_amount
@@ -1822,9 +1945,12 @@ def confirm_sales_order(
 _DELIVERED_VISIT_STATUSES = ("IN_PROGRESS", "COMPLETED")
 
 
-def _void_blockers(order: SalesOrder, quote: Quotation) -> list[str]:
+def _void_blockers(order: SalesOrder, quote: Quotation | None) -> list[str]:
     """What stops a confirmed order being voided: records that happened under it."""
     reasons = []
+    if quote is None:
+        # A DIRECT order (2026-12-02): no commission, no AMC visits, no site of its own.
+        return reasons
     if quote.commission_status == "PAID" or quote.total_commission_paid > 0:
         reasons.append("commission already paid out")
     if order.order_type == QuoteType.AMC:
@@ -1868,7 +1994,7 @@ def void_sales_order(
     order = _get_order(order_id)
     enquiry = _lock_order_deal(order)
     order.refresh_from_db()
-    quote = Quotation.objects.get(id=order.quotation_id)
+    quote = Quotation.objects.filter(id=order.quotation_id).first() if order.quotation_id else None
     if order.status != SalesOrderStatus.CONFIRMED:
         raise InvalidStatusMoveError(
             document="sales order",
@@ -1881,7 +2007,7 @@ def void_sales_order(
             code="order_has_records",
             message="This order cannot be voided: " + ", ".join(blockers) + ".",
         )
-    if order.order_type == QuoteType.AMC:
+    if order.order_type == QuoteType.AMC and quote is not None:
         upcoming = quote.service_schedules.filter(status="SCHEDULED").count()
         if upcoming and not confirmed:
             raise ConflictError(
@@ -1895,6 +2021,8 @@ def void_sales_order(
     order.void_reason = reason or ""
     order.save(update_fields=["voided_at", "void_reason", "updated_at"])
     _move(order, SalesOrderStatus.VOID, actor_user_id=actor_user_id, reason=reason)
+    if quote is None:
+        return order
     _move(quote, QuotationStatus.SENT, actor_user_id=actor_user_id, reason="Sales order voided")
     if quote.commission_status == "PAYABLE":
         quote.commission_status = "PENDING"

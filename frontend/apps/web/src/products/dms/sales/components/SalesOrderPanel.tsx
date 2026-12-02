@@ -121,8 +121,18 @@ function DetailsTab({ order }: { order: SalesOrder }) {
       <Fact label="Amount">
         <span className={styles.amount}>{money(order.amount)}</span>
       </Fact>
-      <Fact label="Quote">{`${order.quote_no} · ${order.quote_title}`}</Fact>
-      <Fact label="Enquiry">{order.enquiry_no ?? "None: made from a quote on its own"}</Fact>
+      {order.quote_no ? (
+        <>
+          <Fact label="Quote">{`${order.quote_no} · ${order.quote_title ?? ""}`}</Fact>
+          <Fact label="Enquiry">{order.enquiry_no ?? "None: made from a quote on its own"}</Fact>
+        </>
+      ) : (
+        <>
+          {/* A DIRECT order (2026-12-02). */}
+          <Fact label="Made">Directly: no quote or enquiry</Fact>
+          <Fact label="Reference">{order.reference_no || "—"}</Fact>
+        </>
+      )}
       {amc && (
         <Fact label="AMC period">
           {order.amc_start

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from .. import services
 from ..models import (
     ADDRESS_PARTS,
     LIVE_ORDER_STATUSES,
@@ -23,6 +24,7 @@ from ..models import (
     ProductCatalog,
     Quotation,
     QuotationItem,
+    QuoteType,
     QuoteValidity,
     SalesOrder,
     SalesOrderItem,
@@ -847,8 +849,9 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
     type = serializers.CharField(source="order_type")
     # None for an order made from a quote with no enquiry (2026-12-02).
     enquiry_no = serializers.CharField(source="enquiry.enquiry_no", allow_null=True, default=None)
-    quote_no = serializers.CharField(source="quotation.quote_no")
-    quote_title = serializers.CharField(source="quotation.title")
+    # None on a DIRECT order (2026-12-02): it has no quote.
+    quote_no = serializers.CharField(source="quotation.quote_no", allow_null=True, default=None)
+    quote_title = serializers.CharField(source="quotation.title", allow_null=True, default=None)
     site_name = serializers.SerializerMethodField()
     # WHO SELLS: the seller's details as its quote printed them (the quote's
     # "from" snapshot), so the order document matches the quote.
@@ -865,6 +868,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "enquiry_no",
             "customer_id",
             "quotation_id",
+            "reference_no",
             "quote_no",
             "quote_title",
             "site_id",
@@ -902,6 +906,9 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
 
     def get_from_details(self, obj: SalesOrder) -> dict:
         quote = obj.quotation
+        if quote is None:
+            # A DIRECT order (2026-12-02): the seller is the territory it lives at.
+            return services.seller_details(obj.territory_id)
         return {
             "company_name": quote.from_company_name,
             "address": quote.from_address,
@@ -944,7 +951,21 @@ class SalesOrderWriteSerializer(serializers.Serializer):
     payment_terms = serializers.ChoiceField(
         choices=["", *PaymentTerms.values], required=False
     )
+    # A DIRECT order's own reference (2026-12-02); ignored on an order from a quote.
+    reference_no = serializers.CharField(max_length=50, required=False, allow_blank=True)
     items = QuotationItemCreateSerializer(many=True, required=False)
+
+
+class SalesOrderCreateSerializer(SalesOrderWriteSerializer):
+    """
+    New Sales Order: a DIRECT order (2026-12-02), with no quote and no enquiry,
+    for the customer named (and maybe one of their contact persons).
+    """
+
+    customer_id = serializers.UUIDField()
+    contact_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    type = serializers.ChoiceField(choices=QuoteType.values, default=QuoteType.STANDARD)
+    items = QuotationItemCreateSerializer(many=True)
 
 
 class SalesOrderConfirmSerializer(serializers.Serializer):

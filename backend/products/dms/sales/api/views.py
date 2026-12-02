@@ -33,6 +33,7 @@ from .serializers import (
     ReasonSerializer,
     ReviseSerializer,
     SalesOrderConfirmSerializer,
+    SalesOrderCreateSerializer,
     SalesOrderReadSerializer,
     SalesOrderWriteSerializer,
     SiteChoiceSerializer,
@@ -464,12 +465,32 @@ def _get_order_or_404(order_id: str):
 
 
 class SalesOrderListView(TenantAPIView):
-    """Sales -> Sales Orders."""
+    """
+    Sales -> Sales Orders. GET the list; POST a DIRECT order (2026-12-02), with
+    no quote and no enquiry -- an order from a quote is made by converting it.
+    """
 
     required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         return Response(SalesOrderReadSerializer(selectors.list_sales_orders(), many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = SalesOrderCreateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        order = services.create_direct_sales_order(
+            customer_id=data.pop("customer_id"),
+            contact_id=data.pop("contact_id"),
+            order_type=data.pop("type"),
+            actor_user_id=request.user.id,
+            **data,
+        )
+        return Response(
+            SalesOrderReadSerializer(selectors.get_sales_order(order_id=order.id)).data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class SalesOrderDetailView(TenantAPIView):
