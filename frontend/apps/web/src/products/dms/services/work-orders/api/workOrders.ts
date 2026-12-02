@@ -1,0 +1,147 @@
+/**
+ * SERVICES -> WORK ORDERS (the owner, 2026-12-02): the job itself -- made
+ * directly, or by converting a request (and later from an AMC plan).
+ *
+ *   GET    site-services/work-orders/                   the list, newest first (dms.work_order.view)
+ *   POST   site-services/work-orders/                   a work order made directly (dms.work_order.create)
+ *   GET    site-services/work-orders/<id>/              one work order
+ *   PATCH  site-services/work-orders/<id>/              Edit (dms.work_order.update), open ones only
+ *   DELETE site-services/work-orders/<id>/              Delete (dms.work_order.delete), New only
+ *   POST   site-services/work-orders/<id>/status/       move it along: Cancel is dms.work_order.cancel,
+ *                                                        every other move dms.work_order.update
+ *   GET    site-services/work-orders/choices/<kind>/    the form's pickers: asset | customer | contact | item
+ *   POST   site-services/requests/<id>/convert/         Convert to work order (request view + work_order.create)
+ */
+
+import { request } from "../../../shared/api/request";
+import type { Address, ProductPreset, QuotationItem } from "../../../sales/api/types";
+import type { CustomerChoice, ContactChoice, Named } from "../../assets/api/assets";
+import type {
+  PreferredTime,
+  RequestAssetChoice,
+  RequestAssetSummary,
+  RequestPriority,
+  RequestType,
+} from "../../requests/api/requests";
+
+export type WorkOrderStatus = "NEW" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+
+export interface WorkOrderHistoryEntry {
+  at: string;
+  by: string;
+  by_name: string;
+  to: WorkOrderStatus;
+  from?: WorkOrderStatus;
+  reason?: string;
+}
+
+/** A service or part on a work order: the quote's line, with its total. */
+export interface WorkOrderLine extends QuotationItem {
+  total_amount: number;
+}
+
+export interface WorkOrder {
+  id: string;
+  wo_no: string;
+  /** The request it was made from; null for one made directly. */
+  request: { id: string; request_no: string } | null;
+  summary: string;
+  description: string;
+  work_type: RequestType;
+  priority: RequestPriority;
+  customer: Named;
+  contact: Named | null;
+  party_name: string;
+  assets: RequestAssetSummary[];
+  address: Address;
+  due_date: string | null;
+  preferred_date: string | null;
+  preferred_time: PreferredTime;
+  items: WorkOrderLine[];
+  /** Services and parts, with tax. */
+  amount: number;
+  status: WorkOrderStatus;
+  is_overdue: boolean;
+  completed_at: string | null;
+  cancelled_at: string | null;
+  cancel_reason: string;
+  history: WorkOrderHistoryEntry[];
+  territory_id: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** What New Work Order / Edit sends. `items` replaces the lines. */
+export interface WorkOrderInput extends Address {
+  summary: string;
+  description: string;
+  work_type: RequestType;
+  priority: RequestPriority;
+  customer_id: string | null;
+  contact_id: string | null;
+  asset_ids: string[];
+  due_date: string | null;
+  preferred_date: string | null;
+  preferred_time: PreferredTime;
+  items: Omit<QuotationItem, "id" | "item_name">[];
+}
+
+const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/work-orders`;
+
+export function fetchWorkOrders(orgSlug: string): Promise<WorkOrder[]> {
+  return request<WorkOrder[]>(`${base(orgSlug)}/`);
+}
+
+export function createWorkOrder(orgSlug: string, input: WorkOrderInput): Promise<WorkOrder> {
+  return request<WorkOrder>(`${base(orgSlug)}/`, { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateWorkOrder(
+  orgSlug: string,
+  workOrderId: string,
+  input: Partial<WorkOrderInput>,
+): Promise<WorkOrder> {
+  return request<WorkOrder>(`${base(orgSlug)}/${workOrderId}/`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteWorkOrder(orgSlug: string, workOrderId: string): Promise<void> {
+  return request<void>(`${base(orgSlug)}/${workOrderId}/`, { method: "DELETE" });
+}
+
+export function setWorkOrderStatus(
+  orgSlug: string,
+  workOrderId: string,
+  status: WorkOrderStatus,
+  reason = "",
+): Promise<WorkOrder> {
+  return request<WorkOrder>(`${base(orgSlug)}/${workOrderId}/status/`, {
+    method: "POST",
+    body: JSON.stringify({ status, reason }),
+  });
+}
+
+/** CONVERT TO WORK ORDER: answers with the new work order. */
+export function convertRequest(orgSlug: string, requestId: string): Promise<WorkOrder> {
+  return request<WorkOrder>(
+    `/api/v1/orgs/${orgSlug}/dms/site-services/requests/${requestId}/convert/`,
+    { method: "POST" },
+  );
+}
+
+function choices<T>(orgSlug: string, kind: string, search: string): Promise<T[]> {
+  const query = new URLSearchParams({ search });
+  return request<T[]>(`${base(orgSlug)}/choices/${kind}/?${query.toString()}`);
+}
+
+export const fetchWorkOrderAssetChoices = (orgSlug: string, search: string) =>
+  choices<RequestAssetChoice>(orgSlug, "asset", search);
+export const fetchWorkOrderCustomerChoices = (orgSlug: string, search: string) =>
+  choices<CustomerChoice>(orgSlug, "customer", search);
+export const fetchWorkOrderContactChoices = (orgSlug: string, search: string) =>
+  choices<ContactChoice>(orgSlug, "contact", search);
+export const fetchWorkOrderItemChoices = (orgSlug: string, search: string) =>
+  choices<ProductPreset>(orgSlug, "item", search);

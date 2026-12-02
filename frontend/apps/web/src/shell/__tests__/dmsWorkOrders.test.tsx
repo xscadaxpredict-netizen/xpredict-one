@@ -1,0 +1,314 @@
+/**
+ * DMS -> Services -> Work Orders (the owner, 2026-12-02): the job itself, made
+ * directly or by converting a request. Second under Services, the list format
+ * (Open by default), the panel with Details, Services & parts and History, the
+ * status moves on the ⋮ (Cancel asks for a reason), New / Edit Work Order on
+ * their own page with the quote's line table -- and, on Requests, "Convert to
+ * work order", after which the request follows its work order.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+
+import { fetchMe } from "../api/auth";
+import type * as authApi from "../api/auth";
+import type * as workOrdersApi from "../../products/dms/services/work-orders/api/workOrders";
+import {
+  convertRequest,
+  createWorkOrder,
+  setWorkOrderStatus,
+  type WorkOrder,
+} from "../../products/dms/services/work-orders/api/workOrders";
+import type * as requestsApi from "../../products/dms/services/requests/api/requests";
+import type { ServiceRequest } from "../../products/dms/services/requests/api/requests";
+import DmsRoutes from "../../products/dms/routes";
+import { useUiStore } from "../../stores/uiStore";
+import { renderRoute } from "./harness";
+import { me, ownerMembership } from "./factories";
+
+vi.mock("../api/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof authApi>()),
+  fetchMe: vi.fn(),
+  logout: vi.fn().mockResolvedValue(undefined),
+}));
+
+const NO_ADDRESS = { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" };
+
+function wo(overrides: Partial<WorkOrder>): WorkOrder {
+  return {
+    id: "w1",
+    wo_no: "WO/HO/26-27/0001",
+    request: { id: "r1", request_no: "REQ/HO/26-27/0001" },
+    summary: "RO not producing water",
+    description: "Replace the membrane",
+    work_type: "BREAKDOWN",
+    priority: "HIGH",
+    customer: { id: "c1", name: "Narang Plastics" },
+    contact: { id: "p1", name: "Priya" },
+    party_name: "Narang Plastics",
+    assets: [{ id: "a1", name: "Narang RO – Peenya", serial_number: "RO1K-0042", item_name: "RO Plant" }],
+    address: { ...NO_ADDRESS, street1: "Unit 2", city: "Peenya" },
+    due_date: "2026-11-20",
+    preferred_date: null,
+    preferred_time: "MORNING",
+    items: [
+      {
+        id: "l1",
+        product_id: "i1",
+        item_name: "Filter cartridge",
+        description: "",
+        hsn: "",
+        unit: "nos",
+        base_price: 450,
+        margin: 0,
+        gst_rate: 18,
+        quantity: 2,
+        total_amount: 1062,
+      },
+    ],
+    amount: 1062,
+    status: "NEW",
+    is_overdue: true,
+    completed_at: null,
+    cancelled_at: null,
+    cancel_reason: "",
+    history: [{ at: "2026-11-18T10:00:00Z", by: "u1", by_name: "Meena", to: "NEW" }],
+    territory_id: "t1",
+    created_by_name: "Meena",
+    created_at: "2026-11-18T10:00:00Z",
+    updated_at: "2026-11-18T10:00:00Z",
+    ...overrides,
+  };
+}
+
+const WORK_ORDERS: WorkOrder[] = [
+  wo({}),
+  wo({
+    id: "w2",
+    wo_no: "WO/HO/26-27/0002",
+    request: null,
+    summary: "Quarterly service",
+    priority: "LOW",
+    items: [],
+    amount: 0,
+    status: "IN_PROGRESS",
+    is_overdue: false,
+  }),
+  wo({ id: "w3", wo_no: "WO/HO/26-27/0003", request: null, status: "COMPLETED", is_overdue: false }),
+];
+
+vi.mock("../../products/dms/services/work-orders/api/workOrders", async (importOriginal) => ({
+  ...(await importOriginal<typeof workOrdersApi>()),
+  fetchWorkOrders: vi.fn(() => Promise.resolve(WORK_ORDERS)),
+  fetchWorkOrderAssetChoices: vi.fn(() =>
+    Promise.resolve([
+      {
+        id: "a1",
+        name: "Narang RO – Peenya",
+        serial_number: "RO1K-0042",
+        item_name: "RO Plant",
+        customer: { id: "c1", name: "Narang Plastics" },
+        contact: { id: "p1", name: "Priya" },
+        address: { ...NO_ADDRESS, street1: "Unit 2", city: "Peenya" },
+      },
+    ]),
+  ),
+  fetchWorkOrderCustomerChoices: vi.fn(() =>
+    Promise.resolve([{ id: "c1", name: "Narang Plastics", shipping_address: NO_ADDRESS }]),
+  ),
+  fetchWorkOrderContactChoices: vi.fn(() => Promise.resolve([])),
+  fetchWorkOrderItemChoices: vi.fn(() => Promise.resolve([])),
+  createWorkOrder: vi.fn(() => Promise.resolve({ ...WORK_ORDERS[1]!, id: "w9" })),
+  setWorkOrderStatus: vi.fn(() => Promise.resolve(WORK_ORDERS[0])),
+  convertRequest: vi.fn(() => Promise.resolve({ ...WORK_ORDERS[0]!, id: "w8" })),
+}));
+
+const REQUEST: ServiceRequest = {
+  id: "r5",
+  request_no: "REQ/HO/26-27/0005",
+  summary: "Low pressure",
+  description: "",
+  request_type: "BREAKDOWN",
+  priority: "MEDIUM",
+  raised_via: "PHONE",
+  customer: { id: "c1", name: "Narang Plastics" },
+  contact: null,
+  party_name: "Narang Plastics",
+  assets: [],
+  address: NO_ADDRESS,
+  due_date: null,
+  preferred_date: null,
+  preferred_time: "ANY",
+  status: "NEW",
+  is_overdue: false,
+  completed_at: null,
+  cancelled_at: null,
+  cancel_reason: "",
+  history: [{ at: "2026-11-18T10:00:00Z", by: "u1", by_name: "Meena", to: "NEW" }],
+  work_order: null,
+  territory_id: "t1",
+  created_by_name: "Meena",
+  created_at: "2026-11-18T10:00:00Z",
+  updated_at: "2026-11-18T10:00:00Z",
+};
+
+vi.mock("../../products/dms/services/requests/api/requests", async (importOriginal) => ({
+  ...(await importOriginal<typeof requestsApi>()),
+  fetchRequests: vi.fn(() =>
+    Promise.resolve([
+      REQUEST,
+      {
+        ...REQUEST,
+        id: "r6",
+        request_no: "REQ/HO/26-27/0006",
+        status: "IN_PROGRESS",
+        work_order: { id: "w1", wo_no: "WO/HO/26-27/0001", status: "NEW" },
+      },
+    ]),
+  ),
+  setRequestStatus: vi.fn(),
+}));
+
+vi.mock("../hooks/useNotifications", () => ({
+  useNotifications: () => ({
+    notifications: [],
+    readIds: new Set<string>(),
+    unreadCount: 0,
+    markAsRead: vi.fn(),
+    markAllAsRead: vi.fn(),
+  }),
+}));
+
+const screens = [{ path: "dms/*", element: <DmsRoutes /> }];
+const BASE = "/acme-motors/dms/services/work-orders";
+
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
+  vi.clearAllMocks();
+  vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerMembership()] }));
+  window.localStorage.clear();
+  useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
+});
+
+function rows() {
+  return within(screen.getByRole("table"))
+    .getAllByRole("rowheader")
+    .map((row) => row.textContent);
+}
+
+async function openMenu(label: string) {
+  fireEvent.keyDown(screen.getByRole("button", { name: `More actions for ${label}` }), {
+    key: "Enter",
+  });
+  return screen.findByRole("menu");
+}
+
+describe("Work Orders in the sidebar", () => {
+  it("sits under Services between Requests and Assets", async () => {
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    const requests = screen.getByRole("link", { name: "Requests" });
+    const workOrders = screen.getByRole("link", { name: "Work Orders" });
+    const assets = screen.getByRole("link", { name: "Assets" });
+    expect(requests.compareDocumentPosition(workOrders) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(workOrders.compareDocumentPosition(assets) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("the Work Orders list", () => {
+  it("shows open ones by default, with where each came from", async () => {
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    expect(rows()).toEqual([
+      expect.stringContaining("WO/HO/26-27/0001"),
+      expect.stringContaining("WO/HO/26-27/0002"),
+    ]);
+    expect(screen.getByText(/from REQ\/HO\/26-27\/0001/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "COMPLETED" } });
+    expect(rows()).toEqual([expect.stringContaining("0003")]);
+  });
+
+  it("opens one beside the list with its request, services & parts and history", async () => {
+    renderRoute({ path: `${BASE}/w1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0001" });
+    expect(within(panel).getByRole("link", { name: "REQ/HO/26-27/0001" })).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("tab", { name: "Services & parts (1)" }));
+    expect(within(panel).getByText("Filter cartridge")).toBeInTheDocument();
+    expect(within(panel).getAllByText("₹1,062").length).toBeGreaterThan(0);
+    fireEvent.click(within(panel).getByRole("tab", { name: "History (1)" }));
+    expect(within(panel).getByText("Made as New")).toBeInTheDocument();
+  });
+
+  it("starts work from the ⋮", async () => {
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    const menu = await openMenu("WO/HO/26-27/0001");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Start work" }));
+    await waitFor(() => expect(setWorkOrderStatus).toHaveBeenCalled());
+    expect(vi.mocked(setWorkOrderStatus).mock.calls[0]!.slice(1, 3)).toEqual(["w1", "IN_PROGRESS"]);
+  });
+});
+
+describe("New Work Order", () => {
+  it("is made directly: the machine fills the customer, with optional services & parts", async () => {
+    const { router } = renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Work Order" });
+
+    fireEvent.change(screen.getByLabelText(/^Summary/), { target: { value: "Quarterly service" } });
+    const asset = screen.getByRole("combobox", { name: "Assets" });
+    fireEvent.focus(asset);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang RO – Peenya/ }));
+    await waitFor(() => expect(screen.getByLabelText("Company")).toHaveValue("Narang Plastics"));
+
+    // The quote's line table; a custom line needs its description.
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Item" }));
+    fireEvent.change(screen.getByLabelText("Description on line 1"), {
+      target: { value: "Labour" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Work Order" }));
+
+    await waitFor(() => expect(createWorkOrder).toHaveBeenCalled());
+    expect(vi.mocked(createWorkOrder).mock.calls[0]![1]).toMatchObject({
+      summary: "Quarterly service",
+      customer_id: "c1",
+      asset_ids: ["a1"],
+      items: [expect.objectContaining({ description: "Labour", quantity: 1 })],
+    });
+    await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/w9`));
+  });
+});
+
+describe("Convert to work order, on Requests", () => {
+  const REQUESTS = "/acme-motors/dms/services/requests";
+
+  it("makes the work order and opens it", async () => {
+    const { router } = renderRoute({ path: REQUESTS, children: screens });
+    await screen.findByRole("table");
+
+    const menu = await openMenu("REQ/HO/26-27/0005");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Convert to work order" }));
+    await waitFor(() => expect(convertRequest).toHaveBeenCalled());
+    expect(vi.mocked(convertRequest).mock.calls[0]![1]).toBe("r5");
+    await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/w8`));
+  });
+
+  it("a request with a live work order follows it: no moving it by hand", async () => {
+    renderRoute({ path: REQUESTS, children: screens });
+    await screen.findByRole("table");
+
+    const menu = await openMenu("REQ/HO/26-27/0006");
+    expect(within(menu).getByRole("menuitem", { name: "Open work order WO/HO/26-27/0001" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Mark completed" })).toHaveAttribute("data-disabled");
+    expect(within(menu).getByText(/follows work order WO\/HO\/26-27\/0001/)).toBeInTheDocument();
+  });
+});

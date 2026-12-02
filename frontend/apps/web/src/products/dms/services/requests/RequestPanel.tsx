@@ -11,10 +11,13 @@
  */
 
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import { formatDate, formatDateTime } from "../../shared/format/date";
 import { formatAddress } from "../../sales/components/salesWords";
+import { useShellContext } from "../../../../shell/context";
+import { workOrdersPath } from "../work-orders/workOrderWords";
 import type { ServiceRequest } from "./api/requests";
 import {
   PREFERRED_TIME_LABEL,
@@ -87,6 +90,7 @@ export function RequestPanel({ serviceRequest: req, menu, onClose }: RequestPane
 }
 
 function DetailsTab({ req }: { req: ServiceRequest }) {
+  const { membership } = useShellContext();
   return (
     <>
       <dl className={styles.details}>
@@ -103,6 +107,14 @@ function DetailsTab({ req }: { req: ServiceRequest }) {
           </span>
         </Fact>
         <Fact label="Raised via">{RAISED_VIA_LABEL[req.raised_via]}</Fact>
+        {/* ITS WORK ORDER (2026-12-02): the request follows it. */}
+        <Fact label="Work order">
+          {req.work_order ? (
+            <Link to={`${workOrdersPath(membership.org_slug)}/${req.work_order.id}`}>
+              {req.work_order.wo_no}
+            </Link>
+          ) : null}
+        </Fact>
         <Fact label="Due date">{req.due_date ? formatDate(req.due_date) : null}</Fact>
         <Fact label="Preferred">
           {req.preferred_date

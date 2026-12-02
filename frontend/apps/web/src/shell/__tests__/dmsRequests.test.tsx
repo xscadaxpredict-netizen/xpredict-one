@@ -56,6 +56,7 @@ function req(overrides: Partial<ServiceRequest>): ServiceRequest {
     cancelled_at: null,
     cancel_reason: "",
     history: [{ at: "2026-11-18T10:00:00Z", by: "u1", by_name: "Meena", to: "NEW" }],
+    work_order: null,
     territory_id: "t1",
     created_by_name: "Meena",
     created_at: "2026-11-18T10:00:00Z",

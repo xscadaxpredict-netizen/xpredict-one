@@ -63,6 +63,8 @@ interface LineItemsCardProps {
   /** Field-error wiring of the owning form, keyed like the server ("items.0.quantity"). */
   invalid?: (key: string) => Record<string, unknown>;
   message?: (key: string) => ReactNode;
+  /** The card's heading: "Line Items", or a work order's "Services & parts". */
+  title?: string;
 }
 
 const NO_ERROR = () => ({});
@@ -75,6 +77,7 @@ export function LineItemsCard({
   idPrefix,
   invalid = NO_ERROR,
   message = NO_MESSAGE,
+  title = "Line Items",
 }: LineItemsCardProps) {
   const canAddItem = useAccess().can("dms.item.create");
   const [itemTyped, setItemTyped] = useState<Record<string, string>>({});
@@ -121,7 +124,7 @@ export function LineItemsCard({
   return (
     <div className={page.card}>
       <div className={page.cardHeader}>
-        <h3 className={page.cardTitle}>Line Items</h3>
+        <h3 className={page.cardTitle}>{title}</h3>
         <button
           type="button"
           className={page.btnSecondary}
