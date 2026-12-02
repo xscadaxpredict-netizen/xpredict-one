@@ -217,3 +217,41 @@ class TestTheApi:
 
         assert other.get(f"{base(org)}/sales-orders/").data == []
         assert other.get(f"{base(org)}/sales-orders/{made.data['id']}/").status_code == 404
+
+
+class TestFromAndTo:
+    """The order keeps a quote's From / To (2026-12-02)."""
+
+    def test_a_direct_order_is_from_its_territory_to_its_customer(self, delhi):  # noqa: F811
+        customer = a_customer(delhi.pk)
+        Customer.all_territories.filter(pk=customer.pk).update(
+            pan="AABCU9603R", place_of_supply="Karnataka"
+        )
+        order = direct(customer)
+        assert order.from_company_name == "Delhi Motors"
+        assert order.pan == "AABCU9603R"
+        assert order.place_of_supply == "Karnataka"
+
+    def test_an_order_from_a_quote_copies_its_from_and_to(self, delhi):  # noqa: F811
+        enquiry = new_enquiry(delhi)
+        quote = save_quote(
+            enquiry,
+            from_details={"company_name": "Xpredict Automation", "gst": "29AAAAA0000A1Z5"},
+            to_details={"pan": "ABCDE1234F", "state": "Kerala"},
+        )
+        order = services.create_sales_order(
+            enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
+        )
+        assert order.from_company_name == "Xpredict Automation"
+        assert order.from_gst == "29AAAAA0000A1Z5"
+        assert order.pan == "ABCDE1234F"
+        assert order.place_of_supply == "Kerala"
+
+    def test_a_draft_edits_them(self, delhi):  # noqa: F811
+        order = direct(a_customer(delhi.pk))
+        services.update_sales_order(
+            order_id=order.id, actor_user_id=ACTOR, from_phone="080-1234", place_of_supply="Goa"
+        )
+        fresh(order)
+        assert order.from_phone == "080-1234"
+        assert order.place_of_supply == "Goa"

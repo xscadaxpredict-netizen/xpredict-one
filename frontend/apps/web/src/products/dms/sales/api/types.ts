@@ -478,6 +478,14 @@ export interface SalesOrder {
   site_name: string | null;
   /** The seller as the quote printed it. */
   from_details: AddressDetails;
+  /** Who sells, as the order keeps it (2026-12-02, laid out as a quote's "From"). */
+  from_company_name: string;
+  from_address: string;
+  from_phone: string;
+  from_email: string;
+  from_state: string;
+  from_gst: string;
+  from_pan: string;
   order_date: string;
   expected_date: string | null;
   customer_name: string;
@@ -485,6 +493,9 @@ export interface SalesOrder {
   phone: string;
   email: string;
   gst: string;
+  /** The customer's PAN and place of supply, as a quote's "To" (2026-12-02). */
+  pan: string;
+  place_of_supply: string;
   billing_address: string;
   shipping_address: string;
   shipping_pincode: string;
@@ -526,6 +537,15 @@ export type SalesOrderUpdate = Partial<
     | "terms"
     | "notes"
     | "reference_no"
+    | "from_company_name"
+    | "from_address"
+    | "from_phone"
+    | "from_email"
+    | "from_state"
+    | "from_gst"
+    | "from_pan"
+    | "pan"
+    | "place_of_supply"
   >
 > & { items?: Omit<QuotationItem, "id">[] };
 

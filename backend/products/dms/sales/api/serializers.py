@@ -876,11 +876,20 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "from_details",
             "order_date",
             "expected_date",
+            "from_company_name",
+            "from_address",
+            "from_phone",
+            "from_email",
+            "from_state",
+            "from_gst",
+            "from_pan",
             "customer_name",
             "contact_person",
             "phone",
             "email",
             "gst",
+            "pan",
+            "place_of_supply",
             "billing_address",
             "shipping_address",
             "shipping_pincode",
@@ -905,6 +914,17 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
         return obj.amount
 
     def get_from_details(self, obj: SalesOrder) -> dict:
+        # The order's own "From" (2026-12-02) once it has one.
+        if obj.from_company_name:
+            return {
+                "company_name": obj.from_company_name,
+                "address": obj.from_address,
+                "state": obj.from_state,
+                "phone": obj.from_phone,
+                "email": obj.from_email,
+                "gst": obj.from_gst,
+                "pan": obj.from_pan,
+            }
         quote = obj.quotation
         if quote is None:
             # A DIRECT order (2026-12-02): the seller is the territory it lives at.
@@ -953,6 +973,16 @@ class SalesOrderWriteSerializer(serializers.Serializer):
     )
     # A DIRECT order's own reference (2026-12-02); ignored on an order from a quote.
     reference_no = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    # The quote-style From / To blocks (2026-12-02).
+    from_company_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    from_address = serializers.CharField(required=False, allow_blank=True)
+    from_phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    from_email = serializers.EmailField(required=False, allow_blank=True)
+    from_state = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    from_gst = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    from_pan = serializers.CharField(max_length=15, required=False, allow_blank=True)
+    pan = serializers.CharField(max_length=15, required=False, allow_blank=True)
+    place_of_supply = serializers.CharField(max_length=100, required=False, allow_blank=True)
     items = QuotationItemCreateSerializer(many=True, required=False)
 
 

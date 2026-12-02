@@ -37,7 +37,8 @@ import {
   useSalesOrder,
   useUpdateSalesOrder,
 } from "../hooks/useSalesOrders";
-import { useCustomers, useProductPresets } from "../hooks/useEnquiries";
+import { useCustomers, useDealerProfile, useProductPresets } from "../hooks/useEnquiries";
+import { PartyCards } from "../components/PartyCards";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { safeBack } from "../quoteFormPath";
 import { formatAddress } from "../components/salesWords";
@@ -50,6 +51,15 @@ type Fields = Required<Omit<SalesOrderUpdate, "items">>;
 
 function fieldsOf(order: SalesOrder): Fields {
   return {
+    from_company_name: order.from_company_name || order.from_details.company_name,
+    from_address: order.from_address || order.from_details.address,
+    from_phone: order.from_phone || order.from_details.phone || "",
+    from_email: order.from_email || order.from_details.email || "",
+    from_state: order.from_state || order.from_details.state || "",
+    from_gst: order.from_gst || order.from_details.gst || "",
+    from_pan: order.from_pan || order.from_details.pan || "",
+    pan: order.pan,
+    place_of_supply: order.place_of_supply,
     order_date: order.order_date,
     expected_date: order.expected_date,
     customer_name: order.customer_name,
@@ -78,6 +88,15 @@ function today(): string {
 }
 
 const NEW_FIELDS: Fields = {
+  from_company_name: "",
+  from_address: "",
+  from_phone: "",
+  from_email: "",
+  from_state: "",
+  from_gst: "",
+  from_pan: "",
+  pan: "",
+  place_of_supply: "",
   order_date: today(),
   expected_date: null,
   customer_name: "",
@@ -184,6 +203,28 @@ function OrderForm({
   const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
   const [madeCustomerId, setMadeCustomerId] = useState<string | null>(null);
 
+  // A NEW order's "From" starts from the dealer profile, as a new quote's does.
+  const { membership } = useShellContext();
+  const { data: dealerProfile } = useDealerProfile();
+  useEffect(() => {
+    if (!creating || !dealerProfile) return;
+    setFields((current) =>
+      current.from_company_name
+        ? current
+        : {
+            ...current,
+            from_company_name:
+              dealerProfile.company_name || membership.unit_name || membership.org_name || "",
+            from_address: dealerProfile.address,
+            from_phone: dealerProfile.phone,
+            from_email: dealerProfile.email,
+            from_state: dealerProfile.state,
+            from_gst: dealerProfile.gstin,
+            from_pan: dealerProfile.pan,
+          },
+    );
+  }, [creating, dealerProfile]);
+
   const amc = orderType === "AMC";
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) =>
     setFields((current) => ({ ...current, [key]: value }));
@@ -198,6 +239,8 @@ function OrderForm({
       phone: person?.phone || picked.work_phone || picked.mobile || "",
       email: person?.email || picked.email || "",
       gst: picked.gstin || "",
+      pan: picked.pan || "",
+      place_of_supply: picked.place_of_supply || picked.billing_address.state || "",
       billing_address: formatAddress(picked.billing_address),
       shipping_address:
         formatAddress(picked.shipping_address) || formatAddress(picked.billing_address),
@@ -242,6 +285,11 @@ function OrderForm({
     setError("");
     if (creating && !customer) {
       setError("Choose the customer this sales order is for.");
+      return;
+    }
+    // As on a quote: who sells and the customer's billing address are needed.
+    if (!fields.from_company_name.trim() || !fields.from_address.trim() || !fields.billing_address.trim()) {
+      setError("Fill in our company name and address, and the customer's billing address.");
       return;
     }
     // A line needs an item or a description (the description is optional, 2026-12-02).
@@ -463,21 +511,60 @@ function OrderForm({
           </section>
         )}
 
-        <section className={page.card} aria-labelledby="so-customer-details">
-          <h2 id="so-customer-details" className={page.cardTitle}>
-            Customer details
-          </h2>
-          <div className={page.pair}>
-            {text("customer_name", "Name")}
-            {text("contact_person", "Contact person")}
-            {text("phone", "Phone")}
-            {text("email", "Email")}
-            {text("gst", "GSTIN")}
-            {text("shipping_pincode", "Shipping pincode")}
-            {area("billing_address", "Billing address")}
-            {area("shipping_address", "Shipping address")}
-          </div>
-        </section>
+        {/* FROM / TO, laid out as a quote's (the owner, 2026-12-02). */}
+        <PartyCards
+          from={{
+            company_name: fields.from_company_name,
+            phone: fields.from_phone,
+            email: fields.from_email,
+            state: fields.from_state,
+            address: fields.from_address,
+            gst: fields.from_gst,
+            pan: fields.from_pan,
+          }}
+          to={{
+            company_name: fields.customer_name,
+            contact_person: fields.contact_person,
+            phone: fields.phone,
+            email: fields.email,
+            state: fields.place_of_supply,
+            address: fields.billing_address,
+            gst: fields.gst,
+            pan: fields.pan,
+          }}
+          onFrom={(patch) =>
+            setFields((current) => {
+              const next = { ...current };
+              for (const [key, value] of Object.entries(patch)) {
+                (next as Record<string, unknown>)[`from_${key}`] = value;
+              }
+              return next;
+            })
+          }
+          onTo={(patch) =>
+            setFields((current) => ({
+              ...current,
+              ...(patch.contact_person !== undefined && { contact_person: patch.contact_person }),
+              ...(patch.phone !== undefined && { phone: patch.phone }),
+              ...(patch.email !== undefined && { email: patch.email }),
+              ...(patch.state !== undefined && { place_of_supply: patch.state }),
+              ...(patch.address !== undefined && { billing_address: patch.address }),
+              ...(patch.gst !== undefined && { gst: patch.gst }),
+              ...(patch.pan !== undefined && { pan: patch.pan }),
+            }))
+          }
+          toNameTitle={
+            creating
+              ? "The customer's name. Pick another customer above to change it."
+              : "The customer the order is for."
+          }
+          toExtra={
+            <>
+              {area("shipping_address", "Shipping Address")}
+              {text("shipping_pincode", "Shipping Pincode")}
+            </>
+          }
+        />
 
         {/* The quote's line table (2026-12-02). */}
         <LineItemsCard lines={lines} onChange={setLines} products={products} idPrefix="so-item" />

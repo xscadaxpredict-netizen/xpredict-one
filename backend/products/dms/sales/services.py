@@ -1528,6 +1528,16 @@ ORDER_EDITABLE = (
     "notes",
     # A DIRECT order's reference (2026-12-02); ignored on an order from a quote.
     "reference_no",
+    # The quote-style From / To blocks (2026-12-02).
+    "from_company_name",
+    "from_address",
+    "from_phone",
+    "from_email",
+    "from_state",
+    "from_gst",
+    "from_pan",
+    "pan",
+    "place_of_supply",
 )
 
 
@@ -1631,6 +1641,16 @@ def create_sales_order(
         or (contact.email if contact else "")
         or (customer.email if customer else ""),
         gst=quote.to_gst or customer.gstin,
+        pan=quote.to_pan or customer.pan,
+        place_of_supply=quote.to_state or customer.place_of_supply,
+        # Who sells: the quote's "From", as the customer received it (2026-12-02).
+        from_company_name=quote.from_company_name,
+        from_address=quote.from_address,
+        from_phone=quote.from_phone,
+        from_email=quote.from_email,
+        from_state=quote.from_state,
+        from_gst=quote.from_gst,
+        from_pan=quote.from_pan,
         # The customer's payment terms, COPIED (2026-12-01): the order keeps its own.
         payment_terms=customer.payment_terms,
         # The company's two addresses (2026-11-30); the quote's typed one wins for billing.
@@ -1674,6 +1694,8 @@ def create_sales_order(
 
 #: What a direct order takes from its customer when the form leaves it empty.
 _DIRECT_FROM_CUSTOMER = (
+    "pan",
+    "place_of_supply",
     "customer_name",
     "contact_person",
     "phone",
@@ -1725,9 +1747,15 @@ def create_direct_sales_order(
         "shipping_address": customer.address("shipping") or customer.address("billing"),
         "shipping_pincode": (customer.shipping_zip_code or customer.billing_zip_code)[:10],
         "payment_terms": customer.payment_terms,
+        "pan": customer.pan,
+        "place_of_supply": customer.place_of_supply or customer.billing_state,
     }
+    # Who sells: the territory the order will live at (its customer's).
+    taken.update(
+        {f"from_{key}": value for key, value in seller_details(customer.territory_id).items()}
+    )
     values = {key: value for key, value in fields.items() if key in ORDER_EDITABLE}
-    for key in _DIRECT_FROM_CUSTOMER:
+    for key in (*_DIRECT_FROM_CUSTOMER, *(k for k in taken if k.startswith("from_"))):
         if not values.get(key):
             values[key] = taken[key]
     for key, value in list(values.items()):

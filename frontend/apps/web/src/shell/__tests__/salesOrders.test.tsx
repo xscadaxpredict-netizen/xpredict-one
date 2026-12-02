@@ -48,6 +48,15 @@ function order(overrides: Partial<SalesOrder>): SalesOrder {
     from_details: { company_name: "Xpredict Automation", address: "Bengaluru" },
     order_date: "2026-11-28",
     expected_date: null,
+    from_company_name: "Xpredict Automation",
+    from_address: "Bengaluru",
+    from_phone: "",
+    from_email: "",
+    from_state: "",
+    from_gst: "",
+    from_pan: "",
+    pan: "",
+    place_of_supply: "",
     customer_name: "Acme Foods",
     contact_person: "Ravi",
     phone: "9000000001",
@@ -130,6 +139,22 @@ vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
     ]),
   ),
   fetchProductPresets: vi.fn(() => Promise.resolve([])),
+  fetchDealerProfile: vi.fn(() =>
+    Promise.resolve({
+      id: null,
+      company_name: "Xpredict Automation",
+      address: "Peenya, Bengaluru",
+      city: "",
+      state: "Karnataka",
+      postal_code: "",
+      contact_person: "",
+      email: "sales@xpredict.example",
+      phone: "",
+      gstin: "29AAAAA0000A1Z5",
+      pan: "AAAAA0000A",
+      is_dealer: false,
+    }),
+  ),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -258,7 +283,11 @@ describe("a DIRECT sales order (the owner, 2026-12-02)", () => {
     await waitFor(() => expect(customer).toBeEnabled());
     fireEvent.change(customer, { target: { value: "Sri Water" } });
     expect(await screen.findByDisplayValue("29AABCU9603R1ZJ")).toBeInTheDocument();
-    expect(screen.getByLabelText("Contact person", { selector: "input#so-contact_person" })).toHaveValue("Anil");
+    // Laid out as a quote's From / To (2026-12-02): From from the dealer profile,
+    // To from the customer.
+    expect(screen.getByLabelText(/^Contact Person/)).toHaveValue("Anil");
+    expect(screen.getByLabelText(/^Company Name/)).toHaveValue("Xpredict Automation");
+    expect(screen.getByLabelText(/^Customer \*/, { selector: "input#party-to-company_name" })).toHaveValue("Sri Water");
 
     fireEvent.change(screen.getByLabelText("Reference"), { target: { value: "PO-77" } });
     fireEvent.change(screen.getByLabelText("Description on line 1"), { target: { value: "RO plant" } });
@@ -270,6 +299,8 @@ describe("a DIRECT sales order (the owner, 2026-12-02)", () => {
       type: "STANDARD",
       reference_no: "PO-77",
       gst: "29AABCU9603R1ZJ",
+      from_company_name: "Xpredict Automation",
+      from_gst: "29AAAAA0000A1Z5",
     });
     // It opens beside the list.
     await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/o9`));

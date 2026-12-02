@@ -28,6 +28,7 @@ import { CustomerPicker } from "./CustomerPicker";
 import { CustomerFormDialog } from "./CustomerFormDialog";
 import { SearchPicker } from "./SearchPicker";
 import { LineItemsCard, emptyLine, lineTotals } from "./LineItemsCard";
+import { PartyCards } from "./PartyCards";
 import { useDialog } from "../../shared/hooks/useDialog";
 import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
@@ -682,125 +683,53 @@ export function QuoteForm({
           </div>
           </section>
 
-          <div className={page.cards}>
-            {/* From Details */}
-            <div className={page.card}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h3 className={page.cardTitle}>From (Our Details)</h3>
-                <span style={{ fontSize: "0.72rem", color: "var(--color-text-3, #64748b)" }}>From Dealership Profile</span>
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Company Name <span style={{ color: "red" }}>*</span>
-                </label>
-                <input {...inv("from_details.company_name")} required className={styles.input} value={fromName} onChange={(e) => setFromName(e.target.value)} />
-                {msg("from_details.company_name")}
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>Phone Number</label>
-                  <input {...inv("from_details.phone")} className={styles.input} value={fromPhone} onChange={(e) => setFromPhone(e.target.value)} placeholder="e.g. 9876543210" />
-                  {msg("from_details.phone")}
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>Email Address</label>
-                  <input {...inv("from_details.email")} type="email" className={styles.input} value={fromEmail} onChange={(e) => setFromEmail(e.target.value)} placeholder="e.g. info@company.com" />
-                  {msg("from_details.email")}
-                </div>
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>State</label>
-                <input className={styles.input} value={fromState} onChange={(e) => setFromState(e.target.value)} placeholder="e.g. Karnataka" />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Address <span style={{ color: "red" }}>*</span>
-                </label>
-                <textarea {...inv("from_details.address")} required className={styles.textarea} value={fromAddress} onChange={(e) => setFromAddress(e.target.value)} style={{ minHeight: "50px" }} />
-                {msg("from_details.address")}
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>GSTIN</label>
-                  <input className={styles.input} value={fromGst} onChange={(e) => setFromGst(e.target.value)} placeholder="29AAAAA0000A1Z5" />
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>PAN</label>
-                  <input className={styles.input} value={fromPan} onChange={(e) => setFromPan(e.target.value)} placeholder="AAAAA0000A" />
-                </div>
-              </div>
-            </div>
-
-            {/* To Details */}
-            <div className={page.card}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h3 className={page.cardTitle}>To (Customer)</h3>
-                <span style={{ fontSize: "0.72rem", color: "var(--color-text-3, #64748b)" }}>Name from the customer · other details editable</span>
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Customer <span style={{ color: "red" }}>*</span>
-                </label>
-                <input
-                  {...inv("to_details.company_name")}
-                  required
-                  readOnly
-                  className={styles.input}
-                  value={toName}
-                  title={
-                    withoutEnquiry
-                      ? "The customer's name. Pick another customer above to change it."
-                      : "Comes from the enquiry. Change the customer on the enquiry itself."
-                  }
-                  style={{ background: "var(--color-surface-alt, #f1f5f9)", cursor: "not-allowed" }}
-                />
-                {msg("to_details.company_name")}
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>Contact Person</label>
-                  <input className={styles.input} value={toContactPerson} onChange={(e) => setToContactPerson(e.target.value)} placeholder="e.g. Ramesh" />
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>Phone Number</label>
-                  <input {...inv("to_details.phone")} className={styles.input} value={toPhone} onChange={(e) => setToPhone(e.target.value)} placeholder="e.g. 9876543210" />
-                  {msg("to_details.phone")}
-                </div>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>Email Address</label>
-                  <input {...inv("to_details.email")} type="email" className={styles.input} value={toEmail} onChange={(e) => setToEmail(e.target.value)} placeholder="e.g. client@domain.com" />
-                  {msg("to_details.email")}
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>State / Place of Supply</label>
-                  <input className={styles.input} value={toState} onChange={(e) => setToState(e.target.value)} placeholder="e.g. Karnataka" />
-                </div>
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Billing Address <span style={{ color: "red" }}>*</span>
-                </label>
-                <textarea {...inv("to_details.address")} required className={styles.textarea} value={toAddress} onChange={(e) => setToAddress(e.target.value)} style={{ minHeight: "50px" }} />
-                {msg("to_details.address")}
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>
-                    GSTIN
-                  </label>
-                  <input className={styles.input} value={toGst} onChange={(e) => setToGst(e.target.value.toUpperCase())} placeholder="e.g. 29ABCDE1234F1Z5" />
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>
-                    PAN
-                  </label>
-                  <input className={styles.input} value={toPan} onChange={(e) => setToPan(e.target.value.toUpperCase())} placeholder="e.g. ABCDE1234F" />
-                </div>
-              </div>
-            </div>
-          </div>
+          {/* FROM / TO: the cards shared with the sales order page (2026-12-02). */}
+          <PartyCards
+            from={{
+              company_name: fromName,
+              phone: fromPhone,
+              email: fromEmail,
+              state: fromState,
+              address: fromAddress,
+              gst: fromGst,
+              pan: fromPan,
+            }}
+            to={{
+              company_name: toName,
+              contact_person: toContactPerson,
+              phone: toPhone,
+              email: toEmail,
+              state: toState,
+              address: toAddress,
+              gst: toGst,
+              pan: toPan,
+            }}
+            onFrom={(patch) => {
+              if (patch.company_name !== undefined) setFromName(patch.company_name);
+              if (patch.phone !== undefined) setFromPhone(patch.phone);
+              if (patch.email !== undefined) setFromEmail(patch.email);
+              if (patch.state !== undefined) setFromState(patch.state);
+              if (patch.address !== undefined) setFromAddress(patch.address);
+              if (patch.gst !== undefined) setFromGst(patch.gst);
+              if (patch.pan !== undefined) setFromPan(patch.pan);
+            }}
+            onTo={(patch) => {
+              if (patch.contact_person !== undefined) setToContactPerson(patch.contact_person);
+              if (patch.phone !== undefined) setToPhone(patch.phone);
+              if (patch.email !== undefined) setToEmail(patch.email);
+              if (patch.state !== undefined) setToState(patch.state);
+              if (patch.address !== undefined) setToAddress(patch.address);
+              if (patch.gst !== undefined) setToGst(patch.gst);
+              if (patch.pan !== undefined) setToPan(patch.pan);
+            }}
+            toNameTitle={
+              withoutEnquiry
+                ? "The customer's name. Pick another customer above to change it."
+                : "Comes from the enquiry. Change the customer on the enquiry itself."
+            }
+            invalid={inv}
+            message={msg}
+          />
 
           {/* LINE ITEMS: the table shared with the sales order page (2026-12-02). */}
           <LineItemsCard

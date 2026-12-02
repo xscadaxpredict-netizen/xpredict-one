@@ -1104,12 +1104,26 @@ class SalesOrder(TerritoryScopedModel):
     order_date = models.DateField(default=timezone.localdate)
     expected_date = models.DateField(null=True, blank=True)  # delivery / installation
 
-    # The customer as the order was written (copied from the quote).
+    # FROM -- who sells, as the order was written (2026-12-02, laid out as a
+    # quote's "From"): copied from its quote, or on a direct order from the
+    # territory it lives at; editable while a draft.
+    from_company_name = models.CharField(max_length=255, blank=True, default="")
+    from_address = models.TextField(blank=True, default="")
+    from_phone = models.CharField(max_length=20, blank=True, default="")
+    from_email = models.EmailField(blank=True, default="")
+    from_state = models.CharField(max_length=100, blank=True, default="")
+    from_gst = models.CharField(max_length=20, blank=True, default="")
+    from_pan = models.CharField(max_length=15, blank=True, default="")
+
+    # TO -- the customer as the order was written (copied from the quote).
     customer_name = models.CharField(max_length=255, blank=True, default="")
     contact_person = models.CharField(max_length=255, blank=True, default="")
     phone = models.CharField(max_length=20, blank=True, default="")
     email = models.EmailField(blank=True, default="")
     gst = models.CharField(max_length=20, blank=True, default="")
+    # The customer's PAN and place of supply, as a quote's "To" has them (2026-12-02).
+    pan = models.CharField(max_length=15, blank=True, default="")
+    place_of_supply = models.CharField(max_length=100, blank=True, default="")
     billing_address = models.TextField(blank=True, default="")
     shipping_address = models.TextField(blank=True, default="")
     shipping_pincode = models.CharField(max_length=10, blank=True, default="")
