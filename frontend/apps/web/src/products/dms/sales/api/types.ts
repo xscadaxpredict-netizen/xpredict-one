@@ -50,6 +50,8 @@ export interface Customer {
   id: string;
   name: string;
   email: string;
+  /** Blank = an unregistered buyer (B2C). Copied onto tax invoices. */
+  gstin: string;
   billing_address: Address;
   shipping_address: Address;
   contacts: Contact[];
@@ -379,8 +381,11 @@ export interface QuotationDependencies {
 
 // ---- Sales order (the CO, 2026-11-28) ---------------------------------------
 
-/** Draft -> Confirmed -> Void. Invoiced and Paid come with invoices. */
-export type SalesOrderStatus = "DRAFT" | "CONFIRMED" | "VOID";
+/**
+ * Draft -> Confirmed -> Invoiced -> Void (Invoiced 2026-11-30: set by issuing
+ * the order's invoice, undone by voiding it). Paid comes with Payments Received.
+ */
+export type SalesOrderStatus = "DRAFT" | "CONFIRMED" | "INVOICED" | "PARTIALLY_PAID" | "PAID" | "VOID";
 
 export interface SalesOrderItem extends QuotationItem {
   taxable_amount: number;
@@ -390,7 +395,7 @@ export interface SalesOrderItem extends QuotationItem {
 
 export interface StatusChange {
   id: string;
-  document: "ENQUIRY" | "QUOTATION" | "SALES_ORDER";
+  document: "ENQUIRY" | "QUOTATION" | "SALES_ORDER" | "INVOICE";
   from_status: string;
   to_status: string;
   reason: string;
@@ -404,6 +409,8 @@ export interface SalesOrder {
   type: QuoteType;
   status: SalesOrderStatus;
   enquiry_id: string;
+  /** Whose order it is (New Invoice keeps such a company to its orders). */
+  company_id: string | null;
   enquiry_no: string;
   quotation_id: string;
   quote_no: string;
@@ -433,10 +440,156 @@ export interface SalesOrder {
   confirmed_at: string | null;
   voided_at: string | null;
   void_reason: string;
+  /** Its draft or issued invoice (one per order), if any. */
+  invoice: { id: string; invoice_no: string; status: InvoiceStatus } | null;
   created_at: string;
   updated_at: string;
   /** On the detail read only. */
   history?: StatusChange[];
+}
+
+// ---- Invoice (a tax invoice, from an order or standalone, 2026-11-30) ------
+
+/** No draft: an invoice is saved Sent, numbered, and only ever voided (never "Issued"). */
+export type InvoiceStatus = "SENT" | "PARTIALLY_PAID" | "PAID" | "VOID";
+
+/** Same state as the seller: CGST + SGST. Another state: IGST. */
+export type TaxMode = "INTRA" | "INTER";
+
+/** Money comes as strings with two decimals (DRF's Decimal): paise survive. */
+export interface InvoiceItem {
+  id: string;
+  product_id: string | null;
+  description: string;
+  hsn: string;
+  unit: string;
+  quantity: number;
+  /** The quote's and order's shape: base price and margin %; `rate` = base with margin. */
+  base_price: string;
+  margin: string;
+  rate: string;
+  gst_rate: string;
+  taxable_amount: string;
+  cgst_amount: string;
+  sgst_amount: string;
+  igst_amount: string;
+  total_amount: string;
+}
+
+export interface Invoice {
+  id: string;
+  /** IN/DLM/2627/0001. Blank on the review page's preview, before Create. */
+  invoice_no: string;
+  status: InvoiceStatus;
+  /** Null for a standalone invoice. */
+  sales_order_id: string | null;
+  order_no: string | null;
+  order_status: SalesOrderStatus | null;
+  enquiry_id: string | null;
+  enquiry_no: string | null;
+  company_id: string | null;
+  contact_id: string | null;
+  invoice_date: string;
+  tin: string;
+  po_number: string;
+  seller_name: string;
+  seller_gstin: string;
+  seller_pan: string;
+  seller_address: string;
+  seller_state: string;
+  seller_state_code: string;
+  seller_phone: string;
+  seller_email: string;
+  buyer_name: string;
+  /** Blank = an unregistered buyer (B2C). */
+  buyer_gstin: string;
+  /** From the GSTIN (its 3rd to 12th characters); blank when unregistered. */
+  buyer_pan: string;
+  contact_person: string;
+  phone: string;
+  email: string;
+  billing_address: string;
+  shipping_address: string;
+  place_of_supply: string;
+  place_of_supply_code: string;
+  tax_mode: TaxMode;
+  subtotal: string;
+  cgst: string;
+  sgst: string;
+  igst: string;
+  round_off: string;
+  total: string;
+  amount_paid: string;
+  balance_due: string;
+  bank_account_id: string | null;
+  bank: { bank_name: string; account_no: string; ifsc_code: string; branch_name: string } | null;
+  terms: string;
+  notes: string;
+  items: InvoiceItem[];
+  issued_at: string | null;
+  voided_at: string | null;
+  void_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** What Create still needs, as the preview reports it. */
+export type InvoiceMissing =
+  | "territory_code"
+  | "seller_gstin"
+  | "place_of_supply"
+  | "buyer_name"
+  | "lines";
+
+/** The review page's preview: the whole invoice, NOT saved, and what is missing. */
+export interface InvoicePreview extends Invoice {
+  missing: InvoiceMissing[];
+}
+
+/** A standalone invoice's line, in the quote's shape: base, margin %, tax %. */
+export interface InvoiceLineInput {
+  product_id: string | null;
+  description: string;
+  hsn: string;
+  unit: string;
+  quantity: number;
+  base_price: number;
+  margin: number;
+  gst_rate: number;
+}
+
+/** A standalone invoice's customer, as typed in "To (Company / Contact)". */
+export interface InvoiceToDetails {
+  buyer_name: string;
+  contact_person: string;
+  phone: string;
+  email: string;
+  billing_address: string;
+  shipping_address: string;
+}
+
+/**
+ * What the review page sends to preview and to create: an order, OR a company
+ * and/or contact with lines; then the invoice's own details and any GSTIN
+ * that was missing.
+ */
+export interface InvoiceChoices {
+  order_id?: string;
+  company_id?: string | null;
+  contact_id?: string | null;
+  lines?: InvoiceLineInput[];
+  to_details?: InvoiceToDetails;
+  /** Ship To for this invoice only; left out: the order's / company's. */
+  shipping_address?: string;
+  invoice_date?: string;
+  tin?: string;
+  po_number?: string;
+  place_of_supply?: string;
+  bank_account_id?: string | null;
+  terms?: string | null;
+  notes?: string;
+  seller_gstin?: string;
+  buyer_gstin?: string;
 }
 
 /** What Edit (a draft) may send; every field optional. */
@@ -468,4 +621,67 @@ export interface SiteChoice {
   oc_number: string;
   site_name: string;
   address: string;
+}
+
+export type PaymentStatus = "RECORDED" | "VOID";
+export type PaymentMode = "CASH" | "CHEQUE" | "BANK_TRANSFER" | "UPI" | "CARD" | "OTHER";
+export type DepositKind = "BANK" | "CASH" | "UNDEPOSITED_FUNDS";
+
+export interface PaymentAllocation {
+  id: string;
+  invoice_id: string;
+  invoice_no: string;
+  invoice_date: string;
+  invoice_total: string;
+  invoice_status: InvoiceStatus;
+  amount: string;
+}
+
+export interface PaymentAttachment {
+  id: string;
+  file_name: string;
+  file_size: number;
+  mime_type: string;
+  url: string;
+  created_at: string;
+}
+
+export interface PaymentReceived {
+  id: string;
+  payment_no: string;
+  status: PaymentStatus;
+  payment_date: string;
+  company_id: string | null;
+  contact_id: string | null;
+  customer_name: string;
+  amount: string;
+  bank_charges: string;
+  mode: PaymentMode;
+  reference_no: string;
+  deposit_kind: DepositKind;
+  bank_account_id: string | null;
+  bank: { bank_name: string; account_no: string; ifsc_code: string; branch_name: string } | null;
+  notes: string;
+  allocations: PaymentAllocation[];
+  attachments: PaymentAttachment[];
+  recorded_at: string | null;
+  voided_at: string | null;
+  void_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RecordPaymentPayload {
+  amount: string | number;
+  payment_date?: string;
+  mode: PaymentMode;
+  reference_no?: string;
+  deposit_kind: DepositKind;
+  bank_account_id?: string | null;
+  bank_charges?: string | number;
+  company_id?: string | null;
+  contact_id?: string | null;
+  allocations: Array<{ invoice_id: string; amount: string | number }>;
+  notes?: string;
+  attachments?: File[];
 }

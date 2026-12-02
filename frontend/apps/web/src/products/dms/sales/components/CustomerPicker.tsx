@@ -10,6 +10,8 @@ import { firstContact } from "./salesWords";
 import { SearchPicker } from "./SearchPicker";
 
 interface CustomerPickerProps {
+  /** The input's id, for its label (the enquiry's by default). */
+  id?: string;
   customers: Customer[] | undefined;
   value: string;
   selectedId: string | null;
@@ -21,12 +23,12 @@ interface CustomerPickerProps {
   disabled?: boolean;
 }
 
-export function CustomerPicker({ customers, ...props }: CustomerPickerProps) {
+export function CustomerPicker({ id = "enq-customer", customers, ...props }: CustomerPickerProps) {
   return (
     <SearchPicker
       {...props}
       items={customers}
-      inputId="enq-customer"
+      inputId={id}
       noun={{ one: "company", many: "companies" }}
       meta={(c) => [firstContact(c)?.name, firstContact(c)?.phone, c.email].filter(Boolean).join(" · ")}
     />

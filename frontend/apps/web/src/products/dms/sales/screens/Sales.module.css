@@ -19,7 +19,8 @@
 }
 
 .status[data-status="OPEN"],
-.status[data-status="DRAFT"] {
+.status[data-status="DRAFT"],
+.status[data-status="PARTIALLY_PAID"] {
   background: var(--color-attention-050);
   color: var(--color-attention-700);
 }
@@ -31,7 +32,9 @@
 }
 
 .status[data-status="CLOSED"],
-.status[data-status="CONFIRMED"] {
+.status[data-status="CONFIRMED"],
+.status[data-status="PAID"],
+.status[data-status="RECORDED"] {
   background: var(--color-success-100);
   color: var(--color-success-700);
 }
@@ -41,6 +44,12 @@
 .status[data-status="VOID"] {
   background: var(--color-surface-alt);
   color: var(--color-text-2);
+}
+
+/* Invoiced: billed, money still to come. */
+.status[data-status="INVOICED"] {
+  background: var(--color-primary-050);
+  color: var(--color-primary-700);
 }
 
 /* One line in a cell, cut with an ellipsis: the panel shows it in full. */

@@ -40,13 +40,14 @@ class TestPermissions:
         `permissions/0005` withdrew `dms.timer_calculation.delete` with the Timer
         Calculation feature (merged 2026-11-26), and Items' four came
         (`dms.item.*`, `0028`, 2026-11-27, held by no role), and DMS joining the
-        section tree twenty-seven (`0029`, 2026-11-28). A number
+        section tree twenty-seven (`0029`, 2026-11-28), and Invoices' three
+        (`dms.invoice.*`, `0032`, 2026-11-30). A number
         that drifts is a decision nobody made -- which is exactly what this
         assertion is for, and it did its job: the seven codes were added with a
         comment saying the catalogue had grown and this test was not updated
         with them.
         """
-        assert Permission.objects.count() == 118
+        assert Permission.objects.count() == 121
 
     def test_split_by_app_as_decided(self):
         """
@@ -61,11 +62,12 @@ class TestPermissions:
         Deactivate and Delete (`0023`), and 52 with Territory Management's four
         (`0024`), 53 with its Delete (`0025`), 57 with the position chart's four
         (`0027`), 56 when `main`'s `0005` took the timer calculation's, 60 with
-        Items' four (`0028`), 87 with the section tree's twenty-seven (`0029`). Each app
+        Items' four (`0028`), 87 with the section tree's twenty-seven (`0029`), 97 with
+        Invoices' three (`0032`). Each app
         is asserted separately so a change to one cannot quietly reach another.
         """
         assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 23
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 94
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 97
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):

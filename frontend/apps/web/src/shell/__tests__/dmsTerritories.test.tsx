@@ -139,7 +139,7 @@ const TREE: DmsTerritory[] = [
     kind: "dealer",
     name: "Delhi Motors",
     parent_id: "north",
-    code: "DLM-01",
+    code: "DLM",
     gstin: GSTIN,
     pan: GSTIN_PAN,
     city: "New Delhi",
@@ -264,7 +264,7 @@ describe("a box's panel", () => {
     const panel = await screen.findByRole("complementary", { name: "Delhi Motors" });
     expect(within(panel).getByText("Dealer · in North")).toBeInTheDocument();
     expect(within(panel).getByText(GSTIN)).toBeInTheDocument();
-    expect(within(panel).getByText("DLM-01")).toBeInTheDocument();
+    expect(within(panel).getByText("DLM")).toBeInTheDocument();
     expect(within(panel).getByText("New Delhi")).toBeInTheDocument();
     expect(within(panel).getByText("2 more in the territory under it.")).toBeInTheDocument();
     expect(boxNamed("Delhi Motors")).toHaveAttribute("aria-current", "true");
@@ -397,7 +397,7 @@ describe("New Territory", () => {
 
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: " Chandigarh Auto " } });
     fireEvent.change(screen.getByLabelText(/Parent territory/), { target: { value: "north" } });
-    fireEvent.change(screen.getByLabelText(/Code/), { target: { value: "CHA-01" } });
+    fireEvent.change(screen.getByLabelText(/Code/), { target: { value: "CHA" } });
     fireEvent.change(screen.getByLabelText(/GSTIN/), { target: { value: GSTIN } });
     fireEvent.change(screen.getByLabelText("City"), { target: { value: "Chandigarh" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -407,7 +407,7 @@ describe("New Territory", () => {
         kind: "dealer",
         parent_id: "north",
         name: "Chandigarh Auto",
-        code: "CHA-01",
+        code: "CHA",
         gstin: GSTIN,
         pan: GSTIN_PAN,
         contact_person: "",
@@ -493,7 +493,7 @@ describe("Edit territory", () => {
     await waitFor(() =>
       expect(mockUpdateTerritory).toHaveBeenCalledWith("acme-motors", "delhi", {
         name: "Delhi Motors Ltd",
-        code: "DLM-01",
+        code: "DLM",
         gstin: GSTIN,
         pan: GSTIN_PAN,
         contact_person: "",

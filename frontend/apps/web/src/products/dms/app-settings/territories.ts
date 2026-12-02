@@ -122,7 +122,7 @@ export async function updateTerritory(
 
 /**
  * The ORGANISATION's code (2026-11-26): its box takes its code and nothing
- * else. Records filed at the organisation are numbered with it (ENQ/HO/...).
+ * else. Records filed at the organisation are numbered with it (ENQ/HOF/...).
  */
 export async function updateRootCode(
   orgSlug: string,

@@ -121,6 +121,13 @@ function DetailsTab({ order }: { order: SalesOrder }) {
       <Fact label="Amount">
         <span className={styles.amount}>{money(order.amount)}</span>
       </Fact>
+      <Fact label="Invoice">
+        {order.invoice
+          ? order.invoice.invoice_no
+          : order.status === "CONFIRMED"
+            ? "Not invoiced yet"
+            : ""}
+      </Fact>
       <Fact label="Quote">{`${order.quote_no} · ${order.quote_title}`}</Fact>
       <Fact label="Enquiry">{order.enquiry_no}</Fact>
       {amc && (
@@ -202,6 +209,7 @@ function ItemsTab({ order }: { order: SalesOrder }) {
 const HISTORY_WORDS: Record<string, string> = {
   DRAFT: "Draft",
   CONFIRMED: "Confirmed",
+  INVOICED: "Invoiced",
   VOID: "Void",
   DELETED: "Deleted",
 };

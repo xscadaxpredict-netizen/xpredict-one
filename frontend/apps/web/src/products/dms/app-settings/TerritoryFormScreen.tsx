@@ -247,8 +247,9 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
     // Required since 2026-11-26: every number filed here carries it (ENQ/DLM/26-27/0001).
     const code = values.code.trim().toUpperCase();
     if (!code) found.code = "Enter a code: it appears in every number filed here.";
-    else if (!/^[A-Z0-9][A-Z0-9-]{1,9}$/.test(code))
-      found.code = "A code is 2 to 10 letters, digits or hyphens, like DLM-01.";
+    // Exactly 3 since 2026-11-30: the middle of every invoice number, IN/DLM/2627/0001 (GST: max 16).
+    else if (!/^[A-Z0-9]{3}$/.test(code))
+      found.code = "A code is exactly 3 letters or digits, like DLM.";
     if (!editing && !parentId) found.parent_id = "Choose where it sits.";
     if (isDealer && !gstin) found.gstin = "A dealer needs its GSTIN.";
     else if (gstin && !isValidGstin(gstin)) {
@@ -411,12 +412,12 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
                 id="territory-code"
                 label="Code"
                 error={errors.code}
-                hint="Required. 2 to 10 letters, digits or hyphens, unique in your tree. Every number filed here carries it: ENQ/DLM/26-27/0001."
+                hint="Required. Exactly 3 letters or digits, unique in your tree. Every number filed here carries it: ENQ/DLM/26-27/0001, IN/DLM/2627/0001."
               >
                 <input
                   id="territory-code"
                   type="text"
-                  maxLength={10}
+                  maxLength={3}
                   required
                   value={values.code}
                   onChange={(event) => set("code", event.target.value)}

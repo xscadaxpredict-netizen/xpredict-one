@@ -371,7 +371,11 @@ class TestConfirm:
                 act()
             assert refused.value.code == "order_not_draft"
 
-    def test_commission_becomes_payable_on_confirm(self, delhi):
+    def test_commission_is_not_payable_on_confirm(self, delhi):
+        """
+        Was "payable on confirm". Since 2026-11-30 (the owner, Q102) it becomes
+        payable once the order is INVOICED -- `test_invoices.py`.
+        """
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry, commission_amount=500, agent_name="Ravi")
         assert quote.commission_status == "PENDING"
@@ -380,7 +384,7 @@ class TestConfirm:
         )
         services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
         fresh(quote)
-        assert quote.commission_status == "PAYABLE"
+        assert quote.commission_status == "PENDING"
 
     def test_the_database_refuses_a_confirmed_order_with_no_site(self, delhi):
         _enquiry, _quote, order = confirmed(delhi)

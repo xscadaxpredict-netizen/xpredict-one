@@ -150,19 +150,26 @@ export function ItemFormScreen() {
   );
 }
 
-function ItemForm({
+/**
+ * THE FORM ITSELF -- the page's, and New Item's dialog on a quote or an
+ * invoice (`NewItemDialog`, 2026-12-01): one form, so the fields never differ.
+ */
+export function ItemForm({
   existing,
+  initialName = "",
   onCancel,
   onSaved,
 }: {
   existing: Item | undefined;
+  /** New Item from a line's search: the name typed there. */
+  initialName?: string;
   onCancel: () => void;
   onSaved: (saved: Item) => void;
 }) {
   const access = useAccess();
   const allowed = access.can(existing ? "dms.item.update" : "dms.item.create");
   const [values, setValues] = useState<ItemInput>(
-    existing ? inputOf(existing) : EMPTY,
+    existing ? inputOf(existing) : { ...EMPTY, name: initialName },
   );
   const [removeImage, setRemoveImage] = useState(false);
   const [errors, setErrors] = useState<Errors>({});

@@ -145,6 +145,8 @@ class TestEveryRecordTypeDeclaresItsHome:
             "Company",
             # A contact is filed on its own, like a company (2026-11-30).
             "Contact",
+            # A standalone invoice is filed where its maker files (2026-12-01).
+            "Invoice",
             "CallRequest",
             "TechnoCommercialDocument",
             "AgentPayout",

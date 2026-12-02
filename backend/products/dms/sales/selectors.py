@@ -17,18 +17,23 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Count, Prefetch, Q
 
+from shared.base_models import NOT_SET, PeopleScopeMissingError, visible_people
+
 from .models import (
+    PAYABLE_INVOICE_STATUSES,
+    WON_ORDER_STATUSES,
     BankAccount,
     Company,
     Contact,
     Enquiry,
     Followup,
+    Invoice,
+    PaymentReceived,
     ProductCatalog,
     Quotation,
     QuotationStatus,
     QuoteType,
     SalesOrder,
-    SalesOrderStatus,
     SalesStatusChange,
     TechnoCommercialDocument,
 )
@@ -86,9 +91,77 @@ def list_sales_orders() -> QuerySet[SalesOrder]:
     return (
         SalesOrder.objects.filter(enquiry__in=visible_enquiry_ids())
         .select_related("enquiry", "quotation", "site")
+        .prefetch_related("items", "invoices")
+        .order_by("-created_at")
+    )
+
+
+def list_invoices() -> QuerySet[Invoice]:
+    """
+    Sales -> Invoices (2026-11-30), newest first: an ORDER'S invoice is seen
+    when its enquiry is (both walls come from the enquiry, as for orders); a
+    STANDALONE one -- which may be linked to nobody (2026-12-01) -- by both
+    walls of its own: its territory (the manager) and the people test on who
+    made it (C77: they and everybody above them).
+    """
+    people = visible_people.get()
+    if people is NOT_SET:
+        raise PeopleScopeMissingError("Invoices were listed with nobody deciding whose.")
+    standalone = Q(enquiry__isnull=True)
+    if people is not None:
+        standalone &= Q(created_by_user_id__in=people)
+    visible = Q(enquiry__in=visible_enquiry_ids()) | standalone
+    return (
+        Invoice.objects.filter(visible)
+        .select_related("enquiry", "sales_order", "bank_account", "company", "contact")
         .prefetch_related("items")
         .order_by("-created_at")
     )
+
+
+def get_invoice(*, invoice_id: uuid.UUID | str) -> Invoice | None:
+    """One invoice of `list_invoices()`; None when out of reach (the view 404s)."""
+    return list_invoices().filter(pk=invoice_id).first()
+
+
+def list_open_invoices(
+    *,
+    company_id: uuid.UUID | str | None = None,
+    contact_id: uuid.UUID | str | None = None,
+    invoice_id: uuid.UUID | str | None = None,
+) -> QuerySet[Invoice]:
+    """Payable invoices (Sent / Partially paid with balance > 0) for Record Payment."""
+    qs = list_invoices().filter(status__in=PAYABLE_INVOICE_STATUSES, balance_due__gt=0)
+    if invoice_id:
+        return qs.filter(pk=invoice_id)
+    if company_id and contact_id:
+        return qs.filter(Q(company_id=company_id) | Q(contact_id=contact_id))
+    if company_id:
+        return qs.filter(company_id=company_id)
+    if contact_id:
+        return qs.filter(contact_id=contact_id)
+    return qs
+
+
+def list_payments() -> QuerySet[PaymentReceived]:
+    """
+    Sales -> Payments Received, newest first: scoped by territory (via
+    `PaymentReceived.objects`) and by the people test on `created_by_user_id`.
+    """
+    people = visible_people.get()
+    if people is NOT_SET:
+        raise PeopleScopeMissingError("Payments were listed with nobody deciding whose.")
+    qs = PaymentReceived.objects.select_related(
+        "company", "contact", "bank_account"
+    ).prefetch_related("allocations__invoice", "attachments")
+    if people is not None:
+        qs = qs.filter(created_by_user_id__in=people)
+    return qs.order_by("-payment_date", "-created_at")
+
+
+def get_payment(*, payment_id: uuid.UUID | str) -> PaymentReceived | None:
+    """One payment of `list_payments()`; None when out of reach (the view 404s)."""
+    return list_payments().filter(pk=payment_id).first()
 
 
 def party_sites(enquiry: Enquiry) -> Q:
@@ -135,7 +208,7 @@ def confirmed_amc_quotes(*, site_id: uuid.UUID) -> QuerySet[Quotation]:
             quote_type=QuoteType.AMC,
             status=QuotationStatus.CONFIRMED,
             sales_orders__site_id=site_id,
-            sales_orders__status=SalesOrderStatus.CONFIRMED,
+            sales_orders__status__in=WON_ORDER_STATUSES,
         )
         .order_by("-sales_orders__amc_start")
         .distinct()

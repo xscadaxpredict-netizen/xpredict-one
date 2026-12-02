@@ -39,6 +39,7 @@ function customer(overrides: Partial<CustomerRecord>): CustomerRecord {
     id: "c1",
     name: "Acme Foods",
     email: "ravi@acme.example",
+    gstin: "",
     billing_address: { street1: "12 Mill Road", street2: "", city: "", state: "", zip_code: "560001", country: "" },
     shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
     contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
@@ -342,6 +343,7 @@ describe("New Customer and Edit, in a dialog", () => {
     expect(vi.mocked(createCustomer).mock.calls[0]![1]).toEqual({
       name: "New One",
       email: "",
+      gstin: "",
       billing_address: { street1: "MG Road", street2: "", city: "", state: "", zip_code: "", country: "" },
       shipping_address: { street1: "MG Road", street2: "", city: "", state: "", zip_code: "", country: "" },
     });

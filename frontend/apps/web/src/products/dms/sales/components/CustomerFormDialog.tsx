@@ -25,6 +25,7 @@ import { useCreateCustomer, useUpdateCustomer } from "../hooks/useCustomerDirect
 import type { CustomerInput, CustomerRecord } from "../api/customers";
 import type { Address } from "../api/types";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { GST_STATES, cleanGstin, looksLikeGstin } from "../../shared/gstStates";
 
 type AddressKind = "billing_address" | "shipping_address";
 
@@ -67,11 +68,12 @@ export function CustomerFormDialog({
   const allowed = access.can(existing ? "dms.customer.update" : "dms.customer.create");
   const [name, setName] = useState(existing?.name ?? initialName ?? "");
   const [email, setEmail] = useState(existing?.email ?? "");
+  const [gstin, setGstin] = useState(existing?.gstin ?? "");
   const [addresses, setAddresses] = useState<Record<AddressKind, Address>>({
     billing_address: existing?.billing_address ?? BLANK_ADDRESS,
     shipping_address: existing?.shipping_address ?? BLANK_ADDRESS,
   });
-  const [errors, setErrors] = useState<{ name?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{ name?: string; gstin?: string; form?: string }>({});
   const create = useCreateCustomer();
   const update = useUpdateCustomer();
   const saving = create.isPending || update.isPending;
@@ -89,14 +91,26 @@ export function CustomerFormDialog({
       setErrors({ name: "A company needs a name." });
       return;
     }
+    const typedGstin = cleanGstin(gstin);
+    if (typedGstin && !looksLikeGstin(typedGstin)) {
+      setErrors({ gstin: "That is not a valid GSTIN. Check it against the registration certificate." });
+      return;
+    }
     const body: CustomerInput = {
       name,
       email,
+      gstin: typedGstin,
       ...addresses,
     };
     const onError = (err: unknown) => {
       if (asProblem(err).code === "customer_name_taken") {
         setErrors({ name: apiErrorMessage(err, "That name is taken.") });
+        return;
+      }
+      // The check digit is the server's to judge (422 on the field).
+      const gstinError = asProblem(err).errors?.find((e) => e.field === "gstin");
+      if (gstinError) {
+        setErrors({ gstin: gstinError.detail });
         return;
       }
       setErrors({ form: apiErrorMessage(err, "The company was not saved. Please try again.") });
@@ -117,12 +131,35 @@ export function CustomerFormDialog({
           <label className={form.label} htmlFor={`customer-${kind}-${part}`}>
             {label}
           </label>
-          <input
-            id={`customer-${kind}-${part}`}
-            className={form.input}
-            value={addresses[kind][part]}
-            onChange={(event) => setPart(kind, part, event.target.value)}
-          />
+          {part === "state" ? (
+            // A PICK-LIST (2026-11-30): the state decides an invoice's tax
+            // (CGST + SGST or IGST), so it must match the GST list exactly.
+            // A state saved earlier as free text stays offered until changed.
+            <select
+              id={`customer-${kind}-${part}`}
+              className={form.input}
+              value={addresses[kind][part]}
+              onChange={(event) => setPart(kind, part, event.target.value)}
+            >
+              <option value="">—</option>
+              {addresses[kind][part] &&
+                !GST_STATES.some((state) => state.name === addresses[kind][part]) && (
+                  <option value={addresses[kind][part]}>{addresses[kind][part]}</option>
+                )}
+              {GST_STATES.map((state) => (
+                <option key={state.code} value={state.name}>
+                  {state.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              id={`customer-${kind}-${part}`}
+              className={form.input}
+              value={addresses[kind][part]}
+              onChange={(event) => setPart(kind, part, event.target.value)}
+            />
+          )}
         </div>
       ))}
     </fieldset>
@@ -189,6 +226,29 @@ export function CustomerFormDialog({
               value={email}
               onChange={(event) => setEmail(event.target.value)}
             />
+          </div>
+          <div className={form.field}>
+            <label className={form.label} htmlFor="customer-gstin">
+              GSTIN
+            </label>
+            <input
+              id="customer-gstin"
+              className={form.input}
+              value={gstin}
+              maxLength={15}
+              placeholder="Leave blank for an unregistered customer"
+              aria-invalid={errors.gstin ? true : undefined}
+              aria-describedby={errors.gstin ? "customer-gstin-error" : undefined}
+              onChange={(event) => {
+                setGstin(event.target.value.toUpperCase());
+                setErrors({});
+              }}
+            />
+            {errors.gstin && (
+              <p id="customer-gstin-error" className={form.error}>
+                {errors.gstin}
+              </p>
+            )}
           </div>
 
           {addressBlock("billing_address", "Billing address")}

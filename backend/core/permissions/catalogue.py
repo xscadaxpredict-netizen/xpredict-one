@@ -155,6 +155,10 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.order.update", "dms", "sales", "Orders", "Edit a draft sales order"),
     ("dms.order.delete", "dms", "sales", "Orders", "Delete a draft sales order"),
     ("dms.quotation.reject", "dms", "sales", "Quotations", "Reject a quotation"),
+    # Invoices (`permissions/0032`, 2026-11-30): no draft -- review, create, void.
+    ("dms.invoice.view", "dms", "sales", "Invoices", "See invoices"),
+    ("dms.invoice.create", "dms", "sales", "Invoices", "Create an invoice"),
+    ("dms.invoice.void", "dms", "sales", "Invoices", "Void an invoice"),
     ("dms.techno_commercial.view", "dms", "sales", "Techno-Commercial", "See the documents"),
     ("dms.techno_commercial.create", "dms", "sales", "Techno-Commercial", "Upload a document"),
     ("dms.techno_commercial.update", "dms", "sales", "Techno-Commercial", "Edit a document"),

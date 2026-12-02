@@ -53,6 +53,10 @@ LINKED = {
     "dms.contact.create": ("contact", "create"),
     "dms.contact.update": ("contact", "update"),
     "dms.contact.delete": ("contact", "delete"),
+    # Invoices (`permissions/0032`, 2026-11-30).
+    "dms.invoice.view": ("invoice", "view"),
+    "dms.invoice.create": ("invoice", "create"),
+    "dms.invoice.void": ("invoice", "void"),
     "dms.techno_commercial.view": ("techno_commercial", "view"),
     "dms.techno_commercial.create": ("techno_commercial", "create"),
     "dms.techno_commercial.update": ("techno_commercial", "update"),
@@ -131,6 +135,7 @@ class TestTheTree:
             ("sub_module", "enquiry", "Enquiries", "sales"),
             ("sub_module", "quotation", "Quotations", "sales"),
             ("sub_module", "order", "Sales Orders", "sales"),
+            ("sub_module", "invoice", "Invoices", "sales"),
             ("sub_module", "techno_commercial", "Techno-Commercial", "sales"),
             ("sub_module", "commission", "Commissions", "sales"),
             ("module", "users_and_roles", "Users & Roles", None),
@@ -225,8 +230,8 @@ class TestWhoHoldsThem:
 
     def test_a_manager_holds_every_sales_permission(self):
         sales = {code for code, (section, _a) in LINKED.items() if section in {
-            "customer", "contact", "enquiry", "quotation", "order", "techno_commercial",
-            "commission",
+            "customer", "contact", "enquiry", "quotation", "order", "invoice",
+            "techno_commercial", "commission",
         }}
 
         assert sales <= held("dms.manager")

@@ -6,7 +6,11 @@ import re
 
 from rest_framework import serializers
 
-from core.organizations.identifiers import is_valid_gstin, is_valid_pan
+from core.organizations.identifiers import (
+    TERRITORY_CODE_PATTERN,
+    is_valid_gstin,
+    is_valid_pan,
+)
 
 
 class AppRoleSerializer(serializers.Serializer):
@@ -291,10 +295,13 @@ def validated_territory_code(value: str) -> str:
     ENQ/DLM-01/26-27/0001.
     """
     code = value.strip().upper()
-    if not re.fullmatch(r"[A-Z0-9][A-Z0-9-]{1,9}", code):
+    # EXACTLY THREE (the owner, 2026-11-30): the code is the middle of every
+    # tax invoice number, IN/DLM/2627/0001, and GST allows an invoice number at
+    # most 16 characters -- three is what leaves room (Rule 46).
+    if not re.fullmatch(TERRITORY_CODE_PATTERN, code):
         raise serializers.ValidationError(
-            "A code is 2 to 10 letters, digits or hyphens, like DLM-01. It appears in every "
-            "number filed here: ENQ/DLM/26-27/0001."
+            "A code is exactly 3 letters or digits, like DLM. It appears in every number "
+            "filed here: ENQ/DLM/26-27/0001, IN/DLM/2627/0001."
         )
     return code
 

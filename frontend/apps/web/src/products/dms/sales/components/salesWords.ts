@@ -9,6 +9,10 @@ import type {
   Customer,
   Enquiry,
   EnquiryStatus,
+  InvoiceStatus,
+  PaymentMode,
+  PaymentStatus,
+  DepositKind,
   Quotation,
   QuotationStatus,
   QuoteType,
@@ -42,8 +46,46 @@ export const QUOTE_STATUS_LABEL: Record<QuotationStatus, string> = {
 export const ORDER_STATUS_LABEL: Record<SalesOrderStatus, string> = {
   DRAFT: "Draft",
   CONFIRMED: "Confirmed",
+  INVOICED: "Invoiced",
+  PARTIALLY_PAID: "Partially paid",
+  PAID: "Paid",
   VOID: "Void",
 };
+
+export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
+  SENT: "Sent",
+  PARTIALLY_PAID: "Partially paid",
+  PAID: "Paid",
+  VOID: "Void",
+};
+
+export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
+  RECORDED: "Recorded",
+  VOID: "Void",
+};
+
+export const PAYMENT_MODE_LABEL: Record<PaymentMode, string> = {
+  BANK_TRANSFER: "Bank transfer (NEFT/RTGS/IMPS)",
+  UPI: "UPI",
+  CHEQUE: "Cheque",
+  CASH: "Cash",
+  CARD: "Card",
+  OTHER: "Other",
+};
+
+export const DEPOSIT_KIND_LABEL: Record<DepositKind, string> = {
+  BANK: "Bank account",
+  CASH: "Cash in hand",
+  UNDEPOSITED_FUNDS: "Undeposited funds",
+};
+
+/** Exact rupees and paise for tax documents: ₹1,25,000.50 (never rounded away). */
+export function rupees(value: number | string | undefined | null): string {
+  return `₹${Number(value ?? 0).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
 
 /** Rupees, Indian grouping: ₹1,25,000. */
 export function money(value: number | string | undefined | null): string {

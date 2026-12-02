@@ -33,6 +33,8 @@ import { fieldLabel, serverFieldErrors, validateQuote, type FieldErrors } from "
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { formatDate } from "../../shared/format/date";
 import { VALIDITY_OPTIONS, formatAddress } from "./salesWords";
+import { ItemSearch } from "./SearchSelect";
+import { NewItemDialog } from "../../items/NewItemDialog";
 
 interface QuoteFormProps {
   /** Cancel, the back arrow, and a successful save: back where the person came from. */
@@ -88,7 +90,11 @@ export function QuoteForm({
   const existingQuote = currentEnquiry?.quotes.find((q) => q.id === existingQuoteId);
   // SENDING is its own permission (`permissions/0029`): a new quote or a draft
   // saved as sent needs it; a quote already sent stays sent and needs only update.
-  const canSend = useAccess().can("dms.quotation.send");
+  const access = useAccess();
+  const canSend = access.can("dms.quotation.send");
+  // "+ Add new item" on a line (2026-12-01): New Item opens for that line.
+  const canAddItem = access.can("dms.item.create");
+  const [addingItem, setAddingItem] = useState<{ index: number; name: string } | null>(null);
   const canFinalize = canSend || (Boolean(existingQuote) && existingQuote?.status !== "DRAFT");
 
   // ---- Form State ----
@@ -300,7 +306,10 @@ export function QuoteForm({
 
   const applyPreset = (presetId: string, index: number) => {
     const preset = products?.find((p) => p.id === presetId);
-    if (!preset) return;
+    if (preset) fillFromItem(preset, index);
+  };
+  /** A line takes an item -- picked from the list, or just made in New Item. */
+  const fillFromItem = (preset: NonNullable<typeof products>[number], index: number) => {
     const newItems = [...items];
     const targetItem = newItems[index];
     if (!targetItem) return;
@@ -713,10 +722,10 @@ export function QuoteForm({
             </div>
           </div>
 
-          {/* Line Items */}
+          {/* Items */}
           <div className={page.card}>
             <div className={page.cardHeader}>
-              <h3 className={page.cardTitle}>Line Items</h3>
+              <h3 className={page.cardTitle}>Items</h3>
               <button type="button" className={page.btnSecondary} onClick={handleAddItem}>
                 + Add Item
               </button>
@@ -741,22 +750,19 @@ export function QuoteForm({
                     <tr key={item.id}>
                       <td>
                         <div style={{ display: "flex", gap: "8px", flexDirection: "column" }}>
-                          <select
-                            className={styles.select}
-                            onChange={(e) => applyPreset(e.target.value, index)}
-                            defaultValue=""
-                          >
-                            <option value="" disabled>Select an item...</option>
-                            {/* DMS -> Items (2026-11-27): code · name, every sellable
-                                item for any quote type (the server sends only
-                                active items with sales information on). */}
-                            {products?.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.item_code ? `${p.item_code} · ` : ""}
-                                {p.name}
-                              </option>
-                            ))}
-                          </select>
+                          {/* DMS -> Items (2026-11-27): code · name, every sellable
+                              item for any quote type (the server sends only active
+                              items with sales information on) -- SEARCHABLE
+                              (the owner, 2026-12-01). */}
+                          <ItemSearch
+                            aria-label={`Item of line ${String(index + 1)}`}
+                            items={products}
+                            selectedId={item.product_id}
+                            onPick={(id) => applyPreset(id, index)}
+                            onAddNew={
+                              canAddItem ? (name) => setAddingItem({ index, name }) : undefined
+                            }
+                          />
                           <input
                             required
                             className={styles.input}
@@ -1045,6 +1051,17 @@ export function QuoteForm({
           </button>
       </footer>
       <DialogComponent />
+      {addingItem && (
+        <NewItemDialog
+          initialName={addingItem.name}
+          onClose={() => setAddingItem(null)}
+          onSaved={(saved) => {
+            // The new item is the line's, and is in Items for next time.
+            fillFromItem(saved, addingItem.index);
+            setAddingItem(null);
+          }}
+        />
+      )}
     </div>
   );
 }

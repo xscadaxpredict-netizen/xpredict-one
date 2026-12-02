@@ -5,8 +5,9 @@
  * opening beside the list at its own address (`sales/orders/<id>`).
  *
  * Its actions follow its status: a DRAFT is edited (its own page), confirmed
- * or deleted; a CONFIRMED one is voided; every order is viewed and printed as
- * a document. Invoiced and Paid come with invoices.
+ * or deleted; a CONFIRMED one is invoiced (Create invoice, 2026-11-30 -- one
+ * invoice per order) or voided; an INVOICED one opens its invoice; every order
+ * is viewed and printed as a document. Paid comes with Payments Received.
  */
 
 import { useState, type ReactNode } from "react";
@@ -39,6 +40,9 @@ const FILTERS = [
   { value: "all", label: "All sales orders" },
   { value: "DRAFT", label: "Draft" },
   { value: "CONFIRMED", label: "Confirmed" },
+  { value: "INVOICED", label: "Invoiced" },
+  { value: "PARTIALLY_PAID", label: "Partially paid" },
+  { value: "PAID", label: "Paid" },
   { value: "VOID", label: "Void" },
   { value: "STANDARD", label: "Standard" },
   { value: "AMC", label: "AMC" },
@@ -48,6 +52,9 @@ const FILTER_WORD: Record<Filter, string> = {
   all: "",
   DRAFT: "draft ",
   CONFIRMED: "confirmed ",
+  INVOICED: "invoiced ",
+  PARTIALLY_PAID: "partially paid ",
+  PAID: "paid ",
   VOID: "void ",
   STANDARD: "standard ",
   AMC: "AMC ",
@@ -74,6 +81,7 @@ export function SalesOrdersScreen() {
   const basePath = `/${membership.org_slug}/dms/sales/orders`;
 
   const deleteOrder = useDeleteSalesOrder();
+  const invoicesPath = `/${membership.org_slug}/dms/sales/invoices`;
   const [viewing, setViewing] = useState<SalesOrder | null>(null);
   const [confirming, setConfirming] = useState<SalesOrder | null>(null);
   const [voiding, setVoiding] = useState<SalesOrder | null>(null);
@@ -127,12 +135,33 @@ export function SalesOrdersScreen() {
               },
             ]
           : []),
+        ...(order.invoice
+          ? [
+              {
+                label: "Open invoice",
+                disabled: !access.can("dms.invoice.view"),
+                onSelect: () => void navigate(`${invoicesPath}/${order.invoice?.id ?? ""}`),
+              },
+            ]
+          : order.status === "CONFIRMED"
+            ? [
+                {
+                  label: "Create invoice",
+                  disabled: !access.can("dms.invoice.create"),
+                  // THE REVIEW PAGE (2026-11-30): nothing is saved until Create there.
+                  onSelect: () =>
+                    void navigate(
+                      `${invoicesPath}/new?order=${order.id}&back=${encodeURIComponent(pathname)}`,
+                    ),
+                },
+              ]
+            : []),
         ...(order.status === "CONFIRMED"
           ? [
               {
                 label: "Void",
                 danger: true,
-                disabled: !access.can("dms.order.void"),
+                disabled: !access.can("dms.order.void") || Boolean(order.invoice),
                 onSelect: () => setVoiding(order),
               },
             ]

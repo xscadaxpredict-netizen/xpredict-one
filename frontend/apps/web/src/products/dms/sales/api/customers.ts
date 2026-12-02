@@ -30,6 +30,7 @@ export interface CustomerRecord extends Customer {
 export interface CustomerInput {
   name: string;
   email: string;
+  gstin: string;
   billing_address: Customer["billing_address"];
   shipping_address: Customer["shipping_address"];
 }

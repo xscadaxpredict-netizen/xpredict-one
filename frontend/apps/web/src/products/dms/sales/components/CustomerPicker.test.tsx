@@ -8,6 +8,7 @@ const c = (id: string, name: string): Customer => ({
   id,
   name,
   email: "ravi@example.com",
+  gstin: "",
   billing_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
   shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
   contacts: [{ id: `ct-${id}`, name: "Ravi", email: "", phone: "9" }],

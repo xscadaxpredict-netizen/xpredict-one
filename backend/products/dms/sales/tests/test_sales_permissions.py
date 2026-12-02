@@ -25,9 +25,11 @@ from core.organizations.services import add_position, add_territory, grant_app_a
 from core.permissions.models import AppCode, Permission, Role, RolePermission
 from products.dms.sales.models import (
     BankAccount,
+    Company,
     ConfirmedSite,
     Enquiry,
     Followup,
+    Invoice,
     Quotation,
     SalesOrder,
 )
@@ -392,6 +394,138 @@ class TestOrders:
         stranger = person(org, "dms.order.view")
         assert owner_of_it.get(url).status_code == 200
         assert stranger.get(url).status_code == 404
+
+
+def invoice_on(order=None, company=None, by=None):
+    """An issued invoice, made directly (the service is tested in test_invoices)."""
+    with territory_scope(None), people_scope(None):
+        return Invoice.objects.create(
+            enquiry=order.enquiry if order else None,
+            sales_order=order,
+            company=company or (order.enquiry.customer if order else None),
+            territory_id=(order.enquiry if order else company).territory_id,
+            created_by_user_id=by,
+            invoice_no=f"IN/T/{uuid.uuid4().hex[:8]}",
+        )
+
+
+class TestInvoices:
+    """Invoices (`permissions/0032`, 2026-11-30): review and create, void -- each its own."""
+
+    def _confirmed(self, org, client):
+        enquiry = enquiry_of(org, client)
+        return order_on(enquiry, quote_on(enquiry, status="CONFIRMED"), "CONFIRMED")
+
+    def _url(self, org, client):
+        return f"{base(org)}/invoices/{invoice_on(self._confirmed(org, client)).pk}/"
+
+    def test_the_list_needs_invoice_view_not_order_view(self, org):
+        refused_then_allowed(
+            org, "dms.invoice.view", ["dms.order.view"], lambda c: c.get(f"{base(org)}/invoices/")
+        )
+
+    def test_the_review_needs_invoice_create(self, org):
+        def call(client):
+            order = self._confirmed(org, client)
+            return client.post(
+                f"{base(org)}/invoices/preview/", {"order_id": str(order.pk)}, format="json"
+            )
+
+        refused_then_allowed(
+            org, "dms.invoice.create", ["dms.invoice.view", "dms.order.view"], call
+        )
+
+    def test_the_review_saves_nothing(self, org):
+        client = person(org, "dms.invoice.view", "dms.invoice.create", "dms.order.view")
+        order = self._confirmed(org, client)
+
+        response = client.post(
+            f"{base(org)}/invoices/preview/", {"order_id": str(order.pk)}, format="json"
+        )
+
+        assert response.status_code == 200, response.content
+        assert response.json()["invoice_no"] == ""
+        # The test dealer's code is longer than 3 (`code_for`), so it says so.
+        assert "territory_code" in response.json()["missing"]
+        with territory_scope(None), people_scope(None):
+            assert not Invoice.objects.exists()
+
+    def test_create_needs_invoice_create(self, org):
+        def call(client):
+            order = self._confirmed(org, client)
+            return client.post(f"{base(org)}/invoices/", {"order_id": str(order.pk)}, format="json")
+
+        refused_then_allowed(
+            org, "dms.invoice.create", ["dms.invoice.view", "dms.order.view"], call
+        )
+
+    def test_an_invoice_is_never_edited_or_deleted(self, org):
+        client = person(org, "dms.invoice.view", "dms.invoice.create", "dms.invoice.void")
+        url = self._url(org, client)
+        assert client.patch(url, {"notes": "x"}, format="json").status_code == 405
+        assert client.delete(url).status_code == 405
+
+    def test_void_needs_invoice_void_not_create(self, org):
+        refused_then_allowed(
+            org,
+            "dms.invoice.void",
+            ["dms.invoice.view", "dms.invoice.create"],
+            lambda c: c.post(f"{self._url(org, c)}void/", {"reason": "x"}, format="json"),
+        )
+
+    def test_another_persons_invoice_is_not_found(self, org):
+        owner_of_it = person(org, "dms.invoice.view")
+        url = self._url(org, owner_of_it)
+        stranger = person(org, "dms.invoice.view")
+        assert owner_of_it.get(url).status_code == 200
+        assert stranger.get(url).status_code == 404
+
+    def test_a_standalone_invoice_is_seen_by_who_made_it(self, org):
+        maker = person(org, "dms.invoice.view")
+        with territory_scope(None), people_scope(None):
+            theirs = Company.objects.create(
+                territory_id=org.dealer.pk, name="Mine Co", created_by_user_id=maker.user_id
+            )
+        url = f"{base(org)}/invoices/{invoice_on(company=theirs, by=maker.user_id).pk}/"
+        stranger = person(org, "dms.invoice.view")
+        assert maker.get(url).status_code == 200
+        assert stranger.get(url).status_code == 404
+
+    def test_an_order_out_of_reach_cannot_be_invoiced(self, org):
+        owner_of_it = person(org, "dms.order.view")
+        order = self._confirmed(org, owner_of_it)
+        stranger = person(org, "dms.invoice.view", "dms.invoice.create", "dms.order.view")
+        for path in ("invoices/preview/", "invoices/"):
+            response = stranger.post(
+                f"{base(org)}/{path}", {"order_id": str(order.pk)}, format="json"
+            )
+            assert response.status_code == 404, path
+
+    def test_the_order_shows_its_invoice(self, org):
+        client = person(org, "dms.order.view")
+        order = self._confirmed(org, client)
+        invoice = invoice_on(order)
+        body = client.get(f"{base(org)}/sales-orders/{order.pk}/").json()
+        assert body["invoice"] == {
+            "id": str(invoice.pk), "invoice_no": invoice.invoice_no, "status": "SENT"
+        }
+
+
+class TestCompanyGstin:
+    """A company carries its GSTIN (2026-11-30): checked, kept in capitals."""
+
+    def test_a_valid_one_is_kept_in_capitals_and_a_bad_one_refused(self, org):
+        client = person(org, "dms.customer.view", "dms.customer.create")
+        url = f"{base(org)}/customers/directory/"
+
+        bad = client.post(url, {"name": "Bad Co", "gstin": "27AAPFU0939F1ZX"}, format="json")
+        good = client.post(url, {"name": "Good Co", "gstin": TEST_GSTIN.lower()}, format="json")
+
+        assert bad.status_code == 422, bad.content
+        assert good.status_code == 201, good.content
+        assert good.json()["gstin"] == TEST_GSTIN
+        with territory_scope(None), people_scope(None):
+            assert Company.all_territories.get(name="Good Co").gstin == TEST_GSTIN
 
 
 class TestCommissions:

@@ -56,6 +56,7 @@ function enquiry(overrides: Partial<Enquiry>): Enquiry {
       id: "c1",
       name: "Acme Foods",
       email: "",
+      gstin: "",
       billing_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
       shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
       contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],

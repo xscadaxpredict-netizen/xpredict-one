@@ -34,6 +34,7 @@ const ENQUIRY: Enquiry = {
     id: "c1",
     name: "Acme Foods",
     email: "",
+    gstin: "",
     billing_address: { street1: "Rajajinagar", street2: "", city: "", state: "", zip_code: "560010", country: "" },
     shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
     contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
@@ -224,11 +225,14 @@ describe("quote lines pick DMS items (2026-11-27)", () => {
     });
     await screen.findByDisplayValue("Acme Foods");
 
-    // The first line, which the form starts with.
-    const [option] = await screen.findAllByRole("option", { name: "ITM-0002 · RO Membrane 4040" });
+    // The first line, which the form starts with: a SEARCHABLE item box (2026-12-01).
+    const box = screen.getByRole("combobox", { name: "Item of line 1" });
+    fireEvent.focus(box);
     // No categories any more: a standard quote offers every sellable item.
-    expect(screen.getAllByRole("option", { name: "AMC plan" }).length).toBeGreaterThan(0);
-    fireEvent.change(option!.closest("select")!, { target: { value: "p1" } });
+    expect(await screen.findByRole("option", { name: "AMC plan" })).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: "itm-0002" } });
+    expect(screen.queryByRole("option", { name: "AMC plan" })).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("option", { name: "ITM-0002 · RO Membrane 4040" }));
 
     expect(screen.getByRole("combobox", { name: "Unit of line 1" })).toHaveValue("set");
     expect(screen.getByDisplayValue("RO element")).toBeInTheDocument();

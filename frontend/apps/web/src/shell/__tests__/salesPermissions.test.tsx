@@ -47,6 +47,7 @@ const ENQUIRIES: Enquiry[] = [
       id: "c1",
       name: "Acme Foods",
       email: "",
+      gstin: "",
       billing_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
       shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
       contacts: [],
