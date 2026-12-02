@@ -4,7 +4,7 @@ import { allows, useAccess, type Gate } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { NotFoundRoute } from "../../../shell/routing";
 import { CustomersScreen } from "./screens/CustomersScreen";
-import { ContactsScreen } from "./screens/ContactsScreen";
+import { CustomerFormScreen } from "./screens/CustomerFormScreen";
 import { EnquiryListScreen } from "./screens/EnquiryListScreen";
 import { EnquiryFormScreen } from "./screens/EnquiryFormScreen";
 import { SalesOrdersScreen } from "./screens/SalesOrdersScreen";
@@ -30,11 +30,12 @@ function ToConsolidatedDashboard({ view }: { view: string }) {
  * buttons and the server check the create / update permissions.
  */
 const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
-  // COMPANIES and CONTACTS, separate sub-modules (2026-11-30); the screen code keeps "customer".
-  { path: "companies", section: "customer", element: <CustomersScreen /> },
-  { path: "companies/:customerId", section: "customer", element: <CustomersScreen /> },
-  { path: "contacts", section: "contact", element: <ContactsScreen /> },
-  { path: "contacts/:contactId", section: "contact", element: <ContactsScreen /> },
+  // CUSTOMERS, Zoho Inventory's kind (2026-12-01): contact persons live inside them.
+  { path: "customers", section: "customer", element: <CustomersScreen /> },
+  // New Customer and Edit are their own page (the owner, 2026-12-01).
+  { path: "customers/new", section: "customer", element: <CustomerFormScreen /> },
+  { path: "customers/:customerId/edit", section: "customer", element: <CustomerFormScreen /> },
+  { path: "customers/:customerId", section: "customer", element: <CustomersScreen /> },
   { path: "enquiries", section: "enquiry", element: <EnquiryListScreen /> },
   { path: "enquiries/new", section: "enquiry", element: <EnquiryFormScreen /> },
   { path: "enquiries/:enquiryId/edit", section: "enquiry", element: <EnquiryFormScreen /> },
@@ -65,8 +66,9 @@ export default function SalesRoutes() {
       <Route path="/" element={<SalesLayout />}>
         <Route index element={first ? <Navigate to={first.path} replace /> : <NotFoundRoute />} />
         <Route path="dashboard" element={<ToConsolidatedDashboard view="sales" />} />
-        {/* Sales -> Customers became Companies (2026-11-30): old links still land. */}
-        <Route path="customers/*" element={<Navigate to="../companies" replace />} />
+        {/* Companies and Contacts became Customers again (2026-12-01): old links still land. */}
+        <Route path="companies/*" element={<Navigate to="../customers" replace />} />
+        <Route path="contacts/*" element={<Navigate to="../customers" replace />} />
         {permitted.map((page) => (
           <Route key={page.path} path={page.path} element={page.element} />
         ))}

@@ -22,7 +22,7 @@ from django.db import IntegrityError
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS
 from products.dms.sales import services as sales
-from products.dms.sales.models import Company, Contact, ItemType, ProductCatalog
+from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
 from products.dms.site_services import services
 from products.dms.site_services.exceptions import AssetSerialTakenError
 from products.dms.site_services.models import Asset, AssetStatus
@@ -51,7 +51,7 @@ def tenant():
 @pytest.fixture
 def world():
     ro = ProductCatalog.all_territories.create(name="RO Plant 1000 LPH", item_type=ItemType.GOODS)
-    narang = Company.all_territories.create(
+    narang = Customer.all_territories.create(
         territory_id=HERE,
         created_by_user_id=ME,
         name="Narang Plastics",
@@ -64,12 +64,17 @@ def world():
         billing_city="Mumbai",
     )
     priya = Contact.all_territories.create(
-        territory_id=HERE, created_by_user_id=ME, name="Priya", company=narang
+        territory_id=HERE, created_by_user_id=ME, first_name="Priya", customer=narang
     )
-    walk_in = Contact.all_territories.create(
-        territory_id=HERE, created_by_user_id=ME, name="Walk-in Ravi"
+    # An INDIVIDUAL customer (2026-12-01: there are no contacts alone any more).
+    walk_in = Customer.all_territories.create(
+        territory_id=HERE, created_by_user_id=ME, name="Walk-in Ravi", customer_type="INDIVIDUAL"
     )
-    return {"ro": ro, "narang": narang, "priya": priya, "walk_in": walk_in}
+    ravi = Contact.all_territories.create(
+        territory_id=HERE, created_by_user_id=ME, first_name="Ravi", customer=walk_in,
+        is_primary=True,
+    )
+    return {"ro": ro, "narang": narang, "priya": priya, "walk_in": walk_in, "ravi": ravi}
 
 
 def _asset(world, **overrides) -> Asset:
@@ -77,7 +82,7 @@ def _asset(world, **overrides) -> Asset:
         "territory_id": HERE,
         "actor_user_id": ME,
         "item_id": world["ro"].id,
-        "company_id": world["narang"].id,
+        "customer_id": world["narang"].id,
         "name": "Narang RO - Peenya",
     }
     data.update(overrides)
@@ -95,7 +100,7 @@ class TestNewAsset:
         )
         asset.refresh_from_db()
         assert asset.item == world["ro"]
-        assert asset.company == world["narang"]
+        assert asset.customer == world["narang"]
         assert asset.serial_number == "RO1K-2411-0042"
         assert asset.status == AssetStatus.ACTIVE
         assert asset.territory_id == HERE
@@ -156,12 +161,12 @@ class TestSerialNumber:
             _asset(world, name="Copy", serial_number="ro1k-0042")
 
     def test_is_unique_across_territories_even_one_you_cannot_see(self, world):
-        other = Company.all_territories.create(territory_id=ELSEWHERE, name="Other")
+        other = Customer.all_territories.create(territory_id=ELSEWHERE, name="Other")
         services.create_asset(
             territory_id=ELSEWHERE,
             actor_user_id=COLLEAGUE,
             item_id=world["ro"].id,
-            company_id=other.id,
+            customer_id=other.id,
             name="Theirs",
             serial_number="RO1K-0042",
         )
@@ -175,26 +180,26 @@ class TestSerialNumber:
 
 
 class TestTheCustomer:
-    def test_a_company_or_a_contact_is_required(self, world):
+    def test_a_customer_is_required(self, world):
         with pytest.raises(InvalidInputError):
-            _asset(world, company_id=None)
+            _asset(world, customer_id=None)
 
-    def test_may_be_a_contact_alone(self, world):
-        asset = _asset(world, company_id=None, contact_id=world["walk_in"].id)
-        assert asset.company is None
+    def test_may_be_an_individuals(self, world):
+        asset = _asset(world, customer_id=world["walk_in"].id, contact_id=world["ravi"].id)
+        assert asset.customer == world["walk_in"]
         assert asset.party_name == "Walk-in Ravi"
 
-    def test_a_contact_with_a_company_brings_the_company(self, world):
-        asset = _asset(world, company_id=None, contact_id=world["priya"].id)
-        assert asset.company == world["narang"]
+    def test_a_contact_person_picked_alone_brings_its_customer(self, world):
+        asset = _asset(world, customer_id=None, contact_id=world["priya"].id)
+        assert asset.customer == world["narang"]
 
-    def test_with_both_the_contact_must_be_attached_to_the_company(self, world):
+    def test_the_contact_must_be_one_of_the_customers_people(self, world):
         with pytest.raises(InvalidInputError):
-            _asset(world, contact_id=world["walk_in"].id)
+            _asset(world, contact_id=world["ravi"].id)
 
     def test_the_database_refuses_an_asset_for_nobody(self, world):
         asset = _asset(world)
-        asset.company = None
+        asset.customer_id = None
         with pytest.raises(IntegrityError):
             asset.save()
 
@@ -218,8 +223,8 @@ class TestTheAddress:
             "",
         )
 
-    def test_a_contact_alone_gives_no_address(self, world):
-        asset = _asset(world, company_id=None, contact_id=world["walk_in"].id)
+    def test_a_customer_with_no_shipping_address_gives_none(self, world):
+        asset = _asset(world, customer_id=world["walk_in"].id)
         assert asset.city == ""
 
 
@@ -241,17 +246,17 @@ class TestEditAsset:
         with pytest.raises(InvalidInputError):
             services.update_asset(asset_id=asset.id, actor_user_id=ME, status="BROKEN")
 
-    def test_changing_the_contact_rechecks_the_company(self, world):
+    def test_changing_the_contact_rechecks_the_customer(self, world):
         asset = _asset(world)
         with pytest.raises(InvalidInputError):
             services.update_asset(
-                asset_id=asset.id, actor_user_id=ME, contact_id=world["walk_in"].id
+                asset_id=asset.id, actor_user_id=ME, contact_id=world["ravi"].id
             )
 
     def test_cannot_be_left_for_nobody(self, world):
-        asset = _asset(world, company_id=None, contact_id=world["walk_in"].id)
+        asset = _asset(world)
         with pytest.raises(InvalidInputError):
-            services.update_asset(asset_id=asset.id, actor_user_id=ME, contact_id=None)
+            services.update_asset(asset_id=asset.id, actor_user_id=ME, customer_id=None)
 
     def test_the_serial_may_be_cleared(self, world):
         asset = _asset(world, serial_number="A-1")
@@ -287,23 +292,16 @@ class TestWhoSeesIt:
         assert not Asset.all_territories.filter(id=asset.id).exists()
 
 
-class TestContactsAnAssetNames:
-    def test_cannot_be_deleted(self, world):
-        _asset(world, company_id=None, contact_id=world["walk_in"].id)
+class TestContactPersonsAnAssetNames:
+    def test_cannot_be_removed_from_their_customer(self, world):
+        _asset(world, customer_id=world["walk_in"].id, contact_id=world["ravi"].id)
         with pytest.raises(ConflictError) as refused:
-            sales.delete_contact(contact_id=world["walk_in"].id)
+            sales.update_customer(
+                customer_id=world["walk_in"].id, actor_user_id=ME, contact_persons=[]
+            )
         assert refused.value.code == "contact_has_assets"
 
-    def test_cannot_move_away_from_the_assets_company(self, world):
-        _asset(world, contact_id=world["priya"].id)
-        other = Company.all_territories.create(territory_id=HERE, name="Other")
-        with pytest.raises(ConflictError) as refused:
-            sales.update_contact(
-                contact_id=world["priya"].id, actor_user_id=ME, company_id=other.id
-            )
-        assert refused.value.code == "contact_on_assets"
-
-    def test_a_contact_no_asset_names_still_moves(self, world):
-        _asset(world)
-        other = Company.all_territories.create(territory_id=HERE, name="Other")
-        sales.update_contact(contact_id=world["priya"].id, actor_user_id=ME, company_id=other.id)
+    def test_a_person_no_asset_names_is_removed(self, world):
+        _asset(world, customer_id=world["walk_in"].id)
+        sales.update_customer(customer_id=world["walk_in"].id, actor_user_id=ME, contact_persons=[])
+        assert not Contact.all_territories.filter(id=world["ravi"].id).exists()

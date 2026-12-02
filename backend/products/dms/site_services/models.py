@@ -25,7 +25,7 @@ from shared.base_models import PeopleScopedManager, TerritoryScopedModel
 # Asset -- one installed machine (Services, 2026-12-01)
 # ============================================================================
 
-#: The parts of an asset's address -- the same block as a company's
+#: The parts of an asset's address -- the same block as a customer's
 #: (`dms_sales.ADDRESS_PARTS`), repeated here because this module may not
 #: import Sales' models for a constant.
 ASSET_ADDRESS_PARTS = ("street1", "street2", "city", "state", "zip_code", "country")
@@ -46,13 +46,13 @@ class Asset(TerritoryScopedModel):
     - the item is REQUIRED and must be a GOODS item;
     - the serial number is OPTIONAL, unique in the organisation when given
       (NULL when not, which the unique index lets repeat);
-    - it belongs to a company, a contact, or both -- at least one, and with
-      both the contact is attached to that company (the enquiry's rule);
-    - its own address, filled from the company's shipping address when none
+    - it belongs to a CUSTOMER (2026-12-01, Zoho Inventory's kind), and may
+      name one of its contact persons;
+    - its own address, filled from the customer's shipping address when none
       is given;
     - installed on, warranty expiry, Active / Inactive, notes.
 
-    Filed and seen like a company: at the creator's place, its creator's
+    Filed and seen like a customer: at the creator's place, its creator's
     record, seen by them and those above them on DMS's chart.
     """
 
@@ -68,11 +68,9 @@ class Asset(TerritoryScopedModel):
 
     # PROTECT: an asset never loses its customer quietly. Deleting a contact
     # an asset names is refused by `delete_contact()` with a named error first.
-    company = models.ForeignKey(
-        "dms_sales.Company",
+    customer = models.ForeignKey(
+        "dms_sales.Customer",
         on_delete=models.PROTECT,
-        null=True,
-        blank=True,
         related_name="assets",
     )
     contact = models.ForeignKey(
@@ -99,7 +97,7 @@ class Asset(TerritoryScopedModel):
 
     people_fields = ("created_by_user_id",)
     objects = PeopleScopedManager()
-    # After `objects`, so `objects` stays the default manager (see `Company`).
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()
 
     class Meta:
@@ -110,10 +108,6 @@ class Asset(TerritoryScopedModel):
         ]
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(company__isnull=False) | models.Q(contact__isnull=False),
-                name="asset_has_company_or_contact",
-            ),
-            models.CheckConstraint(
                 condition=models.Q(warranty_expires_on__isnull=True)
                 | models.Q(installed_on__isnull=True)
                 | models.Q(warranty_expires_on__gte=models.F("installed_on")),
@@ -123,10 +117,8 @@ class Asset(TerritoryScopedModel):
 
     @property
     def party_name(self) -> str:
-        """Who it belongs to, as lists show it: the company, else the contact."""
-        if self.company_id:
-            return self.company.name
-        return self.contact.name if self.contact_id else ""
+        """Who it belongs to, as lists show it: the customer's display name."""
+        return self.customer.name
 
     def __str__(self) -> str:
         return f"{self.name} ({self.serial_number})" if self.serial_number else self.name
@@ -190,14 +182,14 @@ class ServiceRequest(TerritoryScopedModel):
     asked for service. Replaces Site Services' complaints once it is in use.
 
     Raised by STAFF on the customer's behalf for now (phone, WhatsApp, ...): a
-    customer portal comes later and will fill the company and contact from who
+    customer portal comes later and will fill the customer and contact from who
     is signed in. Picking an asset fills the customer and the address.
 
     - `request_no` REQ/<code>/<FY>/<NNNN>, given at creation, never changed;
     - a summary (required), a description, a type, a priority;
-    - a company, a contact or both (at least one), and zero or more of THAT
+    - a customer (required) and maybe one of its contact persons, and zero or more of THAT
       customer's assets (`RequestAsset`) -- an installation may have none yet;
-    - where to go (the first asset's address, else the company's shipping one);
+    - where to go (the first asset's address, else the customer's shipping one);
     - when: due date, preferred date and time;
     - NO TECHNICIAN: in Zoho the person goes on the visit, not the request.
 
@@ -219,11 +211,9 @@ class ServiceRequest(TerritoryScopedModel):
         max_length=12, choices=RaisedVia.choices, default=RaisedVia.PHONE
     )
 
-    company = models.ForeignKey(
-        "dms_sales.Company",
+    customer = models.ForeignKey(
+        "dms_sales.Customer",
         on_delete=models.PROTECT,
-        null=True,
-        blank=True,
         related_name="service_requests",
     )
     contact = models.ForeignKey(
@@ -259,7 +249,7 @@ class ServiceRequest(TerritoryScopedModel):
 
     people_fields = ("created_by_user_id",)
     objects = PeopleScopedManager()
-    # After `objects`, so `objects` stays the default manager (see `Company`).
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()
 
     class Meta:
@@ -267,19 +257,11 @@ class ServiceRequest(TerritoryScopedModel):
             models.Index(fields=["territory_id", "status"]),
             models.Index(fields=["territory_id", "-created_at"]),
         ]
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(company__isnull=False) | models.Q(contact__isnull=False),
-                name="request_has_company_or_contact",
-            ),
-        ]
 
     @property
     def party_name(self) -> str:
-        """Who asked, as lists show it: the company, else the contact."""
-        if self.company_id:
-            return self.company.name
-        return self.contact.name if self.contact_id else ""
+        """Who asked, as lists show it: the customer's display name."""
+        return self.customer.name
 
     def __str__(self) -> str:
         return f"{self.request_no} {self.summary}"

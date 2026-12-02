@@ -48,11 +48,6 @@ LINKED = {
     "dms.order.update": ("order", "update"),
     "dms.order.delete": ("order", "delete"),
     "dms.quotation.reject": ("quotation", "reject"),
-    # Sales -> Contacts (`permissions/0031`, 2026-11-30).
-    "dms.contact.view": ("contact", "view"),
-    "dms.contact.create": ("contact", "create"),
-    "dms.contact.update": ("contact", "update"),
-    "dms.contact.delete": ("contact", "delete"),
     # Services -> Assets (`permissions/0032`, 2026-12-01).
     "dms.asset.view": ("asset", "view"),
     "dms.asset.create": ("asset", "create"),
@@ -138,8 +133,8 @@ class TestTheTree:
             ("module", "items", "Items", None),
             ("sub_module", "item", "Items", "items"),
             ("module", "sales", "Sales", None),
-            ("sub_module", "customer", "Companies", "sales"),
-            ("sub_module", "contact", "Contacts", "sales"),
+            # One Customer with its contact persons (`permissions/0034`, 2026-12-01).
+            ("sub_module", "customer", "Customers", "sales"),
             ("sub_module", "enquiry", "Enquiries", "sales"),
             ("sub_module", "quotation", "Quotations", "sales"),
             ("sub_module", "order", "Sales Orders", "sales"),
@@ -240,7 +235,7 @@ class TestWhoHoldsThem:
 
     def test_a_manager_holds_every_sales_permission(self):
         sales = {code for code, (section, _a) in LINKED.items() if section in {
-            "customer", "contact", "enquiry", "quotation", "order", "techno_commercial",
+            "customer", "enquiry", "quotation", "order", "techno_commercial",
             "commission",
         }}
 

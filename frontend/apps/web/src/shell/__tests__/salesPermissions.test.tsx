@@ -15,7 +15,7 @@ import type { Enquiry, Quotation } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { appAccess, me, membership } from "./factories";
+import { appAccess, CUSTOMER_EXTRAS, me, membership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -47,8 +47,9 @@ const ENQUIRIES: Enquiry[] = [
       id: "c1",
       name: "Acme Foods",
       email: "",
-      billing_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
-      shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
+      ...CUSTOMER_EXTRAS,
+      billing_address: { attention: "", street1: "", street2: "", city: "", state: "", zip_code: "", country: "", phone: "" },
+      shipping_address: { attention: "", street1: "", street2: "", city: "", state: "", zip_code: "", country: "", phone: "" },
       contacts: [],
       created_at: "",
     },

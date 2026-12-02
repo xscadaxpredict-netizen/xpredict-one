@@ -3,7 +3,7 @@ Services -> Assets, step 2 (the owner, 2026-12-01): the endpoints and their
 permissions.
 
 `site-services/assets/` lists and adds, `assets/<id>/` reads, edits and
-deletes, `assets/choices/<item|company|contact>/` feeds the form's pickers.
+deletes, `assets/choices/<item|customer|contact>/` feeds the form's pickers.
 `dms.asset.view/create/update/delete` are held by NO built-in role -- the owner
 alone at first -- so these tests give them through an organisation's own role.
 
@@ -31,7 +31,7 @@ from core.organizations.models import (
 )
 from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Permission, Role, RoleLevel, RolePermission
-from products.dms.sales.models import Company, Contact, ItemType, ProductCatalog
+from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
 from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -129,7 +129,7 @@ def world():
         ProductCatalog.all_territories.create(
             name="Old RO 250", item_type=ItemType.GOODS, is_active=False
         )
-        narang = Company.all_territories.create(
+        narang = Customer.all_territories.create(
             territory_id=dealer_a.id,
             created_by_user_id=people["keeper_a"].id,
             name="Narang Plastics",
@@ -140,8 +140,8 @@ def world():
         priya = Contact.all_territories.create(
             territory_id=dealer_a.id,
             created_by_user_id=people["keeper_a"].id,
-            name="Priya",
-            company=narang,
+            first_name="Priya",
+            customer=narang,
         )
         return ro, service, narang, priya
 
@@ -165,7 +165,7 @@ def _as(user) -> APIClient:
 
 def _new(world, user=None, **body):
     data = {"name": "Narang RO - Peenya", "item_id": str(world["ro"].id)}
-    data.setdefault("company_id", str(world["narang"].id))
+    data.setdefault("customer_id", str(world["narang"].id))
     data.update(body)
     return _as(user or world["keeper_a"]).post(f"{world['base']}/", data, format="json")
 
@@ -182,7 +182,7 @@ class TestNewAsset:
             "name": "RO Plant 1000 LPH",
             "item_code": "RO-1000",
         }
-        assert body["company"]["name"] == "Narang Plastics"
+        assert body["customer"]["name"] == "Narang Plastics"
         assert body["party_name"] == "Narang Plastics"
         assert body["address"]["street1"] == "Plot 4"
         assert body["address"]["zip_code"] == "560058"
@@ -209,7 +209,7 @@ class TestNewAsset:
         assert response.json()["code"] == "asset_serial_taken"
 
     def test_needs_a_company_or_a_contact(self, world):
-        response = _new(world, company_id=None)
+        response = _new(world, customer_id=None)
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
     def test_needs_dms_asset_create(self, world):
@@ -304,7 +304,7 @@ class TestThePickers:
 
     def test_a_company_brings_its_shipping_address(self, world):
         rows = _as(world["keeper_a"]).get(
-            f"{world['base']}/choices/company/", {"search": "nara"}
+            f"{world['base']}/choices/customer/", {"search": "nara"}
         ).json()
         assert [row["name"] for row in rows] == ["Narang Plastics"]
         assert rows[0]["shipping_address"]["street1"] == "Plot 4"
@@ -315,12 +315,12 @@ class TestThePickers:
             {
                 "id": str(world["priya"].id),
                 "name": "Priya",
-                "company": {"id": str(world["narang"].id), "name": "Narang Plastics"},
+                "customer": {"id": str(world["narang"].id), "name": "Narang Plastics"},
             }
         ]
 
     def test_another_dealerships_companies_are_not_offered(self, world):
-        rows = _as(world["keeper_b"]).get(f"{world['base']}/choices/company/").json()
+        rows = _as(world["keeper_b"]).get(f"{world['base']}/choices/customer/").json()
         assert rows == []
 
     def test_an_unknown_picker_is_404(self, world):

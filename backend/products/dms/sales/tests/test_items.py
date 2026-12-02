@@ -293,7 +293,7 @@ class TestTheSharingDefault:
         try:
             with territory_scope(None), people_scope(None):
                 company = services.create_item(
-                    territory_id=None, actor_user_id=uuid.uuid4(), name="Company", base_price=1
+                    territory_id=None, actor_user_id=uuid.uuid4(), name="Customer", base_price=1
                 )
                 own = services.create_item(
                     territory_id=world["a"].pk, actor_user_id=uuid.uuid4(), name="A's", base_price=1
@@ -314,7 +314,7 @@ class TestTheSharingDefault:
         try:
             with territory_scope(None), people_scope(None):
                 company = services.create_item(
-                    territory_id=None, actor_user_id=uuid.uuid4(), name="Company", base_price=1
+                    territory_id=None, actor_user_id=uuid.uuid4(), name="Customer", base_price=1
                 )
             scope = allowed_territories.set(frozenset({world["a"].pk}))
             try:

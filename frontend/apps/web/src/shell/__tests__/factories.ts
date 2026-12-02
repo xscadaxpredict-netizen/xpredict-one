@@ -443,3 +443,70 @@ export function roleCatalogue(): Role[] {
     },
   ];
 }
+
+/**
+ * THE CUSTOMER'S OTHER FIELDS (Zoho Inventory's Customer, 2026-12-01), blank:
+ * spread into a fixture that only cares about the name, email and addresses.
+ */
+export const CUSTOMER_EXTRAS = {
+  customer_type: "BUSINESS" as const,
+  company_name: "",
+  work_phone: "",
+  mobile: "",
+  gst_treatment: "" as const,
+  gstin: "",
+  place_of_supply: "",
+  pan: "",
+  payment_terms: "" as const,
+  website: "",
+};
+
+/** A blank customer address block (attention and phone included). */
+export const BLANK_CUSTOMER_ADDRESS = {
+  attention: "",
+  street1: "",
+  street2: "",
+  city: "",
+  state: "",
+  zip_code: "",
+  country: "",
+  phone: "",
+};
+
+/** A contact person with only a name and the ways to reach them; the primary unless told. */
+export function contactPerson(
+  id: string,
+  firstName: string,
+  email = "",
+  mobile = "",
+  isPrimary = true,
+) {
+  return {
+    id,
+    salutation: "",
+    first_name: firstName,
+    last_name: "",
+    name: firstName,
+    email,
+    work_phone: "",
+    mobile,
+    phone: mobile,
+    designation: "",
+    department: "",
+    is_primary: isPrimary,
+  };
+}
+
+/** A whole customer for a fixture that needs one but does not look at it. */
+export function aCustomer(id = "c1", name = "Acme Foods") {
+  return {
+    id,
+    name,
+    email: "",
+    ...CUSTOMER_EXTRAS,
+    billing_address: BLANK_CUSTOMER_ADDRESS,
+    shipping_address: BLANK_CUSTOMER_ADDRESS,
+    contacts: [],
+    created_at: "",
+  };
+}

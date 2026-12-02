@@ -8,11 +8,12 @@
  *   GET    site-services/assets/<id>/                  one asset
  *   PATCH  site-services/assets/<id>/                  Edit (dms.asset.update), only what is sent
  *   DELETE site-services/assets/<id>/                  Delete (dms.asset.delete)
- *   GET    site-services/assets/choices/<kind>/        the form's pickers: item | company | contact
+ *   GET    site-services/assets/choices/<kind>/        the form's pickers: item | customer | contact
  *
  * The server's rules: the item is an active GOODS item; the serial number is
- * optional and unique in the organisation; a company, a contact or both (a
- * contact brings its company); with no address sent, the company's shipping one.
+ * optional and unique in the organisation; a customer (Zoho Inventory's kind,
+ * 2026-12-01), and maybe one of its contact persons -- a person picked alone
+ * brings their customer; with no address sent, the customer's shipping one.
  */
 
 import { request } from "../../../shared/api/request";
@@ -30,9 +31,9 @@ export interface Asset {
   name: string;
   item: Named & { item_code: string };
   serial_number: string | null;
-  company: Named | null;
+  customer: Named;
   contact: Named | null;
-  /** The company, else the contact: what lists show. */
+  /** The customer's display name: what lists show. */
   party_name: string;
   address: Address;
   installed_on: string | null;
@@ -51,7 +52,7 @@ export interface AssetInput extends Address {
   name: string;
   item_id: string | null;
   serial_number: string;
-  company_id: string | null;
+  customer_id: string | null;
   contact_id: string | null;
   installed_on: string | null;
   warranty_expires_on: string | null;
@@ -64,12 +65,13 @@ export interface ItemChoice extends Named {
   unit: string;
 }
 
-export interface CompanyChoice extends Named {
+export interface CustomerChoice extends Named {
   shipping_address: Address;
 }
 
+/** A contact person, with the customer they bring. */
 export interface ContactChoice extends Named {
-  company: Named | null;
+  customer: Named;
 }
 
 const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/assets`;
@@ -103,9 +105,9 @@ export function fetchItemChoices(orgSlug: string, search: string): Promise<ItemC
   return request<ItemChoice[]>(`${base(orgSlug)}/choices/item/?${query.toString()}`);
 }
 
-export function fetchCompanyChoices(orgSlug: string, search: string): Promise<CompanyChoice[]> {
+export function fetchCustomerChoices(orgSlug: string, search: string): Promise<CustomerChoice[]> {
   const query = new URLSearchParams({ search });
-  return request<CompanyChoice[]>(`${base(orgSlug)}/choices/company/?${query.toString()}`);
+  return request<CustomerChoice[]>(`${base(orgSlug)}/choices/customer/?${query.toString()}`);
 }
 
 export function fetchContactChoices(orgSlug: string, search: string): Promise<ContactChoice[]> {

@@ -2,7 +2,7 @@
  * A search-and-pick field (the owner, 2026-11-27; made generic 2026-11-30 for
  * the enquiry's Company AND Contact). Typing only searches; the list opens on
  * focus; a name nobody has is offered as "+ Add new <noun> “…”", which hands the
- * typed name to `onAddNew` (the page opens New Company / New Contact with it).
+ * typed name to `onAddNew` (the page opens New Customer with it).
  * Without `onAddNew` -- the person may not add one -- nothing is offered.
  *
  * Replaces a native <datalist>, which showed no arrow, appeared only while

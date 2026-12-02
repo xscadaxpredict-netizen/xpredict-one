@@ -1,11 +1,11 @@
 /**
- * A company, opened beside Sales -> Companies, in the shared side-panel shape:
+ * A customer, opened beside Sales -> Customers, in the shared side-panel shape:
  * header with the name, where it is filed and the row's own ⋮, a tab row that
  * stays put, and the tab's content scrolling. Six tabs (the owner, 2026-11-30):
  *
  *   Details       name, email, how many enquiries and sales orders
  *   Address       billing and shipping
- *   Contacts      the contacts attached to it (each opens on Sales -> Contacts)
+ *   Contacts      its contact persons, the primary first (edited on the customer)
  *   Enquiries     its enquiries
  *   Quotations    the quotes on those enquiries
  *   Sales Orders  the sales orders of those enquiries, any status
@@ -22,7 +22,8 @@ import { DetailPanel, listPageStyles as listStyles, recordPanelStyles as panel }
 
 import type { CustomerRecord } from "../api/customers";
 import { OverflowTabs, type TabSpec } from "./OverflowTabs";
-import type { Enquiry, Quotation, SalesOrder } from "../api/types";
+import type { CustomerAddress, Enquiry, Quotation, SalesOrder } from "../api/types";
+import { CUSTOMER_TYPE_LABEL, GST_TREATMENT_LABEL, PAYMENT_TERMS_LABEL } from "./customerWords";
 import { useEnquiries } from "../hooks/useEnquiries";
 import { useSalesOrders } from "../hooks/useSalesOrders";
 import { formatDate } from "../../shared/format/date";
@@ -110,12 +111,26 @@ export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
 function DetailsTab({ customer }: { customer: CustomerRecord }) {
   return (
     <dl className={styles.details}>
-      <Fact label="Company name" wide>
+      <Fact label="Display name" wide>
         {customer.name}
       </Fact>
+      <Fact label="Customer type">{CUSTOMER_TYPE_LABEL[customer.customer_type]}</Fact>
+      <Fact label="Company name">{customer.company_name}</Fact>
       <Fact label="Email" wide>
         {customer.email}
       </Fact>
+      <Fact label="Work phone">{customer.work_phone}</Fact>
+      <Fact label="Mobile">{customer.mobile}</Fact>
+      <Fact label="GST treatment">
+        {customer.gst_treatment ? GST_TREATMENT_LABEL[customer.gst_treatment] : ""}
+      </Fact>
+      <Fact label="GSTIN">{customer.gstin}</Fact>
+      <Fact label="Place of supply">{customer.place_of_supply}</Fact>
+      <Fact label="PAN">{customer.pan}</Fact>
+      <Fact label="Payment terms">
+        {customer.payment_terms ? PAYMENT_TERMS_LABEL[customer.payment_terms] : ""}
+      </Fact>
+      <Fact label="Website">{customer.website}</Fact>
       <Fact label="Enquiries">{customer.enquiry_count}</Fact>
       <Fact label="Sales orders">{customer.order_count}</Fact>
       <Fact label="Territory">{customer.territory_name}</Fact>
@@ -128,22 +143,21 @@ function AddressTab({ customer }: { customer: CustomerRecord }) {
   return (
     <dl className={styles.details}>
       <Fact label="Billing address" wide>
-        {formatAddress(customer.billing_address)}
+        {addressLines(customer.billing_address)}
       </Fact>
       <Fact label="Shipping address" wide>
-        {formatAddress(customer.shipping_address)}
+        {addressLines(customer.shipping_address)}
       </Fact>
     </dl>
   );
 }
 
 function ContactsTab({ customer }: { customer: CustomerRecord }) {
-  const { membership } = useShellContext();
-  // Oldest first: the first is who enquiries show by default.
+  // The primary first: who enquiries show when none is named.
   if (customer.contacts.length === 0) {
     return (
       <p className={styles.nothing}>
-        No contacts yet. Add one on Sales → Contacts and pick this company.
+        No contact persons yet. Add them with Edit, on the Contact persons tab.
       </p>
     );
   }
@@ -153,12 +167,15 @@ function ContactsTab({ customer }: { customer: CustomerRecord }) {
         <li key={contact.id} className={styles.item}>
           <div className={styles.itemBody}>
             <p className={styles.itemTitle}>
-              <Link to={`/${membership.org_slug}/dms/sales/contacts/${contact.id}`}>
-                {contact.name}
-              </Link>
+              {contact.name}
+              {contact.is_primary && " (primary)"}
             </p>
             <p className={styles.itemMeta}>
-              {[contact.phone, contact.email].filter(Boolean).join(" · ") || "No phone or email"}
+              {[contact.designation, contact.department].filter(Boolean).join(", ")}
+            </p>
+            <p className={styles.itemMeta}>
+              {[contact.mobile, contact.work_phone, contact.email].filter(Boolean).join(" · ") ||
+                "No phone or email"}
             </p>
           </div>
         </li>
@@ -172,7 +189,7 @@ function EnquiriesTab({ customer }: { customer: CustomerRecord }) {
   const enquiries = useCompanyEnquiries(customer.id);
   if (enquiries.state !== "ready") return <Waiting state={enquiries.state} what="enquiries" />;
   if (enquiries.list.length === 0) {
-    return <p className={styles.nothing}>No enquiries for this company yet.</p>;
+    return <p className={styles.nothing}>No enquiries for this customer yet.</p>;
   }
   return (
     <table className={styles.miniTable}>
@@ -210,7 +227,7 @@ function QuotationsTab({ customer }: { customer: CustomerRecord }) {
     .flatMap((enquiry) => enquiry.quotes)
     .filter(isLatestVersion);
   if (quotes.length === 0) {
-    return <p className={styles.nothing}>No quotations for this company yet.</p>;
+    return <p className={styles.nothing}>No quotations for this customer yet.</p>;
   }
   return (
     <table className={styles.miniTable}>
@@ -246,7 +263,7 @@ function OrdersTab({ customer }: { customer: CustomerRecord }) {
   const orders = useCompanyOrders(customer.id);
   if (orders.state !== "ready") return <Waiting state={orders.state} what="sales orders" />;
   if (orders.list.length === 0) {
-    return <p className={styles.nothing}>No sales orders for this company yet.</p>;
+    return <p className={styles.nothing}>No sales orders for this customer yet.</p>;
   }
   return (
     <table className={styles.miniTable}>
@@ -283,7 +300,7 @@ type Loaded<T> =
   | { state: "forbidden" | "loading" | "error"; list?: undefined }
   | { state: "ready"; list: T[] };
 
-/** The company's enquiries, from the Enquiries list the person may read. */
+/** The customer's enquiries, from the Enquiries list the person may read. */
 function useCompanyEnquiries(companyId: string): Loaded<Enquiry> {
   const allowed = useAccess().can("dms.enquiry.view");
   const query = useEnquiries({ enabled: allowed });
@@ -331,4 +348,11 @@ function Fact({ label, wide, children }: { label: string; wide?: boolean; childr
       <dd>{empty ? "—" : children}</dd>
     </div>
   );
+}
+
+/** A customer's address block on one line, attention first and phone last. */
+function addressLines(address: CustomerAddress): string {
+  return [address.attention, formatAddress(address), address.phone]
+    .filter(Boolean)
+    .join(" · ");
 }

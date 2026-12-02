@@ -324,7 +324,7 @@ function RequestRow({
       <td>
         <div className={listStyles.stack}>
           <span>{req.party_name}</span>
-          {req.company && req.contact && (
+          {req.customer && req.contact && (
             <span className={listStyles.sub}>{req.contact.name}</span>
           )}
         </div>
@@ -377,7 +377,7 @@ function matches(req: ServiceRequest, query: string): boolean {
   return [
     req.request_no,
     req.summary,
-    req.company?.name,
+    req.customer?.name,
     req.contact?.name,
     req.address.city,
     ...req.assets.flatMap((a) => [a.name, a.serial_number]),

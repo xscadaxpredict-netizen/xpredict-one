@@ -3,7 +3,7 @@
  * service, raised by staff. First under Services, the list format (Open by
  * default), the panel with Details and History, the status moves on the ⋮
  * (Cancel asks for a reason), and New / Edit Request on their own page --
- * where picking the customer's machine fills the company, contact and address.
+ * where picking the customer's machine fills the customer, contact and address.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,7 +42,7 @@ function req(overrides: Partial<ServiceRequest>): ServiceRequest {
     request_type: "BREAKDOWN",
     priority: "HIGH",
     raised_via: "PHONE",
-    company: { id: "c1", name: "Narang Plastics" },
+    customer: { id: "c1", name: "Narang Plastics" },
     contact: { id: "p1", name: "Priya" },
     party_name: "Narang Plastics",
     assets: [{ id: "a1", name: "Narang RO – Peenya", serial_number: "RO1K-0042", item_name: "RO Plant" }],
@@ -72,8 +72,8 @@ const REQUESTS: ServiceRequest[] = [
     summary: "Install new plant",
     request_type: "INSTALLATION",
     priority: "LOW",
-    company: null,
-    contact: { id: "p2", name: "Walk-in Ravi" },
+    customer: { id: "c2", name: "Walk-in Ravi" },
+    contact: { id: "p2", name: "Ravi" },
     party_name: "Walk-in Ravi",
     assets: [],
     due_date: null,
@@ -95,7 +95,7 @@ const ASSET_CHOICES: RequestAssetChoice[] = [
     name: "Narang RO – Peenya",
     serial_number: "RO1K-0042",
     item_name: "RO Plant",
-    company: { id: "c1", name: "Narang Plastics" },
+    customer: { id: "c1", name: "Narang Plastics" },
     contact: { id: "p1", name: "Priya" },
     address: { ...NO_ADDRESS, street1: "Unit 2", city: "Peenya" },
   },
@@ -104,8 +104,8 @@ const ASSET_CHOICES: RequestAssetChoice[] = [
     name: "Ravi's RO",
     serial_number: "",
     item_name: "RO Plant",
-    company: null,
-    contact: { id: "p2", name: "Walk-in Ravi" },
+    customer: { id: "c2", name: "Walk-in Ravi" },
+    contact: { id: "p2", name: "Ravi" },
     address: { ...NO_ADDRESS, city: "Hosur" },
   },
 ];
@@ -114,13 +114,13 @@ vi.mock("../../products/dms/services/requests/api/requests", async (importOrigin
   ...(await importOriginal<typeof requestsApi>()),
   fetchRequests: vi.fn(() => Promise.resolve(REQUESTS)),
   fetchRequestAssetChoices: vi.fn(() => Promise.resolve(ASSET_CHOICES)),
-  fetchRequestCompanyChoices: vi.fn(() =>
+  fetchRequestCustomerChoices: vi.fn(() =>
     Promise.resolve([{ id: "c1", name: "Narang Plastics", shipping_address: NO_ADDRESS }]),
   ),
   fetchRequestContactChoices: vi.fn(() =>
     Promise.resolve([
-      { id: "p1", name: "Priya", company: { id: "c1", name: "Narang Plastics" } },
-      { id: "p2", name: "Walk-in Ravi", company: null },
+      { id: "p1", name: "Priya", customer: { id: "c1", name: "Narang Plastics" } },
+      { id: "p2", name: "Walk-in Ravi", customer: { id: "c2", name: "Walk-in Ravi" } },
     ]),
   ),
   createRequest: vi.fn(() => Promise.resolve({ ...REQUESTS[0]!, id: "r9" })),
@@ -312,7 +312,7 @@ describe("moving a request along", () => {
 });
 
 describe("New Request, on its own page", () => {
-  it("picking the machine fills the company, contact and address", async () => {
+  it("picking the machine fills the customer, contact and address", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Request" });
 
@@ -322,7 +322,7 @@ describe("New Request, on its own page", () => {
     fireEvent.focus(document.getElementById("request-asset")!);
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang RO/ }));
 
-    expect(document.getElementById("request-company")).toHaveValue("Narang Plastics");
+    expect(document.getElementById("request-customer")).toHaveValue("Narang Plastics");
     expect(document.getElementById("request-contact")).toHaveValue("Priya");
     expect(screen.getByLabelText("City")).toHaveValue("Peenya");
     expect(screen.getByRole("list", { name: "Assets on this request" })).toHaveTextContent(
@@ -335,7 +335,7 @@ describe("New Request, on its own page", () => {
     await waitFor(() => expect(createRequest).toHaveBeenCalled());
     expect(vi.mocked(createRequest).mock.calls[0]![1]).toMatchObject({
       summary: "RO not producing water",
-      company_id: "c1",
+      customer_id: "c1",
       contact_id: "p1",
       asset_ids: ["a1"],
       raised_via: "WHATSAPP",
@@ -361,7 +361,7 @@ describe("New Request, on its own page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
 
     expect(await screen.findByText("A request needs a summary.")).toBeInTheDocument();
-    expect(screen.getByText("Pick an asset, or the company or contact who asked.")).toBeInTheDocument();
+    expect(screen.getByText("Pick an asset, or the customer or contact who asked.")).toBeInTheDocument();
     expect(createRequest).not.toHaveBeenCalled();
   });
 });
@@ -378,7 +378,7 @@ describe("Edit Request", () => {
     await waitFor(() => expect(updateRequest).toHaveBeenCalled());
     const [, requestId, input] = vi.mocked(updateRequest).mock.calls[0]!;
     expect(requestId).toBe("r1");
-    expect(input).toMatchObject({ priority: "CRITICAL", asset_ids: ["a1"], company_id: "c1" });
+    expect(input).toMatchObject({ priority: "CRITICAL", asset_ids: ["a1"], customer_id: "c1" });
   });
 
   it("a finished request is read only until it is reopened", async () => {

@@ -18,6 +18,7 @@ from django.db import IntegrityError
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
+from core.organizations.identifiers import is_valid_gstin, is_valid_pan
 from products.dms.numbering import (
     FY_ZONE,
     financial_year_label,
@@ -33,18 +34,22 @@ from .exceptions import (
 )
 from .models import (
     ADDRESS_PARTS,
+    GSTIN_TREATMENTS,
     ITEM_UNITS,
     LIVE_ORDER_STATUSES,
     AgentPayout,
     AgentPayoutAttachment,
     BankAccount,
-    Company,
     ConfirmedSite,
     Contact,
+    Customer,
+    CustomerType,
     Enquiry,
     EnquiryStatus,
     Followup,
+    GstTreatment,
     ItemType,
+    PaymentTerms,
     ProductCatalog,
     Quotation,
     QuotationItem,
@@ -66,7 +71,7 @@ logger = logging.getLogger(__name__)
 
 def _get_or_create_customer(
     *, territory_id: uuid.UUID, name: str, actor_user_id: uuid.UUID, defaults: dict
-) -> Company:
+) -> Customer:
     """
     The dealership's customer with this name (case-insensitive), created if new.
 
@@ -74,7 +79,7 @@ def _get_or_create_customer(
     unique constraint (territory_id, name) lets only one insert win, and the other
     falls back to reading the row the winner wrote.
     """
-    existing = Company.objects.filter(territory_id=territory_id, name__iexact=name).first()
+    existing = Customer.objects.filter(territory_id=territory_id, name__iexact=name).first()
     if existing:
         return existing
     # A COLLEAGUE'S CUSTOMER OF THIS NAME, which the people test hides (C72
@@ -83,48 +88,170 @@ def _get_or_create_customer(
     _assert_customer_name_free(territory_id=territory_id, name=name)
     try:
         with tenant_atomic():
-            return Company.objects.create(
+            return Customer.objects.create(
                 territory_id=territory_id, name=name, created_by_user_id=actor_user_id, **defaults
             )
     except IntegrityError:
-        existing = Company.objects.filter(territory_id=territory_id, name__iexact=name).first()
+        existing = Customer.objects.filter(territory_id=territory_id, name__iexact=name).first()
         if existing:
             return existing
         raise
 
 
-# The fields Sales -> Companies may set (2026-11-30): the company's name, email
-# and its two addresses; anything else is not the screen's to change. Its
-# contacts are their own records, attached on Sales -> Contacts.
+# THE CUSTOMER, ZOHO INVENTORY'S KIND (the owner, 2026-12-01): what New / Edit
+# Customer may set besides its contact persons. Anything else is not the
+# screen's to change.
 CUSTOMER_FIELDS = (
+    "customer_type",
     "name",
+    "company_name",
     "email",
-    *(f"{kind}_{part}" for kind in ("billing", "shipping") for part in ADDRESS_PARTS),
+    "work_phone",
+    "mobile",
+    "gst_treatment",
+    "gstin",
+    "place_of_supply",
+    "pan",
+    "payment_terms",
+    "website",
+    *(
+        f"{kind}_{part}"
+        for kind in ("billing", "shipping")
+        for part in ("attention", *ADDRESS_PARTS, "phone")
+    ),
 )
 
-#: What a contact may carry (the owner chose the minimal set).
-CONTACT_FIELDS = ("name", "email", "phone")
+#: What a contact person carries (Zoho Inventory's "Contact Persons").
+CONTACT_FIELDS = (
+    "salutation",
+    "first_name",
+    "last_name",
+    "email",
+    "work_phone",
+    "mobile",
+    "designation",
+    "department",
+)
+
+_CUSTOMER_CHOICES = {
+    "customer_type": CustomerType,
+    "gst_treatment": GstTreatment,
+    "payment_terms": PaymentTerms,
+}
 
 
 def _clean_customer_fields(fields: dict) -> dict:
-    return {key: (value or "").strip() for key, value in fields.items() if key in CUSTOMER_FIELDS}
+    """Trimmed, the codes upper-cased, the choices checked; other keys dropped."""
+    cleaned = {
+        key: (value or "").strip() for key, value in fields.items() if key in CUSTOMER_FIELDS
+    }
+    for key in ("gstin", "pan"):
+        if key in cleaned:
+            cleaned[key] = cleaned[key].upper()
+    for key, choices in _CUSTOMER_CHOICES.items():
+        value = cleaned.get(key)
+        allowed = set(choices.values) if key == "customer_type" else {"", *choices.values}
+        if value is not None and value not in allowed:
+            raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {value}.")
+    return cleaned
+
+
+def _assert_tax_details(customer: Customer) -> None:
+    """
+    A registered or SEZ customer has its GSTIN (Zoho asks for it with those
+    treatments); a GSTIN or PAN given has the right shape.
+    """
+    if customer.gst_treatment in GSTIN_TREATMENTS and not customer.gstin:
+        raise InvalidInputError(
+            message=f"A customer with GST treatment “{customer.get_gst_treatment_display()}” "
+            "needs its GSTIN."
+        )
+    if customer.gstin and not is_valid_gstin(customer.gstin):
+        raise InvalidInputError(message=f"{customer.gstin} is not a valid GSTIN.")
+    if customer.pan and not is_valid_pan(customer.pan):
+        raise InvalidInputError(message=f"{customer.pan} is not a valid PAN.")
 
 
 def _assert_customer_name_free(
     *, territory_id: uuid.UUID, name: str, except_id: uuid.UUID | None = None
 ) -> None:
     """
-    One customer per name per territory, ignoring case (the enquiry form's rule too).
+    One customer per DISPLAY NAME per territory, ignoring case (the enquiry
+    form's rule too; kept for the Customer, the owner, 2026-12-01).
 
     `all_territories`, ON PURPOSE: the clash is with EVERY customer at that
     territory, including a colleague's the people test hides (C72 piece 4; the
     owner, 2026-11-28). The refusal says only that the name is taken there.
     """
-    clash = Company.all_territories.filter(territory_id=territory_id, name__iexact=name)
+    clash = Customer.all_territories.filter(territory_id=territory_id, name__iexact=name)
     if except_id:
         clash = clash.exclude(id=except_id)
     if clash.exists():
         raise CustomerNameTakenError(name)
+
+
+def _save_contact_persons(customer: Customer, persons, actor_user_id: uuid.UUID) -> None:
+    """
+    THE CUSTOMER'S PEOPLE BECOME EXACTLY `persons` (Zoho's Contact Persons
+    table): a row with an `id` edits that person, one without adds a person, a
+    person left out is removed. Each needs a first name. ONE IS THE PRIMARY --
+    the one marked, else the first.
+
+    Removing somebody an asset or a request names is refused by name (those
+    point at the person, PROTECT); an enquiry that named them falls back to the
+    primary.
+    """
+    persons = list(persons or [])
+    existing = {str(person.id): person for person in customer.contacts.all()}
+    kept: list[Contact] = []
+    for row in persons:
+        values = {
+            key: (row.get(key) or "").strip() for key in CONTACT_FIELDS if key in row
+        }
+        person_id = str(row.get("id") or "")
+        if person_id:
+            person = existing.get(person_id)
+            if person is None:
+                raise not_found("Contact person")
+        else:
+            person = Contact(
+                customer=customer,
+                territory_id=customer.territory_id,
+                created_by_user_id=actor_user_id,
+            )
+        for key, value in values.items():
+            setattr(person, key, value)
+        if not person.first_name:
+            raise InvalidInputError(message="Every contact person needs a first name.")
+        person.is_primary = bool(row.get("is_primary")) or None
+        kept.append(person)
+
+    kept_ids = {str(person.id) for person in kept if person.pk and str(person.id) in existing}
+    for person_id, person in existing.items():
+        if person_id in kept_ids:
+            continue
+        if person.assets(manager="all_territories").exists():
+            raise ConflictError(
+                code="contact_has_assets",
+                message=f"An asset names {person.name} as its contact, so they cannot be "
+                "removed. Change that asset first.",
+            )
+        if person.service_requests(manager="all_territories").exists():
+            raise ConflictError(
+                code="contact_has_requests",
+                message=f"A service request names {person.name} as its contact, so they "
+                "cannot be removed. Change that request first.",
+            )
+        person.delete()
+
+    # One primary: the one marked (the first marked, if several), else the first.
+    primary = next((person for person in kept if person.is_primary), kept[0] if kept else None)
+    # Clear every flag first, so the unique pair never sees two primaries.
+    Contact.all_territories.filter(customer=customer).update(is_primary=None)
+    for person in kept:
+        person.is_primary = True if person is primary else None
+        person.updated_by_user_id = actor_user_id
+        person.save()
 
 
 @tenant_atomic
@@ -132,23 +259,29 @@ def create_customer(
     *,
     territory_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    contact_persons=(),
     **fields,
-) -> Company:
-    """Sales -> Companies -> New Company: a company filed at `territory_id`."""
+) -> Customer:
+    """
+    Sales -> Customers -> New Customer, filed at `territory_id`: a Business or
+    an Individual, with its contact persons (the first is the primary unless
+    another is marked).
+    """
     cleaned = _clean_customer_fields(fields)
     name = cleaned.get("name", "")
     if not name:
-        raise InvalidInputError(message="A customer needs a name.")
+        raise InvalidInputError(message="A customer needs a display name.")
     _assert_customer_name_free(territory_id=territory_id, name=name)
+    customer = Customer(territory_id=territory_id, created_by_user_id=actor_user_id, **cleaned)
+    _assert_tax_details(customer)
     try:
         with tenant_atomic():
-            company = Company.objects.create(
-                territory_id=territory_id, created_by_user_id=actor_user_id, **cleaned
-            )
+            customer.save()
     except IntegrityError:
         # The same name created at the same moment by somebody else.
         raise CustomerNameTakenError(name) from None
-    return company
+    _save_contact_persons(customer, contact_persons, actor_user_id)
+    return customer
 
 
 @tenant_atomic
@@ -156,179 +289,77 @@ def update_customer(
     *,
     customer_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    contact_persons=None,
     **fields,
-) -> Company:
+) -> Customer:
     """
-    Sales -> Customers -> Edit. Changes the customer only: enquiries and quotes
-    keep the details they were written with (they are snapshots, on purpose).
+    Sales -> Customers -> Edit. Changes the customer (and, when sent, its
+    contact persons) only: enquiries, quotes and orders keep the details they
+    were written with -- they are snapshots, on purpose -- and documents keep
+    the payment terms they were made with.
     """
-    customer = Company.objects.filter(id=customer_id).first()
+    customer = Customer.objects.filter(id=customer_id).first()
     if not customer:
         raise not_found("Customer")
     cleaned = _clean_customer_fields(fields)
     if "name" in cleaned:
         if not cleaned["name"]:
-            raise InvalidInputError(message="A customer needs a name.")
+            raise InvalidInputError(message="A customer needs a display name.")
         _assert_customer_name_free(
             territory_id=customer.territory_id, name=cleaned["name"], except_id=customer.id
         )
     for key, value in cleaned.items():
         setattr(customer, key, value)
+    _assert_tax_details(customer)
     customer.updated_by_user_id = actor_user_id
     try:
         with tenant_atomic():
             customer.save()
     except IntegrityError:
         raise CustomerNameTakenError(cleaned.get("name", customer.name)) from None
+    if contact_persons is not None:
+        _save_contact_persons(customer, contact_persons, actor_user_id)
     return customer
 
 
 def _get_contact(contact_id: uuid.UUID | str | None) -> Contact | None:
-    """A contact the person may see; another territory's or a colleague's is not found."""
+    """
+    A contact person the person may see: one of a customer they may see (a
+    contact person is seen with its customer). Anything else is not found.
+    """
     if not contact_id:
         return None
-    contact = Contact.objects.filter(id=contact_id).first()
+    contact = (
+        Contact.objects.select_related("customer")
+        .filter(id=contact_id, customer__in=Customer.objects.all())
+        .first()
+    )
     if contact is None:
         raise not_found("Contact")
     return contact
 
 
-def _get_company(company_id: uuid.UUID | str | None) -> Company | None:
-    if not company_id:
+def _get_customer(customer_id: uuid.UUID | str | None) -> Customer | None:
+    if not customer_id:
         return None
-    company = Company.objects.filter(id=company_id).first()
-    if company is None:
-        raise not_found("Company")
-    return company
+    customer = Customer.objects.filter(id=customer_id).first()
+    if customer is None:
+        raise not_found("Customer")
+    return customer
 
 
-def _assert_party(customer: Company | None, contact: Contact | None) -> None:
+def _assert_party(customer: Customer | None, contact: Contact | None) -> None:
     """
-    AN ENQUIRY IS FOR A COMPANY, A CONTACT, OR BOTH (the owner, 2026-11-30): at
-    least one; with both, the contact is attached to that company.
+    AN ENQUIRY IS FOR A CUSTOMER (the owner, 2026-12-01), and may name one of
+    its contact persons.
     """
-    if customer is None and contact is None:
-        raise InvalidInputError(message="Choose the company or the contact this enquiry is for.")
-    if customer is not None and contact is not None and contact.company_id != customer.id:
+    if customer is None:
+        raise InvalidInputError(message="Choose the customer this enquiry is for.")
+    if contact is not None and contact.customer_id != customer.id:
         raise InvalidInputError(
-            message=f"{contact.name} is not attached to {customer.name}. "
-            "Attach the contact to the company on Sales -> Contacts, or pick one of its contacts.",
+            message=f"{contact.name} is not a contact person of {customer.name}.",
             contact_id=str(contact.id),
         )
-
-
-# ---------------------------------------------------------------------------
-# Contacts (Sales -> Contacts, 2026-11-30): their own records, attached to a company
-# ---------------------------------------------------------------------------
-
-
-def _clean_contact_fields(fields: dict) -> dict:
-    return {key: (value or "").strip() for key, value in fields.items() if key in CONTACT_FIELDS}
-
-
-@tenant_atomic
-def create_contact(
-    *,
-    territory_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    company_id: uuid.UUID | None = None,
-    **fields,
-) -> Contact:
-    """New Contact: a person, attached to a company or to none."""
-    cleaned = _clean_contact_fields(fields)
-    if not cleaned.get("name"):
-        raise InvalidInputError(message="A contact needs a name.")
-    return Contact.objects.create(
-        territory_id=territory_id,
-        company=_get_company(company_id),
-        created_by_user_id=actor_user_id,
-        **cleaned,
-    )
-
-
-@tenant_atomic
-def update_contact(
-    *, contact_id: uuid.UUID, actor_user_id: uuid.UUID, **fields
-) -> Contact:
-    """
-    Edit a contact, including attaching it to a company (`company_id`, null
-    detaches). Refused while an enquiry for another company names it: the
-    enquiry's contact must stay attached to the enquiry's company.
-    """
-    contact = _get_contact(contact_id)
-    if "company_id" in fields:
-        company = _get_company(fields.pop("company_id"))
-        if company != contact.company:
-            clash = Enquiry.all_territories.filter(contact=contact, customer__isnull=False)
-            if company is not None:
-                clash = clash.exclude(customer=company)
-            if clash.exists():
-                raise ConflictError(
-                    code="contact_on_enquiries",
-                    message=f"{contact.name} is the contact of enquiries for "
-                    f"{contact.company.name if contact.company else 'another company'}. "
-                    "Change those enquiries first.",
-                )
-            # The same rule for assets (Services, 2026-12-01). Read through the
-            # reverse relation: Sales may not import Site Services' models.
-            asset_clash = contact.assets(manager="all_territories").filter(company__isnull=False)
-            request_clash = contact.service_requests(manager="all_territories").filter(
-                company__isnull=False
-            )
-            if company is not None:
-                asset_clash = asset_clash.exclude(company=company)
-                request_clash = request_clash.exclude(company=company)
-            if asset_clash.exists():
-                raise ConflictError(
-                    code="contact_on_assets",
-                    message=f"{contact.name} is the contact of assets of "
-                    f"{contact.company.name if contact.company else 'another company'}. "
-                    "Change those assets first.",
-                )
-            if request_clash.exists():
-                raise ConflictError(
-                    code="contact_on_requests",
-                    message=f"{contact.name} is the contact of service requests of "
-                    f"{contact.company.name if contact.company else 'another company'}. "
-                    "Change those requests first.",
-                )
-            contact.company = company
-    cleaned = _clean_contact_fields(fields)
-    if "name" in cleaned and not cleaned["name"]:
-        raise InvalidInputError(message="A contact needs a name.")
-    for key, value in cleaned.items():
-        setattr(contact, key, value)
-    contact.updated_by_user_id = actor_user_id
-    contact.save()
-    return contact
-
-
-@tenant_atomic
-def delete_contact(*, contact_id: uuid.UUID) -> None:
-    """
-    Delete a contact. Refused while an enquiry is for this contact alone (it
-    would be for nobody); enquiries that also have a company just lose it.
-    """
-    contact = _get_contact(contact_id)
-    if Enquiry.all_territories.filter(contact=contact, customer__isnull=True).exists():
-        raise ConflictError(
-            code="contact_in_use",
-            message=f"An enquiry is for {contact.name} alone, so the contact cannot be deleted.",
-        )
-    # An asset's contact is PROTECTed: refuse by name, never a bare ProtectedError.
-    if contact.assets(manager="all_territories").exists():
-        raise ConflictError(
-            code="contact_has_assets",
-            message=f"An asset names {contact.name} as its contact, so the contact cannot be "
-            "deleted. Change or delete that asset first.",
-        )
-    if contact.service_requests(manager="all_territories").exists():
-        raise ConflictError(
-            code="contact_has_requests",
-            message=f"A service request names {contact.name} as its contact, so the contact "
-            "cannot be deleted. Change that request first.",
-        )
-    contact.delete()
 
 
 @tenant_atomic
@@ -349,10 +380,11 @@ def create_enquiry(
     """
     Record a new enquiry, and its initial followup.
 
-    FOR A COMPANY, A CONTACT, OR BOTH (2026-11-30). The company is picked
-    (`customer_id`) or named (`customer_name`: the company of that name at the
-    territory, made if new); the contact is picked (`contact_id`). A contact
-    attached to a company brings that company when none is given.
+    FOR A CUSTOMER (the owner, 2026-12-01). The customer is picked
+    (`customer_id`) or named (`customer_name`: the customer of that display name
+    at the territory, made -- as a Business -- if new); one of its contact
+    persons may be picked (`contact_id`), and a contact picked alone brings its
+    customer.
     """
     clean_name = (customer_name or "").strip()
     contact = _get_contact(contact_id)
@@ -362,7 +394,7 @@ def create_enquiry(
         # everything below it. The manager applies that wall, so another
         # dealership's customer is "not found", as on every other record. The
         # customer may sit elsewhere in the person's area than the enquiry.
-        customer = Company.objects.filter(id=customer_id).first()
+        customer = Customer.objects.filter(id=customer_id).first()
         if not customer:
             raise not_found("Customer")
     elif clean_name:
@@ -373,7 +405,7 @@ def create_enquiry(
             defaults={},
         )
     else:
-        customer = contact.company if contact is not None else None
+        customer = contact.customer if contact is not None else None
     _assert_party(customer, contact)
 
     lead_fee_status = "DUE" if lead_fee and float(lead_fee) > 0 else "NONE"
@@ -448,11 +480,11 @@ def update_enquiry(
             "Void the order first.",
         )
     if customer_given:
-        customer = _get_company(customer_id)
+        customer = _get_customer(customer_id)
         if customer != enquiry.customer:
             enquiry.customer = customer
-            # A contact of the old company is not one of the new one's.
-            if not contact_given and enquiry.contact and enquiry.contact.company != customer:
+            # A contact person of the old customer is not one of the new one's.
+            if not contact_given and enquiry.contact and enquiry.contact.customer_id != customer.id:
                 enquiry.contact = None
     if contact_given:
         enquiry.contact = _get_contact(contact_id)
@@ -1356,6 +1388,7 @@ ORDER_EDITABLE = (
     "shipping_pincode",
     "amc_type",
     "service_interval",
+    "payment_terms",
     "amc_start",
     "amc_end",
     "terms",
@@ -1453,7 +1486,9 @@ def create_sales_order(
         email=quote.to_email
         or (contact.email if contact else "")
         or (customer.email if customer else ""),
-        gst=quote.to_gst,
+        gst=quote.to_gst or customer.gstin,
+        # The customer's payment terms, COPIED (2026-12-01): the order keeps its own.
+        payment_terms=customer.payment_terms,
         # The company's two addresses (2026-11-30); the quote's typed one wins for billing.
         billing_address=quote.to_address or (customer.address("billing") if customer else ""),
         shipping_address=(

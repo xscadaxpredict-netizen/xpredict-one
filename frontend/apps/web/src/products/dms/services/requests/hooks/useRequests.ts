@@ -10,7 +10,7 @@ import {
   createRequest,
   deleteRequest,
   fetchRequestAssetChoices,
-  fetchRequestCompanyChoices,
+  fetchRequestCustomerChoices,
   fetchRequestContactChoices,
   fetchRequests,
   setRequestStatus,
@@ -49,10 +49,10 @@ export function useRequestAssetChoices(search: string) {
   });
 }
 
-export function useRequestCompanyChoices(search: string) {
+export function useRequestCustomerChoices(search: string) {
   return useOrgQuery({
-    key: requestKeys.choices("company", search.trim()),
-    queryFn: (orgSlug) => fetchRequestCompanyChoices(orgSlug, search.trim()),
+    key: requestKeys.choices("customer", search.trim()),
+    queryFn: (orgSlug) => fetchRequestCustomerChoices(orgSlug, search.trim()),
     placeholderData: keepPreviousData,
   });
 }

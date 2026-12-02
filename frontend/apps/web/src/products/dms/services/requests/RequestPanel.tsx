@@ -126,7 +126,7 @@ function DetailsTab({ req }: { req: ServiceRequest }) {
           Customer
         </h3>
         <dl className={styles.details}>
-          <Fact label="Company">{req.company?.name}</Fact>
+          <Fact label="Company">{req.customer?.name}</Fact>
           <Fact label="Contact">{req.contact?.name}</Fact>
           <Fact label="Assets" wide>
             {req.assets.length

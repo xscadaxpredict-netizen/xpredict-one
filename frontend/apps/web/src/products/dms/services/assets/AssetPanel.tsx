@@ -4,7 +4,7 @@
  * a fixed tab row, the tab scrolling.
  *
  *   Details   the machine (item, serial number, status, installed, warranty),
- *             whose it is (company, contact), where it stands (address), notes
+ *             whose it is (customer, contact), where it stands (address), notes
  *
  * Visits, AMC plans and service history join as their own tabs when they are
  * built.
@@ -146,7 +146,7 @@ export function AssetPanel({ asset, menu, onClose }: AssetPanelProps) {
                   Customer
                 </h3>
                 <dl className={styles.details}>
-                  <Fact label="Company">{asset.company?.name}</Fact>
+                  <Fact label="Company">{asset.customer?.name}</Fact>
                   <Fact label="Contact">{asset.contact?.name}</Fact>
                   <Fact label="Address" wide>
                     {formatAddress(asset.address)}

@@ -48,7 +48,8 @@ class TestPermissions:
         """
         # 122: Services -> Assets' four (`0032`, 2026-12-01).
         # 127: Services -> Requests' five (`0033`, 2026-12-01).
-        assert Permission.objects.count() == 127
+        # 123: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
+        assert Permission.objects.count() == 123
 
     def test_split_by_app_as_decided(self):
         """
@@ -69,7 +70,8 @@ class TestPermissions:
         assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 23
         # 98: Services -> Assets' four (`0032`, 2026-12-01).
         # 103: Services -> Requests' five (`0033`, 2026-12-01).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 103
+        # 99: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 99
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):

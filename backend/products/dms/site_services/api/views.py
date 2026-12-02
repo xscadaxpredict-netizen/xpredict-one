@@ -15,8 +15,8 @@ from shared.base_models import people_scope, territory_scope
 from .. import selectors, services
 from ..models import Asset, RequestStatus, ServiceReport, ServiceRequest
 from .serializers import (
-    AssetCompanyChoiceSerializer,
     AssetContactChoiceSerializer,
+    AssetCustomerChoiceSerializer,
     AssetItemChoiceSerializer,
     AssetRecordSerializer,
     AssetWriteSerializer,
@@ -503,7 +503,7 @@ class PublicServiceReportSignView(APIView):
 class AssetListView(TenantAPIView):
     """
     Services -> Assets. GET: the list (`search`, `status`, `item_id`,
-    `company_id`, `contact_id`). POST: New Asset, filed where the person files.
+    `customer_id`, `contact_id`). POST: New Asset, filed where the person files.
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.asset.view"]
@@ -515,7 +515,7 @@ class AssetListView(TenantAPIView):
             search=params.get("search", "").strip(),
             status=params.get("status", ""),
             item_id=params.get("item_id") or None,
-            company_id=params.get("company_id") or None,
+            customer_id=params.get("customer_id") or None,
             contact_id=params.get("contact_id") or None,
         )
         return Response(AssetRecordSerializer(assets, many=True).data)
@@ -565,7 +565,7 @@ class AssetDetailView(TenantAPIView):
 
 class AssetChoicesView(TenantAPIView):
     """
-    The asset form's pickers: `kind` = item | company | contact, `search`.
+    The asset form's pickers: `kind` = item | customer | contact, `search`.
     On `dms.asset.view` -- whoever may add or edit an asset holds it (C79 rule
     5) and may not hold `dms.item.view` / `dms.customer.view`.
     """
@@ -574,7 +574,7 @@ class AssetChoicesView(TenantAPIView):
 
     PICKERS: ClassVar[dict] = {
         "item": (selectors.asset_item_choices, AssetItemChoiceSerializer),
-        "company": (selectors.asset_company_choices, AssetCompanyChoiceSerializer),
+        "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer),
         "contact": (selectors.asset_contact_choices, AssetContactChoiceSerializer),
     }
 
@@ -593,7 +593,7 @@ class AssetChoicesView(TenantAPIView):
 
 class RequestListView(TenantAPIView):
     """
-    Services -> Requests. GET: the list (`search`, `status`, `company_id`,
+    Services -> Requests. GET: the list (`search`, `status`, `customer_id`,
     `contact_id`, `asset_id`). POST: New Request, filed where the person files.
     """
 
@@ -605,7 +605,7 @@ class RequestListView(TenantAPIView):
         rows = selectors.list_requests(
             search=params.get("search", "").strip(),
             status=params.get("status", ""),
-            company_id=params.get("company_id") or None,
+            customer_id=params.get("customer_id") or None,
             contact_id=params.get("contact_id") or None,
             asset_id=params.get("asset_id") or None,
         )
@@ -686,7 +686,7 @@ class RequestStatusView(TenantAPIView):
 
 class RequestChoicesView(TenantAPIView):
     """
-    The request form's pickers: `kind` = asset | company | contact, `search`.
+    The request form's pickers: `kind` = asset | customer | contact, `search`.
     On `dms.request.view`: whoever raises requests may not hold
     `dms.asset.view` or `dms.customer.view`. An asset brings its customer and
     address, so picking one fills the rest (the owner, 2026-12-01).
@@ -696,7 +696,7 @@ class RequestChoicesView(TenantAPIView):
 
     PICKERS: ClassVar[dict] = {
         "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
-        "company": (selectors.asset_company_choices, AssetCompanyChoiceSerializer),
+        "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer),
         "contact": (selectors.asset_contact_choices, AssetContactChoiceSerializer),
     }
 

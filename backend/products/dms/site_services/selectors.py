@@ -17,9 +17,9 @@ import uuid
 from django.db.models import Max, Q, QuerySet
 
 from products.dms.sales.models import (
-    Company,
     ConfirmedSite,
     Contact,
+    Customer,
     EnquiryStatus,
     ItemType,
     ProductCatalog,
@@ -50,21 +50,21 @@ def list_assets(
     search: str = "",
     status: str = "",
     item_id: uuid.UUID | str | None = None,
-    company_id: uuid.UUID | str | None = None,
+    customer_id: uuid.UUID | str | None = None,
     contact_id: uuid.UUID | str | None = None,
 ) -> QuerySet[Asset]:
     """
     Every asset the person may see (both walls are the manager's), by name.
     `status` ACTIVE / INACTIVE narrows it ("" = all); `search` matches the name,
-    serial number, item, company or contact.
+    serial number, item, customer or contact.
     """
-    qs = Asset.objects.select_related("item", "company", "contact").order_by("name")
+    qs = Asset.objects.select_related("item", "customer", "contact").order_by("name")
     if status in AssetStatus.values:
         qs = qs.filter(status=status)
     if item_id:
         qs = qs.filter(item_id=item_id)
-    if company_id:
-        qs = qs.filter(company_id=company_id)
+    if customer_id:
+        qs = qs.filter(customer_id=customer_id)
     if contact_id:
         qs = qs.filter(contact_id=contact_id)
     if search:
@@ -72,8 +72,9 @@ def list_assets(
             Q(name__icontains=search)
             | Q(serial_number__icontains=search)
             | Q(item__name__icontains=search)
-            | Q(company__name__icontains=search)
-            | Q(contact__name__icontains=search)
+            | Q(customer__name__icontains=search)
+            | Q(contact__first_name__icontains=search)
+            | Q(contact__last_name__icontains=search)
         )
     return qs
 
@@ -86,7 +87,7 @@ def list_requests(
     *,
     search: str = "",
     status: str = "",
-    company_id: uuid.UUID | str | None = None,
+    customer_id: uuid.UUID | str | None = None,
     contact_id: uuid.UUID | str | None = None,
     asset_id: uuid.UUID | str | None = None,
 ) -> QuerySet[ServiceRequest]:
@@ -94,17 +95,17 @@ def list_requests(
     Services -> Requests (2026-12-01): every request the person may see (both
     walls are the manager's), newest first, with its customer and assets.
     `status` narrows it ("" = all); `search` matches the number, summary,
-    company, contact, an asset's name or serial number, or the city.
+    customer, contact, an asset's name or serial number, or the city.
     """
     qs = (
-        ServiceRequest.objects.select_related("company", "contact")
+        ServiceRequest.objects.select_related("customer", "contact")
         .prefetch_related("request_assets__asset__item")
         .order_by("-created_at")
     )
     if status in RequestStatus.values:
         qs = qs.filter(status=status)
-    if company_id:
-        qs = qs.filter(company_id=company_id)
+    if customer_id:
+        qs = qs.filter(customer_id=customer_id)
     if contact_id:
         qs = qs.filter(contact_id=contact_id)
     if asset_id:
@@ -113,8 +114,9 @@ def list_requests(
         qs = qs.filter(
             Q(request_no__icontains=search)
             | Q(summary__icontains=search)
-            | Q(company__name__icontains=search)
-            | Q(contact__name__icontains=search)
+            | Q(customer__name__icontains=search)
+            | Q(contact__first_name__icontains=search)
+            | Q(contact__last_name__icontains=search)
             | Q(request_assets__asset__name__icontains=search)
             | Q(request_assets__asset__serial_number__icontains=search)
             | Q(city__icontains=search)
@@ -133,15 +135,16 @@ def request_asset_choices(*, search: str = "") -> QuerySet[Asset]:
     """
     qs = (
         Asset.objects.filter(status=AssetStatus.ACTIVE)
-        .select_related("item", "company", "contact")
+        .select_related("item", "customer", "contact")
         .order_by("name")
     )
     if search:
         qs = qs.filter(
             Q(name__icontains=search)
             | Q(serial_number__icontains=search)
-            | Q(company__name__icontains=search)
-            | Q(contact__name__icontains=search)
+            | Q(customer__name__icontains=search)
+            | Q(contact__first_name__icontains=search)
+            | Q(contact__last_name__icontains=search)
         )
     return qs[:PICKER_LIMIT]
 
@@ -154,19 +157,30 @@ def asset_item_choices(*, search: str = "") -> QuerySet[ProductCatalog]:
     return qs[:PICKER_LIMIT]
 
 
-def asset_company_choices(*, search: str = "") -> QuerySet[Company]:
-    """The companies the person may see, for the asset form's company picker."""
-    qs = Company.objects.order_by("name")
+def asset_customer_choices(*, search: str = "") -> QuerySet[Customer]:
+    """The customers the person may see, for the asset form's customer picker."""
+    qs = Customer.objects.order_by("name")
     if search:
         qs = qs.filter(name__icontains=search)
     return qs[:PICKER_LIMIT]
 
 
 def asset_contact_choices(*, search: str = "") -> QuerySet[Contact]:
-    """The contacts the person may see, with their company, for the contact picker."""
-    qs = Contact.objects.select_related("company").order_by("name")
+    """
+    The contact persons of every customer the person may see (a contact person
+    is seen with its customer), each with its customer, for the contact picker.
+    """
+    qs = (
+        Contact.objects.select_related("customer")
+        .filter(customer__in=Customer.objects.all())
+        .order_by("first_name", "last_name")
+    )
     if search:
-        qs = qs.filter(Q(name__icontains=search) | Q(company__name__icontains=search))
+        qs = qs.filter(
+            Q(first_name__icontains=search)
+            | Q(last_name__icontains=search)
+            | Q(customer__name__icontains=search)
+        )
     return qs[:PICKER_LIMIT]
 
 

@@ -18,7 +18,7 @@ import type { Enquiry, Quotation } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { contactPerson, CUSTOMER_EXTRAS, me, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -56,9 +56,10 @@ function enquiry(overrides: Partial<Enquiry>): Enquiry {
       id: "c1",
       name: "Acme Foods",
       email: "",
-      billing_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
-      shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
-      contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
+      ...CUSTOMER_EXTRAS,
+      billing_address: { attention: "", street1: "", street2: "", city: "", state: "", zip_code: "", country: "", phone: "" },
+      shipping_address: { attention: "", street1: "", street2: "", city: "", state: "", zip_code: "", country: "", phone: "" },
+      contacts: [contactPerson("ct-Ravi", "Ravi", "", "9000000001")],
       created_at: "",
     },
     remarks: "",

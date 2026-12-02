@@ -12,11 +12,11 @@ import type * as authApi from "../api/auth";
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
 import type * as sitesApi from "../../products/dms/site-services/api/siteServices";
 import type { Enquiry } from "../../products/dms/sales/api/types";
-import { fetchProductPresets } from "../../products/dms/sales/api/enquiries";
+import { fetchEnquiries, fetchProductPresets } from "../../products/dms/sales/api/enquiries";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { contactPerson, CUSTOMER_EXTRAS, me, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -34,9 +34,10 @@ const ENQUIRY: Enquiry = {
     id: "c1",
     name: "Acme Foods",
     email: "",
-    billing_address: { street1: "Rajajinagar", street2: "", city: "", state: "", zip_code: "560010", country: "" },
-    shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
-    contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
+    ...CUSTOMER_EXTRAS,
+    billing_address: { attention: "", street1: "Rajajinagar", street2: "", city: "", state: "", zip_code: "560010", country: "", phone: "" },
+    shipping_address: { attention: "", street1: "", street2: "", city: "", state: "", zip_code: "", country: "", phone: "" },
+    contacts: [contactPerson("ct-Ravi", "Ravi", "", "9000000001")],
     created_at: "",
   },
   remarks: "",
@@ -105,6 +106,29 @@ describe("the quote form, opened from an enquiry", () => {
     // The enquiry is fixed by the page: no picker, and no box above the form any more.
     expect(within(details).queryByText(/Select Enquiry/)).not.toBeInTheDocument();
     expect(screen.queryByText("Quotation for enquiry")).not.toBeInTheDocument();
+  });
+
+  it("starts the To block from the customer's email, GSTIN and place of supply", async () => {
+    vi.mocked(fetchEnquiries).mockResolvedValueOnce([
+      {
+        ...ENQUIRY,
+        customer: {
+          ...ENQUIRY.customer,
+          email: "accounts@acme.example",
+          gstin: "29AABCU9603R1ZJ",
+          place_of_supply: "Karnataka",
+        },
+      },
+    ]);
+    renderRoute({
+      path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
+      children: screens,
+    });
+    await screen.findByRole("heading", { level: 1, name: "New Quote" });
+
+    expect(await screen.findByDisplayValue("29AABCU9603R1ZJ")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("accounts@acme.example")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Karnataka")).toBeInTheDocument();
   });
 
   it("keeps the same Reference when the type is changed to AMC", async () => {

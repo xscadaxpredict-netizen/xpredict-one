@@ -4,7 +4,7 @@ permissions.
 
 `site-services/requests/` lists and raises, `requests/<id>/` reads, edits and
 deletes, `requests/<id>/status/` moves one along, `requests/choices/<asset|
-company|contact>/` feeds the form. `dms.request.*` are held by NO built-in role
+customer|contact>/` feeds the form. `dms.request.*` are held by NO built-in role
 -- the owner alone at first -- so these tests give them through an
 organisation's own roles.
 
@@ -32,7 +32,7 @@ from core.organizations.models import (
 )
 from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Permission, Role, RoleLevel, RolePermission
-from products.dms.sales.models import Company, Contact, ItemType, ProductCatalog
+from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
 from products.dms.site_services import services
 from shared.base_models import people_scope, territory_scope
 
@@ -129,16 +129,17 @@ def world():
         ro = ProductCatalog.all_territories.create(
             name="RO Plant 1000 LPH", item_type=ItemType.GOODS
         )
-        narang = Company.all_territories.create(
+        narang = Customer.all_territories.create(
             territory_id=dealer_a.id, created_by_user_id=desk_id, name="Narang Plastics",
             shipping_city="Bengaluru",
         )
         priya = Contact.all_territories.create(
-            territory_id=dealer_a.id, created_by_user_id=desk_id, name="Priya", company=narang
+            territory_id=dealer_a.id, created_by_user_id=desk_id, first_name="Priya",
+            customer=narang, is_primary=True,
         )
         machine = services.create_asset(
             territory_id=dealer_a.id, actor_user_id=desk_id, item_id=ro.id,
-            company_id=narang.id, contact_id=priya.id, name="Narang RO - Peenya",
+            customer_id=narang.id, contact_id=priya.id, name="Narang RO - Peenya",
             serial_number="RO1K-0042", street1="Unit 2", city="Peenya",
         )
         return narang, priya, machine
@@ -180,7 +181,7 @@ class TestRaiseARequest:
         body = response.json()
         assert body["request_no"].startswith("REQ/DLA/")
         assert body["territory_id"] == str(world["a"].id)
-        assert body["company"]["name"] == "Narang Plastics"
+        assert body["customer"]["name"] == "Narang Plastics"
         assert body["contact"]["name"] == "Priya"
         assert body["assets"] == [
             {
@@ -216,7 +217,7 @@ class TestRaiseARequest:
 class TestTheList:
     def test_filters_by_status_and_searches(self, world):
         first = _raise(world).json()
-        _raise(world, summary="Low pressure", asset_ids=[], company_id=str(world["narang"].id))
+        _raise(world, summary="Low pressure", asset_ids=[], customer_id=str(world["narang"].id))
         _move(world, world["desk_a"], first["id"], "IN_PROGRESS")
         client = _as(world["desk_a"])
 
@@ -333,7 +334,7 @@ class TestThePickers:
                 "name": "Narang RO - Peenya",
                 "serial_number": "RO1K-0042",
                 "item_name": "RO Plant 1000 LPH",
-                "company": {"id": str(world["narang"].id), "name": "Narang Plastics"},
+                "customer": {"id": str(world["narang"].id), "name": "Narang Plastics"},
                 "contact": {"id": str(world["priya"].id), "name": "Priya"},
                 "address": {
                     "street1": "Unit 2",
@@ -356,7 +357,7 @@ class TestThePickers:
 
     def test_companies_and_contacts_are_offered(self, world):
         client = _as(world["desk_a"])
-        companies = client.get(f"{world['base']}/choices/company/").json()
+        companies = client.get(f"{world['base']}/choices/customer/").json()
         contacts = client.get(f"{world['base']}/choices/contact/").json()
         assert [row["name"] for row in companies] == ["Narang Plastics"]
         assert [row["name"] for row in contacts] == ["Priya"]

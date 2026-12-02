@@ -24,7 +24,7 @@ from conftest import TEST_TENANT_ALIAS, add_dealer
 from core.organizations.models import Organization, OrganizationStatus
 from products.dms.numbering import FY_ZONE, financial_year_label
 from products.dms.sales import services as sales
-from products.dms.sales.models import Company, Contact, ItemType, ProductCatalog
+from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
 from products.dms.site_services import services
 from products.dms.site_services.models import (
     AssetStatus,
@@ -65,7 +65,7 @@ def world():
     here = add_dealer(organization=org, name="Peenya Dealer", code="PNY")
     elsewhere = add_dealer(organization=org, name="Hosur Dealer", code="HSR")
     ro = ProductCatalog.all_territories.create(name="RO Plant 1000 LPH", item_type=ItemType.GOODS)
-    narang = Company.all_territories.create(
+    narang = Customer.all_territories.create(
         territory_id=here.id,
         created_by_user_id=ME,
         name="Narang Plastics",
@@ -74,16 +74,22 @@ def world():
         shipping_zip_code="560058",
     )
     priya = Contact.all_territories.create(
-        territory_id=here.id, created_by_user_id=ME, name="Priya", company=narang
+        territory_id=here.id, created_by_user_id=ME, first_name="Priya", customer=narang
+    )
+    # An INDIVIDUAL customer (2026-12-01: no contacts alone any more).
+    walk_in = Customer.all_territories.create(
+        territory_id=here.id, created_by_user_id=ME, name="Walk-in Ravi",
+        customer_type="INDIVIDUAL",
     )
     ravi = Contact.all_territories.create(
-        territory_id=here.id, created_by_user_id=ME, name="Walk-in Ravi"
+        territory_id=here.id, created_by_user_id=ME, first_name="Ravi", customer=walk_in,
+        is_primary=True,
     )
     peenya_ro = services.create_asset(
         territory_id=here.id,
         actor_user_id=ME,
         item_id=ro.id,
-        company_id=narang.id,
+        customer_id=narang.id,
         contact_id=priya.id,
         name="Narang RO - Peenya",
         street1="Unit 2",
@@ -93,6 +99,7 @@ def world():
         territory_id=here.id,
         actor_user_id=ME,
         item_id=ro.id,
+        customer_id=walk_in.id,
         contact_id=ravi.id,
         name="Ravi's RO",
         city="Hosur",
@@ -102,6 +109,7 @@ def world():
         "elsewhere": elsewhere,
         "narang": narang,
         "priya": priya,
+        "walk_in": walk_in,
         "ravi": ravi,
         "peenya_ro": peenya_ro,
         "ravis_ro": ravis_ro,
@@ -113,7 +121,7 @@ def _request(world, **overrides) -> ServiceRequest:
         "territory_id": world["here"].id,
         "actor_user_id": ME,
         "summary": "RO not producing water",
-        "company_id": world["narang"].id,
+        "customer_id": world["narang"].id,
     }
     data.update(overrides)
     return services.create_request(**data)
@@ -170,9 +178,9 @@ class TestNewRequest:
 
 class TestTheCustomer:
     def test_picking_an_asset_fills_the_customer_and_the_address(self, world):
-        made = _request(world, company_id=None, asset_ids=[world["peenya_ro"].id])
+        made = _request(world, customer_id=None, asset_ids=[world["peenya_ro"].id])
 
-        assert made.company == world["narang"]
+        assert made.customer == world["narang"]
         assert made.contact == world["priya"]
         assert (made.street1, made.city) == ("Unit 2", "Peenya")
         assert [link.asset for link in made.request_assets.all()] == [world["peenya_ro"]]
@@ -185,27 +193,28 @@ class TestTheCustomer:
         made = _request(world, asset_ids=[world["peenya_ro"].id], city="Whitefield")
         assert (made.street1, made.city) == ("", "Whitefield")
 
-    def test_may_be_a_contact_alone_with_their_asset(self, world):
+    def test_may_be_an_individuals_with_their_asset(self, world):
         made = _request(
-            world, company_id=None, contact_id=world["ravi"].id, asset_ids=[world["ravis_ro"].id]
+            world, customer_id=world["walk_in"].id, asset_ids=[world["ravis_ro"].id]
         )
-        assert made.company is None
+        assert made.customer == world["walk_in"]
         assert made.party_name == "Walk-in Ravi"
+
+    def test_a_contact_person_picked_alone_brings_its_customer(self, world):
+        made = _request(world, customer_id=None, contact_id=world["ravi"].id)
+        assert made.customer == world["walk_in"]
 
     def test_needs_a_customer_or_an_asset(self, world):
         with pytest.raises(InvalidInputError):
-            _request(world, company_id=None)
+            _request(world, customer_id=None)
 
     def test_another_customers_asset_is_refused(self, world):
         with pytest.raises(InvalidInputError):
             _request(world, asset_ids=[world["ravis_ro"].id])
 
-    def test_a_company_asset_is_not_the_contact_alones(self, world):
+    def test_the_contact_must_be_one_of_the_customers_people(self, world):
         with pytest.raises(InvalidInputError):
-            _request(
-                world, company_id=None, contact_id=world["ravi"].id,
-                asset_ids=[world["peenya_ro"].id],
-            )
+            _request(world, contact_id=world["ravi"].id)
 
     def test_an_inactive_asset_is_refused(self, world):
         services.update_asset(
@@ -301,31 +310,18 @@ class TestWhatARequestProtects:
             services.delete_asset(asset_id=world["peenya_ro"].id)
         assert refused.value.code == "asset_on_requests"
 
-    def test_a_contact_it_names_cannot_be_deleted(self, world):
-        _request(world, company_id=None, contact_id=world["ravi"].id)
-        with pytest.raises(ConflictError) as refused:
-            sales.delete_contact(contact_id=world["ravi"].id)
-        # Ravi's asset is checked first; either way it is a named refusal.
-        assert refused.value.code in {"contact_has_assets", "contact_has_requests"}
-
-    def test_a_contact_named_only_on_a_request_cannot_be_deleted(self, world):
-        lone = Contact.all_territories.create(
-            territory_id=world["here"].id, created_by_user_id=ME, name="Lone"
+    def test_its_contact_person_cannot_be_removed_from_the_customer(self, world):
+        lone = Customer.all_territories.create(
+            territory_id=world["here"].id, created_by_user_id=ME, name="Lone Co"
         )
-        _request(world, company_id=None, contact_id=lone.id)
+        person = Contact.all_territories.create(
+            territory_id=world["here"].id, created_by_user_id=ME, first_name="Lone",
+            customer=lone, is_primary=True,
+        )
+        _request(world, customer_id=lone.id, contact_id=person.id)
         with pytest.raises(ConflictError) as refused:
-            sales.delete_contact(contact_id=lone.id)
+            sales.update_customer(customer_id=lone.id, actor_user_id=ME, contact_persons=[])
         assert refused.value.code == "contact_has_requests"
-
-    def test_its_contact_cannot_move_away_from_its_company(self, world):
-        _request(world, contact_id=world["priya"].id)
-        services.delete_asset(asset_id=world["peenya_ro"].id)  # only the request holds Priya now
-        other = Company.all_territories.create(territory_id=world["here"].id, name="Other")
-        with pytest.raises(ConflictError) as refused:
-            sales.update_contact(
-                contact_id=world["priya"].id, actor_user_id=ME, company_id=other.id
-            )
-        assert refused.value.code == "contact_on_requests"
 
 
 class TestWhoSeesIt:

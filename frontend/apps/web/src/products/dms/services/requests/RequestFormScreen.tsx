@@ -5,10 +5,10 @@
  *
  *   Request    summary, type, priority, raised via, description
  *   Customer   PICK ONE THING AND THE REST FILLS (the owner): the first asset
- *              picked fills the company, the contact and the address; or pick
- *              the company / contact. More of THAT customer's assets can be added.
+ *              picked fills the customer, the contact and the address; or pick
+ *              the customer / contact. More of THAT customer's assets can be added.
  *   When       due date, preferred date and time
- *   Address    where to go: the first asset's, else the company's shipping one
+ *   Address    where to go: the first asset's, else the customer's shipping one
  *
  * The server's rules are the real ones; this page checks the common mistakes
  * first (a summary, a customer or an asset).
@@ -27,7 +27,7 @@ import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { SearchPicker } from "../../sales/components/SearchPicker";
 import type { Address } from "../../sales/api/types";
-import type { CompanyChoice, ContactChoice, Named } from "../assets/api/assets";
+import type { CustomerChoice, ContactChoice, Named } from "../assets/api/assets";
 import type {
   PreferredTime,
   RaisedVia,
@@ -40,7 +40,7 @@ import type {
 import {
   useCreateRequest,
   useRequestAssetChoices,
-  useRequestCompanyChoices,
+  useRequestCustomerChoices,
   useRequestContactChoices,
   useRequests,
   useUpdateRequest,
@@ -177,12 +177,12 @@ function RequestForm({
 
   const [assets, setAssets] = useState<PickedAsset[]>(existing?.assets ?? []);
   const [assetTyped, setAssetTyped] = useState("");
-  const [company, setCompany] = useState<Named | null>(existing?.company ?? null);
-  const [companyTyped, setCompanyTyped] = useState(existing?.company?.name ?? "");
+  const [customer, setCustomer] = useState<Named | null>(existing?.customer ?? null);
+  const [customerTyped, setCustomerTyped] = useState(existing?.customer?.name ?? "");
   const [contact, setContact] = useState<Named | null>(existing?.contact ?? null);
   const [contactTyped, setContactTyped] = useState(existing?.contact?.name ?? "");
   const { data: assetChoices } = useRequestAssetChoices(assetTyped);
-  const { data: companies } = useRequestCompanyChoices(company ? "" : companyTyped);
+  const { data: customers } = useRequestCustomerChoices(customer ? "" : customerTyped);
   const { data: contacts } = useRequestContactChoices(contact ? "" : contactTyped);
 
   const create = useCreateRequest();
@@ -199,8 +199,8 @@ function RequestForm({
 
   /** Does this asset belong to the customer picked so far (or is nobody picked)? */
   const belongs = (choice: RequestAssetChoice) => {
-    if (company) return choice.company?.id === company.id;
-    if (contact) return !choice.company && choice.contact?.id === contact.id;
+    if (customer) return choice.customer?.id === customer.id;
+    if (contact) return !choice.customer && choice.contact?.id === contact.id;
     return true;
   };
 
@@ -209,10 +209,10 @@ function RequestForm({
     if (assets.some((a) => a.id === picked.id)) return;
     setAssets((current) => [...current, picked]);
     // THE FIRST ASSET FILLS THE REST (the owner's "pick one thing").
-    if (!company && !contact) {
-      if (picked.company) {
-        setCompany(picked.company);
-        setCompanyTyped(picked.company.name);
+    if (!customer && !contact) {
+      if (picked.customer) {
+        setCustomer(picked.customer);
+        setCustomerTyped(picked.customer.name);
       }
       if (picked.contact) {
         setContact(picked.contact);
@@ -223,10 +223,10 @@ function RequestForm({
     setErrors((current) => ({ ...current, party: undefined }));
   };
 
-  const pickCompany = (picked: CompanyChoice) => {
-    setCompany(picked);
-    setCompanyTyped(picked.name);
-    const attached = contacts?.find((c) => c.id === contact?.id)?.company;
+  const pickCustomer = (picked: CustomerChoice) => {
+    setCustomer(picked);
+    setCustomerTyped(picked.name);
+    const attached = contacts?.find((c) => c.id === contact?.id)?.customer;
     if (contact && attached && attached.id !== picked.id) {
       setContact(null);
       setContactTyped("");
@@ -240,18 +240,18 @@ function RequestForm({
   const pickContact = (picked: ContactChoice) => {
     setContact(picked);
     setContactTyped(picked.name);
-    if (picked.company && picked.company.id !== company?.id) {
-      setCompany(picked.company);
-      setCompanyTyped(picked.company.name);
+    if (picked.customer && picked.customer.id !== customer?.id) {
+      setCustomer(picked.customer);
+      setCustomerTyped(picked.customer.name);
       setAssets([]);
-      const known = companies?.find((c) => c.id === picked.company?.id);
+      const known = customers?.find((c) => c.id === picked.customer?.id);
       if (known) fillAddress(known.shipping_address);
     }
     setErrors((current) => ({ ...current, party: undefined }));
   };
 
-  const contactChoices = company
-    ? contacts?.filter((c) => c.company?.id === company.id)
+  const contactChoices = customer
+    ? contacts?.filter((c) => c.customer?.id === customer.id)
     : contacts;
   const offeredAssets = assetChoices?.filter(
     (choice) => belongs(choice) && !assets.some((a) => a.id === choice.id),
@@ -259,14 +259,14 @@ function RequestForm({
   const firstAssetChoice = assets[0]
     ? assetChoices?.find((choice) => choice.id === assets[0]?.id)
     : undefined;
-  const pickedCompany = company ? companies?.find((c) => c.id === company.id) : undefined;
+  const pickedCustomer = customer ? customers?.find((c) => c.id === customer.id) : undefined;
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const found: Errors = {};
     if (!fields.summary.trim()) found.summary = "A request needs a summary.";
-    if (!company && !contact && assets.length === 0) {
-      found.party = "Pick an asset, or the company or contact who asked.";
+    if (!customer && !contact && assets.length === 0) {
+      found.party = "Pick an asset, or the customer or contact who asked.";
     }
     if (Object.keys(found).length > 0) {
       setErrors(found);
@@ -275,7 +275,7 @@ function RequestForm({
     const input: RequestInput = {
       ...fields,
       summary: fields.summary.trim(),
-      company_id: company?.id ?? null,
+      customer_id: customer?.id ?? null,
       contact_id: contact?.id ?? null,
       asset_ids: assets.map((a) => a.id),
       due_date: fields.due_date || null,
@@ -423,12 +423,12 @@ function RequestForm({
                 onType={setAssetTyped}
                 onPick={addAsset}
                 meta={(choice) =>
-                  [choice.serial_number, choice.item_name, company ? "" : (choice.company?.name ?? choice.contact?.name)]
+                  [choice.serial_number, choice.item_name, customer ? "" : (choice.customer?.name ?? choice.contact?.name)]
                     .filter(Boolean)
                     .join(" · ")
                 }
                 searchText={(choice) =>
-                  [choice.serial_number, choice.company?.name, choice.contact?.name]
+                  [choice.serial_number, choice.customer?.name, choice.contact?.name]
                     .filter(Boolean)
                     .join(" ")
                 }
@@ -455,25 +455,25 @@ function RequestForm({
               )}
             </div>
             <div className={page.field}>
-              <label className={page.label} htmlFor="request-company">
+              <label className={page.label} htmlFor="request-customer">
                 Company
               </label>
               <SearchPicker
-                items={companies}
-                value={companyTyped}
-                selectedId={company?.id ?? null}
+                items={customers}
+                value={customerTyped}
+                selectedId={customer?.id ?? null}
                 onType={(text) => {
-                  setCompanyTyped(text);
-                  setCompany(null);
+                  setCustomerTyped(text);
+                  setCustomer(null);
                 }}
-                onPick={pickCompany}
+                onPick={pickCustomer}
                 meta={(choice) =>
                   [choice.shipping_address.city, choice.shipping_address.state]
                     .filter(Boolean)
                     .join(", ")
                 }
-                noun={{ one: "company", many: "companies" }}
-                inputId="request-company"
+                noun={{ one: "customer", many: "customers" }}
+                inputId="request-customer"
               />
             </div>
             <div className={page.field}>
@@ -489,15 +489,15 @@ function RequestForm({
                   setContact(null);
                 }}
                 onPick={pickContact}
-                meta={(choice) => (company ? "" : (choice.company?.name ?? "No company"))}
-                searchText={(choice) => choice.company?.name ?? ""}
+                meta={(choice) => (customer ? "" : choice.customer.name)}
+                searchText={(choice) => choice.customer?.name ?? ""}
                 noun={{ one: "contact", many: "contacts" }}
                 inputId="request-contact"
               />
             </div>
           </div>
           {fieldError("party") ?? (
-            <p className={page.hint}>An asset, a company, a contact, or any of them together.</p>
+            <p className={page.hint}>Pick the machine and the customer fills in, or pick the customer.</p>
           )}
         </section>
 
@@ -553,7 +553,7 @@ function RequestForm({
             Address
           </h2>
           <p className={page.hint}>
-            Where to go. Filled from the first asset, else the company's shipping address.{" "}
+            Where to go. Filled from the first asset, else the customer's shipping address.{" "}
             {firstAssetChoice ? (
               <button
                 type="button"
@@ -562,13 +562,13 @@ function RequestForm({
               >
                 Use the asset's address
               </button>
-            ) : pickedCompany ? (
+            ) : pickedCustomer ? (
               <button
                 type="button"
                 className={styles.linkButton}
-                onClick={() => fillAddress(pickedCompany.shipping_address, true)}
+                onClick={() => fillAddress(pickedCustomer.shipping_address, true)}
               >
-                Use the company's shipping address
+                Use the customer's shipping address
               </button>
             ) : null}
           </p>

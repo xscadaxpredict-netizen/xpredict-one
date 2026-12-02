@@ -19,8 +19,8 @@ from django.db.models import Count, Prefetch, Q
 
 from .models import (
     BankAccount,
-    Company,
     Contact,
+    Customer,
     Enquiry,
     Followup,
     ProductCatalog,
@@ -93,12 +93,10 @@ def list_sales_orders() -> QuerySet[SalesOrder]:
 
 def party_sites(enquiry: Enquiry) -> Q:
     """
-    THE SITES OF WHOEVER AN ENQUIRY IS FOR (2026-11-30): its company's, or for
-    an enquiry with no company its contact's -- the sites an AMC order may cover.
+    THE SITES OF WHOEVER AN ENQUIRY IS FOR: its customer's (2026-12-01: every
+    enquiry has one) -- the sites an AMC order may cover.
     """
-    if enquiry.customer_id:
-        return Q(enquiry__customer_id=enquiry.customer_id)
-    return Q(enquiry__contact_id=enquiry.contact_id, enquiry__customer__isnull=True)
+    return Q(enquiry__customer_id=enquiry.customer_id)
 
 
 def get_sales_order(*, order_id: uuid.UUID | str) -> SalesOrder | None:
@@ -355,9 +353,9 @@ def list_agent_commissions(
     return results
 
 
-def list_customers(*, search: str = "") -> QuerySet[Company]:
+def list_customers(*, search: str = "") -> QuerySet[Customer]:
     """Dealer-scoped list of customers."""
-    qs = Company.objects.prefetch_related("contacts").order_by("name")
+    qs = Customer.objects.prefetch_related("contacts").order_by("name")
     if search:
         qs = qs.filter(name__icontains=search)
     return qs
@@ -365,31 +363,28 @@ def list_customers(*, search: str = "") -> QuerySet[Company]:
 
 def list_contacts(*, search: str = "") -> QuerySet[Contact]:
     """
-    Sales -> Contacts (2026-11-30): every contact the person may see (both walls
-    are the manager's), with its company and how many of their enquiries name it.
+    The enquiry form's contact-person picker (2026-12-01): the people of every
+    customer the person may see -- a contact person is seen with its customer --
+    each with its customer, primaries first.
     """
     qs = (
-        Contact.objects.select_related("company")
-        .annotate(
-            enquiry_count=Count(
-                "enquiries", filter=Q(enquiries__in=visible_enquiry_ids()), distinct=True
-            )
-        )
-        .order_by("name")
+        Contact.objects.select_related("customer")
+        .filter(customer__in=Customer.objects.all())
+        .order_by("first_name", "last_name")
     )
     if search:
-        qs = qs.filter(Q(name__icontains=search) | Q(company__name__icontains=search))
+        qs = qs.filter(
+            Q(first_name__icontains=search)
+            | Q(last_name__icontains=search)
+            | Q(customer__name__icontains=search)
+        )
     return qs
 
 
-def get_contact(*, contact_id: uuid.UUID | str) -> Contact | None:
-    return list_contacts().filter(id=contact_id).first()
-
-
-def list_customer_directory() -> QuerySet[Company]:
+def list_customer_directory() -> QuerySet[Customer]:
     """
     Every customer the caller may see (the territory wall applies through the
-    manager), for Sales -> Companies, with how many enquiries and sales orders
+    manager), for Sales -> Customers, with how many enquiries and sales orders
     point at each. Sales orders of ANY status (2026-11-30): the panel's Sales
     Orders tab lists drafts and voided ones too, and the count matches it.
 
@@ -399,12 +394,12 @@ def list_customer_directory() -> QuerySet[Company]:
     table directly and would otherwise count a colleague's hidden enquiries.
     """
     visible = Q(enquiries__in=visible_enquiry_ids())
-    return Company.objects.prefetch_related("contacts").annotate(
+    return Customer.objects.prefetch_related("contacts").annotate(
         enquiry_count=Count("enquiries", filter=visible, distinct=True),
         order_count=Count("enquiries__sales_orders", filter=visible, distinct=True),
     ).order_by("name")
 
 
-def get_customer_record(*, customer_id: uuid.UUID) -> Company | None:
+def get_customer_record(*, customer_id: uuid.UUID) -> Customer | None:
     """One customer of the directory, counts included; None when out of reach."""
     return list_customer_directory().filter(id=customer_id).first()

@@ -128,11 +128,8 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.customer.view", "dms", "sales", "Customers", "See customers"),
     ("dms.customer.create", "dms", "sales", "Customers", "Add a customer"),
     ("dms.customer.update", "dms", "sales", "Customers", "Edit a customer"),
-    # Sales -> Contacts (`permissions/0031`, 2026-11-30).
-    ("dms.contact.view", "dms", "sales", "Contacts", "See contacts"),
-    ("dms.contact.create", "dms", "sales", "Contacts", "Add a contact"),
-    ("dms.contact.update", "dms", "sales", "Contacts", "Edit a contact"),
-    ("dms.contact.delete", "dms", "sales", "Contacts", "Delete a contact"),
+    # Sales -> Contacts went in `permissions/0034` (2026-12-01): contact persons
+    # live inside their customer, under `dms.customer.*`.
     # Services -> Assets (`permissions/0032`, 2026-12-01): owner only at first.
     ("dms.asset.view", "dms", "services", "Assets", "See assets"),
     ("dms.asset.create", "dms", "services", "Assets", "Add an asset"),
@@ -500,10 +497,6 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
             "dms.customer.view",
             "dms.customer.create",
             "dms.customer.update",
-            "dms.contact.view",
-            "dms.contact.create",
-            "dms.contact.update",
-            "dms.contact.delete",
             # What their checks opened before `permissions/0029` (2026-11-28).
             "dms.dashboard.view",
             "dms.enquiry.add_followup",
@@ -543,7 +536,6 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
             "dms.vehicle.create",
             "dms.vehicle.update",
             "dms.customer.view",
-            "dms.contact.view",
             "dms.dashboard.view",
         ],
     ),
@@ -565,7 +557,7 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
         "dms",
         "unit",
         "Support tickets.",
-        [*_TICKETS, "dms.customer.view", "dms.contact.view", "dms.dashboard.view"],
+        [*_TICKETS, "dms.customer.view", "dms.dashboard.view"],
     ),
     "dms.fleet_viewer": (
         "Fleet viewer",

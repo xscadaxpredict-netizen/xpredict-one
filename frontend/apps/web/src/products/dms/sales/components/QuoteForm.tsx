@@ -181,10 +181,13 @@ export function QuoteForm({
     setToAddress(to?.address || formatAddress(enquiry?.customer?.billing_address));
     setToContactPerson(to?.contact_person || enquiry?.contact?.name || "");
     setToPhone(to?.phone || enquiry?.contact?.phone || "");
-    setToEmail(to?.email || "");
-    setToGst(to?.gst || "");
-    setToPan(to?.pan || "");
-    setToState(to?.state || "");
+    // THE CUSTOMER'S TAX DETAILS (2026-12-01): its email, GSTIN, PAN and place of
+    // supply start the quote's "To" block; the quote keeps its own copy.
+    const customer = enquiry?.customer;
+    setToEmail(to?.email || enquiry?.contact?.email || customer?.email || "");
+    setToGst(to?.gst || customer?.gstin || "");
+    setToPan(to?.pan || customer?.pan || "");
+    setToState(to?.state || customer?.place_of_supply || customer?.billing_address.state || "");
 
     setHasAgentCommission(Boolean(enquiry?.agent_name));
     setAgentName(enquiry?.agent_name || "");

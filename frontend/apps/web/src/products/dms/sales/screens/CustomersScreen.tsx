@@ -1,20 +1,21 @@
 /**
- * Sales -> COMPANIES (was Customers; the owner, 2026-11-30: Companies and
- * Contacts are separate sub-modules, like Zoho), in the shared list format: every customer you may see, New Customer
+ * Sales -> CUSTOMERS (Zoho Inventory's kind, the owner, 2026-12-01: one record, a
+ * Business or an Individual, with its contact persons inside it; Companies and
+ * Contacts were separate from 2026-11-30 until then), in the shared list format: every customer you may see, New Customer
  * on the right, a ⋮ per row, and a customer opening beside the list at its own
  * address (`sales/customers/<id>`, `CustomerPanel`).
  *
  * The owner's choices: NO FILTER (the topbar's search narrows the list); the
- * table is Name, Territory, Contact, Phone, Email -- ONE ROW PER COMPANY, and
- * Territory tells apart two companies of one name filed in two territories (a
+ * table is Name, Territory, Contact, Phone, Email -- ONE ROW PER CUSTOMER (the
+ * contact is the primary contact person), and Territory tells apart two customers of one name filed in two territories (a
  * name is unique per territory only; the owner kept that, 2026-11-30); New
  * Customer and Edit are a white dialog
- * (`CustomerFormDialog`); no delete yet. Customers made by an enquiry naming
+ * their own page (`CustomerFormScreen`, the owner, 2026-12-01); no delete yet. Customers made by an enquiry naming
  * somebody new are listed here too.
  */
 
-import { useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import type { ReactNode } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
 import { ErrorState, RowMenu, TableSkeleton, listPageStyles as listStyles } from "@xpredict/ui";
 
@@ -24,12 +25,11 @@ import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { useCustomerDirectory } from "../hooks/useCustomerDirectory";
 import type { CustomerRecord } from "../api/customers";
 import { CustomerPanel } from "../components/CustomerPanel";
-import { CustomerFormDialog } from "../components/CustomerFormDialog";
-import { firstContact } from "../components/salesWords";
+import { customerFormPath } from "../customerFormPath";
+import { primaryContact } from "../components/salesWords";
 import styles from "./Sales.module.css";
 
 /** Which dialog is open: none, New Customer, or Edit of one customer. */
-type Dialog = { mode: "new" } | { mode: "edit"; customer: CustomerRecord } | null;
 
 export function CustomersScreen() {
   const { membership } = useShellContext();
@@ -40,11 +40,16 @@ export function CustomersScreen() {
   const { data: customers, isPending, isError, error, refetch } = useCustomerDirectory();
   // The TOPBAR's box searches this page ("Search customers", `NavItem.search`).
   const query = usePageSearch((state) => state.query);
-  const [dialog, setDialog] = useState<Dialog>(null);
 
   const { customerId } = useParams<{ customerId: string }>();
   const navigate = useNavigate();
-  const basePath = `/${membership.org_slug}/dms/sales/companies`;
+  const { pathname } = useLocation();
+  /** New Customer and Edit are their own page; Cancel comes back here. */
+  const openForm = (id?: string) =>
+    void navigate(
+      customerFormPath({ orgSlug: membership.org_slug, customerId: id, back: pathname }),
+    );
+  const basePath = `/${membership.org_slug}/dms/sales/customers`;
 
   /*
    * `shown` is the LIST's view (the search); `selected` is what the URL says
@@ -62,23 +67,23 @@ export function CustomersScreen() {
         {
           label: "Edit",
           disabled: !canUpdate,
-          onSelect: () => setDialog({ mode: "edit", customer }),
+          onSelect: () => openForm(customer.id),
         },
       ]}
-      note={canUpdate ? undefined : "You can view companies but not edit them."}
+      note={canUpdate ? undefined : "You can view customers but not edit them."}
     />
   );
 
   return (
     <div className={listStyles.page}>
       <div className={listStyles.heading}>
-        <h1 className={listStyles.title}>Companies</h1>
+        <h1 className={listStyles.title}>Customers</h1>
       </div>
 
       <div className={listStyles.toolbar}>
         {shown && (
           <span className={listStyles.count} aria-live="polite">
-            {shown.length === 1 ? "1 company" : `${String(shown.length)} companies`}
+            {shown.length === 1 ? "1 customer" : `${String(shown.length)} customers`}
           </span>
         )}
         <span className={listStyles.spacer} />
@@ -88,22 +93,22 @@ export function CustomersScreen() {
           // Greyed, not disabled: it stays focusable and says why (the list format).
           aria-disabled={canCreate ? undefined : true}
           onClick={() => {
-            if (canCreate) setDialog({ mode: "new" });
+            if (canCreate) openForm();
           }}
-          title={canCreate ? undefined : "You can view companies but not add them."}
+          title={canCreate ? undefined : "You can view customers but not add them."}
         >
           <PlusIcon />
-          New Company
+          New Customer
         </button>
       </div>
 
       <div className={listStyles.split} data-detail={selected ? "" : undefined}>
         <div className={listStyles.listArea}>
-          {isPending && <TableSkeleton label="companies" columns={[220, 160, 180, 140, 220, 56]} rows={5} />}
+          {isPending && <TableSkeleton label="customers" columns={[220, 160, 180, 140, 220, 56]} rows={5} />}
 
           {isError && (
             <ErrorState
-              title="Could not load companies"
+              title="Could not load customers"
               code={asProblem(error).code}
               traceId={asProblem(error).trace_id}
               onRetry={() => void refetch()}
@@ -114,7 +119,7 @@ export function CustomersScreen() {
             <div className={listStyles.tableWrap}>
               <table className={listStyles.table}>
                 <caption className={listStyles.visuallyHidden}>
-                  Companies. Select one to see its details and contacts.
+                  Customers. Select one to see its details and contact persons.
                 </caption>
                 <thead>
                   <tr>
@@ -145,8 +150,8 @@ export function CustomersScreen() {
               {shown.length === 0 && (
                 <p className={listStyles.empty}>
                   {customers && customers.length === 0
-                    ? "No companies yet. Add one here, or they are added when an enquiry names a new one."
-                    : `No companies match “${query.trim()}”.`}
+                    ? "No customers yet. Add one here, or they are added when an enquiry names a new one."
+                    : `No customers match “${query.trim()}”.`}
                 </p>
               )}
             </div>
@@ -156,9 +161,9 @@ export function CustomersScreen() {
               one out of reach. Said, not silently dropped. */}
           {customerId && customers && !selected && (
             <p className={listStyles.missing} role="status">
-              That company does not exist.{" "}
+              That customer does not exist.{" "}
               <Link to={basePath} className={listStyles.linkButton}>
-                Back to all companies
+                Back to all customers
               </Link>
             </p>
           )}
@@ -176,17 +181,6 @@ export function CustomersScreen() {
         )}
       </div>
 
-      {dialog && (
-        <CustomerFormDialog
-          existing={dialog.mode === "edit" ? dialog.customer : undefined}
-          onClose={() => setDialog(null)}
-          onSaved={(saved) => {
-            setDialog(null);
-            // A new customer opens beside the list.
-            if (dialog.mode === "new") void navigate(`${basePath}/${saved.id}`);
-          }}
-        />
-      )}
     </div>
   );
 }
@@ -219,8 +213,8 @@ function CustomerRow({
         </Link>
       </th>
       <td>{customer.territory_name || "—"}</td>
-      <td>{firstContact(customer)?.name || "—"}</td>
-      <td className={styles.nowrap}>{firstContact(customer)?.phone || "—"}</td>
+      <td>{primaryContact(customer)?.name || "—"}</td>
+      <td className={styles.nowrap}>{primaryContact(customer)?.phone || "—"}</td>
       <td>{customer.email || "—"}</td>
       {/* Stops clicks from the ⋮ and its dialog reaching the row and opening it. */}
       <td className={listStyles.actions} onClick={(event) => event.stopPropagation()}>

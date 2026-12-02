@@ -12,12 +12,11 @@ from core.permissions.models import AppCode
 from shared.exceptions import ConflictError
 
 from .. import selectors, services
-from ..models import Company, Contact, Enquiry, Quotation, QuotationStatus
+from ..models import Customer, Enquiry, Quotation, QuotationStatus
 from .serializers import (
     BankAccountReadSerializer,
     BankAccountWriteSerializer,
-    ContactRecordSerializer,
-    ContactWriteSerializer,
+    ContactPickerSerializer,
     CustomerRecordSerializer,
     CustomerSerializer,
     CustomerWriteSerializer,
@@ -103,7 +102,7 @@ class CustomerDirectoryView(TenantAPIView):
         payload = CustomerWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         customer = services.create_customer(
-            territory_id=self.home_for(Company),
+            territory_id=self.home_for(Customer),
             actor_user_id=request.user.id,
             **payload.validated_data,
         )
@@ -154,9 +153,10 @@ class CustomerDetailView(TenantAPIView):
 
 class ContactPickerView(TenantAPIView):
     """
-    The enquiry form's contact picker (2026-11-30): every contact the person may
-    see, on `dms.enquiry.view` -- somebody raising an enquiry may not hold
-    `dms.contact.view`, as with the company picker.
+    The enquiry form's contact-person picker: the people of every customer the
+    person may see, each with its customer, on `dms.enquiry.view` -- somebody
+    raising an enquiry may not hold `dms.customer.view`. There is no Contacts
+    page any more (2026-12-01): contact persons are edited on their customer.
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
@@ -164,61 +164,7 @@ class ContactPickerView(TenantAPIView):
     def get(self, request: Request, org_slug: str) -> Response:
         search = request.query_params.get("search", "").strip()
         contacts = selectors.list_contacts(search=search)
-        return Response(ContactRecordSerializer(contacts, many=True).data)
-
-
-class ContactListView(TenantAPIView):
-    """Sales -> Contacts (2026-11-30). GET: the list. POST: New Contact, filed where they file."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.contact.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.contact.create"]}
-
-    def get(self, request: Request, org_slug: str) -> Response:
-        return Response(ContactRecordSerializer(selectors.list_contacts(), many=True).data)
-
-    def post(self, request: Request, org_slug: str) -> Response:
-        payload = ContactWriteSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        contact = services.create_contact(
-            territory_id=self.home_for(Contact),
-            actor_user_id=request.user.id,
-            **payload.validated_data,
-        )
-        record = selectors.get_contact(contact_id=contact.id)
-        return Response(ContactRecordSerializer(record).data, status=status.HTTP_201_CREATED)
-
-
-class ContactDetailView(TenantAPIView):
-    """One contact: GET, PATCH (incl. attaching it to a company), DELETE."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.contact.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": ["dms.contact.update"],
-        "DELETE": ["dms.contact.delete"],
-    }
-
-    def _record(self, pk):
-        record = selectors.get_contact(contact_id=pk)
-        if not record:
-            raise NotFound("Contact not found.")
-        return record
-
-    def get(self, request: Request, org_slug: str, pk) -> Response:
-        return Response(ContactRecordSerializer(self._record(pk)).data)
-
-    def patch(self, request: Request, org_slug: str, pk) -> Response:
-        self._record(pk)
-        payload = ContactWriteSerializer(data=request.data, partial=True)
-        payload.is_valid(raise_exception=True)
-        services.update_contact(
-            contact_id=pk, actor_user_id=request.user.id, **payload.validated_data
-        )
-        return Response(ContactRecordSerializer(self._record(pk)).data)
-
-    def delete(self, request: Request, org_slug: str, pk) -> Response:
-        self._record(pk)
-        services.delete_contact(contact_id=pk)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        return Response(ContactPickerSerializer(contacts, many=True).data)
 
 
 def _get_enquiry_or_404(view: TenantAPIView, request: Request, pk: str):

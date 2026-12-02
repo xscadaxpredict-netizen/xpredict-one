@@ -282,7 +282,7 @@ function AssetRow({
       <td>
         <div className={listStyles.stack}>
           <span>{asset.party_name}</span>
-          {asset.company && asset.contact && (
+          {asset.customer && asset.contact && (
             <span className={listStyles.sub}>{asset.contact.name}</span>
           )}
         </div>
@@ -312,7 +312,7 @@ function AssetRow({
   );
 }
 
-/** Case-insensitive, across name, serial number, item, company, contact and city. */
+/** Case-insensitive, across name, serial number, item, customer, contact and city. */
 function matches(asset: Asset, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
@@ -321,7 +321,7 @@ function matches(asset: Asset, query: string): boolean {
     asset.serial_number,
     asset.item.name,
     asset.item.item_code,
-    asset.company?.name,
+    asset.customer?.name,
     asset.contact?.name,
     asset.address.city,
   ]

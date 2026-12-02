@@ -15,9 +15,9 @@ from config.transactions import tenant_atomic
 from core.organizations.selectors import dms_people_for_territory
 from products.dms.numbering import next_number
 from products.dms.sales.models import (
-    Company,
     ConfirmedSite,
     Contact,
+    Customer,
     ItemType,
     ProductCatalog,
 )
@@ -96,36 +96,40 @@ def _asset_item(item_id: uuid.UUID | str | None) -> ProductCatalog:
 
 
 def _asset_party(
-    company_id: uuid.UUID | str | None,
+    customer_id: uuid.UUID | str | None,
     contact_id: uuid.UUID | str | None,
     *,
-    missing: str = "Choose the company or the contact this asset belongs to.",
-) -> tuple[Company | None, Contact | None]:
+    missing: str = "Choose the customer this asset belongs to.",
+) -> tuple[Customer, Contact | None]:
     """
-    A COMPANY, A CONTACT, OR BOTH -- the enquiry's rule (2026-11-30): at least
-    one; a contact attached to a company brings that company; with both, the
-    contact must be attached to that company. Assets and requests share it.
+    A CUSTOMER, AND MAYBE ONE OF ITS CONTACT PERSONS (the owner, 2026-12-01):
+    the customer is required; a contact person picked alone brings its
+    customer; with both, the person must be that customer's. A contact person
+    is seen with its customer. Assets and requests share it.
     """
-    company = None
-    if company_id:
-        company = Company.objects.filter(id=company_id).first()
-        if company is None:
-            raise not_found("Company")
+    customer = None
+    if customer_id:
+        customer = Customer.objects.filter(id=customer_id).first()
+        if customer is None:
+            raise not_found("Customer")
     contact = None
     if contact_id:
-        contact = Contact.objects.filter(id=contact_id).first()
+        contact = (
+            Contact.objects.select_related("customer")
+            .filter(id=contact_id, customer__in=Customer.objects.all())
+            .first()
+        )
         if contact is None:
             raise not_found("Contact")
-    if company is None and contact is None:
+    if customer is None and contact is not None:
+        customer = contact.customer
+    if customer is None:
         raise InvalidInputError(message=missing)
-    if company is None and contact.company_id:
-        company = contact.company
-    if company is not None and contact is not None and contact.company_id != company.id:
+    if contact is not None and contact.customer_id != customer.id:
         raise InvalidInputError(
-            message=f"{contact.name} is not attached to {company.name}. "
-            "Pick one of the company's contacts, or attach the contact on Sales -> Contacts.",
+            message=f"{contact.name} is not a contact person of {customer.name}.",
         )
-    return company, contact
+    return customer, contact
 
 
 def _asset_serial(serial_number: str | None, *, except_id: uuid.UUID | None = None) -> str | None:
@@ -177,29 +181,29 @@ def create_asset(
     territory_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     item_id: uuid.UUID | str | None,
-    company_id: uuid.UUID | str | None = None,
+    customer_id: uuid.UUID | str | None = None,
     contact_id: uuid.UUID | str | None = None,
     serial_number: str | None = None,
     **fields,
 ) -> Asset:
     """
-    New Asset. With no address given, it takes the company's SHIPPING address
+    New Asset. With no address given, it takes the customer's SHIPPING address
     (the machine is usually where the goods were shipped); the screen shows
     that address filled in, so the person can change it before saving.
     """
-    company, contact = _asset_party(company_id, contact_id)
+    customer, contact = _asset_party(customer_id, contact_id)
     asset = Asset(
         territory_id=territory_id,
         item=_asset_item(item_id),
-        company=company,
+        customer=customer,
         contact=contact,
         serial_number=_asset_serial(serial_number),
         created_by_user_id=actor_user_id,
     )
     address_given = any((fields.get(part) or "").strip() for part in ASSET_ADDRESS_PARTS)
-    if company is not None and not address_given:
+    if customer is not None and not address_given:
         for part in ASSET_ADDRESS_PARTS:
-            setattr(asset, part, getattr(company, f"shipping_{part}"))
+            setattr(asset, part, getattr(customer, f"shipping_{part}"))
     _set_asset_fields(asset, fields)
     asset.save()
     return asset
@@ -208,7 +212,7 @@ def create_asset(
 @tenant_atomic
 def update_asset(*, asset_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> Asset:
     """
-    Edit an asset. Only the keys given change; `company_id` / `contact_id`
+    Edit an asset. Only the keys given change; `customer_id` / `contact_id`
     given together or alone re-check the customer rule against what stays.
     """
     asset = _get_asset(asset_id)
@@ -216,9 +220,9 @@ def update_asset(*, asset_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> 
         item_id = fields.pop("item_id")
         if str(item_id) != str(asset.item_id):
             asset.item = _asset_item(item_id)
-    if "company_id" in fields or "contact_id" in fields:
-        asset.company, asset.contact = _asset_party(
-            fields.pop("company_id", asset.company_id),
+    if "customer_id" in fields or "contact_id" in fields:
+        asset.customer, asset.contact = _asset_party(
+            fields.pop("customer_id", asset.customer_id),
             fields.pop("contact_id", asset.contact_id),
         )
     if "serial_number" in fields:
@@ -285,7 +289,7 @@ def _request_assets(asset_ids) -> list[Asset]:
     """The assets named, in the order given, each one the person may see and active."""
     assets = []
     for asset_id in dict.fromkeys(str(a) for a in asset_ids or ()):
-        asset = Asset.objects.select_related("company", "contact").filter(id=asset_id).first()
+        asset = Asset.objects.select_related("customer", "contact").filter(id=asset_id).first()
         if asset is None:
             raise not_found("Asset")
         if asset.status != AssetStatus.ACTIVE:
@@ -295,38 +299,30 @@ def _request_assets(asset_ids) -> list[Asset]:
 
 
 def _assert_assets_belong(
-    assets: list[Asset], company: Company | None, contact: Contact | None
+    assets: list[Asset], customer: Customer | None, contact: Contact | None
 ) -> None:
     """
-    A REQUEST IS ABOUT ITS OWN CUSTOMER'S MACHINES: with a company, each asset is
-    that company's; for a contact alone, each asset is that contact's and has no
-    company.
+    A REQUEST IS ABOUT ITS OWN CUSTOMER'S MACHINES: each asset is that customer's.
     """
     for asset in assets:
-        if company is not None:
-            belongs = asset.company_id == company.id
-            owner = company.name
-        else:
-            belongs = asset.company_id is None and asset.contact_id == contact.id
-            owner = contact.name
-        if not belongs:
-            raise InvalidInputError(message=f"{asset.name} is not {owner}'s asset.")
+        if asset.customer_id != customer.id:
+            raise InvalidInputError(message=f"{asset.name} is not {customer.name}'s asset.")
 
 
-def _request_party(company_id, contact_id, assets: list[Asset]):
+def _request_party(customer_id, contact_id, assets: list[Asset]):
     """
     The customer: as given; or, when none is given, the first asset's (picking an
     asset fills the customer, the owner's "pick one thing" rule).
     """
-    if not company_id and not contact_id and assets:
-        company_id, contact_id = assets[0].company_id, assets[0].contact_id
-    company, contact = _asset_party(
-        company_id,
+    if not customer_id and not contact_id and assets:
+        customer_id, contact_id = assets[0].customer_id, assets[0].contact_id
+    customer, contact = _asset_party(
+        customer_id,
         contact_id,
-        missing="Choose the company or the contact who asked, or an asset of theirs.",
+        missing="Choose the customer who asked, or an asset of theirs.",
     )
-    _assert_assets_belong(assets, company, contact)
-    return company, contact
+    _assert_assets_belong(assets, customer, contact)
+    return customer, contact
 
 
 def _set_request_fields(service_request: ServiceRequest, fields: dict) -> None:
@@ -375,20 +371,20 @@ def create_request(
     *,
     territory_id: uuid.UUID,
     actor_user_id: uuid.UUID,
-    company_id: uuid.UUID | str | None = None,
+    customer_id: uuid.UUID | str | None = None,
     contact_id: uuid.UUID | str | None = None,
     asset_ids=(),
     **fields,
 ) -> ServiceRequest:
     """
     New Request, raised by staff for a customer. With no address given it takes
-    the first asset's, else the company's shipping address.
+    the first asset's, else the customer's shipping address.
     """
     assets = _request_assets(asset_ids)
-    company, contact = _request_party(company_id, contact_id, assets)
+    customer, contact = _request_party(customer_id, contact_id, assets)
     service_request = ServiceRequest(
         territory_id=territory_id,
-        company=company,
+        customer=customer,
         contact=contact,
         created_by_user_id=actor_user_id,
     )
@@ -396,8 +392,8 @@ def create_request(
     if not address_given:
         if assets:
             source = {part: getattr(assets[0], part) for part in ASSET_ADDRESS_PARTS}
-        elif company is not None:
-            source = {part: getattr(company, f"shipping_{part}") for part in ASSET_ADDRESS_PARTS}
+        elif customer is not None:
+            source = {part: getattr(customer, f"shipping_{part}") for part in ASSET_ADDRESS_PARTS}
         else:
             source = {}
         for part, value in source.items():
@@ -424,19 +420,19 @@ def update_request(*, request_id: uuid.UUID, actor_user_id: uuid.UUID, **fields)
             message=f"{service_request.request_no} is {service_request.get_status_display()}. "
             "Take it back to change it.",
         )
-    if {"company_id", "contact_id", "asset_ids"} & fields.keys():
+    if {"customer_id", "contact_id", "asset_ids"} & fields.keys():
         assets = (
             _request_assets(fields.pop("asset_ids"))
             if "asset_ids" in fields
             else [link.asset for link in service_request.request_assets.select_related("asset")]
         )
-        company, contact = _asset_party(
-            fields.pop("company_id", service_request.company_id),
+        customer, contact = _asset_party(
+            fields.pop("customer_id", service_request.customer_id),
             fields.pop("contact_id", service_request.contact_id),
-            missing="Choose the company or the contact who asked.",
+            missing="Choose the customer who asked.",
         )
-        _assert_assets_belong(assets, company, contact)
-        service_request.company, service_request.contact = company, contact
+        _assert_assets_belong(assets, customer, contact)
+        service_request.customer, service_request.contact = customer, contact
         _link_assets(service_request, assets, actor_user_id)
     _set_request_fields(service_request, fields)
     service_request.updated_by_user_id = actor_user_id

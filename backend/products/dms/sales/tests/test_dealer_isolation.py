@@ -211,7 +211,7 @@ class TestDealerAndColleagueIsolation:
         resp1 = client.post(
             url,
             {
-                "customer_name": "Company One",
+                "customer_name": "Customer One",
                 "phone": "9999999991",
                 "priority": "HIGH",
             },
@@ -225,7 +225,7 @@ class TestDealerAndColleagueIsolation:
         resp2 = client.post(
             url,
             {
-                "customer_name": "Company Two",
+                "customer_name": "Customer Two",
                 "phone": "9999999992",
                 "priority": "LOW",
             },
@@ -325,7 +325,7 @@ class TestDealerAndColleagueIsolation:
         client.force_authenticate(user=rep_a)
         created = client.post(
             url,
-            {"customer_name": "Unit A Company", "phone": "9999999999"},
+            {"customer_name": "Unit A Customer", "phone": "9999999999"},
             format="json",
         )
         assert created.status_code == status.HTTP_201_CREATED, created.data

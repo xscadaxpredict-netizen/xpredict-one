@@ -11,7 +11,7 @@ import {
   createAsset,
   deleteAsset,
   fetchAssets,
-  fetchCompanyChoices,
+  fetchCustomerChoices,
   fetchContactChoices,
   fetchItemChoices,
   updateAsset,
@@ -36,10 +36,10 @@ export function useItemChoices(search: string) {
   });
 }
 
-export function useCompanyChoices(search: string) {
+export function useCustomerChoices(search: string) {
   return useOrgQuery({
-    key: assetKeys.choices("company", search.trim()),
-    queryFn: (orgSlug) => fetchCompanyChoices(orgSlug, search.trim()),
+    key: assetKeys.choices("customer", search.trim()),
+    queryFn: (orgSlug) => fetchCustomerChoices(orgSlug, search.trim()),
     placeholderData: keepPreviousData,
   });
 }

@@ -2,8 +2,8 @@
  * DMS -> Services -> Assets (the owner, 2026-12-01): one installed machine per
  * asset. Its own sidebar section after Sales, the list format, the side panel,
  * and New / Edit Asset on their own page -- the item picked from goods items,
- * a company and / or contact (a contact brings its company), and the address
- * filled from the company's shipping address.
+ * a customer and / or contact (a contact brings its customer), and the address
+ * filled from the customer's shipping address.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +19,7 @@ import {
   deleteAsset,
   updateAsset,
   type Asset,
-  type CompanyChoice,
+  type CustomerChoice,
   type ContactChoice,
   type ItemChoice,
 } from "../../products/dms/services/assets/api/assets";
@@ -43,7 +43,7 @@ function asset(overrides: Partial<Asset>): Asset {
     name: "Narang RO – Peenya",
     item: { id: "i1", name: "RO Plant 1000 LPH", item_code: "RO-1000" },
     serial_number: "RO1K-0042",
-    company: { id: "c1", name: "Narang Plastics" },
+    customer: { id: "c1", name: "Narang Plastics" },
     contact: { id: "p1", name: "Priya" },
     party_name: "Narang Plastics",
     address: { ...NO_ADDRESS, street1: "Plot 4", city: "Bengaluru", zip_code: "560058" },
@@ -66,8 +66,8 @@ const ASSETS: Asset[] = [
     name: "VRK RO",
     item: { id: "i2", name: "RO Plant 500 LPH", item_code: "" },
     serial_number: null,
-    company: null,
-    contact: { id: "p2", name: "Walk-in Ravi" },
+    customer: { id: "c2", name: "Walk-in Ravi" },
+    contact: { id: "p2", name: "Ravi" },
     party_name: "Walk-in Ravi",
     address: { ...NO_ADDRESS, city: "Hosur" },
     installed_on: "2022-02-01",
@@ -81,7 +81,7 @@ const ASSETS: Asset[] = [
 const ITEM_CHOICES: ItemChoice[] = [
   { id: "i1", name: "RO Plant 1000 LPH", item_code: "RO-1000", unit: "nos" },
 ];
-const COMPANY_CHOICES: CompanyChoice[] = [
+const COMPANY_CHOICES: CustomerChoice[] = [
   {
     id: "c1",
     name: "Narang Plastics",
@@ -89,15 +89,15 @@ const COMPANY_CHOICES: CompanyChoice[] = [
   },
 ];
 const CONTACT_CHOICES: ContactChoice[] = [
-  { id: "p1", name: "Priya", company: { id: "c1", name: "Narang Plastics" } },
-  { id: "p2", name: "Walk-in Ravi", company: null },
+  { id: "p1", name: "Priya", customer: { id: "c1", name: "Narang Plastics" } },
+  { id: "p2", name: "Walk-in Ravi", customer: { id: "c2", name: "Walk-in Ravi" } },
 ];
 
 vi.mock("../../products/dms/services/assets/api/assets", async (importOriginal) => ({
   ...(await importOriginal<typeof assetsApi>()),
   fetchAssets: vi.fn(() => Promise.resolve(ASSETS)),
   fetchItemChoices: vi.fn(() => Promise.resolve(ITEM_CHOICES)),
-  fetchCompanyChoices: vi.fn(() => Promise.resolve(COMPANY_CHOICES)),
+  fetchCustomerChoices: vi.fn(() => Promise.resolve(COMPANY_CHOICES)),
   fetchContactChoices: vi.fn(() => Promise.resolve(CONTACT_CHOICES)),
   createAsset: vi.fn(() => Promise.resolve({ ...ASSETS[0]!, id: "a9" })),
   updateAsset: vi.fn(() => Promise.resolve(ASSETS[0])),
@@ -311,7 +311,7 @@ describe("the Assets list", () => {
 });
 
 describe("New Asset, on its own page", () => {
-  it("saves the item, the company with its shipping address, and the dates", async () => {
+  it("saves the item, the customer with its shipping address, and the dates", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Asset" });
 
@@ -319,8 +319,8 @@ describe("New Asset, on its own page", () => {
       target: { value: "Narang RO – Hosur" },
     });
     await pick("asset-item", /RO Plant 1000 LPH/);
-    await pick("asset-company", /Narang Plastics/);
-    // The company's shipping address fills the empty address.
+    await pick("asset-customer", /Narang Plastics/);
+    // The customer's shipping address fills the empty address.
     expect(screen.getByLabelText("Street 1")).toHaveValue("Plot 4");
     expect(screen.getByLabelText("City")).toHaveValue("Bengaluru");
     fireEvent.change(screen.getByLabelText("City"), { target: { value: "Hosur" } });
@@ -335,7 +335,7 @@ describe("New Asset, on its own page", () => {
     expect(vi.mocked(createAsset).mock.calls[0]![1]).toMatchObject({
       name: "Narang RO – Hosur",
       item_id: "i1",
-      company_id: "c1",
+      customer_id: "c1",
       contact_id: null,
       serial_number: "RO1K-0043",
       street1: "Plot 4",
@@ -346,13 +346,13 @@ describe("New Asset, on its own page", () => {
     });
   });
 
-  it("a contact attached to a company brings the company", async () => {
+  it("a contact attached to a customer brings the customer", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Asset" });
 
     await pick("asset-contact", /Priya/);
 
-    expect(document.getElementById("asset-company")).toHaveValue("Narang Plastics");
+    expect(document.getElementById("asset-customer")).toHaveValue("Narang Plastics");
   });
 
   it("asks for a name, an item and a customer before sending", async () => {
@@ -363,7 +363,7 @@ describe("New Asset, on its own page", () => {
 
     expect(await screen.findByText("An asset needs a name.")).toBeInTheDocument();
     expect(screen.getByText("Pick the item this asset is.")).toBeInTheDocument();
-    expect(screen.getByText("Pick the company or the contact it belongs to.")).toBeInTheDocument();
+    expect(screen.getByText("Pick the customer it belongs to.")).toBeInTheDocument();
     expect(createAsset).not.toHaveBeenCalled();
   });
 
@@ -425,6 +425,6 @@ describe("Edit Asset", () => {
     await waitFor(() => expect(updateAsset).toHaveBeenCalled());
     const [, assetId, input] = vi.mocked(updateAsset).mock.calls[0]!;
     expect(assetId).toBe("a1");
-    expect(input).toMatchObject({ status: "INACTIVE", item_id: "i1", company_id: "c1" });
+    expect(input).toMatchObject({ status: "INACTIVE", item_id: "i1", customer_id: "c1" });
   });
 });

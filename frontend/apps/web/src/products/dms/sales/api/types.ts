@@ -33,25 +33,65 @@ export interface Address {
   country: string;
 }
 
-/** A person at a customer: the minimal set the owner chose (2026-11-30). */
-export interface Contact {
-  id: string;
-  name: string;
-  email: string;
+/** A customer's address block (2026-12-01): Zoho Inventory's, attention and phone included. */
+export interface CustomerAddress extends Address {
+  attention: string;
   phone: string;
 }
 
 /**
- * A CUSTOMER IS A COMPANY WITH CONTACTS (2026-11-30): its name (the only
- * required field), email, billing and shipping addresses, and contacts
- * (oldest first). Screens keep saying "Customer".
+ * A CONTACT PERSON of a customer (2026-12-01, Zoho Inventory's): the name in
+ * parts and whole, the ways to reach them, and whether they are the primary.
+ * `phone` is the number to call: mobile, else work phone.
+ */
+export interface Contact {
+  id: string;
+  salutation: string;
+  first_name: string;
+  last_name: string;
+  name: string;
+  email: string;
+  work_phone: string;
+  mobile: string;
+  phone: string;
+  designation: string;
+  department: string;
+  is_primary: boolean;
+}
+
+export type CustomerType = "BUSINESS" | "INDIVIDUAL";
+export type GstTreatment =
+  | ""
+  | "REGISTERED_REGULAR"
+  | "REGISTERED_COMPOSITION"
+  | "UNREGISTERED"
+  | "CONSUMER"
+  | "OVERSEAS"
+  | "SEZ";
+/** A default, COPIED into sales orders and invoices when they are made (2026-12-01). */
+export type PaymentTerms = "" | "DUE_ON_RECEIPT" | "NET_15" | "NET_30" | "NET_45" | "NET_60";
+
+/**
+ * A CUSTOMER, ZOHO INVENTORY'S KIND (the owner, 2026-12-01): a Business or an
+ * Individual with its contact persons inside it (the primary first). `name`
+ * is the DISPLAY NAME -- what lists, quotes and orders show.
  */
 export interface Customer {
   id: string;
+  customer_type: CustomerType;
   name: string;
+  company_name: string;
   email: string;
-  billing_address: Address;
-  shipping_address: Address;
+  work_phone: string;
+  mobile: string;
+  gst_treatment: GstTreatment;
+  gstin: string;
+  place_of_supply: string;
+  pan: string;
+  payment_terms: PaymentTerms;
+  website: string;
+  billing_address: CustomerAddress;
+  shipping_address: CustomerAddress;
   contacts: Contact[];
   created_at: string;
 }
@@ -60,16 +100,16 @@ export interface Enquiry {
   id: string;
   /** The enquiry's own number, e.g. ENQ/26-27/0042 --- unique per dealership. */
   enquiry_no: string;
-  /** Its company; null for an enquiry for a contact alone (2026-11-30). */
-  customer_id: string | null;
-  /** WHO IT IS FOR, by name: the company's, else the contact's. */
+  /** Its customer (2026-12-01: every enquiry has one). */
+  customer_id: string;
+  /** WHO IT IS FOR, by name: the customer's display name. */
   customer_name: string;
   /**
    * WHO, AND HOW TO REACH THEM (2026-11-27): the customer's details. The
    * enquiry keeps no contact person, phone, address or pincode of its own.
    */
-  customer: Customer | null;
-  /** The contact named on the enquiry, else the company's first; null with none. */
+  customer: Customer;
+  /** The contact person named on the enquiry, else the customer's primary; null with none. */
   contact: Contact | null;
   /** The contact actually named (null: none chosen, the first is shown). */
   contact_id: string | null;

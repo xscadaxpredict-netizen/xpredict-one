@@ -69,8 +69,8 @@ export function formatAddress(address: Address | null | undefined): string {
     .join(", ");
 }
 
-/** A customer's first contact (the oldest): who to reach when none is named. */
-export function firstContact(customer: Customer | null | undefined): Contact | null {
+/** A customer's primary contact person (sent first): who to reach when none is named. */
+export function primaryContact(customer: Customer | null | undefined): Contact | null {
   return customer?.contacts[0] ?? null;
 }
 

@@ -270,26 +270,26 @@ class TestConvertToSalesOrder:
         assert quote.status == QuotationStatus.SENT
         assert enquiry.status == EnquiryStatus.QUOTED
 
-    def test_the_order_takes_the_companys_addresses_and_the_enquirys_contact(self, delhi):
+    def test_the_order_takes_the_customers_details_and_the_enquirys_contact(self, delhi):
         company = services.create_customer(
             territory_id=delhi.pk,
             actor_user_id=ACTOR,
             name="Acme Foods",
+            gst_treatment="REGISTERED_REGULAR",
+            gstin="29AABCU9603R1ZJ",
+            payment_terms="NET_30",
             billing_street1="12 Mill Road",
             billing_city="Bengaluru",
             billing_zip_code="560058",
             shipping_street1="Plot 7",
             shipping_city="Mysuru",
             shipping_zip_code="570001",
+            contact_persons=[
+                {"first_name": "Ravi"},
+                {"first_name": "Meena", "mobile": "7", "email": "m@acme.in"},
+            ],
         )
-        meena = services.create_contact(
-            territory_id=delhi.pk,
-            actor_user_id=ACTOR,
-            company_id=company.id,
-            name="Meena",
-            phone="7",
-            email="m@acme.in",
-        )
+        meena = company.contacts.get(first_name="Meena")
         enquiry = services.create_enquiry(
             territory_id=delhi.pk,
             created_by_user_id=ACTOR,
@@ -306,6 +306,28 @@ class TestConvertToSalesOrder:
         assert order.billing_address == "12 Mill Road\nBengaluru 560058"
         assert order.shipping_address == "Plot 7\nMysuru 570001"
         assert order.shipping_pincode == "570001"
+        # The customer's GSTIN and payment terms, COPIED (2026-12-01).
+        assert (order.gst, order.payment_terms) == ("29AABCU9603R1ZJ", "NET_30")
+
+    def test_the_order_keeps_its_copy_of_the_payment_terms(self, delhi):
+        enquiry = new_enquiry(delhi)
+        enquiry.customer.payment_terms = "NET_15"
+        enquiry.customer.save()
+        quote = save_quote(enquiry)
+        order = services.create_sales_order(
+            enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
+        )
+
+        # Changed on this order only...
+        services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, payment_terms="NET_60")
+        # ...and the customer's change never reaches an order already made.
+        enquiry.customer.payment_terms = "DUE_ON_RECEIPT"
+        enquiry.customer.save()
+
+        order.refresh_from_db()
+        enquiry.customer.refresh_from_db()
+        assert order.payment_terms == "NET_60"
+        assert enquiry.customer.payment_terms == "DUE_ON_RECEIPT"
 
     def test_only_a_sent_quote_converts(self, delhi):
         enquiry = new_enquiry(delhi)

@@ -12,8 +12,6 @@ from .views import (
     AgentCommissionListView,
     BankAccountDetailView,
     BankAccountListView,
-    ContactDetailView,
-    ContactListView,
     ContactPickerView,
     CurrentDealerProfileView,
     CustomerDetailView,
@@ -124,10 +122,9 @@ urlpatterns = [
     # Sales -> Customers (the picker above stays the enquiry form's).
     path("customers/directory/", CustomerDirectoryView.as_view(), name="customer-directory"),
     path("customers/<uuid:pk>/", CustomerDetailView.as_view(), name="customer-detail"),
-    # Sales -> Contacts (2026-11-30); picker/ is the enquiry form's.
-    path("contacts/", ContactListView.as_view(), name="contact-list"),
+    # The enquiry form's contact-person picker. No Contacts page (2026-12-01):
+    # contact persons are edited on their customer.
     path("contacts/picker/", ContactPickerView.as_view(), name="contact-picker"),
-    path("contacts/<uuid:pk>/", ContactDetailView.as_view(), name="contact-detail"),
     path("banks/", BankAccountListView.as_view(), name="bank-list"),
     path("banks/<uuid:pk>/", BankAccountDetailView.as_view(), name="bank-detail"),
     path("products/", ProductPresetListView.as_view(), name="product-preset-list"),

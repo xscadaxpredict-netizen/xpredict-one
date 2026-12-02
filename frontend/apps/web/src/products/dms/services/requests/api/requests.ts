@@ -9,12 +9,12 @@
  *   DELETE site-services/requests/<id>/                Delete (dms.request.delete), New only
  *   POST   site-services/requests/<id>/status/         move it along: Cancel is dms.request.cancel,
  *                                                       every other move dms.request.update
- *   GET    site-services/requests/choices/<kind>/      the form's pickers: asset | company | contact
+ *   GET    site-services/requests/choices/<kind>/      the form's pickers: asset | customer | contact
  */
 
 import { request } from "../../../shared/api/request";
 import type { Address } from "../../../sales/api/types";
-import type { CompanyChoice, ContactChoice, Named } from "../../assets/api/assets";
+import type { CustomerChoice, ContactChoice, Named } from "../../assets/api/assets";
 
 export type RequestStatus = "NEW" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
 export type RequestType = "BREAKDOWN" | "INSTALLATION" | "GENERAL_SERVICE" | "OTHER";
@@ -44,9 +44,9 @@ export interface ServiceRequest {
   request_type: RequestType;
   priority: RequestPriority;
   raised_via: RaisedVia;
-  company: Named | null;
+  customer: Named;
   contact: Named | null;
-  /** The company, else the contact: what lists show. */
+  /** The customer's display name: what lists show. */
   party_name: string;
   assets: RequestAssetSummary[];
   address: Address;
@@ -73,7 +73,7 @@ export interface RequestInput extends Address {
   request_type: RequestType;
   priority: RequestPriority;
   raised_via: RaisedVia;
-  company_id: string | null;
+  customer_id: string | null;
   contact_id: string | null;
   asset_ids: string[];
   due_date: string | null;
@@ -85,17 +85,17 @@ export interface RequestInput extends Address {
 export interface RequestAssetChoice extends Named {
   serial_number: string;
   item_name: string;
-  company: Named | null;
+  customer: Named | null;
   contact: Named | null;
   address: Address;
 }
 
 const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/requests`;
 
-/** What the list may be narrowed to: one asset's, company's or contact's requests. */
+/** What the list may be narrowed to: one asset's, customer's or contact's requests. */
 export interface RequestFilters {
   asset_id?: string;
-  company_id?: string;
+  customer_id?: string;
   contact_id?: string;
 }
 
@@ -152,12 +152,12 @@ export function fetchRequestAssetChoices(
   return request<RequestAssetChoice[]>(`${base(orgSlug)}/choices/asset/?${query.toString()}`);
 }
 
-export function fetchRequestCompanyChoices(
+export function fetchRequestCustomerChoices(
   orgSlug: string,
   search: string,
-): Promise<CompanyChoice[]> {
+): Promise<CustomerChoice[]> {
   const query = new URLSearchParams({ search });
-  return request<CompanyChoice[]>(`${base(orgSlug)}/choices/company/?${query.toString()}`);
+  return request<CustomerChoice[]>(`${base(orgSlug)}/choices/customer/?${query.toString()}`);
 }
 
 export function fetchRequestContactChoices(

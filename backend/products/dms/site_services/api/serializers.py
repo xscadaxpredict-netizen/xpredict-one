@@ -78,7 +78,7 @@ class SiteServiceProfileSerializer(serializers.ModelSerializer):
 class SiteReadSerializer(serializers.ModelSerializer):
     service_profile = SiteServiceProfileSerializer(read_only=True)
     # Read through the enquiry: the order links only that (Sales 2026-11-27).
-    # Who the site is for: its enquiry's company, else its contact (2026-11-30).
+    # Who the site is for: its enquiry's customer, else its contact (2026-11-30).
     customer_name = serializers.CharField(source="enquiry.party_name", read_only=True)
     # Its enquiry's quotes and any AMC renewal on it (`ConfirmedSite.site_quotes`).
     quotes = QuotationReadSerializer(many=True, read_only=True, source="site_quotes")
@@ -303,7 +303,7 @@ class ComplaintStatusSerializer(serializers.Serializer):
 class AssetWriteSerializer(serializers.Serializer):
     """
     New Asset / Edit asset. Shape and length only: "the item is a goods item",
-    "a company or a contact", "unique serial" and the dates' order are the
+    "a customer or a contact", "unique serial" and the dates' order are the
     services' rules. The address comes back FLAT (`street1`, ...).
     """
 
@@ -312,7 +312,7 @@ class AssetWriteSerializer(serializers.Serializer):
     serial_number = serializers.CharField(
         max_length=100, required=False, allow_blank=True, allow_null=True
     )
-    company_id = serializers.UUIDField(required=False, allow_null=True)
+    customer_id = serializers.UUIDField(required=False, allow_null=True)
     contact_id = serializers.UUIDField(required=False, allow_null=True)
     street1 = serializers.CharField(max_length=255, required=False, allow_blank=True)
     street2 = serializers.CharField(max_length=255, required=False, allow_blank=True)
@@ -334,7 +334,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
     """
 
     item = serializers.SerializerMethodField()
-    company = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
     party_name = serializers.CharField(read_only=True)
     address = serializers.SerializerMethodField()
@@ -347,7 +347,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
             "name",
             "item",
             "serial_number",
-            "company",
+            "customer",
             "contact",
             "party_name",
             "address",
@@ -366,9 +366,9 @@ class AssetRecordSerializer(serializers.ModelSerializer):
         item = obj.item
         return {"id": str(item.id), "name": item.name, "item_code": item.item_code or ""}
 
-    def get_company(self, obj: Asset) -> dict | None:
-        company = obj.company
-        return {"id": str(company.id), "name": company.name} if company else None
+    def get_customer(self, obj: Asset) -> dict | None:
+        customer = obj.customer
+        return {"id": str(customer.id), "name": customer.name} if customer else None
 
     def get_contact(self, obj: Asset) -> dict | None:
         contact = obj.contact
@@ -395,8 +395,8 @@ class AssetItemChoiceSerializer(serializers.Serializer):
         return obj.item_code or ""
 
 
-class AssetCompanyChoiceSerializer(serializers.Serializer):
-    """A company the asset form offers, with the shipping address it fills in."""
+class AssetCustomerChoiceSerializer(serializers.Serializer):
+    """A customer the asset form offers, with the shipping address it fills in."""
 
     id = serializers.UUIDField()
     name = serializers.CharField()
@@ -407,15 +407,15 @@ class AssetCompanyChoiceSerializer(serializers.Serializer):
 
 
 class AssetContactChoiceSerializer(serializers.Serializer):
-    """A contact the asset form offers, with the company it brings."""
+    """A contact the asset form offers, with the customer it brings."""
 
     id = serializers.UUIDField()
     name = serializers.CharField()
-    company = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
 
-    def get_company(self, obj) -> dict | None:
-        company = obj.company
-        return {"id": str(company.id), "name": company.name} if company else None
+    def get_customer(self, obj) -> dict | None:
+        customer = obj.customer
+        return {"id": str(customer.id), "name": customer.name} if customer else None
 
 
 # ============================================================================
@@ -435,7 +435,7 @@ class RequestWriteSerializer(serializers.Serializer):
     request_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
     priority = serializers.ChoiceField(choices=RequestPriority.choices, required=False)
     raised_via = serializers.ChoiceField(choices=RaisedVia.choices, required=False)
-    company_id = serializers.UUIDField(required=False, allow_null=True)
+    customer_id = serializers.UUIDField(required=False, allow_null=True)
     contact_id = serializers.UUIDField(required=False, allow_null=True)
     asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     street1 = serializers.CharField(max_length=255, required=False, allow_blank=True)
@@ -478,7 +478,7 @@ class RequestRecordSerializer(serializers.ModelSerializer):
     names who made each move.
     """
 
-    company = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
     party_name = serializers.CharField(read_only=True)
     assets = serializers.SerializerMethodField()
@@ -497,7 +497,7 @@ class RequestRecordSerializer(serializers.ModelSerializer):
             "request_type",
             "priority",
             "raised_via",
-            "company",
+            "customer",
             "contact",
             "party_name",
             "assets",
@@ -518,9 +518,9 @@ class RequestRecordSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_company(self, obj: ServiceRequest) -> dict | None:
-        company = obj.company
-        return {"id": str(company.id), "name": company.name} if company else None
+    def get_customer(self, obj: ServiceRequest) -> dict | None:
+        customer = obj.customer
+        return {"id": str(customer.id), "name": customer.name} if customer else None
 
     def get_contact(self, obj: ServiceRequest) -> dict | None:
         contact = obj.contact
@@ -560,16 +560,16 @@ class RequestAssetChoiceSerializer(serializers.Serializer):
     name = serializers.CharField()
     serial_number = serializers.SerializerMethodField()
     item_name = serializers.CharField(source="item.name")
-    company = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
     address = serializers.SerializerMethodField()
 
     def get_serial_number(self, obj) -> str:
         return obj.serial_number or ""
 
-    def get_company(self, obj) -> dict | None:
-        company = obj.company
-        return {"id": str(company.id), "name": company.name} if company else None
+    def get_customer(self, obj) -> dict | None:
+        customer = obj.customer
+        return {"id": str(customer.id), "name": customer.name} if customer else None
 
     def get_contact(self, obj) -> dict | None:
         contact = obj.contact

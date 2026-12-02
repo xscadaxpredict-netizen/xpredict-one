@@ -53,7 +53,7 @@ from products.dms.homes import DEALERSHIP_RECORD
 from products.dms.sales import services
 from products.dms.sales.models import (
     BankAccount,
-    Company,
+    Customer,
     ConfirmedSite,
     Enquiry,
     Followup,
@@ -142,9 +142,8 @@ class TestEveryRecordTypeDeclaresItsHome:
         # not territory-scoped. `main`'s three new filed record types join.
         assert filed == {
             "Enquiry",
-            "Company",
-            # A contact is filed on its own, like a company (2026-11-30).
-            "Contact",
+            "Customer",
+            # A contact person follows its customer since 2026-12-01 (`home_follows`).
             # An asset (one installed machine) is filed like a company (2026-12-01).
             "Asset",
             # A service request, filed like an asset (2026-12-01).
@@ -329,7 +328,7 @@ def make_site(territory_id) -> ConfirmedSite:
     A real site, as `main`'s site lifecycle counts one (merge, 2026-11-23): its
     enquiry CLOSED, and a confirmed AMC sales order on it -- no AMC, no visit.
     """
-    customer = Company.objects.create(territory_id=territory_id, name="Company")
+    customer = Customer.objects.create(territory_id=territory_id, name="Customer")
     enquiry = Enquiry.objects.create(
         enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
         territory_id=territory_id, customer=customer, status="CLOSED"
@@ -438,7 +437,7 @@ class TestThroughTheApi:
         assert self.homes(ConfirmedSite, enquiry=enquiry) == {t.delhi_east.pk}
         assert self.homes(SalesOrder, enquiry=enquiry) == {t.delhi_east.pk}
         assert self.homes(SalesOrderItem, sales_order__enquiry=enquiry) == {t.delhi_east.pk}
-        assert self.homes(Company, enquiries=enquiry) == {t.delhi_east.pk}
+        assert self.homes(Customer, enquiries=enquiry) == {t.delhi_east.pk}
 
     def test_everything_hanging_off_a_site(self, tenant_db):
         t, client, base = self.setup()

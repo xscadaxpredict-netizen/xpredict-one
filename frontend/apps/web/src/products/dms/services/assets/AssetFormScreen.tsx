@@ -4,14 +4,14 @@
  *
  *   Asset      name, item (which product it is), serial number, status,
  *              installed on, warranty until
- *   Customer   company and / or contact (search-and-pick); a contact attached
- *              to a company brings that company
- *   Address    where the machine stands: filled from the company's shipping
- *              address when a company is picked and the address is empty
+ *   Customer   customer and / or contact (search-and-pick); a contact attached
+ *              to a customer brings that customer
+ *   Address    where the machine stands: filled from the customer's shipping
+ *              address when a customer is picked and the address is empty
  *   Notes
  *
  * The server's rules are the real ones (goods items only, unique serial
- * number, a company or a contact, warranty not before installation); this
+ * number, a customer or a contact, warranty not before installation); this
  * page checks the same before sending, so the common mistakes are caught here.
  *
  *   services/assets/new?back=…
@@ -33,14 +33,14 @@ import type {
   Asset,
   AssetInput,
   AssetStatus,
-  CompanyChoice,
+  CustomerChoice,
   ContactChoice,
   ItemChoice,
   Named,
 } from "./api/assets";
 import {
   useAssets,
-  useCompanyChoices,
+  useCustomerChoices,
   useContactChoices,
   useCreateAsset,
   useItemChoices,
@@ -158,12 +158,12 @@ function AssetForm({
   // THE THREE PICKERS: what is picked, and what is typed while searching.
   const [item, setItem] = useState<Named | null>(existing?.item ?? null);
   const [itemTyped, setItemTyped] = useState(existing?.item.name ?? "");
-  const [company, setCompany] = useState<Named | null>(existing?.company ?? null);
-  const [companyTyped, setCompanyTyped] = useState(existing?.company?.name ?? "");
+  const [customer, setCustomer] = useState<Named | null>(existing?.customer ?? null);
+  const [customerTyped, setCustomerTyped] = useState(existing?.customer?.name ?? "");
   const [contact, setContact] = useState<Named | null>(existing?.contact ?? null);
   const [contactTyped, setContactTyped] = useState(existing?.contact?.name ?? "");
   const { data: items } = useItemChoices(item ? "" : itemTyped);
-  const { data: companies } = useCompanyChoices(company ? "" : companyTyped);
+  const { data: customers } = useCustomerChoices(customer ? "" : customerTyped);
   const { data: contacts } = useContactChoices(contact ? "" : contactTyped);
 
   const create = useCreateAsset();
@@ -175,7 +175,7 @@ function AssetForm({
     setErrors((current) => ({ ...current, [key]: undefined, form: undefined }));
   };
 
-  /** Fill the address from a company's shipping address -- only an empty one, unless asked. */
+  /** Fill the address from a customer's shipping address -- only an empty one, unless asked. */
   const fillAddress = (from: Address, always = false) =>
     setFields((current) =>
       always || isEmptyAddress(current) ? { ...current, ...from } : current,
@@ -187,11 +187,11 @@ function AssetForm({
     setErrors((current) => ({ ...current, item: undefined }));
   };
 
-  const pickCompany = (picked: CompanyChoice) => {
-    setCompany(picked);
-    setCompanyTyped(picked.name);
-    // A contact attached to another company does not go with this one.
-    const attached = contacts?.find((c) => c.id === contact?.id)?.company;
+  const pickCustomer = (picked: CustomerChoice) => {
+    setCustomer(picked);
+    setCustomerTyped(picked.name);
+    // A contact attached to another customer does not go with this one.
+    const attached = contacts?.find((c) => c.id === contact?.id)?.customer;
     if (contact && attached && attached.id !== picked.id) {
       setContact(null);
       setContactTyped("");
@@ -203,28 +203,28 @@ function AssetForm({
   const pickContact = (picked: ContactChoice) => {
     setContact(picked);
     setContactTyped(picked.name);
-    // A contact attached to a company brings that company (the server's rule too).
-    if (picked.company && picked.company.id !== company?.id) {
-      setCompany(picked.company);
-      setCompanyTyped(picked.company.name);
-      const known = companies?.find((c) => c.id === picked.company?.id);
+    // A contact attached to a customer brings that customer (the server's rule too).
+    if (picked.customer && picked.customer.id !== customer?.id) {
+      setCustomer(picked.customer);
+      setCustomerTyped(picked.customer.name);
+      const known = customers?.find((c) => c.id === picked.customer?.id);
       if (known) fillAddress(known.shipping_address);
     }
     setErrors((current) => ({ ...current, party: undefined }));
   };
 
-  // THE CONTACT'S CHOICES: the picked company's contacts, else anybody.
-  const contactChoices = company
-    ? contacts?.filter((c) => c.company?.id === company.id)
+  // THE CONTACT'S CHOICES: the picked customer's contacts, else anybody.
+  const contactChoices = customer
+    ? contacts?.filter((c) => c.customer?.id === customer.id)
     : contacts;
-  const pickedCompany = company ? companies?.find((c) => c.id === company.id) : undefined;
+  const pickedCustomer = customer ? customers?.find((c) => c.id === customer.id) : undefined;
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const found: Errors = {};
     if (!fields.name.trim()) found.name = "An asset needs a name.";
     if (!item) found.item = "Pick the item this asset is.";
-    if (!company && !contact) found.party = "Pick the company or the contact it belongs to.";
+    if (!customer) found.party = "Pick the customer it belongs to.";
     if (
       fields.installed_on &&
       fields.warranty_expires_on &&
@@ -240,7 +240,7 @@ function AssetForm({
       ...fields,
       name: fields.name.trim(),
       item_id: item?.id ?? null,
-      company_id: company?.id ?? null,
+      customer_id: customer?.id ?? null,
       contact_id: contact?.id ?? null,
       installed_on: fields.installed_on || null,
       warranty_expires_on: fields.warranty_expires_on || null,
@@ -412,25 +412,25 @@ function AssetForm({
           </h2>
           <div className={page.pair}>
             <div className={page.field}>
-              <label className={page.label} htmlFor="asset-company">
+              <label className={page.label} htmlFor="asset-customer">
                 Company
               </label>
               <SearchPicker
-                items={companies}
-                value={companyTyped}
-                selectedId={company?.id ?? null}
+                items={customers}
+                value={customerTyped}
+                selectedId={customer?.id ?? null}
                 onType={(text) => {
-                  setCompanyTyped(text);
-                  setCompany(null);
+                  setCustomerTyped(text);
+                  setCustomer(null);
                 }}
-                onPick={pickCompany}
+                onPick={pickCustomer}
                 meta={(choice) =>
                   [choice.shipping_address.city, choice.shipping_address.state]
                     .filter(Boolean)
                     .join(", ")
                 }
-                noun={{ one: "company", many: "companies" }}
-                inputId="asset-company"
+                noun={{ one: "customer", many: "customers" }}
+                inputId="asset-customer"
               />
             </div>
             <div className={page.field}>
@@ -446,16 +446,16 @@ function AssetForm({
                   setContact(null);
                 }}
                 onPick={pickContact}
-                meta={(choice) => (company ? "" : (choice.company?.name ?? "No company"))}
-                searchText={(choice) => choice.company?.name ?? ""}
+                meta={(choice) => (customer ? "" : choice.customer.name)}
+                searchText={(choice) => choice.customer?.name ?? ""}
                 noun={{ one: "contact", many: "contacts" }}
                 inputId="asset-contact"
-                emptyHint={company ? "Optional: one of the company's contacts." : undefined}
+                emptyHint={customer ? "Optional: one of the customer's contacts." : undefined}
               />
             </div>
           </div>
           {fieldError("party") ?? (
-            <p className={page.hint}>A company, a contact, or both.</p>
+            <p className={page.hint}>The customer, and maybe one of its contact persons.</p>
           )}
         </section>
 
@@ -465,15 +465,15 @@ function AssetForm({
             Address
           </h2>
           <p className={page.hint}>
-            Where the machine stands. Filled from the company's shipping address; change it if
+            Where the machine stands. Filled from the customer's shipping address; change it if
             the machine is somewhere else.{" "}
-            {pickedCompany && (
+            {pickedCustomer && (
               <button
                 type="button"
                 className={styles.linkButton}
-                onClick={() => fillAddress(pickedCompany.shipping_address, true)}
+                onClick={() => fillAddress(pickedCustomer.shipping_address, true)}
               >
-                Use the company's shipping address
+                Use the customer's shipping address
               </button>
             )}
           </p>
