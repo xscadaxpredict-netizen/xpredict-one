@@ -15,6 +15,13 @@ import {
 import { salesKeys } from "../api/keys";
 
 const everyCustomerKey = [...salesKeys.all(), "customers"] as const;
+// Contact persons are saved with their customer (2026-12-01): the contact
+// picker and the enquiries (they show their contact person) refresh too.
+const AFTER_A_SAVE = [
+  everyCustomerKey,
+  [...salesKeys.all(), "contacts"],
+  salesKeys.enquiries(),
+] as const;
 
 export function useCustomerDirectory() {
   return useOrgQuery({
@@ -26,7 +33,7 @@ export function useCustomerDirectory() {
 export function useCreateCustomer() {
   return useOrgMutation({
     mutationFn: (orgSlug, body: CustomerInput) => createCustomer(orgSlug, body),
-    invalidates: [everyCustomerKey],
+    invalidates: AFTER_A_SAVE,
   });
 }
 
@@ -34,6 +41,6 @@ export function useUpdateCustomer() {
   return useOrgMutation({
     mutationFn: (orgSlug, variables: { customerId: string; body: Partial<CustomerInput> }) =>
       updateCustomer(orgSlug, variables.customerId, variables.body),
-    invalidates: [everyCustomerKey],
+    invalidates: AFTER_A_SAVE,
   });
 }

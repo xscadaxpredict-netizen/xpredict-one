@@ -13,14 +13,16 @@ import type * as authApi from "../api/auth";
 import type * as salesOrdersApi from "../../products/dms/sales/api/salesOrders";
 import {
   confirmSalesOrder,
+  createSalesOrder,
   fetchSiteChoices,
   voidSalesOrder,
 } from "../../products/dms/sales/api/salesOrders";
+import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
 import type { SalesOrder } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { contactPerson, CUSTOMER_EXTRAS, me, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -37,7 +39,9 @@ function order(overrides: Partial<SalesOrder>): SalesOrder {
     enquiry_id: "e1",
     company_id: "c1",
     enquiry_no: "ENQ/HO/26-27/0001",
+    customer_id: "c1",
     quotation_id: "q1",
+    reference_no: "",
     quote_no: "QT/HO/26-27/0001",
     quote_title: "STP 10 KLD",
     site_id: "s1",
@@ -45,6 +49,15 @@ function order(overrides: Partial<SalesOrder>): SalesOrder {
     from_details: { company_name: "Xpredict Automation", address: "Bengaluru" },
     order_date: "2026-11-28",
     expected_date: null,
+    from_company_name: "Xpredict Automation",
+    from_address: "Bengaluru",
+    from_phone: "",
+    from_email: "",
+    from_state: "",
+    from_gst: "",
+    from_pan: "",
+    pan: "",
+    place_of_supply: "",
     customer_name: "Acme Foods",
     contact_person: "Ravi",
     phone: "9000000001",
@@ -105,7 +118,45 @@ vi.mock("../../products/dms/sales/api/salesOrders", async (importOriginal) => ({
     Promise.resolve([{ id: "s1", oc_number: "OC/HO/26-27/0001", site_name: "", address: "Plot 1" }]),
   ),
   confirmSalesOrder: vi.fn(() => Promise.resolve(ORDERS[1])),
+  createSalesOrder: vi.fn(() => Promise.resolve({ ...ORDERS[0], id: "o9" })),
   voidSalesOrder: vi.fn(() => Promise.resolve(ORDERS[0])),
+}));
+
+// New Sales Order's pickers (a DIRECT order, 2026-12-02).
+vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
+  ...(await importOriginal<typeof enquiriesApi>()),
+  fetchCustomers: vi.fn(() =>
+    Promise.resolve([
+      {
+        id: "c7",
+        name: "Sri Water",
+        email: "accounts@sri.example",
+        ...CUSTOMER_EXTRAS,
+        gstin: "29AABCU9603R1ZJ",
+        billing_address: { attention: "", street1: "Peenya", street2: "", city: "Bengaluru", state: "", zip_code: "560058", country: "", phone: "" },
+        shipping_address: { attention: "", street1: "", street2: "", city: "", state: "", zip_code: "", country: "", phone: "" },
+        contacts: [contactPerson("ct-anil", "Anil", "", "9000000009")],
+        created_at: "",
+      },
+    ]),
+  ),
+  fetchProductPresets: vi.fn(() => Promise.resolve([])),
+  fetchDealerProfile: vi.fn(() =>
+    Promise.resolve({
+      id: null,
+      company_name: "Xpredict Automation",
+      address: "Peenya, Bengaluru",
+      city: "",
+      state: "Karnataka",
+      postal_code: "",
+      contact_person: "",
+      email: "sales@xpredict.example",
+      phone: "",
+      gstin: "29AAAAA0000A1Z5",
+      pan: "AAAAA0000A",
+      is_dealer: false,
+    }),
+  ),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -218,5 +269,91 @@ describe("Sales -> Sales Orders", () => {
     const panel = await screen.findByRole("complementary", { name: "OC/HO/26-27/0002" });
     expect(within(panel).getByText("QT/HO/26-27/0002 · AMC 2027")).toBeInTheDocument();
     expect(within(panel).getByText(/1 Jan 2027 to 31 Dec 2027/)).toBeInTheDocument();
+  });
+});
+
+describe("a DIRECT sales order (the owner, 2026-12-02)", () => {
+  it("is made on New Sales Order for a picked customer, with a typed reference", async () => {
+    const { router } = renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    fireEvent.click(screen.getByRole("button", { name: /New Sales Order/ }));
+    await screen.findByRole("heading", { level: 1, name: "New Sales Order" });
+
+    // Picking the customer fills the order's customer details, still editable.
+    const customer = screen.getByRole("combobox", { name: /^Customer/ });
+    await waitFor(() => expect(customer).toBeEnabled());
+    fireEvent.change(customer, { target: { value: "Sri Water" } });
+    expect(await screen.findByDisplayValue("29AABCU9603R1ZJ")).toBeInTheDocument();
+    // Laid out as a quote's From / To (2026-12-02): From from the dealer profile,
+    // To from the customer.
+    expect(screen.getByLabelText(/^Contact Person/)).toHaveValue("Anil");
+    expect(screen.getByLabelText(/^Company Name/)).toHaveValue("Xpredict Automation");
+    expect(screen.getByLabelText(/^Customer \*/, { selector: "input#party-to-company_name" })).toHaveValue("Sri Water");
+
+    fireEvent.change(screen.getByLabelText("Reference"), { target: { value: "PO-77" } });
+    fireEvent.change(screen.getByLabelText("Description on line 1"), { target: { value: "RO plant" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => expect(createSalesOrder).toHaveBeenCalled());
+    expect(vi.mocked(createSalesOrder).mock.calls[0]![1]).toMatchObject({
+      customer_id: "c7",
+      type: "STANDARD",
+      reference_no: "PO-77",
+      gst: "29AABCU9603R1ZJ",
+      from_company_name: "Xpredict Automation",
+      from_gst: "29AAAAA0000A1Z5",
+    });
+    // It opens beside the list.
+    await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/o9`));
+  });
+
+  it("lays its lines out as a quote's: one table and its totals (2026-12-02)", async () => {
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Sales Order" });
+
+    const table = screen.getByRole("table");
+    for (const heading of ["Item / Description", "Qty", "Unit", "Base (₹)", "Margin %", "Tax %", "Total"]) {
+      expect(within(table).getByRole("columnheader", { name: heading })).toBeInTheDocument();
+    }
+    expect(screen.getByText("Grand total")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Item" }));
+    expect(screen.getByRole("combobox", { name: "Item on line 2" })).toBeInTheDocument();
+  });
+
+  it("will not save without a customer", async () => {
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Sales Order" });
+
+    fireEvent.change(screen.getByLabelText("Description on line 1"), { target: { value: "RO plant" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    expect(await screen.findByText(/Choose the customer this sales order is for/)).toBeInTheDocument();
+    expect(createSalesOrder).not.toHaveBeenCalled();
+  });
+
+  it("is listed by its reference and says it was made directly", async () => {
+    const DIRECT = {
+      ...ORDERS[0]!,
+      id: "o-direct",
+      order_no: "OC/HO/26-27/0042",
+      enquiry_id: null,
+      enquiry_no: null,
+      quotation_id: null,
+      quote_no: null,
+      quote_title: null,
+      reference_no: "PO-77",
+      status: "DRAFT" as const,
+    };
+    const { fetchSalesOrders } = await import("../../products/dms/sales/api/salesOrders");
+    vi.mocked(fetchSalesOrders).mockResolvedValueOnce([DIRECT]);
+    vi.mocked(
+      (await import("../../products/dms/sales/api/salesOrders")).fetchSalesOrder,
+    ).mockResolvedValueOnce({ ...DIRECT, history: [] });
+
+    renderRoute({ path: `${BASE}/o-direct`, children: screens });
+    const panel = await screen.findByRole("complementary");
+    expect(screen.getAllByText("PO-77").length).toBeGreaterThan(0);
+    expect(within(panel).getByText(/Directly: no quote or enquiry/)).toBeInTheDocument();
   });
 });

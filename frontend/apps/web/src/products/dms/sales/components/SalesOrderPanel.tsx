@@ -128,8 +128,18 @@ function DetailsTab({ order }: { order: SalesOrder }) {
             ? "Not invoiced yet"
             : ""}
       </Fact>
-      <Fact label="Quote">{`${order.quote_no} · ${order.quote_title}`}</Fact>
-      <Fact label="Enquiry">{order.enquiry_no}</Fact>
+      {order.quote_no ? (
+        <>
+          <Fact label="Quote">{`${order.quote_no} · ${order.quote_title ?? ""}`}</Fact>
+          <Fact label="Enquiry">{order.enquiry_no ?? "None: made from a quote on its own"}</Fact>
+        </>
+      ) : (
+        <>
+          {/* A DIRECT order (2026-12-02). */}
+          <Fact label="Made">Directly: no quote or enquiry</Fact>
+          <Fact label="Reference">{order.reference_no || "—"}</Fact>
+        </>
+      )}
       {amc && (
         <Fact label="AMC period">
           {order.amc_start
@@ -191,7 +201,10 @@ function ItemsTab({ order }: { order: SalesOrder }) {
         {order.items.map((item) => (
           <tr key={item.id}>
             <td>
-              {item.description}
+              {item.item_name || item.description}
+              {item.item_name && item.description && (
+                <div className={styles.itemMeta}>{item.description}</div>
+              )}
               {item.hsn && <div className={styles.itemMeta}>HSN {item.hsn}</div>}
             </td>
             <td className={styles.numeric}>

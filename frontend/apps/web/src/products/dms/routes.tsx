@@ -2,6 +2,7 @@ import { ModuleRoutes, type ModuleRoute } from "../../shell/routing";
 import { HomeScreen } from "./screens/HomeScreen";
 import SalesRoutes from "./sales/routes";
 import ItemsRoutes from "./items/routes";
+import ServicesRoutes from "./services/routes";
 import SiteServicesRoutes from "./site-services/routes";
 import TechSupportRoutes from "./tech-support/routes";
 import EcommerceRoutes from "./ecommerce/routes";
@@ -46,6 +47,9 @@ const routes: ModuleRoute[] = [
   // Items (2026-11-27): owner only for now (`dms.item.*` held by no role).
   { path: "items/*", section: "item", element: <ItemsRoutes /> },
   { path: "sales/*", module: "sales", element: <SalesRoutes /> },
+  // Services (2026-12-01): Requests and Assets, owner only for now (`dms.request.*`,
+  // `dms.asset.*` held by no role). The module opens; each page gates on its section.
+  { path: "services/*", section: "services", element: <ServicesRoutes /> },
   { path: "site-services/*", module: "service", element: <SiteServicesRoutes /> },
   { path: "tech-support/*", module: "tech-support", element: <TechSupportRoutes /> },
   { path: "ecommerce/*", module: "ecommerce", element: <EcommerceRoutes /> },

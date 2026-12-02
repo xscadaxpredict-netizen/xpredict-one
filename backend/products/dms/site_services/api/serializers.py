@@ -5,12 +5,21 @@ Serializers for Site Services.
 from rest_framework import serializers
 
 from products.dms.sales.api.serializers import FollowupReadSerializer, QuotationReadSerializer
-from products.dms.sales.models import ConfirmedSite
+from products.dms.sales.models import ConfirmedSite, quote_today
 
 from ..models import (
+    ASSET_ADDRESS_PARTS,
+    Asset,
+    AssetStatus,
     Complaint,
+    PreferredTime,
+    RaisedVia,
     ReportAttachment,
+    RequestPriority,
+    RequestStatus,
+    RequestType,
     ServiceReport,
+    ServiceRequest,
     ServiceSchedule,
     SiteServiceProfile,
     WaterReport,
@@ -69,7 +78,7 @@ class SiteServiceProfileSerializer(serializers.ModelSerializer):
 class SiteReadSerializer(serializers.ModelSerializer):
     service_profile = SiteServiceProfileSerializer(read_only=True)
     # Read through the enquiry: the order links only that (Sales 2026-11-27).
-    # Who the site is for: its enquiry's company, else its contact (2026-11-30).
+    # Who the site is for: its enquiry's customer, else its contact (2026-11-30).
     customer_name = serializers.CharField(source="enquiry.party_name", read_only=True)
     # Its enquiry's quotes and any AMC renewal on it (`ConfirmedSite.site_quotes`).
     quotes = QuotationReadSerializer(many=True, read_only=True, source="site_quotes")
@@ -284,3 +293,287 @@ class ComplaintReadSerializer(CompanyNameMixin, serializers.ModelSerializer):
 class ComplaintStatusSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=["IN_PROGRESS", "RESOLVED", "CLOSED", "OPEN"])
     notes = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+
+
+# ============================================================================
+# Assets (Services -> Assets, 2026-12-01)
+# ============================================================================
+
+
+class AssetWriteSerializer(serializers.Serializer):
+    """
+    New Asset / Edit asset. Shape and length only: "the item is a goods item",
+    "a customer or a contact", "unique serial" and the dates' order are the
+    services' rules. The address comes back FLAT (`street1`, ...).
+    """
+
+    name = serializers.CharField(max_length=255, allow_blank=True)
+    item_id = serializers.UUIDField(allow_null=True)
+    serial_number = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, allow_null=True
+    )
+    customer_id = serializers.UUIDField(required=False, allow_null=True)
+    contact_id = serializers.UUIDField(required=False, allow_null=True)
+    street1 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    street2 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    state = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    zip_code = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    country = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    installed_on = serializers.DateField(required=False, allow_null=True)
+    warranty_expires_on = serializers.DateField(required=False, allow_null=True)
+    status = serializers.ChoiceField(choices=AssetStatus.choices, required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class AssetRecordSerializer(serializers.ModelSerializer):
+    """
+    An asset on Services -> Assets: the machine, which item it is, whose it
+    is, where it stands. `in_warranty` is worked out on every read against
+    India's today (true / false; null when no expiry is recorded), never stored.
+    """
+
+    item = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    contact = serializers.SerializerMethodField()
+    party_name = serializers.CharField(read_only=True)
+    address = serializers.SerializerMethodField()
+    in_warranty = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Asset
+        fields = [
+            "id",
+            "name",
+            "item",
+            "serial_number",
+            "customer",
+            "contact",
+            "party_name",
+            "address",
+            "installed_on",
+            "warranty_expires_on",
+            "in_warranty",
+            "status",
+            "notes",
+            "territory_id",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_item(self, obj: Asset) -> dict:
+        item = obj.item
+        return {"id": str(item.id), "name": item.name, "item_code": item.item_code or ""}
+
+    def get_customer(self, obj: Asset) -> dict | None:
+        customer = obj.customer
+        return {"id": str(customer.id), "name": customer.name} if customer else None
+
+    def get_contact(self, obj: Asset) -> dict | None:
+        contact = obj.contact
+        return {"id": str(contact.id), "name": contact.name} if contact else None
+
+    def get_address(self, obj: Asset) -> dict:
+        return {part: getattr(obj, part) for part in ASSET_ADDRESS_PARTS}
+
+    def get_in_warranty(self, obj: Asset) -> bool | None:
+        if obj.warranty_expires_on is None:
+            return None
+        return quote_today() <= obj.warranty_expires_on
+
+
+class AssetItemChoiceSerializer(serializers.Serializer):
+    """An item the asset form offers: active goods only (the selector's rule)."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    item_code = serializers.SerializerMethodField()
+    unit = serializers.CharField()
+
+    def get_item_code(self, obj) -> str:
+        return obj.item_code or ""
+
+
+class AssetCustomerChoiceSerializer(serializers.Serializer):
+    """A customer the asset form offers, with the shipping address it fills in."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    shipping_address = serializers.SerializerMethodField()
+
+    def get_shipping_address(self, obj) -> dict:
+        return {part: getattr(obj, f"shipping_{part}") for part in ASSET_ADDRESS_PARTS}
+
+
+class AssetContactChoiceSerializer(serializers.Serializer):
+    """A contact the asset form offers, with the customer it brings."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    customer = serializers.SerializerMethodField()
+
+    def get_customer(self, obj) -> dict | None:
+        customer = obj.customer
+        return {"id": str(customer.id), "name": customer.name} if customer else None
+
+
+# ============================================================================
+# Requests (Services -> Requests, 2026-12-01)
+# ============================================================================
+
+
+class RequestWriteSerializer(serializers.Serializer):
+    """
+    New Request / Edit request. Shape only: "the assets are the customer's",
+    "a customer or an asset" and the status rules are the services'. The
+    address comes back FLAT (`street1`, ...). `asset_ids` replaces the list.
+    """
+
+    summary = serializers.CharField(max_length=255, allow_blank=True)
+    description = serializers.CharField(required=False, allow_blank=True)
+    request_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
+    priority = serializers.ChoiceField(choices=RequestPriority.choices, required=False)
+    raised_via = serializers.ChoiceField(choices=RaisedVia.choices, required=False)
+    customer_id = serializers.UUIDField(required=False, allow_null=True)
+    contact_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    street1 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    street2 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    state = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    zip_code = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    country = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    due_date = serializers.DateField(required=False, allow_null=True)
+    preferred_date = serializers.DateField(required=False, allow_null=True)
+    preferred_time = serializers.ChoiceField(choices=PreferredTime.choices, required=False)
+
+
+class RequestStatusSerializer(serializers.Serializer):
+    """Move a request along: In Progress, Completed, Cancelled (with a reason), or back."""
+
+    status = serializers.ChoiceField(choices=RequestStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+def _user_names(serializer, user_ids) -> dict[str, str]:
+    """
+    People's names for the ids given, looked up once per response in the
+    control database and kept on the root serializer.
+    """
+    from core.accounts.models import User
+
+    cache = serializer.root.__dict__.setdefault("_user_names", {})
+    wanted = {str(uid) for uid in user_ids if uid and str(uid) not in cache}
+    if wanted:
+        for user in User.objects.using("default").filter(id__in=wanted):
+            cache[str(user.id)] = f"{user.first_name} {user.last_name}".strip() or user.email
+    return cache
+
+
+class RequestRecordSerializer(serializers.ModelSerializer):
+    """
+    A request on Services -> Requests. `is_overdue` is worked out on every read
+    (an open request whose due date has passed, on India's date); `history`
+    names who made each move.
+    """
+
+    customer = serializers.SerializerMethodField()
+    contact = serializers.SerializerMethodField()
+    party_name = serializers.CharField(read_only=True)
+    assets = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+    is_overdue = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ServiceRequest
+        fields = [
+            "id",
+            "request_no",
+            "summary",
+            "description",
+            "request_type",
+            "priority",
+            "raised_via",
+            "customer",
+            "contact",
+            "party_name",
+            "assets",
+            "address",
+            "due_date",
+            "preferred_date",
+            "preferred_time",
+            "status",
+            "is_overdue",
+            "completed_at",
+            "cancelled_at",
+            "cancel_reason",
+            "history",
+            "territory_id",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_customer(self, obj: ServiceRequest) -> dict | None:
+        customer = obj.customer
+        return {"id": str(customer.id), "name": customer.name} if customer else None
+
+    def get_contact(self, obj: ServiceRequest) -> dict | None:
+        contact = obj.contact
+        return {"id": str(contact.id), "name": contact.name} if contact else None
+
+    def get_assets(self, obj: ServiceRequest) -> list[dict]:
+        return [
+            {
+                "id": str(link.asset.id),
+                "name": link.asset.name,
+                "serial_number": link.asset.serial_number or "",
+                "item_name": link.asset.item.name,
+            }
+            for link in obj.request_assets.all()
+        ]
+
+    def get_address(self, obj: ServiceRequest) -> dict:
+        return {part: getattr(obj, part) for part in ASSET_ADDRESS_PARTS}
+
+    def get_is_overdue(self, obj: ServiceRequest) -> bool:
+        open_ = obj.status in (RequestStatus.NEW, RequestStatus.IN_PROGRESS)
+        return bool(open_ and obj.due_date and obj.due_date < quote_today())
+
+    def get_history(self, obj: ServiceRequest) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj: ServiceRequest) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
+class RequestAssetChoiceSerializer(serializers.Serializer):
+    """An asset the request form offers, with whose it is and where it stands."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    serial_number = serializers.SerializerMethodField()
+    item_name = serializers.CharField(source="item.name")
+    customer = serializers.SerializerMethodField()
+    contact = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+
+    def get_serial_number(self, obj) -> str:
+        return obj.serial_number or ""
+
+    def get_customer(self, obj) -> dict | None:
+        customer = obj.customer
+        return {"id": str(customer.id), "name": customer.name} if customer else None
+
+    def get_contact(self, obj) -> dict | None:
+        contact = obj.contact
+        return {"id": str(contact.id), "name": contact.name} if contact else None
+
+    def get_address(self, obj) -> dict:
+        return {part: getattr(obj, part) for part in ASSET_ADDRESS_PARTS}

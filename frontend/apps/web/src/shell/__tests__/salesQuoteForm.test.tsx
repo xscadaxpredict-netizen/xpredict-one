@@ -12,11 +12,21 @@ import type * as authApi from "../api/auth";
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
 import type * as sitesApi from "../../products/dms/site-services/api/siteServices";
 import type { Enquiry } from "../../products/dms/sales/api/types";
-import { fetchProductPresets } from "../../products/dms/sales/api/enquiries";
+import {
+  fetchBanks,
+  fetchCustomers,
+  fetchEnquiries,
+  fetchProductPresets,
+  saveQuotation,
+} from "../../products/dms/sales/api/enquiries";
+import { createCustomer } from "../../products/dms/sales/api/customers";
+import { createItem } from "../../products/dms/items/api/items";
+import type * as itemsApi from "../../products/dms/items/api/items";
+import type * as customersApi from "../../products/dms/sales/api/customers";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { contactPerson, CUSTOMER_EXTRAS, me, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -34,10 +44,10 @@ const ENQUIRY: Enquiry = {
     id: "c1",
     name: "Acme Foods",
     email: "",
-    gstin: "",
-    billing_address: { street1: "Rajajinagar", street2: "", city: "", state: "", zip_code: "560010", country: "" },
-    shipping_address: { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" },
-    contacts: [{ id: "ct-Ravi", name: "Ravi", email: "", phone: "9000000001" }],
+    ...CUSTOMER_EXTRAS,
+    billing_address: { attention: "", street1: "Rajajinagar", street2: "", city: "", state: "", zip_code: "560010", country: "", phone: "" },
+    shipping_address: { attention: "", street1: "", street2: "", city: "", state: "", zip_code: "", country: "", phone: "" },
+    contacts: [contactPerson("ct-Ravi", "Ravi", "", "9000000001")],
     created_at: "",
   },
   remarks: "",
@@ -56,9 +66,24 @@ const ENQUIRY: Enquiry = {
 vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   ...(await importOriginal<typeof enquiriesApi>()),
   fetchEnquiries: vi.fn(() => Promise.resolve([ENQUIRY])),
+  // Quotes with no enquiry (2026-12-02): none unless a test says otherwise.
+  fetchQuotesWithoutEnquiry: vi.fn(() => Promise.resolve([])),
   fetchBanks: vi.fn(() => Promise.resolve([])),
   fetchProductPresets: vi.fn(() => Promise.resolve([])),
   fetchDealerProfile: vi.fn(() => Promise.resolve(null)),
+  // The customer picker of a quote with no enquiry (2026-12-02).
+  fetchCustomers: vi.fn(() => Promise.resolve([ENQUIRY.customer])),
+  saveQuotation: vi.fn(() => Promise.resolve({ id: "q9" })),
+}));
+
+vi.mock("../../products/dms/items/api/items", async (importOriginal) => ({
+  ...(await importOriginal<typeof itemsApi>()),
+  createItem: vi.fn(),
+}));
+
+vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
+  ...(await importOriginal<typeof customersApi>()),
+  createCustomer: vi.fn(),
 }));
 
 vi.mock("../../products/dms/site-services/api/siteServices", async (importOriginal) => ({
@@ -80,6 +105,14 @@ const screens = [{ path: "dms/*", element: <DmsRoutes /> }];
 const BACK = encodeURIComponent("/acme-motors/dms/sales/enquiries/e1");
 
 beforeEach(() => {
+  // jsdom has no `showModal()` / `close()` on <dialog>: enough for New Customer.
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  };
   vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerMembership()] }));
   window.localStorage.clear();
   useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
@@ -108,6 +141,29 @@ describe("the quote form, opened from an enquiry", () => {
     expect(screen.queryByText("Quotation for enquiry")).not.toBeInTheDocument();
   });
 
+  it("starts the To block from the customer's email, GSTIN and place of supply", async () => {
+    vi.mocked(fetchEnquiries).mockResolvedValueOnce([
+      {
+        ...ENQUIRY,
+        customer: {
+          ...ENQUIRY.customer,
+          email: "accounts@acme.example",
+          gstin: "29AABCU9603R1ZJ",
+          place_of_supply: "Karnataka",
+        },
+      },
+    ]);
+    renderRoute({
+      path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
+      children: screens,
+    });
+    await screen.findByRole("heading", { level: 1, name: "New Quote" });
+
+    expect(await screen.findByDisplayValue("29AABCU9603R1ZJ")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("accounts@acme.example")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Karnataka")).toBeInTheDocument();
+  });
+
   it("keeps the same Reference when the type is changed to AMC", async () => {
     renderRoute({
       path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
@@ -125,6 +181,20 @@ describe("the quote form, opened from an enquiry", () => {
     expect(await within(details).findByText("AMC Type")).toBeInTheDocument();
   });
 
+  it("says To (Customer), and plain GSTIN / PAN on both sides (2026-12-02)", async () => {
+    renderRoute({
+      path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
+      children: screens,
+    });
+    await screen.findByDisplayValue("Acme Foods");
+
+    expect(screen.getByRole("heading", { name: "To (Customer)" })).toBeInTheDocument();
+    expect(screen.queryByText(/Company \/ Contact/)).not.toBeInTheDocument();
+    expect(screen.getAllByText("GSTIN")).toHaveLength(2);
+    expect(screen.getAllByText("PAN")).toHaveLength(2);
+    expect(screen.queryByText(/Our GSTIN|Our PAN|Customer GSTIN|Customer PAN/)).not.toBeInTheDocument();
+  });
+
   it("goes back to the enquiry on Cancel", async () => {
     const { router } = renderRoute({
       path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
@@ -136,23 +206,22 @@ describe("the quote form, opened from an enquiry", () => {
   });
 });
 
-describe("every quote is for an enquiry; Standard or AMC (the owner, 2026-11-28)", () => {
+describe("Standard or AMC; an enquiry's quote is made on the enquiry (the owner, 2026-12-02)", () => {
   const FROM_QUOTATIONS = `/acme-motors/dms/sales/quotations/new?back=${encodeURIComponent(
     "/acme-motors/dms/sales/quotations",
   )}`;
 
-  it("picks the enquiry, and the reference is that enquiry's number", async () => {
+  it("has no enquiry picker: New Quote on Quotations is a direct quote", async () => {
     renderRoute({ path: FROM_QUOTATIONS, children: screens });
     const details = await screen.findByRole("region", { name: "Quote details" });
 
-    expect(within(details).queryByRole("combobox", { name: "Reference Type" })).not.toBeInTheDocument();
-    const enquiry = within(details).getByRole("combobox", { name: /Enquiry \*/ });
-    expect(await within(enquiry).findByRole("option", { name: /ENQ\/HO\/26-27\/0007/ })).toBeInTheDocument();
-    fireEvent.change(enquiry, { target: { value: "e1" } });
-    expect(await within(details).findByLabelText("Reference")).toHaveValue("ENQ/HO/26-27/0007");
+    // A quote of an enquiry is made on the enquiry; here the customer is picked.
+    expect(within(details).queryByRole("combobox", { name: /Enquiry/ })).not.toBeInTheDocument();
+    expect(within(details).getByRole("combobox", { name: /^Customer/ })).toBeInTheDocument();
+    expect(within(details).getByLabelText("Reference")).toHaveValue("");
   });
 
-  it("switches the AMC fields on only for an AMC, on the same enquiry", async () => {
+  it("shows the AMC fields only for an AMC, on the same enquiry", async () => {
     renderRoute({
       path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
       children: screens,
@@ -160,14 +229,24 @@ describe("every quote is for an enquiry; Standard or AMC (the owner, 2026-11-28)
     const details = await screen.findByRole("region", { name: "Quote details" });
     await waitFor(() => expect(within(details).getByRole("combobox", { name: "Quote Type" })).toBeEnabled());
 
-    expect(within(details).getByLabelText("AMC Type")).toBeDisabled();
-    expect(within(details).getByLabelText(/Service Interval/)).toBeDisabled();
+    // A Standard quote has no AMC fields at all (2026-12-02; they were greyed).
+    expect(within(details).queryByLabelText("AMC Type")).not.toBeInTheDocument();
+    expect(within(details).queryByLabelText(/Service Interval/)).not.toBeInTheDocument();
 
     fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
       target: { value: "AMC" },
     });
     expect(within(details).getByLabelText("AMC Type")).toBeEnabled();
     expect(within(details).getByLabelText(/Service Interval/)).toBeEnabled();
+
+    // And gone again when switched back.
+    fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
+      target: { value: "STANDARD" },
+    });
+    expect(within(details).queryByLabelText("AMC Type")).not.toBeInTheDocument();
+    fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
+      target: { value: "AMC" },
+    });
     // Still for the same enquiry, whatever the type.
     expect(within(details).getByLabelText("Reference")).toHaveValue("ENQ/HO/26-27/0007");
   });
@@ -225,16 +304,126 @@ describe("quote lines pick DMS items (2026-11-27)", () => {
     });
     await screen.findByDisplayValue("Acme Foods");
 
-    // The first line, which the form starts with: a SEARCHABLE item box (2026-12-01).
-    const box = screen.getByRole("combobox", { name: "Item of line 1" });
-    fireEvent.focus(box);
-    // No categories any more: a standard quote offers every sellable item.
-    expect(await screen.findByRole("option", { name: "AMC plan" })).toBeInTheDocument();
-    fireEvent.change(box, { target: { value: "itm-0002" } });
-    expect(screen.queryByRole("option", { name: "AMC plan" })).not.toBeInTheDocument();
-    fireEvent.mouseDown(screen.getByRole("option", { name: "ITM-0002 · RO Membrane 4040" }));
+    // The first line, which the form starts with: its item is SEARCHED and
+    // picked (2026-12-02), by name or code; every sellable item is offered.
+    const picker = screen.getByRole("combobox", { name: "Item on line 1" });
+    fireEvent.focus(picker);
+    expect(await screen.findByRole("option", { name: /AMC plan/ })).toBeInTheDocument();
+    fireEvent.change(picker, { target: { value: "ITM-0002" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /RO Membrane 4040/ }));
 
+    expect(picker).toHaveValue("RO Membrane 4040");
     expect(screen.getByRole("combobox", { name: "Unit of line 1" })).toHaveValue("set");
-    expect(screen.getByDisplayValue("RO element")).toBeInTheDocument();
+    expect(screen.getByLabelText("Description on line 1")).toHaveValue("RO element");
+  });
+
+  it("adds a new item in a dialog and puts it on the line", async () => {
+    vi.mocked(fetchProductPresets).mockResolvedValue([]);
+    vi.mocked(createItem).mockResolvedValue({
+      id: "p9",
+      name: "Softener 10",
+      unit: "nos",
+      sales_description: "",
+      hsn: "",
+      base_price: 4200,
+      gst_rate: 18,
+    } as never);
+    renderRoute({
+      path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
+      children: screens,
+    });
+    await screen.findByDisplayValue("Acme Foods");
+
+    const picker = screen.getByRole("combobox", { name: "Item on line 1" });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: "Softener 10" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new item “Softener 10”/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "New Item" });
+    expect(within(dialog).getByLabelText(/^Name/)).toHaveValue("Softener 10");
+    fireEvent.change(within(dialog).getByLabelText(/Selling price/), { target: { value: "4200" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save Item" }));
+
+    await waitFor(() => expect(createItem).toHaveBeenCalled());
+    // Still on New Quote, the new item on the line with its price; no description needed.
+    await waitFor(() => expect(picker).toHaveValue("Softener 10"));
+    expect(screen.getByRole("heading", { level: 1, name: "New Quote" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Description on line 1")).toHaveValue("");
+  });
+});
+
+describe("a quote with no enquiry (the owner, 2026-12-02, Zoho's way)", () => {
+  const FROM_QUOTATIONS = `/acme-motors/dms/sales/quotations/new?back=${encodeURIComponent(
+    "/acme-motors/dms/sales/quotations",
+  )}`;
+  const customerBox = () => screen.getByRole("combobox", { name: /^Customer/ });
+
+  it("will not save without a customer", async () => {
+    renderRoute({ path: FROM_QUOTATIONS, children: screens });
+    await screen.findByRole("region", { name: "Quote details" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save as Draft" }));
+    expect(
+      (await screen.findAllByText(/Choose the customer this quote is for/)).length,
+    ).toBeGreaterThan(0);
+    expect(saveQuotation).not.toHaveBeenCalled();
+  });
+
+  it("picks a customer, fills To from them, and saves with no enquiry", async () => {
+    vi.mocked(fetchBanks).mockResolvedValue([
+      { id: "b1", bank_name: "SBI", account_no: "1", ifsc_code: "SBIN0", is_default: true },
+    ]);
+    renderRoute({ path: FROM_QUOTATIONS, children: screens });
+    await screen.findByRole("region", { name: "Quote details" });
+
+    // Typing the customer's exact name picks them; To fills from the customer.
+    await waitFor(() => expect(fetchCustomers).toHaveBeenCalled());
+    fireEvent.change(customerBox(), { target: { value: "Acme Foods" } });
+    expect(await screen.findByDisplayValue("Quotation for Acme Foods")).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue("Acme Foods").length).toBeGreaterThan(0);
+    expect(screen.getByDisplayValue("Ravi")).toBeInTheDocument();
+    // The To block stays editable.
+    expect(screen.getByDisplayValue(/Rajajinagar/)).not.toHaveAttribute("readonly");
+
+    fireEvent.change(screen.getByLabelText("Reference"), { target: { value: "PO-77" } });
+    // A custom line (no item): its description is what it says.
+    fireEvent.change(screen.getByLabelText("Description on line 1"), {
+      target: { value: "RO plant" },
+    });
+    // Our own address (no dealer profile in this test).
+    const fromAddress = document.querySelector('[data-field="from_details.address"]');
+    fireEvent.change(fromAddress!, { target: { value: "Peenya, Bengaluru" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save as Draft" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Save as Draft" }));
+
+    await waitFor(() => expect(saveQuotation).toHaveBeenCalled());
+    const [, enquiryId, body] = vi.mocked(saveQuotation).mock.calls[0]!;
+    expect(enquiryId).toBeNull();
+    expect(body).toMatchObject({ customer_id: "c1", reference_no: "PO-77", status: "DRAFT" });
+  });
+
+  it("adds a new customer in a dialog, without leaving the quote", async () => {
+    const SRI = { ...ENQUIRY.customer, id: "c9", name: "Sri Water", contacts: [] };
+    vi.mocked(createCustomer).mockResolvedValue({ ...SRI, contacts: [] } as never);
+    renderRoute({ path: FROM_QUOTATIONS, children: screens });
+    await screen.findByRole("region", { name: "Quote details" });
+    // Typed before adding the customer: the dialog must not lose it.
+    fireEvent.change(screen.getByLabelText("Reference"), { target: { value: "PO-1" } });
+
+    fireEvent.focus(customerBox());
+    fireEvent.change(customerBox(), { target: { value: "Sri Water" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new customer “Sri Water”/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    expect(within(dialog).getByLabelText(/^Display Name/)).toHaveValue("Sri Water");
+    vi.mocked(fetchCustomers).mockResolvedValue([ENQUIRY.customer, SRI]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(createCustomer).toHaveBeenCalled());
+    // Still on New Quote, with the new customer picked.
+    await waitFor(() => expect(customerBox()).toHaveValue("Sri Water"));
+    expect(screen.getByRole("heading", { level: 1, name: "New Quote" })).toBeInTheDocument();
+    expect(screen.getAllByDisplayValue("Sri Water").length).toBeGreaterThan(1);
+    expect(screen.getByLabelText("Reference")).toHaveValue("PO-1");
   });
 });

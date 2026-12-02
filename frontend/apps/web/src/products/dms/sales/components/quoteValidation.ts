@@ -16,6 +16,8 @@ export type FieldErrors = Record<string, string>;
 
 export interface QuoteDraft {
   enquiryId: string;
+  /** The customer picked on a quote with no enquiry (2026-12-02); "" when none. */
+  customerId: string;
   title: string;
   quoteNo: string;
   isAmc: boolean;
@@ -30,7 +32,7 @@ export interface QuoteDraft {
   toEmail: string;
   bankId: string;
   bankCount: number;
-  items: { description: string; quantity: number; base_price: number }[];
+  items: { product_id?: string | null; description: string; quantity: number; base_price: number }[];
   /** Null when no agent commission is being sent. */
   commission?: { type: "PERCENTAGE" | "FIXED"; value: number } | null;
 }
@@ -42,7 +44,8 @@ export function validateQuote(q: QuoteDraft): FieldErrors {
   const e: FieldErrors = {};
   const blank = (v: string) => !v || !v.trim();
 
-  if (blank(q.enquiryId)) e.enquiry = "Select the enquiry this quote is for.";
+  // A quote is for an enquiry -- or, made on its own (2026-12-02), a customer.
+  if (blank(q.enquiryId) && blank(q.customerId)) e.customer = "Choose the customer this quote is for.";
   if (blank(q.title)) e.title = "Enter a quote title.";
   // The quote number is assigned by the server, so it is never the user's to fill.
   if (q.isAmc && blank(q.serviceInterval)) e.service_interval = "Choose how often the AMC visits happen.";
@@ -69,7 +72,9 @@ export function validateQuote(q: QuoteDraft): FieldErrors {
 
   if (q.items.length === 0) e.items = "Add at least one line item.";
   q.items.forEach((item, i) => {
-    if (blank(item.description)) e[`items.${i}.description`] = `Line ${i + 1}: enter a description or pick a preset.`;
+    // THE DESCRIPTION IS OPTIONAL (the owner, 2026-12-02): a line needs an item or a description.
+    if (!item.product_id && blank(item.description))
+      e[`items.${i}.description`] = `Line ${i + 1}: pick an item or type a description.`;
     if (!item.quantity || item.quantity < 1) e[`items.${i}.quantity`] = `Line ${i + 1}: quantity must be at least 1.`;
     if (Number.isNaN(item.base_price) || item.base_price < 0) e[`items.${i}.base_price`] = `Line ${i + 1}: enter a valid price.`;
   });
@@ -89,6 +94,7 @@ export function validateQuote(q: QuoteDraft): FieldErrors {
 }
 
 const LABELS: Record<string, string> = {
+  customer: "Customer",
   title: "Quote title",
   quote_no: "Quote number",
   type: "Quote type",

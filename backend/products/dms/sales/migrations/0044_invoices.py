@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('dms_sales', '0035_company_gstin'),
+        ('dms_sales', '0043_order_from_and_to'),
     ]
 
     operations = [
@@ -109,7 +109,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='invoice',
             name='company',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name='invoices', to='dms_sales.company'),
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name='invoices', to='dms_sales.customer'),
         ),
         migrations.AddField(
             model_name='invoice',

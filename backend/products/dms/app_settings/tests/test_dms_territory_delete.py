@@ -190,7 +190,7 @@ class TestDelete:
         """Found, not listed: a record type added later is transferred too."""
         names = {model.__name__ for model in territory_record_models()}
 
-        assert {"Enquiry", "Company", "Complaint", "ServiceReport", "CallRequest"} <= names
+        assert {"Enquiry", "Customer", "Complaint", "ServiceReport", "CallRequest"} <= names
         # 19: TimerCalculation went with Timer Calculation (`main`, merged 2026-11-26).
         assert len(names) >= 19
 

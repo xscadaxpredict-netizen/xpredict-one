@@ -2,7 +2,7 @@
  * A search-and-pick field (the owner, 2026-11-27; made generic 2026-11-30 for
  * the enquiry's Company AND Contact). Typing only searches; the list opens on
  * focus; a name nobody has is offered as "+ Add new <noun> “…”", which hands the
- * typed name to `onAddNew` (the page opens New Company / New Contact with it).
+ * typed name to `onAddNew` (the page opens New Customer with it).
  * Without `onAddNew` -- the person may not add one -- nothing is offered.
  *
  * Replaces a native <datalist>, which showed no arrow, appeared only while
@@ -37,6 +37,8 @@ interface SearchPickerProps<T extends PickerItem> {
   emptyHint?: string;
   /** Read only (a won enquiry keeps its company). */
   disabled?: boolean;
+  /** The field's name when no visible label points at it (a quote line's item). */
+  ariaLabel?: string;
 }
 
 const MAX_SHOWN = 8;
@@ -55,6 +57,7 @@ export function SearchPicker<T extends PickerItem>({
   inputId,
   emptyHint,
   disabled = false,
+  ariaLabel,
 }: SearchPickerProps<T>) {
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -101,6 +104,8 @@ export function SearchPicker<T extends PickerItem>({
   };
 
   const capital = noun.one.charAt(0).toUpperCase() + noun.one.slice(1);
+  // "an item", "a company" (the asset form's item picker, 2026-12-01).
+  const article = /^[aeiou]/i.test(noun.one) ? "an" : "a";
 
   return (
     <div className={styles.wrap}>
@@ -109,13 +114,18 @@ export function SearchPicker<T extends PickerItem>({
           id={inputId}
           type="text"
           autoComplete="off"
+          aria-label={ariaLabel}
           role="combobox"
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
           className={styles.input}
           placeholder={
-            all.length ? `Search and pick a ${noun.one}` : `No ${noun.many} yet: type a name to add one`
+            all.length
+              ? `Search and pick ${article} ${noun.one}`
+              : onAddNew
+                ? `No ${noun.many} yet: type a name to add one`
+                : `No ${noun.many} to pick`
           }
           value={value}
           disabled={disabled}
@@ -194,8 +204,8 @@ export function SearchPicker<T extends PickerItem>({
           ) : (
             <div className={styles.isNew}>
               {onAddNew
-                ? `Pick a ${noun.one} from the list, or add a new one.`
-                : `Pick a ${noun.one} from the list.`}
+                ? `Pick ${article} ${noun.one} from the list, or add a new one.`
+                : `Pick ${article} ${noun.one} from the list.`}
             </div>
           )
         ) : (

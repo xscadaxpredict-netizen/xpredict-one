@@ -40,7 +40,7 @@ class EcommerceOrder(TerritoryScopedModel):
         related_name="ecommerce_orders",
     )
     customer = models.ForeignKey(
-        "dms_sales.Company",
+        "dms_sales.Customer",
         on_delete=models.PROTECT,
         related_name="ecommerce_orders",
         null=True,

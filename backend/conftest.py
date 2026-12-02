@@ -134,10 +134,10 @@ def a_customer(territory_id, name=None):
     """
     import uuid
 
-    from products.dms.sales.models import Company
+    from products.dms.sales.models import Customer
 
-    return Company.all_territories.create(
-        territory_id=territory_id, name=name or f"Company {uuid.uuid4().hex[:8]}"
+    return Customer.all_territories.create(
+        territory_id=territory_id, name=name or f"Customer {uuid.uuid4().hex[:8]}"
     )
 
 

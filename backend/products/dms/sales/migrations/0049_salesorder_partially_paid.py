@@ -20,7 +20,7 @@ def sync_existing_order_statuses(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('dms_sales', '0040_payments_received'),
+        ('dms_sales', '0048_payments_received'),
     ]
 
     operations = [
@@ -35,7 +35,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='salesorder',
-            constraint=models.CheckConstraint(condition=models.Q(models.Q(('status__in', ('CONFIRMED', 'INVOICED', 'PARTIALLY_PAID', 'PAID')), _negated=True), ('site__isnull', False), _connector='OR'), name='sales_order_confirmed_has_site'),
+            constraint=models.CheckConstraint(condition=models.Q(models.Q(('status__in', ('CONFIRMED', 'INVOICED', 'PARTIALLY_PAID', 'PAID')), _negated=True), ('site__isnull', False), ('enquiry__isnull', True), _connector='OR'), name='sales_order_confirmed_has_site'),
         ),
         migrations.RunPython(sync_existing_order_statuses, migrations.RunPython.noop),
     ]

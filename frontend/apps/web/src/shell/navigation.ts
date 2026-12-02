@@ -234,8 +234,8 @@ export const APP_CATALOG: AppDefinition[] = [
         items: [
           // First (the owner, 2026-11-26): a customer comes before their enquiries.
           // Each on DMS's section tree (`permissions/0029`): shown with its `view`.
-          { label: "Companies", path: "sales/companies", icon: "building", section: "customer", search: "companies" },
-          { label: "Contacts", path: "sales/contacts", icon: "user", section: "contact", search: "contacts" },
+          // One Customer with its contact persons (2026-12-01, Zoho Inventory's kind).
+          { label: "Customers", path: "sales/customers", icon: "building", section: "customer", search: "customers" },
           { label: "Enquiries", path: "sales/enquiries", icon: "users", section: "enquiry", search: "enquiries" },
           { label: "Quotations", path: "sales/quotations", icon: "file-text", section: "quotation", search: "quotations" },
           { label: "Sales Orders", path: "sales/orders", icon: "clipboard-check", section: "order", search: "sales orders" },
@@ -243,6 +243,18 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Payments Received", path: "sales/payments", icon: "file-text", section: "invoice", search: "payments" },
           { label: "Techno-Commercial", path: "sales/techno-commercial", icon: "file-text", section: "techno_commercial", search: "documents" },
           { label: "Commissions", path: "sales/commissions", icon: "percent", section: "commission" },
+        ],
+      },
+      // SERVICES (the owner, 2026-12-01): rebuilt after Zoho FSM, starting from
+      // the ASSET (one installed machine). On DMS's section tree (`permissions/0032`):
+      // shown with `dms.asset.view`. The old Site Services below stays until it is replaced.
+      {
+        label: "Services",
+        icon: "gauge",
+        items: [
+          // Requests first, Zoho's order (`permissions/0033`): the day's work.
+          { label: "Requests", path: "services/requests", icon: "alert-circle", section: "request", search: "requests" },
+          { label: "Assets", path: "services/assets", icon: "gauge", section: "asset", search: "assets" },
         ],
       },
       {

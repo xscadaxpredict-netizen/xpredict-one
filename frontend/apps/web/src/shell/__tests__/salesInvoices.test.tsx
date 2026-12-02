@@ -18,7 +18,6 @@ import {
 } from "../../products/dms/sales/api/invoices";
 import type * as customersApi from "../../products/dms/sales/api/customers";
 import type * as contactsApi from "../../products/dms/sales/api/contacts";
-import { createContact } from "../../products/dms/sales/api/contacts";
 import { createCustomer } from "../../products/dms/sales/api/customers";
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
 import type * as itemsApi from "../../products/dms/items/api/items";
@@ -457,29 +456,20 @@ describe("New Invoice -- one form, the quotation's format", () => {
     const company = document.getElementById("to-name")!;
     fireEvent.focus(company);
     fireEvent.change(company, { target: { value: "Walk-in Traders" } });
-    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new company/ }));
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new customer/ }));
 
-    // The same New Company dialog as the enquiry page, the name carried in.
-    const dialog = await screen.findByRole("dialog", { name: "New Company" });
-    expect(within(dialog).getByLabelText(/^Name/)).toHaveValue("Walk-in Traders");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add Company" }));
+    // The same New Customer dialog as the enquiry page, the name carried in.
+    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    expect(within(dialog).getByLabelText(/^Display Name/)).toHaveValue("Walk-in Traders");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(createCustomer).toHaveBeenCalled());
     await waitFor(() => expect(company).toHaveValue("Walk-in Traders"));
-
-    const contact = document.getElementById("to-contact")!;
-    fireEvent.focus(contact);
-    fireEvent.change(contact, { target: { value: "Ravi" } });
-    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new contact/ }));
-    const contactDialog = await screen.findByRole("dialog", { name: "New Contact" });
-    expect(within(contactDialog).getByLabelText(/^Name/)).toHaveValue("Ravi");
-    fireEvent.click(within(contactDialog).getByRole("button", { name: "Add Contact" }));
-    await waitFor(() => expect(createContact).toHaveBeenCalled());
 
     fireEvent.change(screen.getByLabelText("Description of line 1"), { target: { value: "Service" } });
     await waitFor(() =>
       expect(vi.mocked(previewInvoice)).toHaveBeenLastCalledWith(
         "acme-motors",
-        expect.objectContaining({ company_id: "c9", contact_id: "k9" }),
+        expect.objectContaining({ company_id: "c9" }),
       ),
     );
   });

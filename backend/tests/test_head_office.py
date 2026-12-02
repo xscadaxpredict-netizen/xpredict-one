@@ -23,7 +23,7 @@ from core.organizations.models import Territory, TerritoryKind
 from core.organizations.selectors import territory_tree
 from core.organizations.services import _resolve_unit
 from core.permissions.models import AppCode
-from products.dms.sales.models import Company
+from products.dms.sales.models import Customer
 from shared.exceptions import NotFoundError
 from tests.test_subtrees import found, person
 
@@ -33,7 +33,7 @@ pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
 def filed_at(result, membership=None, requested=None):
     """Where an enquiry-like record filed by `membership` (the owner by default) lands."""
     return home_for(
-        Company,
+        Customer,
         membership=membership or result.membership,
         organization=result.organization,
         requested=requested,

@@ -33,27 +33,65 @@ export interface Address {
   country: string;
 }
 
-/** A person at a customer: the minimal set the owner chose (2026-11-30). */
-export interface Contact {
-  id: string;
-  name: string;
-  email: string;
+/** A customer's address block (2026-12-01): Zoho Inventory's, attention and phone included. */
+export interface CustomerAddress extends Address {
+  attention: string;
   phone: string;
 }
 
 /**
- * A CUSTOMER IS A COMPANY WITH CONTACTS (2026-11-30): its name (the only
- * required field), email, billing and shipping addresses, and contacts
- * (oldest first). Screens keep saying "Customer".
+ * A CONTACT PERSON of a customer (2026-12-01, Zoho Inventory's): the name in
+ * parts and whole, the ways to reach them, and whether they are the primary.
+ * `phone` is the number to call: mobile, else work phone.
+ */
+export interface Contact {
+  id: string;
+  salutation: string;
+  first_name: string;
+  last_name: string;
+  name: string;
+  email: string;
+  work_phone: string;
+  mobile: string;
+  phone: string;
+  designation: string;
+  department: string;
+  is_primary: boolean;
+}
+
+export type CustomerType = "BUSINESS" | "INDIVIDUAL";
+export type GstTreatment =
+  | ""
+  | "REGISTERED_REGULAR"
+  | "REGISTERED_COMPOSITION"
+  | "UNREGISTERED"
+  | "CONSUMER"
+  | "OVERSEAS"
+  | "SEZ";
+/** A default, COPIED into sales orders and invoices when they are made (2026-12-01). */
+export type PaymentTerms = "" | "DUE_ON_RECEIPT" | "NET_15" | "NET_30" | "NET_45" | "NET_60";
+
+/**
+ * A CUSTOMER, ZOHO INVENTORY'S KIND (the owner, 2026-12-01): a Business or an
+ * Individual with its contact persons inside it (the primary first). `name`
+ * is the DISPLAY NAME -- what lists, quotes and orders show.
  */
 export interface Customer {
   id: string;
+  customer_type: CustomerType;
   name: string;
+  company_name: string;
   email: string;
-  /** Blank = an unregistered buyer (B2C). Copied onto tax invoices. */
+  work_phone: string;
+  mobile: string;
+  gst_treatment: GstTreatment;
   gstin: string;
-  billing_address: Address;
-  shipping_address: Address;
+  place_of_supply: string;
+  pan: string;
+  payment_terms: PaymentTerms;
+  website: string;
+  billing_address: CustomerAddress;
+  shipping_address: CustomerAddress;
   contacts: Contact[];
   created_at: string;
 }
@@ -62,16 +100,16 @@ export interface Enquiry {
   id: string;
   /** The enquiry's own number, e.g. ENQ/26-27/0042 --- unique per dealership. */
   enquiry_no: string;
-  /** Its company; null for an enquiry for a contact alone (2026-11-30). */
-  customer_id: string | null;
-  /** WHO IT IS FOR, by name: the company's, else the contact's. */
+  /** Its customer (2026-12-01: every enquiry has one). */
+  customer_id: string;
+  /** WHO IT IS FOR, by name: the customer's display name. */
   customer_name: string;
   /**
    * WHO, AND HOW TO REACH THEM (2026-11-27): the customer's details. The
    * enquiry keeps no contact person, phone, address or pincode of its own.
    */
-  customer: Customer | null;
-  /** The contact named on the enquiry, else the company's first; null with none. */
+  customer: Customer;
+  /** The contact person named on the enquiry, else the customer's primary; null with none. */
   contact: Contact | null;
   /** The contact actually named (null: none chosen, the first is shown). */
   contact_id: string | null;
@@ -178,6 +216,9 @@ export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
 export interface QuotationItem {
   id: string;
   product_id: string | null;
+  /** The picked item's name as the line was written (2026-12-02); the server's. */
+  item_name?: string;
+  /** Optional beside an item (2026-12-02); a custom line needs it. */
   description: string;
   hsn: string;
   /** The item's unit when the line was written (2026-11-27); blank on older lines. */
@@ -201,9 +242,17 @@ export interface AddressDetails {
 
 export interface Quotation {
   id: string;
-  /** What the quote is for: always its enquiry (2026-11-28). */
-  enquiry_id?: string;
-  /** Its enquiry's number, Standard and AMC alike. */
+  /**
+   * The enquiry it was made from -- or null: a quote made with NO enquiry
+   * (the owner, 2026-12-02, Zoho's way).
+   */
+  enquiry_id?: string | null;
+  /** Who the quote is for: its enquiry's customer, or the one picked on it. */
+  customer_id: string;
+  customer_name: string;
+  /** One of the customer's contact persons, if one was named. */
+  contact_id?: string | null;
+  /** Its enquiry's number; on a quote with no enquiry, whatever was typed. */
   reference_no?: string | null;
   /** Its live sales order, once converted. */
   sales_order: SalesOrderSummary | null;
@@ -215,6 +264,8 @@ export interface Quotation {
   amc_type?: AmcType | null;
   service_interval?: string | null;
   status: QuotationStatus;
+  /** When it was started (the list sorts by it). */
+  created_at?: string;
   /** The version this one replaced (2026-11-30); null on an original. */
   revised_from_id?: string | null;
   /** 0 for the original, 1 for -R1, ... */
@@ -255,6 +306,13 @@ export type QuoteValidityDays = 15 | 30 | 45 | 90;
 
 export interface NewQuotation {
   title: string;
+  /**
+   * A QUOTE WITH NO ENQUIRY (2026-12-02): who it is for and the reference typed
+   * on it. Ignored for a quote made from an enquiry, which takes the enquiry's.
+   */
+  customer_id?: string | null;
+  contact_id?: string | null;
+  reference_no?: string;
   quote_no: string;
   validity_days: QuoteValidityDays;
   type: QuoteType;
@@ -408,17 +466,30 @@ export interface SalesOrder {
   order_no: string;
   type: QuoteType;
   status: SalesOrderStatus;
-  enquiry_id: string;
-  /** Whose order it is (New Invoice keeps such a company to its orders). */
-  company_id: string | null;
-  enquiry_no: string;
-  quotation_id: string;
-  quote_no: string;
-  quote_title: string;
+  /** Null for an order made from a quote with no enquiry (2026-12-02). */
+  enquiry_id: string | null;
+  enquiry_no: string | null;
+  /** Who the order is for. */
+  customer_id: string;
+  company_id?: string | null;
+  /** The quote it was converted from; null on a DIRECT order (2026-12-02). */
+  quotation_id: string | null;
+  quote_no: string | null;
+  quote_title: string | null;
+  /** A direct order's own reference, typed freely; "" on an order from a quote. */
+  reference_no: string;
   site_id: string | null;
   site_name: string | null;
   /** The seller as the quote printed it. */
   from_details: AddressDetails;
+  /** Who sells, as the order keeps it (2026-12-02, laid out as a quote's "From"). */
+  from_company_name: string;
+  from_address: string;
+  from_phone: string;
+  from_email: string;
+  from_state: string;
+  from_gst: string;
+  from_pan: string;
   order_date: string;
   expected_date: string | null;
   customer_name: string;
@@ -426,6 +497,9 @@ export interface SalesOrder {
   phone: string;
   email: string;
   gst: string;
+  /** The customer's PAN and place of supply, as a quote's "To" (2026-12-02). */
+  pan: string;
+  place_of_supply: string;
   billing_address: string;
   shipping_address: string;
   shipping_pincode: string;
@@ -612,8 +686,29 @@ export type SalesOrderUpdate = Partial<
     | "amc_end"
     | "terms"
     | "notes"
+    | "reference_no"
+    | "from_company_name"
+    | "from_address"
+    | "from_phone"
+    | "from_email"
+    | "from_state"
+    | "from_gst"
+    | "from_pan"
+    | "pan"
+    | "place_of_supply"
   >
 > & { items?: Omit<QuotationItem, "id">[] };
+
+/**
+ * New Sales Order: a DIRECT order (2026-12-02), no quote and no enquiry, for
+ * the customer named. What the form leaves empty comes from the customer.
+ */
+export type NewSalesOrder = SalesOrderUpdate & {
+  customer_id: string;
+  contact_id?: string | null;
+  type: QuoteType;
+  items: Omit<QuotationItem, "id">[];
+};
 
 /** A customer's site an AMC order may cover. */
 export interface SiteChoice {

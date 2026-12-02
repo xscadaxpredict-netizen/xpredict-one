@@ -41,10 +41,10 @@ import type {
 import { useCreateInvoice, useInvoicePreview } from "../hooks/useInvoices";
 import { useBanks, useCustomers, useProductPresets } from "../hooks/useEnquiries";
 import { useContactPicker } from "../hooks/useContacts";
+import type { ContactChoice } from "../api/contacts";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { SearchPicker } from "../components/SearchPicker";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
-import { ContactFormDialog } from "../components/ContactFormDialog";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { GST_STATES, cleanGstin, looksLikeGstin } from "../../shared/gstStates";
 import { safeBack } from "../quoteFormPath";
@@ -91,7 +91,6 @@ export function InvoiceFormScreen() {
   // To (Company) and Items -- chosen only on a standalone invoice.
   const access = useAccess();
   const canAddCompany = access.can("dms.customer.create");
-  const canAddContact = access.can("dms.contact.create");
   const canAddItem = access.can("dms.item.create");
   // "+ Add new item" on a line: New Item opens for that line, with the name typed.
   const [addingItem, setAddingItem] = useState<{ lineKey: string; name: string } | null>(null);
@@ -102,7 +101,6 @@ export function InvoiceFormScreen() {
   const [contactTyped, setContactTyped] = useState("");
   // "+ Add new company / contact": that dialog opens with the name typed.
   const [addingCompany, setAddingCompany] = useState<{ name: string } | null>(null);
-  const [addingContact, setAddingContact] = useState<{ name: string } | null>(null);
   // SHIP TO, FOR THIS INVOICE ONLY (the owner, 2026-12-01): the order's or the
   // company's shipping address to start with; "Same as billing address", or
   // typed. Null: not changed here.
@@ -235,7 +233,7 @@ export function InvoiceFormScreen() {
   };
   // THE CONTACT'S CHOICES: the picked company's contacts, else everybody's.
   const contactChoices: ContactChoice[] = customer
-    ? customer.contacts.map((c) => ({ ...c, company: { id: customer.id, name: customer.name } }))
+    ? customer.contacts.map((c) => ({ ...c, customer: { id: customer.id, name: customer.name } }))
     : (allContacts ?? []);
   /** Typing searches; one contact of exactly that name picks it, anything else un-picks. */
   const handleContactType = (value: string) => {
@@ -246,7 +244,7 @@ export function InvoiceFormScreen() {
   };
   /** A contact attached to a company brings that company; otherwise the company stays. */
   const pickContact = (picked: ContactChoice) => {
-    const itsCompany = customers?.find((c) => c.id === picked.company?.id);
+    const itsCompany = customers?.find((c) => c.id === picked.customer?.id);
     if (itsCompany && itsCompany.id !== customer?.id) pick(itsCompany, picked);
     else chooseContact(picked.id, picked.name);
   };
@@ -488,7 +486,7 @@ export function InvoiceFormScreen() {
                 <div className={styles.field}>
                   <label className={styles.label} htmlFor="to-name">Company</label>
                   <CustomerPicker
-                    id="to-name"
+                    inputId="to-name"
                     customers={customers}
                     value={typed}
                     selectedId={customer?.id ?? null}
@@ -505,11 +503,10 @@ export function InvoiceFormScreen() {
                     selectedId={contactId || null}
                     onType={handleContactType}
                     onPick={pickContact}
-                    onAddNew={canAddContact ? (name) => setAddingContact({ name }) : undefined}
                     meta={(c) =>
-                      [c.phone, c.email, customer ? "" : c.company?.name].filter(Boolean).join(" · ")
+                      [c.phone, c.email, customer ? "" : c.customer?.name].filter(Boolean).join(" · ")
                     }
-                    searchText={(c) => [c.phone, c.email, c.company?.name].filter(Boolean).join(" ")}
+                    searchText={(c) => [c.phone, c.email, c.customer?.name].filter(Boolean).join(" ")}
                     noun={{ one: "contact", many: "contacts" }}
                     inputId="to-contact"
                     emptyHint={
@@ -880,18 +877,6 @@ export function InvoiceFormScreen() {
           }}
         />
       )}
-      {addingContact && (
-        <ContactFormDialog
-          initialName={addingContact.name}
-          initialCompanyId={customer?.id ?? null}
-          onClose={() => setAddingContact(null)}
-          onSaved={(saved) => {
-            setAddingContact(null);
-            // The new contact is the invoice's; attached to a company, it brings it.
-            pickContact(saved);
-          }}
-        />
-      )}
       {reviewing && shown && (
         <ConfirmInvoice
           invoice={shown}
@@ -937,13 +922,4 @@ function ConfirmInvoice({
       <InvoicePaper invoice={invoice} />
     </dialog>
   );
-}
-
-/** A contact the invoice may name, with the company it is attached to. */
-interface ContactChoice {
-  id: string;
-  name: string;
-  email: string;
-  phone: string;
-  company: { id: string; name: string } | null;
 }

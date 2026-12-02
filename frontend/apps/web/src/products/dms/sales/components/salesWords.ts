@@ -111,8 +111,8 @@ export function formatAddress(address: Address | null | undefined): string {
     .join(", ");
 }
 
-/** A customer's first contact (the oldest): who to reach when none is named. */
-export function firstContact(customer: Customer | null | undefined): Contact | null {
+/** A customer's primary contact person (sent first): who to reach when none is named. */
+export function primaryContact(customer: Customer | null | undefined): Contact | null {
   return customer?.contacts[0] ?? null;
 }
 
@@ -126,12 +126,15 @@ export function canEditQuote(quote: Quotation): boolean {
   return quote.status === "DRAFT" && !quote.sales_order;
 }
 
-/** REVISE: a sent or rejected quote with no draft order, on an enquiry not closed. */
-export function canReviseQuote(quote: Quotation, enquiry: Enquiry): boolean {
+/**
+ * REVISE: a sent or rejected quote with no draft order, on an enquiry not
+ * closed -- or with no enquiry at all (2026-12-02).
+ */
+export function canReviseQuote(quote: Quotation, enquiry: Enquiry | null): boolean {
   return (
     (quote.status === "SENT" || quote.status === "REJECTED") &&
     !quote.sales_order &&
-    enquiry.status !== "CLOSED"
+    enquiry?.status !== "CLOSED"
   );
 }
 

@@ -20,19 +20,46 @@ export interface CustomerRecord extends Customer {
   /** Sales orders of those enquiries, any status (draft, confirmed, void). */
   order_count: number;
   /**
-   * Where it is filed, by name (2026-11-30): two companies may share a name
+   * Where it is filed, by name (2026-11-30): two customers may share a name
    * in two territories, and the list tells them apart by this.
    */
   territory_name: string;
 }
 
-/** What New Company / Edit sends. Only `name` is required; contacts are their own records. */
-export interface CustomerInput {
-  name: string;
+/** One row of the Contact Persons table: `id` for a person kept, none for a new one. */
+export interface ContactPersonInput {
+  id?: string;
+  salutation: string;
+  first_name: string;
+  last_name: string;
   email: string;
+  work_phone: string;
+  mobile: string;
+  designation: string;
+  department: string;
+  is_primary: boolean;
+}
+
+/**
+ * What New / Edit Customer sends (2026-12-01). Only the display name is
+ * required. `contact_persons` is the WHOLE list: a person left out is removed.
+ */
+export interface CustomerInput {
+  customer_type: Customer["customer_type"];
+  name: string;
+  company_name: string;
+  email: string;
+  work_phone: string;
+  mobile: string;
+  gst_treatment: Customer["gst_treatment"];
   gstin: string;
+  place_of_supply: string;
+  pan: string;
+  payment_terms: Customer["payment_terms"];
+  website: string;
   billing_address: Customer["billing_address"];
   shipping_address: Customer["shipping_address"];
+  contact_persons: ContactPersonInput[];
 }
 
 const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales/customers`;

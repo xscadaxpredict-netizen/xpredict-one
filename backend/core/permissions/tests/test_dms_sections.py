@@ -48,15 +48,21 @@ LINKED = {
     "dms.order.update": ("order", "update"),
     "dms.order.delete": ("order", "delete"),
     "dms.quotation.reject": ("quotation", "reject"),
-    # Sales -> Contacts (`permissions/0031`, 2026-11-30).
-    "dms.contact.view": ("contact", "view"),
-    "dms.contact.create": ("contact", "create"),
-    "dms.contact.update": ("contact", "update"),
-    "dms.contact.delete": ("contact", "delete"),
-    # Invoices (`permissions/0032`, 2026-11-30).
+    # Invoices (`permissions/0035`).
     "dms.invoice.view": ("invoice", "view"),
     "dms.invoice.create": ("invoice", "create"),
     "dms.invoice.void": ("invoice", "void"),
+    # Services -> Assets (`permissions/0032`, 2026-12-01).
+    "dms.asset.view": ("asset", "view"),
+    "dms.asset.create": ("asset", "create"),
+    "dms.asset.update": ("asset", "update"),
+    "dms.asset.delete": ("asset", "delete"),
+    # Services -> Requests (`permissions/0033`, 2026-12-01).
+    "dms.request.view": ("request", "view"),
+    "dms.request.create": ("request", "create"),
+    "dms.request.update": ("request", "update"),
+    "dms.request.delete": ("request", "delete"),
+    "dms.request.cancel": ("request", "cancel"),
     "dms.techno_commercial.view": ("techno_commercial", "view"),
     "dms.techno_commercial.create": ("techno_commercial", "create"),
     "dms.techno_commercial.update": ("techno_commercial", "update"),
@@ -95,7 +101,8 @@ OWNER_ONLY = {
     code
     for code, (section, _action) in LINKED.items()
     if section
-    in {"item", "user", "role", "territory", "position", "sharing", "bank_account"}
+    in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "asset",
+        "request"}
 }
 
 
@@ -130,14 +137,17 @@ class TestTheTree:
             ("module", "items", "Items", None),
             ("sub_module", "item", "Items", "items"),
             ("module", "sales", "Sales", None),
-            ("sub_module", "customer", "Companies", "sales"),
-            ("sub_module", "contact", "Contacts", "sales"),
+            # One Customer with its contact persons (`permissions/0034`, 2026-12-01).
+            ("sub_module", "customer", "Customers", "sales"),
             ("sub_module", "enquiry", "Enquiries", "sales"),
             ("sub_module", "quotation", "Quotations", "sales"),
             ("sub_module", "order", "Sales Orders", "sales"),
             ("sub_module", "invoice", "Invoices", "sales"),
             ("sub_module", "techno_commercial", "Techno-Commercial", "sales"),
             ("sub_module", "commission", "Commissions", "sales"),
+            ("module", "services", "Services", None),
+            ("sub_module", "request", "Requests", "services"),
+            ("sub_module", "asset", "Assets", "services"),
             ("module", "users_and_roles", "Users & Roles", None),
             ("sub_module", "user", "Users", "users_and_roles"),
             ("sub_module", "role", "Roles", "users_and_roles"),
@@ -230,7 +240,7 @@ class TestWhoHoldsThem:
 
     def test_a_manager_holds_every_sales_permission(self):
         sales = {code for code, (section, _a) in LINKED.items() if section in {
-            "customer", "contact", "enquiry", "quotation", "order", "invoice",
+            "customer", "enquiry", "quotation", "order", "invoice",
             "techno_commercial", "commission",
         }}
 

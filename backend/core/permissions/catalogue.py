@@ -128,11 +128,25 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.customer.view", "dms", "sales", "Customers", "See customers"),
     ("dms.customer.create", "dms", "sales", "Customers", "Add a customer"),
     ("dms.customer.update", "dms", "sales", "Customers", "Edit a customer"),
-    # Sales -> Contacts (`permissions/0031`, 2026-11-30).
-    ("dms.contact.view", "dms", "sales", "Contacts", "See contacts"),
-    ("dms.contact.create", "dms", "sales", "Contacts", "Add a contact"),
-    ("dms.contact.update", "dms", "sales", "Contacts", "Edit a contact"),
-    ("dms.contact.delete", "dms", "sales", "Contacts", "Delete a contact"),
+    # Sales -> Contacts went in `permissions/0034` (2026-12-01): contact persons
+    # live inside their customer, under `dms.customer.*`.
+    # Services -> Assets (`permissions/0032`, 2026-12-01): owner only at first.
+    ("dms.asset.view", "dms", "services", "Assets", "See assets"),
+    ("dms.asset.create", "dms", "services", "Assets", "Add an asset"),
+    ("dms.asset.update", "dms", "services", "Assets", "Edit an asset"),
+    ("dms.asset.delete", "dms", "services", "Assets", "Delete an asset"),
+    # Services -> Requests (`permissions/0033`, 2026-12-01): owner only at first.
+    ("dms.request.view", "dms", "services", "Requests", "See service requests"),
+    ("dms.request.create", "dms", "services", "Requests", "Raise a service request"),
+    (
+        "dms.request.update",
+        "dms",
+        "services",
+        "Requests",
+        "Edit a service request and move it along",
+    ),
+    ("dms.request.delete", "dms", "services", "Requests", "Delete a new service request"),
+    ("dms.request.cancel", "dms", "services", "Requests", "Cancel a service request"),
     # --- DMS on the section tree (`permissions/0029`, 2026-11-28): what the
     # Sales screens do and nothing checked separately before.
     ("dms.dashboard.view", "dms", "home", "Dashboard", "See the dashboard"),
@@ -365,6 +379,15 @@ _OWNER_ONLY = [
     "dms.bank_account.create",
     "dms.bank_account.update",
     "dms.bank_account.delete",
+    "dms.asset.view",
+    "dms.asset.create",
+    "dms.asset.update",
+    "dms.asset.delete",
+    "dms.request.view",
+    "dms.request.create",
+    "dms.request.update",
+    "dms.request.delete",
+    "dms.request.cancel",
 ]
 
 _DMS_READS = [
@@ -478,10 +501,6 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
             "dms.customer.view",
             "dms.customer.create",
             "dms.customer.update",
-            "dms.contact.view",
-            "dms.contact.create",
-            "dms.contact.update",
-            "dms.contact.delete",
             # What their checks opened before `permissions/0029` (2026-11-28).
             "dms.dashboard.view",
             "dms.enquiry.add_followup",
@@ -521,7 +540,6 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
             "dms.vehicle.create",
             "dms.vehicle.update",
             "dms.customer.view",
-            "dms.contact.view",
             "dms.dashboard.view",
         ],
     ),
@@ -543,7 +561,7 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
         "dms",
         "unit",
         "Support tickets.",
-        [*_TICKETS, "dms.customer.view", "dms.contact.view", "dms.dashboard.view"],
+        [*_TICKETS, "dms.customer.view", "dms.dashboard.view"],
     ),
     "dms.fleet_viewer": (
         "Fleet viewer",

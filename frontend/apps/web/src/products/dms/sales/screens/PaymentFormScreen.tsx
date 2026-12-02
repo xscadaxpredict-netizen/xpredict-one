@@ -61,7 +61,7 @@ export function PaymentFormScreen() {
 
   const selectedCustomer = customers.find((c) => c.id === companyId) ?? null;
   const contactChoices = selectedCustomer
-    ? contacts.filter((c) => c.company?.id === selectedCustomer.id)
+    ? contacts.filter((c) => c.customer?.id === selectedCustomer.id)
     : contacts;
 
   const canQueryOpen = Boolean(prefillInvoiceId || companyId || contactId);
@@ -241,7 +241,7 @@ export function PaymentFormScreen() {
                 Company
               </label>
               <CustomerPicker
-                id="payment-company"
+                inputId="payment-company"
                 customers={customers}
                 value={companySearch}
                 selectedId={companyId}
@@ -287,11 +287,11 @@ export function PaymentFormScreen() {
                   setError("");
                 }}
                 meta={(c) =>
-                  [c.phone, c.email, selectedCustomer ? "" : c.company?.name]
+                  [c.phone, c.email, selectedCustomer ? "" : c.customer?.name]
                     .filter(Boolean)
                     .join(" · ")
                 }
-                searchText={(c) => [c.phone, c.email, c.company?.name].filter(Boolean).join(" ")}
+                searchText={(c) => [c.phone, c.email, c.customer?.name].filter(Boolean).join(" ")}
                 noun={{ one: "contact", many: "contacts" }}
                 inputId="payment-contact"
               />

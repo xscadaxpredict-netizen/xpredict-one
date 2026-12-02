@@ -1,13 +1,13 @@
 /**
- * A company, opened beside Sales -> Companies, in the shared side-panel shape:
+ * A customer, opened beside Sales -> Customers, in the shared side-panel shape:
  * header with the name, where it is filed and the row's own ⋮, a tab row that
  * stays put, and the tab's content scrolling. Six tabs (the owner, 2026-11-30):
  *
  *   Details       name, email, how many enquiries and sales orders
  *   Address       billing and shipping
- *   Contacts      the contacts attached to it (each opens on Sales -> Contacts)
+ *   Contacts      its contact persons, the primary first (edited on the customer)
  *   Enquiries     its enquiries
- *   Quotations    the quotes on those enquiries
+ *   Quotations    the quotes on those enquiries, and its quotes with no enquiry
  *   Sales Orders  the sales orders of those enquiries, any status
  *
  * The last three are worked out from the Enquiries and Sales Orders lists the
@@ -22,8 +22,9 @@ import { DetailPanel, listPageStyles as listStyles, recordPanelStyles as panel }
 
 import type { CustomerRecord } from "../api/customers";
 import { OverflowTabs, type TabSpec } from "./OverflowTabs";
-import type { Enquiry, Quotation, SalesOrder } from "../api/types";
-import { useEnquiries } from "../hooks/useEnquiries";
+import type { CustomerAddress, Enquiry, Quotation, SalesOrder } from "../api/types";
+import { CUSTOMER_TYPE_LABEL, GST_TREATMENT_LABEL, PAYMENT_TERMS_LABEL } from "./customerWords";
+import { useEnquiries, useQuotesWithoutEnquiry } from "../hooks/useEnquiries";
 import { useSalesOrders } from "../hooks/useSalesOrders";
 import { formatDate } from "../../shared/format/date";
 import { useShellContext } from "../../../../shell/context";
@@ -110,12 +111,26 @@ export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
 function DetailsTab({ customer }: { customer: CustomerRecord }) {
   return (
     <dl className={styles.details}>
-      <Fact label="Company name" wide>
+      <Fact label="Display name" wide>
         {customer.name}
       </Fact>
+      <Fact label="Customer type">{CUSTOMER_TYPE_LABEL[customer.customer_type]}</Fact>
+      <Fact label="Company name">{customer.company_name}</Fact>
       <Fact label="Email" wide>
         {customer.email}
       </Fact>
+      <Fact label="Work phone">{customer.work_phone}</Fact>
+      <Fact label="Mobile">{customer.mobile}</Fact>
+      <Fact label="GST treatment">
+        {customer.gst_treatment ? GST_TREATMENT_LABEL[customer.gst_treatment] : ""}
+      </Fact>
+      <Fact label="GSTIN">{customer.gstin}</Fact>
+      <Fact label="Place of supply">{customer.place_of_supply}</Fact>
+      <Fact label="PAN">{customer.pan}</Fact>
+      <Fact label="Payment terms">
+        {customer.payment_terms ? PAYMENT_TERMS_LABEL[customer.payment_terms] : ""}
+      </Fact>
+      <Fact label="Website">{customer.website}</Fact>
       <Fact label="Enquiries">{customer.enquiry_count}</Fact>
       <Fact label="Sales orders">{customer.order_count}</Fact>
       <Fact label="Territory">{customer.territory_name}</Fact>
@@ -128,22 +143,21 @@ function AddressTab({ customer }: { customer: CustomerRecord }) {
   return (
     <dl className={styles.details}>
       <Fact label="Billing address" wide>
-        {formatAddress(customer.billing_address)}
+        {addressLines(customer.billing_address)}
       </Fact>
       <Fact label="Shipping address" wide>
-        {formatAddress(customer.shipping_address)}
+        {addressLines(customer.shipping_address)}
       </Fact>
     </dl>
   );
 }
 
 function ContactsTab({ customer }: { customer: CustomerRecord }) {
-  const { membership } = useShellContext();
-  // Oldest first: the first is who enquiries show by default.
+  // The primary first: who enquiries show when none is named.
   if (customer.contacts.length === 0) {
     return (
       <p className={styles.nothing}>
-        No contacts yet. Add one on Sales → Contacts and pick this company.
+        No contact persons yet. Add them with Edit, on the Contact persons tab.
       </p>
     );
   }
@@ -153,12 +167,15 @@ function ContactsTab({ customer }: { customer: CustomerRecord }) {
         <li key={contact.id} className={styles.item}>
           <div className={styles.itemBody}>
             <p className={styles.itemTitle}>
-              <Link to={`/${membership.org_slug}/dms/sales/contacts/${contact.id}`}>
-                {contact.name}
-              </Link>
+              {contact.name}
+              {contact.is_primary && " (primary)"}
             </p>
             <p className={styles.itemMeta}>
-              {[contact.phone, contact.email].filter(Boolean).join(" · ") || "No phone or email"}
+              {[contact.designation, contact.department].filter(Boolean).join(", ")}
+            </p>
+            <p className={styles.itemMeta}>
+              {[contact.mobile, contact.work_phone, contact.email].filter(Boolean).join(" · ") ||
+                "No phone or email"}
             </p>
           </div>
         </li>
@@ -172,7 +189,7 @@ function EnquiriesTab({ customer }: { customer: CustomerRecord }) {
   const enquiries = useCompanyEnquiries(customer.id);
   if (enquiries.state !== "ready") return <Waiting state={enquiries.state} what="enquiries" />;
   if (enquiries.list.length === 0) {
-    return <p className={styles.nothing}>No enquiries for this company yet.</p>;
+    return <p className={styles.nothing}>No enquiries for this customer yet.</p>;
   }
   return (
     <table className={styles.miniTable}>
@@ -204,13 +221,18 @@ function EnquiriesTab({ customer }: { customer: CustomerRecord }) {
 function QuotationsTab({ customer }: { customer: CustomerRecord }) {
   const { membership } = useShellContext();
   const enquiries = useCompanyEnquiries(customer.id);
+  // Quotes made for this customer with no enquiry (2026-12-02).
+  const canSeeQuotes = useAccess().can("dms.quotation.view");
+  const loose = useQuotesWithoutEnquiry({ enabled: canSeeQuotes });
   if (enquiries.state !== "ready") return <Waiting state={enquiries.state} what="quotations" />;
+  if (canSeeQuotes && !loose.data && !loose.isError) return <Waiting state="loading" what="quotations" />;
   // Each quote once: its latest version (an earlier one was revised, 2026-11-30).
-  const quotes: Quotation[] = enquiries.list
-    .flatMap((enquiry) => enquiry.quotes)
-    .filter(isLatestVersion);
+  const quotes: Quotation[] = [
+    ...enquiries.list.flatMap((enquiry) => enquiry.quotes),
+    ...(loose.data ?? []).filter((quote) => quote.customer_id === customer.id),
+  ].filter(isLatestVersion);
   if (quotes.length === 0) {
-    return <p className={styles.nothing}>No quotations for this company yet.</p>;
+    return <p className={styles.nothing}>No quotations for this customer yet.</p>;
   }
   return (
     <table className={styles.miniTable}>
@@ -246,7 +268,7 @@ function OrdersTab({ customer }: { customer: CustomerRecord }) {
   const orders = useCompanyOrders(customer.id);
   if (orders.state !== "ready") return <Waiting state={orders.state} what="sales orders" />;
   if (orders.list.length === 0) {
-    return <p className={styles.nothing}>No sales orders for this company yet.</p>;
+    return <p className={styles.nothing}>No sales orders for this customer yet.</p>;
   }
   return (
     <table className={styles.miniTable}>
@@ -283,7 +305,7 @@ type Loaded<T> =
   | { state: "forbidden" | "loading" | "error"; list?: undefined }
   | { state: "ready"; list: T[] };
 
-/** The company's enquiries, from the Enquiries list the person may read. */
+/** The customer's enquiries, from the Enquiries list the person may read. */
 function useCompanyEnquiries(companyId: string): Loaded<Enquiry> {
   const allowed = useAccess().can("dms.enquiry.view");
   const query = useEnquiries({ enabled: allowed });
@@ -305,8 +327,8 @@ function useCompanyOrders(companyId: string): Loaded<SalesOrder> {
   if (enquiries.state !== "ready") return { state: enquiries.state };
   if (query.isError) return { state: "error" };
   if (!query.data) return { state: "loading" };
-  const ids = new Set(enquiries.list.map((e) => e.id));
-  return { state: "ready", list: query.data.filter((o) => ids.has(o.enquiry_id)) };
+  // Every order is for a customer now (2026-12-02), with or without an enquiry.
+  return { state: "ready", list: query.data.filter((o) => o.customer_id === companyId) };
 }
 
 function Waiting({ state, what }: { state: "forbidden" | "loading" | "error"; what: string }) {
@@ -331,4 +353,11 @@ function Fact({ label, wide, children }: { label: string; wide?: boolean; childr
       <dd>{empty ? "—" : children}</dd>
     </div>
   );
+}
+
+/** A customer's address block on one line, attention first and phone last. */
+function addressLines(address: CustomerAddress): string {
+  return [address.attention, formatAddress(address), address.phone]
+    .filter(Boolean)
+    .join(" · ");
 }

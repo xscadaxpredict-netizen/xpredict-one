@@ -23,7 +23,7 @@ def backfill_invoice_balance_due(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('dms_sales', '0039_invoice_status_sent'),
+        ('dms_sales', '0047_invoice_status_sent'),
     ]
 
     operations = [
@@ -125,7 +125,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='paymentreceived',
             name='company',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name='payments_received', to='dms_sales.company'),
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name='payments_received', to='dms_sales.customer'),
         ),
         migrations.AddField(
             model_name='paymentreceived',

@@ -1,0 +1,44 @@
+import type { ReactElement } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+
+import { allows, useAccess, type Gate } from "../../../shell/access";
+import { NotFoundRoute } from "../../../shell/routing";
+import { AssetsScreen } from "./assets/AssetsScreen";
+import { AssetFormScreen } from "./assets/AssetFormScreen";
+import { RequestsScreen } from "./requests/RequestsScreen";
+import { RequestFormScreen } from "./requests/RequestFormScreen";
+
+/**
+ * DMS -> SERVICES (the owner, 2026-12-01, rebuilt after Zoho FSM). EACH PAGE
+ * IS A SECTION of DMS's tree, opened by its `view` -- like Sales: a page
+ * somebody cannot see is not registered, so its address is not-found. Listed
+ * in sidebar order (Requests, then Assets): the first one they may see is
+ * where `/services` goes. `new` is a fixed segment, so it wins over `:id`.
+ * More sub-modules (AMC plans, work orders, visits) join as they are built.
+ */
+const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
+  { path: "requests", section: "request", element: <RequestsScreen /> },
+  { path: "requests/new", section: "request", element: <RequestFormScreen /> },
+  { path: "requests/:requestId/edit", section: "request", element: <RequestFormScreen /> },
+  { path: "requests/:requestId", section: "request", element: <RequestsScreen /> },
+  { path: "assets", section: "asset", element: <AssetsScreen /> },
+  { path: "assets/new", section: "asset", element: <AssetFormScreen /> },
+  { path: "assets/:assetId/edit", section: "asset", element: <AssetFormScreen /> },
+  { path: "assets/:assetId", section: "asset", element: <AssetsScreen /> },
+];
+
+export default function ServicesRoutes() {
+  const access = useAccess();
+  const permitted = PAGES.filter((page) => allows(access, page));
+  const first = permitted.find((page) => !page.path.includes("/"));
+
+  return (
+    <Routes>
+      <Route index element={first ? <Navigate to={first.path} replace /> : <NotFoundRoute />} />
+      {permitted.map((page) => (
+        <Route key={page.path} path={page.path} element={page.element} />
+      ))}
+      <Route path="*" element={<NotFoundRoute />} />
+    </Routes>
+  );
+}

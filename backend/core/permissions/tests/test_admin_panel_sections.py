@@ -92,6 +92,8 @@ class TestTheActions:
             # The sales order flow (`permissions/0030`): unconfirm became void.
             ("reject", ActionKind.SPECIAL),
             ("void", ActionKind.SPECIAL),
+            # Services -> Requests (`permissions/0033`, 2026-12-01).
+            ("cancel", ActionKind.SPECIAL),
         ]
 
 

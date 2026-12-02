@@ -7,17 +7,20 @@
  *   sales/enquiries/new?back=…
  *   sales/enquiries/<enquiryId>/edit?back=…
  *
- * THE COMPANY AND THE CONTACT ARE PICKED, NOT TYPED (the owner, 2026-11-27 and
- * 2026-11-30): both are search-and-pick fields (`SearchPicker`). A name nobody
- * has is offered in the list as "+ Add new company / contact", which opens that
- * dialog with the name filled in -- there are no separate "+ New" buttons. The
- * picked company's details show read only.
+ * THE CUSTOMER AND ITS CONTACT PERSON ARE PICKED, NOT TYPED (the owner,
+ * 2026-11-27; Zoho Inventory's Customer since 2026-12-01): both are
+ * search-and-pick fields (`SearchPicker`). A customer nobody has is offered as
+ * "+ Add new customer", opening New Customer AS A DIALOG with the name filled in
+ * (2026-12-02; was the page); saving it picks that customer here. Contact
+ * persons live inside their customer, so they are added there, not here; a
+ * person picked alone brings their customer. The picked customer's details
+ * show read only.
  *
  * A saved new enquiry opens beside the Enquiries list; an edit goes back to
  * where it came from. A refused save stays on the page and says why at the top.
  */
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
@@ -28,8 +31,8 @@ import { useCreateEnquiry, useCustomers, useEnquiries, useUpdateEnquiry } from "
 import { CustomerPicker } from "../components/CustomerPicker";
 import { SearchPicker } from "../components/SearchPicker";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
-import { ContactFormDialog } from "../components/ContactFormDialog";
 import { useContactPicker } from "../hooks/useContacts";
+import type { ContactChoice } from "../api/contacts";
 import { formatAddress } from "../components/salesWords";
 import type { Customer, Enquiry, NewEnquiry } from "../api/types";
 import { enquiryBack } from "../enquiryFormPath";
@@ -115,26 +118,25 @@ function EnquiryForm({
   // A WON ENQUIRY KEEPS ITS COMPANY (2026-11-27): its order reads it through
   // the enquiry. The server refuses a change too (409 customer_locked).
   const customerLocked = existing?.status === "CLOSED";
-  const canAddContact = access.can("dms.contact.create");
   const [fields, setFields] = useState<Fields>(existing ? fieldsOf(existing) : EMPTY);
   // The picked customer, and what is typed in the picker while searching.
   const [customer, setCustomer] = useState<Customer | null>(existing?.customer ?? null);
   const [typed, setTyped] = useState(existing?.customer?.name ?? "");
-  // THE CONTACT (2026-11-30): with a company, one of its contacts; without, anybody.
+  // THE CONTACT PERSON (2026-12-01): one of the customer's people; with none picked, anybody's.
   const [contactId, setContactId] = useState<string>(existing?.contact_id ?? "");
   // What is typed in the contact picker; the picked contact's name once picked.
   const [contactTyped, setContactTyped] = useState(
     existing?.contact_id ? (existing.contact?.name ?? "") : "",
   );
-  // "+ Add new contact": open New Contact, with a name to start from.
-  const [addingContact, setAddingContact] = useState<{ name: string } | null>(null);
   const { data: allContacts } = useContactPicker();
-  // "+ New Customer": open, with a name to start from.
-  const [adding, setAdding] = useState<{ name: string } | null>(null);
+  // "+ Add new customer" opens New Customer as a DIALOG (2026-12-02) with what was
+  // typed; null while closed. The customer it makes is picked once the list has it.
+  const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
+  const [returnedCustomerId, setReturnedCustomerId] = useState<string | null>(null);
   const [customerError, setCustomerError] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const bannerRef = useRef<HTMLParagraphElement>(null);
-  const { data: customers } = useCustomers();
+  const { data: customers, isFetching: customersRefreshing } = useCustomers();
   const createEnquiry = useCreateEnquiry();
   const updateEnquiry = useUpdateEnquiry();
   const saving = createEnquiry.isPending || updateEnquiry.isPending;
@@ -158,6 +160,17 @@ function EnquiryForm({
     setCustomerError(null);
   };
 
+  useEffect(() => {
+    if (!returnedCustomerId || !customers) return;
+    const made = customers.find((c) => c.id === returnedCustomerId);
+    // The list shown first may be the cached one, from before the customer was
+    // made: wait for the refreshed list rather than give up on it.
+    if (!made && customersRefreshing) return;
+    if (made) pick(made);
+    setReturnedCustomerId(null);
+    // Once per returned id: `pick` changes on every render.
+  }, [returnedCustomerId, customers, customersRefreshing]);
+
   /** Typing searches; an exact name picks that customer, anything else un-picks. */
   const handleType = (value: string) => {
     setTyped(value);
@@ -167,10 +180,16 @@ function EnquiryForm({
     if (match) setCustomerError(null);
   };
 
-  // THE CONTACT'S CHOICES: the picked company's contacts, else everybody's
-  // (an enquiry may be for a person alone, 2026-11-30).
+  // THE CONTACT PERSON'S CHOICES: the picked customer's people, else everybody's
+  // (picking a person brings their customer).
   const contactChoices: ContactChoice[] = customer
-    ? customer.contacts.map((c) => ({ ...c, company: { id: customer.id, name: customer.name } }))
+    ? customer.contacts.map((c) => ({
+        id: c.id,
+        name: c.name,
+        email: c.email,
+        phone: c.phone,
+        customer: { id: customer.id, name: customer.name },
+      }))
     : (allContacts ?? []);
 
   /** Typing searches; one contact of exactly that name picks it, anything else un-picks. */
@@ -182,23 +201,19 @@ function EnquiryForm({
     if (only) setCustomerError(null);
   };
 
-  /**
-   * A contact attached to a company brings that company (when none is picked,
-   * or when New Contact attached it to another one); otherwise the company
-   * stays as it is.
-   */
+  /** A contact person brings their customer when another (or none) is picked. */
   const pickContact = (picked: ContactChoice) => {
-    const itsCompany = customers?.find((c) => c.id === picked.company?.id);
-    if (itsCompany && itsCompany.id !== customer?.id) pick(itsCompany, picked);
+    const theirs = customers?.find((c) => c.id === picked.customer.id);
+    if (theirs && theirs.id !== customer?.id) pick(theirs, picked);
     else chooseContact(picked.id, picked.name);
   };
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     setFailure(null);
-    // AN ENQUIRY IS FOR A COMPANY, A CONTACT, OR BOTH (2026-11-30).
-    if (!customer && !contactId) {
-      setCustomerError("Choose the company or the contact this enquiry is for.");
+    // AN ENQUIRY IS FOR A CUSTOMER (2026-12-01).
+    if (!customer) {
+      setCustomerError("Choose the customer this enquiry is for.");
       return;
     }
     const onError = (err: unknown) => {
@@ -213,7 +228,7 @@ function EnquiryForm({
         {
           enquiryId: existing.id,
           body: {
-            customer_id: customer?.id ?? null,
+            customer_id: customer.id,
             contact_id: contactId || null,
             remarks: fields.remarks,
             agent_name: fields.agent_name,
@@ -224,7 +239,7 @@ function EnquiryForm({
       );
     } else {
       const body: NewEnquiry = {
-        customer_id: customer?.id ?? null,
+        customer_id: customer.id,
         contact_id: contactId || null,
         remarks: fields.remarks,
         followup_remarks: fields.followup_remarks,
@@ -276,7 +291,7 @@ function EnquiryForm({
             )}
             <div className={`${page.field} ${page.fieldWide}`}>
               <label className={page.label} htmlFor="enq-customer">
-                Company
+                Customer<span className={page.required}>*</span>
               </label>
               <CustomerPicker
                 customers={customers}
@@ -284,12 +299,12 @@ function EnquiryForm({
                 selectedId={customer?.id ?? null}
                 onType={handleType}
                 onPick={pick}
-                onAddNew={canAddCustomer ? (name) => setAdding({ name }) : undefined}
+                onAddNew={canAddCustomer ? (name) => setNewCustomerName(name) : undefined}
                 disabled={customerLocked}
               />
               {customerLocked && (
                 <p className={page.hint}>
-                  This enquiry has a confirmed order, so its company cannot change. Void the order
+                  This enquiry has a confirmed order, so its customer cannot change. Void the order
                   first.
                 </p>
               )}
@@ -301,11 +316,11 @@ function EnquiryForm({
             </div>
           </div>
 
-          {/* THE CONTACT: the company's contacts when one is picked, anybody's
-              otherwise -- an enquiry may be for a person alone (2026-11-30). */}
+          {/* THE CONTACT PERSON: the customer's people when one is picked, anybody's
+              otherwise -- picking a person brings their customer (2026-12-01). */}
           <div className={page.field}>
             <label className={page.label} htmlFor="enq-contact">
-              Contact
+              Contact person
             </label>
             <SearchPicker
               items={contactChoices}
@@ -313,24 +328,23 @@ function EnquiryForm({
               selectedId={contactId || null}
               onType={handleContactType}
               onPick={pickContact}
-              onAddNew={canAddContact ? (name) => setAddingContact({ name }) : undefined}
               meta={(c) =>
-                [c.phone, c.email, customer ? "" : c.company?.name].filter(Boolean).join(" · ")
+                [c.phone, c.email, customer ? "" : c.customer.name].filter(Boolean).join(" · ")
               }
-              searchText={(c) => [c.phone, c.email, c.company?.name].filter(Boolean).join(" ")}
-              noun={{ one: "contact", many: "contacts" }}
+              searchText={(c) => [c.phone, c.email, c.customer.name].filter(Boolean).join(" ")}
+              noun={{ one: "contact person", many: "contact persons" }}
               inputId="enq-contact"
               emptyHint={
                 customer
                   ? customer.contacts.length === 0
-                    ? "No contacts attached to this company yet."
-                    : "None picked: the company's first contact is shown."
+                    ? "No contact persons yet: add them on the customer."
+                    : "None picked: the customer's primary contact is shown."
                   : undefined
               }
             />
           </div>
           {customer && (
-            <dl className={styles.details} aria-label="Company details">
+            <dl className={styles.details} aria-label="Customer details">
               <Fact label="Email">{customer.email}</Fact>
               <Fact label="Billing address" wide>
                 {formatAddress(customer.billing_address)}
@@ -441,40 +455,16 @@ function EnquiryForm({
         </button>
       </footer>
 
-      {addingContact && (
-        <ContactFormDialog
-          initialName={addingContact.name}
-          initialCompanyId={customer?.id ?? null}
-          onClose={() => setAddingContact(null)}
-          onSaved={(saved) => {
-            setAddingContact(null);
-            // The new contact is the enquiry's; attached to a company, it brings it.
-            pickContact(saved);
-          }}
-        />
-      )}
-      {adding && (
-        <CustomerFormDialog
-          initialName={adding.name}
-          onClose={() => setAdding(null)}
-          onSaved={(saved) => {
-            setAdding(null);
-            // The new customer is the enquiry's.
-            pick(saved);
-          }}
-        />
-      )}
+      <CustomerFormDialog
+        initialName={newCustomerName}
+        onClose={() => setNewCustomerName(null)}
+        onSaved={(saved) => {
+          setNewCustomerName(null);
+          setReturnedCustomerId(saved.id);
+        }}
+      />
     </div>
   );
-}
-
-/** A contact the enquiry may name, with the company it is attached to. */
-interface ContactChoice {
-  id: string;
-  name: string;
-  email: string;
-  phone: string;
-  company: { id: string; name: string } | null;
 }
 
 function Fact({ label, wide, children }: { label: string; wide?: boolean; children: string }) {

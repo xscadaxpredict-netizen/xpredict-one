@@ -1,5 +1,5 @@
 """
-Sales models: Company, BankAccount, Enquiry, Followup,
+Sales models: Customer, Contact, BankAccount, Enquiry, Followup,
 ProductCatalog, ProductSpec, Quotation, QuotationItem, ConfirmedSite.
 
 Every model that a dealer owns inherits ``TerritoryScopedModel``, which supplies
@@ -35,47 +35,106 @@ from shared.base_models import (
 )
 
 # ============================================================================
-# Company -- the customer -- and its Contacts
+# Customer -- Zoho Inventory's kind -- and its contact persons
 # ============================================================================
 
-#: The parts of an address, Zoho's block (the owner, 2026-11-30). A company has
+#: The parts of an address, Zoho's block (the owner, 2026-11-30). A customer has
 #: a billing and a shipping one: `billing_<part>` and `shipping_<part>`.
 ADDRESS_PARTS = ("street1", "street2", "city", "state", "zip_code", "country")
 
 
-class Company(TerritoryScopedModel):
-    """
-    A CUSTOMER IS A COMPANY WITH CONTACTS (the owner, 2026-11-30; was
-    `Company`, `dms_sales/0031`). Screens still say "Customer", as Zoho does.
+class CustomerType(models.TextChoices):
+    BUSINESS = "BUSINESS", "Business"
+    INDIVIDUAL = "INDIVIDUAL", "Individual"
 
-    Its name (the only required field), email, and a billing and a shipping
-    address (Street 1, Street 2, City, State, Zip Code, Country). The people to
-    talk to are its `contacts`; an enquiry may name one of them.
+
+class GstTreatment(models.TextChoices):
+    """India's GST treatments, Zoho's list ("" = not set yet)."""
+
+    REGISTERED_REGULAR = "REGISTERED_REGULAR", "Registered Business - Regular"
+    REGISTERED_COMPOSITION = "REGISTERED_COMPOSITION", "Registered Business - Composition"
+    UNREGISTERED = "UNREGISTERED", "Unregistered Business"
+    CONSUMER = "CONSUMER", "Consumer"
+    OVERSEAS = "OVERSEAS", "Overseas"
+    SEZ = "SEZ", "Special Economic Zone"
+
+
+#: The treatments that carry a GSTIN (Zoho asks for one with these).
+GSTIN_TREATMENTS = (
+    GstTreatment.REGISTERED_REGULAR,
+    GstTreatment.REGISTERED_COMPOSITION,
+    GstTreatment.SEZ,
+)
+
+
+class PaymentTerms(models.TextChoices):
+    """
+    When an invoice is due ("" = not set). A DEFAULT, COPIED (the owner,
+    2026-12-01): sales orders and invoices take it when they are made and keep
+    their own copy; changing it here touches only documents made afterwards.
     """
 
-    # Filed at the territory of the enquiry it is made with.
+    DUE_ON_RECEIPT = "DUE_ON_RECEIPT", "Due on receipt"
+    NET_15 = "NET_15", "Net 15"
+    NET_30 = "NET_30", "Net 30"
+    NET_45 = "NET_45", "Net 45"
+    NET_60 = "NET_60", "Net 60"
+
+
+class Customer(TerritoryScopedModel):
+    """
+    A CUSTOMER, ZOHO INVENTORY'S KIND (the owner, 2026-12-01): one record, a
+    BUSINESS or an INDIVIDUAL, with its contact persons inside it. Replaces
+    2026-11-30's separate Companies and Contacts (`dms_sales/0035`-`0037`).
+
+    - `name` is the DISPLAY NAME (required, one per territory, any case): what
+      lists, quotes and orders show. `company_name` is the business's legal name.
+    - email, work phone, mobile; GST treatment, GSTIN (required for a registered
+      or SEZ treatment), place of supply, PAN; payment terms (a default, copied
+      into documents); website;
+    - a billing and a shipping address, each with attention and phone;
+    - its people: `contacts` (`Contact`), one of them the primary.
+    """
+
     home_kinds = DEALERSHIP_RECORD
 
-    name = models.CharField(max_length=255)
+    customer_type = models.CharField(
+        max_length=10, choices=CustomerType.choices, default=CustomerType.BUSINESS
+    )
+    name = models.CharField(max_length=255)  # the display name
+    company_name = models.CharField(max_length=255, blank=True, default="")
     email = models.EmailField(blank=True, default="")
-    # THE CUSTOMER'S GSTIN (the owner, 2026-11-30): a tax invoice copies it, and
-    # with none the invoice is to an unregistered buyer (B2C). Optional; if
-    # missing when an invoice is issued, the issue screen asks and saves it here.
-    gstin = models.CharField(max_length=15, blank=True, default="")
+    work_phone = models.CharField(max_length=20, blank=True, default="")
+    mobile = models.CharField(max_length=20, blank=True, default="")
 
+    gst_treatment = models.CharField(
+        max_length=24, choices=GstTreatment.choices, blank=True, default=""
+    )
+    gstin = models.CharField(max_length=15, blank=True, default="")
+    place_of_supply = models.CharField(max_length=100, blank=True, default="")
+    pan = models.CharField(max_length=10, blank=True, default="")
+    payment_terms = models.CharField(
+        max_length=16, choices=PaymentTerms.choices, blank=True, default=""
+    )
+    website = models.CharField(max_length=200, blank=True, default="")
+
+    billing_attention = models.CharField(max_length=255, blank=True, default="")
     billing_street1 = models.CharField(max_length=255, blank=True, default="")
     billing_street2 = models.CharField(max_length=255, blank=True, default="")
     billing_city = models.CharField(max_length=100, blank=True, default="")
     billing_state = models.CharField(max_length=100, blank=True, default="")
     billing_zip_code = models.CharField(max_length=20, blank=True, default="")
     billing_country = models.CharField(max_length=100, blank=True, default="")
+    billing_phone = models.CharField(max_length=20, blank=True, default="")
 
+    shipping_attention = models.CharField(max_length=255, blank=True, default="")
     shipping_street1 = models.CharField(max_length=255, blank=True, default="")
     shipping_street2 = models.CharField(max_length=255, blank=True, default="")
     shipping_city = models.CharField(max_length=100, blank=True, default="")
     shipping_state = models.CharField(max_length=100, blank=True, default="")
     shipping_zip_code = models.CharField(max_length=20, blank=True, default="")
     shipping_country = models.CharField(max_length=100, blank=True, default="")
+    shipping_phone = models.CharField(max_length=20, blank=True, default="")
 
     # WHOSE IT IS (C72 piece 4, the owner, 2026-11-27): its creator's. Seen by
     # them and everybody above them on DMS's chart, inside the territory wall.
@@ -105,9 +164,16 @@ class Company(TerritoryScopedModel):
         return "\n".join(p for p in (street, place, ", ".join(x for x in parts[3:6:2] if x)) if p)
 
     @property
-    def first_contact(self) -> Contact | None:
-        """Its oldest contact: who to reach when no other is named. Uses a prefetch."""
-        return min(self.contacts.all(), key=lambda c: c.created_at, default=None)
+    def primary_contact(self) -> Contact | None:
+        """
+        The primary contact person: who to reach when no other is named. Reads
+        a prefetch of `contacts`; the oldest when (in old data) none is marked.
+        """
+        people = list(self.contacts.all())
+        marked = [person for person in people if person.is_primary]
+        if marked:
+            return marked[0]
+        return min(people, key=lambda c: c.created_at, default=None)
 
     def __str__(self) -> str:
         return self.name
@@ -115,36 +181,53 @@ class Company(TerritoryScopedModel):
 
 class Contact(TerritoryScopedModel):
     """
-    A PERSON (the owner, 2026-11-30): name (required), email and phone -- the
-    minimal set the owner chose. Its own record, as in Zoho: made on Sales ->
-    Contacts and ATTACHED to a company by picking one; the company is optional
-    and may change. An enquiry may be for a contact alone.
-
-    Filed where its creator files records and seen like a company is (its
-    creator and those above them on DMS's chart, inside the territory wall).
+    A CONTACT PERSON of a customer (the owner, 2026-12-01; Zoho Inventory's
+    "Contact Persons"): salutation, first and last name, email, work phone,
+    mobile, designation, department. Lives INSIDE its customer -- edited on the
+    customer's form, filed where the customer is, seen with it. One is the
+    PRIMARY (`is_primary` True, or NULL: a unique pair keeps one per customer,
+    because MySQL has no partial index -- the trick `Membership.is_owner` uses).
     """
 
-    home_kinds = DEALERSHIP_RECORD
+    home_follows = ("customer",)
 
-    company = models.ForeignKey(
-        Company,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.CASCADE,
         related_name="contacts",
     )
-    name = models.CharField(max_length=255)
+    salutation = models.CharField(max_length=10, blank=True, default="")
+    first_name = models.CharField(max_length=255)
+    last_name = models.CharField(max_length=255, blank=True, default="")
     email = models.EmailField(blank=True, default="")
-    phone = models.CharField(max_length=20, blank=True, default="")
-
-    people_fields = ("created_by_user_id",)
-    objects = PeopleScopedManager()
-    # After `objects`, so `objects` stays the default manager (see `Company`).
-    all_territories = models.Manager()
+    work_phone = models.CharField(max_length=20, blank=True, default="")
+    mobile = models.CharField(max_length=20, blank=True, default="")
+    designation = models.CharField(max_length=100, blank=True, default="")
+    department = models.CharField(max_length=100, blank=True, default="")
+    is_primary = models.BooleanField(null=True, blank=True, default=None)
 
     class Meta:
-        indexes = [models.Index(fields=["territory_id", "company_id"])]
+        indexes = [models.Index(fields=["territory_id", "customer"])]
         ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["customer", "is_primary"], name="uq_contact_one_primary"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_primary=True) | models.Q(is_primary__isnull=True),
+                name="contact_is_primary_true_or_null",
+            ),
+        ]
+
+    @property
+    def name(self) -> str:
+        """The person's name as documents print it: salutation, first, last."""
+        return " ".join(p for p in (self.salutation, self.first_name, self.last_name) if p)
+
+    @property
+    def phone(self) -> str:
+        """The number to call: mobile, else the work phone."""
+        return self.mobile or self.work_phone
 
     def __str__(self) -> str:
         return self.name
@@ -221,20 +304,17 @@ class Enquiry(TerritoryScopedModel):
 
     ALWAYS FOR A CUSTOMER, and the customer holds the contact details (the
     owner, 2026-11-27, `dms_sales/0021`): contact person, phone, address and
-    pincode live on `Company` only -- and so does the NAME (`0022`): the
+    pincode live on `Customer` only -- and so does the NAME (`0022`): the
     enquiry shows its customer's current name, never a copy that goes stale.
     """
 
     home_kinds = DEALERSHIP_RECORD
 
-    # The customer is a COMPANY (2026-11-30); the field keeps the screen's word.
-    # AN ENQUIRY IS FOR A COMPANY, A CONTACT, OR BOTH (the owner, 2026-11-30): at
-    # least one, the services check; with both, the contact is the company's.
+    # AN ENQUIRY IS FOR A CUSTOMER (the owner, 2026-12-01; Zoho Inventory's kind),
+    # and may name one of its contact persons (`contact`).
     customer = models.ForeignKey(
-        Company,
+        Customer,
         on_delete=models.PROTECT,
-        null=True,
-        blank=True,
         related_name="enquiries",
     )
     # The person it came from. Quotes and orders use it, else the company's first.
@@ -248,17 +328,15 @@ class Enquiry(TerritoryScopedModel):
 
     @property
     def the_contact(self) -> Contact | None:
-        """The contact to reach: the one named, else the company's first."""
+        """The contact to reach: the one named, else the customer's primary."""
         if self.contact_id:
             return self.contact
-        return self.customer.first_contact if self.customer_id else None
+        return self.customer.primary_contact if self.customer_id else None
 
     @property
     def party_name(self) -> str:
-        """WHO IT IS FOR, by name: the company's, else the contact's (2026-11-30)."""
-        if self.customer_id:
-            return self.customer.name
-        return self.contact.name if self.contact_id else ""
+        """WHO IT IS FOR, by name: the customer's display name (2026-12-01)."""
+        return self.customer.name if self.customer_id else ""
 
     # Who it is assigned to -- control-plane user UUID. NOTHING SETS IT YET (an
     # Assign action is still to come, `dms.enquiry.assign`); the people test
@@ -303,7 +381,7 @@ class Enquiry(TerritoryScopedModel):
     # reaches them only through a visible enquiry.
     people_fields = ("created_by_user_id", "assigned_to_user_id")
     objects = PeopleScopedManager()
-    # After `objects`, so `objects` stays the default manager (see `Company`).
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()
 
     class Meta:
@@ -580,8 +658,10 @@ class QuoteValidity(models.IntegerChoices):
 
 class Quotation(TerritoryScopedModel):
     """
-    A price quotation, STANDARD or AMC, for an enquiry -- its only link and
-    always its reference (2026-11-28). Converted into a sales order.
+    A price quotation, STANDARD or AMC, for a CUSTOMER -- made from an enquiry
+    (then its reference is the enquiry's number) or ON ITS OWN, with no enquiry
+    (the owner, 2026-12-02, Zoho's way; then its reference is whatever was
+    typed). Converted into a sales order.
 
     Schema review #08: ``territory_id`` handles scoping. Snapshot fields
     (from_*, to_*) lock the printed address at creation time so the
@@ -592,14 +672,34 @@ class Quotation(TerritoryScopedModel):
     items, terms.
     """
 
-    # Lives wherever its enquiry lives.
-    home_follows = ("enquiry",)
+    # Lives wherever its enquiry lives; a quote with no enquiry, wherever its
+    # customer lives (the first parent that is set wins).
+    home_follows = ("enquiry", "customer")
 
-    # THE QUOTE'S ONLY LINK (2026-11-27). PROTECT, not SET_NULL: a quote is
-    # never left pointing at nothing; `delete_enquiry()` deletes quotes first.
+    # THE ENQUIRY IT WAS MADE FROM, IF ANY (optional since 2026-12-02). A quote
+    # is tied to an enquiry only by being made from it -- "Create quote" on the
+    # enquiry -- never attached afterwards. PROTECT: `delete_enquiry()` deletes
+    # its quotes first.
     enquiry = models.ForeignKey(
         Enquiry,
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="quotations",
+    )
+    # WHO THE QUOTE IS FOR (2026-12-02): the enquiry's customer when made from
+    # one (kept in step when the enquiry's customer changes), else picked on the
+    # form. One of its contact persons, optionally.
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.PROTECT,
+        related_name="quotations",
+    )
+    contact = models.ForeignKey(
+        Contact,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
         related_name="quotations",
     )
     bank_account = models.ForeignKey(
@@ -613,10 +713,10 @@ class Quotation(TerritoryScopedModel):
     title = models.CharField(max_length=255)
     quote_no = models.CharField(max_length=50)
 
-    # WHAT THE QUOTE IS FOR, AS A NUMBER: ALWAYS ITS ENQUIRY'S (the owner,
-    # 2026-11-28), Standard and AMC alike. STORED (the owner's choice,
-    # 2026-11-26), set by the service every time the quote is saved. The OC
-    # number is its sales order's (`SalesOrder.order_no`), not the quote's.
+    # WHAT THE QUOTE IS FOR, AS A NUMBER: its enquiry's (the owner,
+    # 2026-11-28), set by the service every time the quote is saved; on a quote
+    # with no enquiry, whatever the person typed, or nothing (2026-12-02). The
+    # OC number is its sales order's (`SalesOrder.order_no`), not the quote's.
     reference_no = models.CharField(max_length=50, null=True, blank=True)  # noqa: DJ001 -- NULL = none (the owner)
 
     quote_type = models.CharField(
@@ -691,7 +791,7 @@ class Quotation(TerritoryScopedModel):
     valid_until = models.DateField(null=True, blank=True)
     notes = models.TextField(blank=True, default="")
 
-    # Agent & Deal Commission fields (Internal Only — completely hidden on Company PDF)
+    # Agent & Deal Commission fields (Internal Only — completely hidden on Customer PDF)
     agent_id = models.UUIDField(null=True, blank=True, db_index=True)
     agent_name = models.CharField(max_length=255, blank=True, default="")
     commission_type = models.CharField(max_length=20, default="PERCENTAGE")
@@ -714,6 +814,15 @@ class Quotation(TerritoryScopedModel):
             # (NULL on originals; MySQL lets a unique column hold many NULLs.)
             models.UniqueConstraint(fields=["revised_from"], name="uq_quotation_one_revision"),
         ]
+
+    def save(self, *args, **kwargs):
+        # A QUOTE OF AN ENQUIRY IS FOR THE ENQUIRY'S CUSTOMER (2026-12-02): when
+        # none is given, it is taken from the enquiry (and so is the contact).
+        if self.customer_id is None and self.enquiry_id is not None:
+            self.customer_id = self.enquiry.customer_id
+            if self.contact_id is None:
+                self.contact_id = self.enquiry.contact_id
+        super().save(*args, **kwargs)
 
     def days_left(self, today: datetime.date | None = None) -> int | None:
         """
@@ -775,7 +884,11 @@ class QuotationItem(TerritoryScopedModel):
     )
 
     # Snapshot fields — locked at creation time.
-    description = models.CharField(max_length=500)
+    # THE ITEM'S NAME as the line was written (2026-12-02), set by the server
+    # from the picked item; blank on a custom line. The DESCRIPTION is optional
+    # beside it (the owner, 2026-12-02); a line has an item or a description.
+    item_name = models.CharField(max_length=255, blank=True, default="")
+    description = models.CharField(max_length=500, blank=True, default="")
     hsn_code = models.CharField(max_length=20, blank=True, default="")
     # The item's unit when the line was written (2026-11-27); blank on older lines.
     unit = models.CharField(max_length=20, blank=True, default="")
@@ -851,7 +964,7 @@ class ConfirmedSite(TerritoryScopedModel):
     )
 
     @property
-    def customer(self) -> Company | None:
+    def customer(self) -> Customer | None:
         """The enquiry's customer (a won enquiry's customer cannot change)."""
         return self.enquiry.customer
 
@@ -955,18 +1068,38 @@ class SalesOrder(TerritoryScopedModel):
     the services enforce it under a lock on the enquiry (MySQL has no partial
     unique index, and a voided order stays on record beside its replacement).
 
-    A confirmed order always has its site (a database check): a STANDARD order
-    makes its enquiry's; an AMC covers one of the customer's, between
-    `amc_start` and `amc_end`, never overlapping another confirmed AMC there.
+    A confirmed order of an enquiry always has its site (a database check): a
+    STANDARD order makes its enquiry's; an AMC covers one of the customer's,
+    between `amc_start` and `amc_end`, never overlapping another confirmed AMC.
+
+    MADE FROM A QUOTE WITH NO ENQUIRY (the owner, 2026-12-02): it has no
+    enquiry either; it is for the quote's customer and lives where they live.
+
+    A DIRECT ORDER (the owner, 2026-12-02): made on Sales Orders with no quote
+    and no enquiry, for a customer picked on it, with a reference typed freely.
+    An enquiry and a quote are tied to an order only by CONVERTING the quote
+    (one live order per enquiry and per quote, as before).
+    A standard one makes no site (sites belong to the old Site Services, which
+    Assets replace); an AMC one must cover one of the customer's sites.
     """
 
-    # Lives wherever its enquiry lives; reached through a visible enquiry.
-    home_follows = ("enquiry",)
+    # Lives wherever its enquiry lives -- or, with none, its customer.
+    home_follows = ("enquiry", "customer")
 
-    enquiry = models.ForeignKey(Enquiry, on_delete=models.PROTECT, related_name="sales_orders")
-    quotation = models.ForeignKey(
-        Quotation, on_delete=models.PROTECT, related_name="sales_orders"
+    enquiry = models.ForeignKey(
+        Enquiry, on_delete=models.PROTECT, null=True, blank=True, related_name="sales_orders"
     )
+    # WHO THE ORDER IS FOR (2026-12-02): its quote's customer.
+    customer = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, related_name="sales_orders"
+    )
+    # The quote it was converted from; none on a DIRECT order (2026-12-02).
+    quotation = models.ForeignKey(
+        Quotation, on_delete=models.PROTECT, null=True, blank=True, related_name="sales_orders"
+    )
+    # A direct order's own reference, typed freely (2026-12-02); an order from a
+    # quote is referred to by its quote and enquiry instead.
+    reference_no = models.CharField(max_length=50, blank=True, default="")
     site = models.ForeignKey(
         ConfirmedSite,
         on_delete=models.PROTECT,
@@ -985,12 +1118,26 @@ class SalesOrder(TerritoryScopedModel):
     order_date = models.DateField(default=timezone.localdate)
     expected_date = models.DateField(null=True, blank=True)  # delivery / installation
 
-    # The customer as the order was written (copied from the quote).
+    # FROM -- who sells, as the order was written (2026-12-02, laid out as a
+    # quote's "From"): copied from its quote, or on a direct order from the
+    # territory it lives at; editable while a draft.
+    from_company_name = models.CharField(max_length=255, blank=True, default="")
+    from_address = models.TextField(blank=True, default="")
+    from_phone = models.CharField(max_length=20, blank=True, default="")
+    from_email = models.EmailField(blank=True, default="")
+    from_state = models.CharField(max_length=100, blank=True, default="")
+    from_gst = models.CharField(max_length=20, blank=True, default="")
+    from_pan = models.CharField(max_length=15, blank=True, default="")
+
+    # TO -- the customer as the order was written (copied from the quote).
     customer_name = models.CharField(max_length=255, blank=True, default="")
     contact_person = models.CharField(max_length=255, blank=True, default="")
     phone = models.CharField(max_length=20, blank=True, default="")
     email = models.EmailField(blank=True, default="")
     gst = models.CharField(max_length=20, blank=True, default="")
+    # The customer's PAN and place of supply, as a quote's "To" has them (2026-12-02).
+    pan = models.CharField(max_length=15, blank=True, default="")
+    place_of_supply = models.CharField(max_length=100, blank=True, default="")
     billing_address = models.TextField(blank=True, default="")
     shipping_address = models.TextField(blank=True, default="")
     shipping_pincode = models.CharField(max_length=10, blank=True, default="")
@@ -1003,6 +1150,12 @@ class SalesOrder(TerritoryScopedModel):
 
     terms = models.TextField(blank=True, default="")
     notes = models.TextField(blank=True, default="")
+    # PAYMENT TERMS, COPIED (the owner, 2026-12-01): the customer's when the
+    # order is made; editable on the draft for this order only, never back
+    # onto the customer.
+    payment_terms = models.CharField(
+        max_length=16, choices=PaymentTerms.choices, blank=True, default=""
+    )
 
     confirmed_at = models.DateTimeField(null=True, blank=True)
     voided_at = models.DateTimeField(null=True, blank=True)
@@ -1015,10 +1168,13 @@ class SalesOrder(TerritoryScopedModel):
         ]
         constraints = [
             models.UniqueConstraint(fields=["order_no"], name="uq_sales_order_no"),
-            # A confirmed order has its site.
+            # A confirmed order of an enquiry has its site (one with no
+            # enquiry, 2026-12-02, need not: a standard one makes none).
             models.CheckConstraint(
                 condition=(
-                    ~models.Q(status__in=WON_ORDER_STATUSES) | models.Q(site__isnull=False)
+                    ~models.Q(status__in=WON_ORDER_STATUSES)
+                    | models.Q(site__isnull=False)
+                    | models.Q(enquiry__isnull=True)
                 ),
                 name="sales_order_confirmed_has_site",
             ),
@@ -1041,6 +1197,12 @@ class SalesOrder(TerritoryScopedModel):
             ),
         ]
 
+    def save(self, *args, **kwargs):
+        # An order of an enquiry is for the enquiry's customer when none is given.
+        if self.customer_id is None and self.enquiry_id is not None:
+            self.customer_id = self.enquiry.customer_id
+        super().save(*args, **kwargs)
+
     @property
     def amount(self) -> float:
         return float(sum((item.total_amount for item in self.items.all()), 0))
@@ -1062,7 +1224,9 @@ class SalesOrderItem(TerritoryScopedModel):
         blank=True,
         related_name="sales_order_items",
     )
-    description = models.CharField(max_length=500)
+    # As on a quote's line (2026-12-02): the item's name, then an optional description.
+    item_name = models.CharField(max_length=255, blank=True, default="")
+    description = models.CharField(max_length=500, blank=True, default="")
     hsn_code = models.CharField(max_length=20, blank=True, default="")
     unit = models.CharField(max_length=20, blank=True, default="")
     locked_base_price = models.DecimalField(max_digits=12, decimal_places=2)
@@ -1117,13 +1281,19 @@ class SalesStatusChange(TerritoryScopedModel):
     """
     THE HISTORY OF EVERY STATUS CHANGE (the owner, 2026-11-28): which document,
     from what to what, who (`created_by_user_id`), when and why. Written only by
-    the services' status moves. Every Sales document belongs to an enquiry, so
-    the history hangs off it and lives where it does.
+    the services' status moves. A document made from an enquiry hangs its history
+    off that enquiry and lives where it does; one with no enquiry (a quote made
+    on its own, 2026-12-02) off its customer.
     """
 
-    home_follows = ("enquiry",)
+    home_follows = ("enquiry", "customer")
 
-    enquiry = models.ForeignKey(Enquiry, on_delete=models.CASCADE, related_name="status_changes")
+    enquiry = models.ForeignKey(
+        Enquiry, on_delete=models.CASCADE, null=True, blank=True, related_name="status_changes"
+    )
+    customer = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, null=True, blank=True, related_name="status_changes"
+    )
     document = models.CharField(max_length=20, choices=SalesDocument.choices)
     document_id = models.UUIDField()
     from_status = models.CharField(max_length=20, blank=True, default="")
@@ -1217,7 +1387,7 @@ class Invoice(TerritoryScopedModel):
     # WHO IT IS FOR: an order's invoice copies its enquiry's; a standalone one
     # names them if picked -- or neither, for a customer typed as new.
     company = models.ForeignKey(
-        Company, on_delete=models.PROTECT, null=True, blank=True, related_name="invoices"
+        Customer, on_delete=models.PROTECT, null=True, blank=True, related_name="invoices"
     )
     contact = models.ForeignKey(
         Contact, on_delete=models.PROTECT, null=True, blank=True, related_name="invoices"
@@ -1501,7 +1671,7 @@ class PaymentReceived(TerritoryScopedModel):
     home_kinds = DEALERSHIP_RECORD
 
     company = models.ForeignKey(
-        Company,
+        Customer,
         on_delete=models.PROTECT,
         null=True,
         blank=True,

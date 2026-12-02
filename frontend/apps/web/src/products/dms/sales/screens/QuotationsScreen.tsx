@@ -38,6 +38,7 @@ import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
   useEnquiries,
+  useQuotesWithoutEnquiry,
   useDeleteQuotation,
   useQuotationDependencies,
   useRejectQuotation,
@@ -68,7 +69,8 @@ import { quoteFormPath } from "../quoteFormPath";
 
 interface QuoteRow {
   quote: Quotation;
-  enquiry: Enquiry;
+  /** The enquiry it was made from; null for a quote with no enquiry (2026-12-02). */
+  enquiry: Enquiry | null;
 }
 
 type Filter = "all" | QuoteType | "EXPIRED" | "EXPIRING";
@@ -106,7 +108,15 @@ export function QuotationsScreen() {
   // Every action checks its own permission (`permissions/0029`), as the server does.
   const access = useAccess();
   const canCreate = access.can("dms.quotation.create");
-  const { data: enquiries, isPending, isError, error, refetch } = useEnquiries();
+  const enquiryList = useEnquiries();
+  // QUOTES MADE WITH NO ENQUIRY (2026-12-02) come from their own list.
+  const looseList = useQuotesWithoutEnquiry();
+  const enquiries = enquiryList.data;
+  const looseQuotes = looseList.data;
+  const isPending = enquiryList.isPending || looseList.isPending;
+  const isError = enquiryList.isError || looseList.isError;
+  const error = enquiryList.error ?? looseList.error;
+  const refetch = () => Promise.all([enquiryList.refetch(), looseList.refetch()]);
   // The TOPBAR's box searches this page ("Search quotations", `NavItem.search`).
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<Filter>("all");
@@ -116,8 +126,15 @@ export function QuotationsScreen() {
   const { pathname } = useLocation();
   const basePath = `/${membership.org_slug}/dms/sales/quotations`;
   // The quote form is its own page; it comes back here (`back`).
-  const openQuoteForm = (target: { enquiryId?: string; quoteId?: string }) =>
-    void navigate(quoteFormPath({ orgSlug: membership.org_slug, ...target, back: pathname }));
+  const openQuoteForm = (target: { enquiryId?: string | null; quoteId?: string }) =>
+    void navigate(
+      quoteFormPath({
+        orgSlug: membership.org_slug,
+        quoteId: target.quoteId,
+        enquiryId: target.enquiryId ?? undefined,
+        back: pathname,
+      }),
+    );
 
   const deleteQuote = useDeleteQuotation();
   const quotationDependencies = useQuotationDependencies();
@@ -150,10 +167,15 @@ export function QuotationsScreen() {
     });
   };
 
-  // Every quote of every enquiry, one row each.
-  const allQuotes: QuoteRow[] | undefined = enquiries?.flatMap((enquiry) =>
-    enquiry.quotes.map((quote) => ({ quote, enquiry })),
-  );
+  // Every quote of every enquiry, and every quote with none, one row each,
+  // newest first.
+  const allQuotes: QuoteRow[] | undefined =
+    enquiries && looseQuotes
+      ? [
+          ...enquiries.flatMap((enquiry) => enquiry.quotes.map((quote) => ({ quote, enquiry }))),
+          ...looseQuotes.map((quote) => ({ quote, enquiry: null })),
+        ].sort((a, b) => (b.quote.created_at ?? b.quote.date).localeCompare(a.quote.created_at ?? a.quote.date))
+      : undefined;
   /*
    * `shown` is the LIST's view (filter, search); `selected` is what the URL
    * says is OPEN, looked up in the FULL list -- a search is no reason to close
@@ -172,8 +194,8 @@ export function QuotationsScreen() {
     setPayingCommissionRecord({
       type: "COMMISSION",
       reference_id: quote.id,
-      agent_name: quote.agent_name || enquiry.agent_name || "",
-      customer_name: enquiry.customer_name,
+      agent_name: quote.agent_name || enquiry?.agent_name || "",
+      customer_name: quote.customer_name || enquiry?.customer_name || "",
       deal_title: quote.title || quote.quote_no,
       amount: quote.commission_amount || 0,
       paid_amount: quote.paid_amount || 0,
@@ -186,7 +208,7 @@ export function QuotationsScreen() {
     });
   };
 
-  const handleDelete = async (enquiryId: string, quoteId: string) => {
+  const handleDelete = async (enquiryId: string | null, quoteId: string) => {
     // Ask the backend what depends on this quote and say so in the dialog.
     let plan;
     try {
@@ -241,12 +263,14 @@ export function QuotationsScreen() {
   const handleConvert = ({ quote, enquiry }: QuoteRow) => {
     setConfirmState({
       title: "Convert to sales order",
-      message: `Make a draft sales order from ${quote.quote_no}? Check it, then confirm it to close ${enquiry.enquiry_no}.`,
+      message: enquiry
+        ? `Make a draft sales order from ${quote.quote_no}? Check it, then confirm it to close ${enquiry.enquiry_no}.`
+        : `Make a draft sales order from ${quote.quote_no}? Check it, then confirm it.`,
       intent: "primary",
       confirmLabel: "Convert",
       onConfirm: () =>
         convert.mutate(
-          { enquiryId: enquiry.id, quoteId: quote.id },
+          { enquiryId: enquiry?.id ?? null, quoteId: quote.id },
           {
             onSuccess: (order) => void navigate(`${ordersPath}/${order.id}`),
             onError: (err) => showError("Not converted", err, "Failed to convert the quote."),
@@ -258,12 +282,14 @@ export function QuotationsScreen() {
   const handleReject = ({ quote, enquiry }: QuoteRow) => {
     setConfirmState({
       title: "Reject quote",
-      message: `Mark ${quote.quote_no} as rejected by the customer? If every quote on ${enquiry.enquiry_no} is rejected, the enquiry is lost.`,
+      message: enquiry
+        ? `Mark ${quote.quote_no} as rejected by the customer? If every quote on ${enquiry.enquiry_no} is rejected, the enquiry is lost.`
+        : `Mark ${quote.quote_no} as rejected by the customer?`,
       intent: "danger",
       confirmLabel: "Reject",
       onConfirm: () =>
         rejectQuote.mutate(
-          { enquiryId: enquiry.id, quoteId: quote.id },
+          { enquiryId: enquiry?.id ?? null, quoteId: quote.id },
           { onError: (err) => showError("Not rejected", err, "Failed to reject the quote.") },
         ),
     });
@@ -271,7 +297,7 @@ export function QuotationsScreen() {
 
   const handleReopen = ({ quote, enquiry }: QuoteRow) =>
     reopenQuote.mutate(
-      { enquiryId: enquiry.id, quoteId: quote.id },
+      { enquiryId: enquiry?.id ?? null, quoteId: quote.id },
       { onError: (err) => showError("Not reopened", err, `Failed to reopen ${quote.quote_no}.`) },
     );
 
@@ -288,7 +314,7 @@ export function QuotationsScreen() {
                 {
                   label: "Edit",
                   disabled: !access.can("dms.quotation.update"),
-                  onSelect: () => openQuoteForm({ enquiryId: enquiry.id, quoteId: quote.id }),
+                  onSelect: () => openQuoteForm({ enquiryId: enquiry?.id, quoteId: quote.id }),
                 },
               ]
             : []),
@@ -302,7 +328,7 @@ export function QuotationsScreen() {
                 },
               ]
             : []),
-          ...(quote.status === "SENT" && !quote.sales_order && enquiry.status !== "CLOSED"
+          ...(quote.status === "SENT" && !quote.sales_order && enquiry?.status !== "CLOSED"
             ? [
                 {
                   label: "Convert to sales order",
@@ -326,7 +352,7 @@ export function QuotationsScreen() {
                 },
               ]
             : []),
-          ...(quote.status === "REJECTED" && enquiry.status !== "CLOSED"
+          ...(quote.status === "REJECTED" && enquiry?.status !== "CLOSED"
             ? [
                 {
                   label: "Mark as sent",
@@ -351,7 +377,7 @@ export function QuotationsScreen() {
                   label: "Delete",
                   danger: true,
                   disabled: !access.can("dms.quotation.delete"),
-                  onSelect: () => void handleDelete(enquiry.id, quote.id),
+                  onSelect: () => void handleDelete(enquiry?.id ?? null, quote.id),
                 },
               ]
             : []),
@@ -475,7 +501,7 @@ export function QuotationsScreen() {
               quote={selected.quote}
               enquiry={selected.enquiry}
               menu={menu(selected)}
-              versions={versionsOf(selected.quote, selected.enquiry.quotes)}
+              versions={versionsOf(selected.quote, selected.enquiry?.quotes ?? looseQuotes ?? [])}
               basePath={basePath}
               onClose={() => void navigate(basePath)}
               onRecordPayout={() => openAgentPayout(selected)}
@@ -496,7 +522,7 @@ export function QuotationsScreen() {
             canEditQuote(viewingQuote.quote)
               ? () =>
                   openQuoteForm({
-                    enquiryId: viewingQuote.enquiry.id,
+                    enquiryId: viewingQuote.enquiry?.id,
                     quoteId: viewingQuote.quote.id,
                   })
               : undefined
@@ -510,7 +536,7 @@ export function QuotationsScreen() {
         onRevised={(revision, enquiry) => {
           setRevising(null);
           // The new draft opens in the quote form, to change and send.
-          openQuoteForm({ enquiryId: enquiry.id, quoteId: revision.id });
+          openQuoteForm({ enquiryId: enquiry?.id, quoteId: revision.id });
         }}
       />
 
@@ -572,9 +598,9 @@ function QuoteRowView({
       <td>{QUOTE_TYPE_LABEL[quote.type]}</td>
       <td>
         <div className={listStyles.stack}>
-          <span>{enquiry.customer_name}</span>
+          <span>{quote.customer_name || enquiry?.customer_name}</span>
           <span className={`${listStyles.sub} ${styles.nowrap}`}>
-            {quote.reference_no ?? enquiry.enquiry_no}
+            {quote.reference_no || enquiry?.enquiry_no || "No enquiry"}
           </span>
         </div>
       </td>
@@ -625,8 +651,9 @@ function matches({ quote, enquiry }: QuoteRow, query: string): boolean {
     quote.quote_no,
     quote.reference_no,
     quote.sales_order?.order_no,
-    enquiry.customer_name,
-    enquiry.enquiry_no,
+    quote.customer_name,
+    enquiry?.customer_name,
+    enquiry?.enquiry_no,
   ]
     .filter(Boolean)
     .join(" ")

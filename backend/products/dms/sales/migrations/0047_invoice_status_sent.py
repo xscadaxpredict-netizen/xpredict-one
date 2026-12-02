@@ -28,7 +28,7 @@ def _rename(apps, schema_editor, old, new):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('dms_sales', '0038_invoice_buyer_pan'),
+        ('dms_sales', '0046_invoice_buyer_pan'),
     ]
 
     operations = [

@@ -12,8 +12,6 @@ from .views import (
     AgentCommissionListView,
     BankAccountDetailView,
     BankAccountListView,
-    ContactDetailView,
-    ContactListView,
     ContactPickerView,
     CurrentDealerProfileView,
     CustomerDetailView,
@@ -40,6 +38,7 @@ from .views import (
     PaymentVoidView,
     ProductPresetListView,
     QuotationConvertView,
+    QuotationListCreateView,
     QuotationRejectView,
     QuotationReopenView,
     QuotationReviseView,
@@ -120,6 +119,39 @@ urlpatterns = [
         PaymentAttachmentCreateView.as_view(),
         name="payment-attachment-create",
     ),
+    # QUOTES WITH NO ENQUIRY (the owner, 2026-12-02): the same acts as above,
+    # on a quote made on its own for a customer.
+    path("quotations/", QuotationListCreateView.as_view(), name="quotation-list-create"),
+    path(
+        "quotations/<uuid:quote_id>/",
+        EnquiryQuotationDetailView.as_view(),
+        name="quotation-detail",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/dependencies/",
+        EnquiryQuotationDependenciesView.as_view(),
+        name="quotation-dependencies",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/reject/",
+        QuotationRejectView.as_view(),
+        name="standalone-quotation-reject",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/revise/",
+        QuotationReviseView.as_view(),
+        name="standalone-quotation-revise",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/reopen/",
+        QuotationReopenView.as_view(),
+        name="standalone-quotation-reopen",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/convert/",
+        QuotationConvertView.as_view(),
+        name="standalone-quotation-convert",
+    ),
     # Sales Orders
     path("sales-orders/", SalesOrderListView.as_view(), name="sales-order-list"),
     path(
@@ -148,10 +180,9 @@ urlpatterns = [
     # Sales -> Customers (the picker above stays the enquiry form's).
     path("customers/directory/", CustomerDirectoryView.as_view(), name="customer-directory"),
     path("customers/<uuid:pk>/", CustomerDetailView.as_view(), name="customer-detail"),
-    # Sales -> Contacts (2026-11-30); picker/ is the enquiry form's.
-    path("contacts/", ContactListView.as_view(), name="contact-list"),
+    # The enquiry form's contact-person picker. No Contacts page (2026-12-01):
+    # contact persons are edited on their customer.
     path("contacts/picker/", ContactPickerView.as_view(), name="contact-picker"),
-    path("contacts/<uuid:pk>/", ContactDetailView.as_view(), name="contact-detail"),
     path("banks/", BankAccountListView.as_view(), name="bank-list"),
     path("banks/<uuid:pk>/", BankAccountDetailView.as_view(), name="bank-detail"),
     path("products/", ProductPresetListView.as_view(), name="product-preset-list"),

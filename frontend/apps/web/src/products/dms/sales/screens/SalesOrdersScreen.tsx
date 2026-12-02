@@ -67,6 +67,7 @@ function readFilter(value: string | null): Filter {
 export function SalesOrdersScreen() {
   const { membership } = useShellContext();
   const access = useAccess();
+  const canCreate = access.can("dms.order.create");
   const { data: orders, isPending, isError, error, refetch } = useSalesOrders();
   const query = usePageSearch((state) => state.query);
   // `?type=AMC` (old AMC links) and `?status=` open the list filtered.
@@ -98,7 +99,9 @@ export function SalesOrdersScreen() {
   const handleDelete = (order: SalesOrder) =>
     setNotice({
       title: "Delete draft",
-      message: `Delete draft ${order.order_no}? Its quote ${order.quote_no} stays sent.`,
+      message: order.quote_no
+        ? `Delete draft ${order.order_no}? Its quote ${order.quote_no} stays sent.`
+        : `Delete draft ${order.order_no}?`,
       onConfirm: () =>
         deleteOrder.mutate(order.id, {
           onSuccess: () => {
@@ -184,6 +187,19 @@ export function SalesOrdersScreen() {
           </span>
         )}
         <span className={listStyles.spacer} />
+        {/* A DIRECT order (2026-12-02): no quote, no enquiry. An order from a quote
+            is made by converting the quote. */}
+        <button
+          type="button"
+          className={listStyles.primaryButton}
+          aria-disabled={canCreate ? undefined : true}
+          title={canCreate ? undefined : "You can view sales orders but not create them."}
+          onClick={() => {
+            if (canCreate) void navigate(`${basePath}/new?back=${encodeURIComponent(pathname)}`);
+          }}
+        >
+          + New Sales Order
+        </button>
       </div>
 
       <div className={listStyles.split} data-detail={selected ? "" : undefined}>
@@ -243,7 +259,7 @@ export function SalesOrdersScreen() {
                               {order.order_no}
                             </Link>
                             <span className={`${listStyles.sub} ${styles.nowrap}`}>
-                              {order.quote_no}
+                              {order.quote_no ?? (order.reference_no || "Direct order")}
                             </span>
                           </div>
                         </th>
@@ -251,7 +267,7 @@ export function SalesOrdersScreen() {
                           <div className={listStyles.stack}>
                             <span>{order.customer_name}</span>
                             <span className={`${listStyles.sub} ${styles.nowrap}`}>
-                              {order.enquiry_no}
+                              {order.enquiry_no ?? "No enquiry"}
                             </span>
                           </div>
                         </td>
@@ -331,7 +347,7 @@ export function SalesOrdersScreen() {
 function matches(order: SalesOrder, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [order.order_no, order.quote_no, order.enquiry_no, order.customer_name, order.quote_title]
+  return [order.order_no, order.quote_no, order.enquiry_no, order.reference_no, order.customer_name, order.quote_title]
     .filter(Boolean)
     .join(" ")
     .toLowerCase()

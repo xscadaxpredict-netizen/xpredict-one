@@ -39,7 +39,6 @@ READERS = {"dms.fleet_viewer": ["dms.invoice.view"]}
 # Sales' sub-modules in menu order, Invoices after Sales Orders.
 ORDER = [
     "customer",
-    "contact",
     "enquiry",
     "quotation",
     "order",
@@ -107,6 +106,6 @@ def remove(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("permissions", "0031_companies_and_contacts")]
+    dependencies = [("permissions", "0034_customers_absorb_contacts")]
 
     operations = [migrations.RunPython(add, remove)]

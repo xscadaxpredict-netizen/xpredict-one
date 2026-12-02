@@ -1,0 +1,116 @@
+/**
+ * SERVICES -> ASSETS (the owner, 2026-12-01): one installed machine each. Its
+ * item says which product it is (the car's model); the asset is the car, with
+ * its own number plate (serial number), owner and address.
+ *
+ *   GET    site-services/assets/                       the list (dms.asset.view)
+ *   POST   site-services/assets/                       New Asset (dms.asset.create)
+ *   GET    site-services/assets/<id>/                  one asset
+ *   PATCH  site-services/assets/<id>/                  Edit (dms.asset.update), only what is sent
+ *   DELETE site-services/assets/<id>/                  Delete (dms.asset.delete)
+ *   GET    site-services/assets/choices/<kind>/        the form's pickers: item | customer | contact
+ *
+ * The server's rules: the item is an active GOODS item; the serial number is
+ * optional and unique in the organisation; a customer (Zoho Inventory's kind,
+ * 2026-12-01), and maybe one of its contact persons -- a person picked alone
+ * brings their customer; with no address sent, the customer's shipping one.
+ */
+
+import { request } from "../../../shared/api/request";
+import type { Address } from "../../../sales/api/types";
+
+export type AssetStatus = "ACTIVE" | "INACTIVE";
+
+export interface Named {
+  id: string;
+  name: string;
+}
+
+export interface Asset {
+  id: string;
+  name: string;
+  item: Named & { item_code: string };
+  serial_number: string | null;
+  customer: Named;
+  contact: Named | null;
+  /** The customer's display name: what lists show. */
+  party_name: string;
+  address: Address;
+  installed_on: string | null;
+  warranty_expires_on: string | null;
+  /** Worked out by the server on India's date; null when no expiry is recorded. */
+  in_warranty: boolean | null;
+  status: AssetStatus;
+  notes: string;
+  territory_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** What New Asset / Edit sends. Dates are `YYYY-MM-DD` or null. */
+export interface AssetInput extends Address {
+  name: string;
+  item_id: string | null;
+  serial_number: string;
+  customer_id: string | null;
+  contact_id: string | null;
+  installed_on: string | null;
+  warranty_expires_on: string | null;
+  status: AssetStatus;
+  notes: string;
+}
+
+export interface ItemChoice extends Named {
+  item_code: string;
+  unit: string;
+}
+
+export interface CustomerChoice extends Named {
+  shipping_address: Address;
+}
+
+/** A contact person, with the customer they bring. */
+export interface ContactChoice extends Named {
+  customer: Named;
+}
+
+const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/assets`;
+
+export function fetchAssets(orgSlug: string): Promise<Asset[]> {
+  return request<Asset[]>(`${base(orgSlug)}/`);
+}
+
+export function createAsset(orgSlug: string, input: AssetInput): Promise<Asset> {
+  return request<Asset>(`${base(orgSlug)}/`, { method: "POST", body: JSON.stringify(input) });
+}
+
+export function updateAsset(
+  orgSlug: string,
+  assetId: string,
+  input: Partial<AssetInput>,
+): Promise<Asset> {
+  return request<Asset>(`${base(orgSlug)}/${assetId}/`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteAsset(orgSlug: string, assetId: string): Promise<void> {
+  return request<void>(`${base(orgSlug)}/${assetId}/`, { method: "DELETE" });
+}
+
+/** The server sends at most 50, matching `search`: the picker asks again as you type. */
+export function fetchItemChoices(orgSlug: string, search: string): Promise<ItemChoice[]> {
+  const query = new URLSearchParams({ search });
+  return request<ItemChoice[]>(`${base(orgSlug)}/choices/item/?${query.toString()}`);
+}
+
+export function fetchCustomerChoices(orgSlug: string, search: string): Promise<CustomerChoice[]> {
+  const query = new URLSearchParams({ search });
+  return request<CustomerChoice[]>(`${base(orgSlug)}/choices/customer/?${query.toString()}`);
+}
+
+export function fetchContactChoices(orgSlug: string, search: string): Promise<ContactChoice[]> {
+  const query = new URLSearchParams({ search });
+  return request<ContactChoice[]>(`${base(orgSlug)}/choices/contact/?${query.toString()}`);
+}

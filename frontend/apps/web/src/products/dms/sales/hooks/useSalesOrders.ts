@@ -9,6 +9,7 @@ import { salesKeys } from "../api/keys";
 import {
   confirmSalesOrder,
   convertToSalesOrder,
+  createSalesOrder,
   deleteSalesOrder,
   fetchSalesOrder,
   fetchSalesOrders,
@@ -16,7 +17,7 @@ import {
   updateSalesOrder,
   voidSalesOrder,
 } from "../api/salesOrders";
-import type { SalesOrderUpdate } from "../api/types";
+import type { NewSalesOrder, SalesOrderUpdate } from "../api/types";
 
 const AFTER_A_WRITE = [salesKeys.salesOrders(), salesKeys.enquiries(), ["site-services"]] as const;
 
@@ -47,8 +48,16 @@ export function useSiteChoices(orderId: string | undefined, enabled: boolean) {
 
 export function useConvertToSalesOrder() {
   return useOrgMutation({
-    mutationFn: (orgSlug, variables: { enquiryId: string; quoteId: string }) =>
+    mutationFn: (orgSlug, variables: { enquiryId: string | null; quoteId: string }) =>
       convertToSalesOrder(orgSlug, variables.enquiryId, variables.quoteId),
+    invalidates: AFTER_A_WRITE,
+  });
+}
+
+/** New Sales Order: a DIRECT order (2026-12-02). */
+export function useCreateSalesOrder() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, body: NewSalesOrder) => createSalesOrder(orgSlug, body),
     invalidates: AFTER_A_WRITE,
   });
 }

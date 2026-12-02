@@ -30,8 +30,8 @@ from core.organizations.models import Organization, OrganizationStatus, Territor
 from products.dms.sales import services
 from products.dms.sales.exceptions import InvalidStatusMoveError, InvoiceCodeNotThreeError
 from products.dms.sales.models import (
-    Company,
     Contact,
+    Customer,
     EnquiryStatus,
     Invoice,
     InvoiceStatus,
@@ -83,8 +83,8 @@ def delhi(org):
     )
 
 
-def company(territory, state="Maharashtra", gstin="") -> Company:
-    return Company.all_territories.create(
+def company(territory, state="Maharashtra", gstin="") -> Customer:
+    return Customer.all_territories.create(
         territory_id=territory.pk,
         name=f"Company {uuid.uuid4().hex[:8]}",
         gstin=gstin,
@@ -433,8 +433,13 @@ class TestStandalone:
         assert standalone(delhi, company_id=company(delhi).id).invoice_no.endswith("/0002")
 
     def test_a_contact_alone(self, delhi):
+        owner = company(delhi)
         person = Contact.all_territories.create(
-            territory_id=delhi.pk, name="Meena", phone="900", email="m@x.test"
+            territory_id=delhi.pk,
+            customer=owner,
+            first_name="Meena",
+            mobile="900",
+            email="m@x.test",
         )
 
         invoice = standalone(delhi, contact_id=person.id, place_of_supply="Maharashtra")
@@ -445,7 +450,9 @@ class TestStandalone:
 
     def test_a_contact_of_another_company_is_refused(self, delhi):
         theirs = company(delhi)
-        person = Contact.all_territories.create(territory_id=delhi.pk, name="X", company=theirs)
+        person = Contact.all_territories.create(
+            territory_id=delhi.pk, first_name="X", customer=theirs
+        )
 
         with pytest.raises(InvalidInputError):
             standalone(delhi, company_id=company(delhi).id, contact_id=person.id)
@@ -465,7 +472,11 @@ class TestStandalone:
     def test_with_no_contact_picked_the_companys_first_contact_is_printed(self, delhi):
         buyer = company(delhi)
         Contact.all_territories.create(
-            territory_id=delhi.pk, name="Ravi", phone="98", email="r@x.test", company=buyer
+            territory_id=delhi.pk,
+            first_name="Ravi",
+            mobile="98",
+            email="r@x.test",
+            customer=buyer,
         )
 
         invoice = standalone(delhi, company_id=buyer.id)
@@ -475,7 +486,11 @@ class TestStandalone:
     def test_a_company_and_its_contact(self, delhi):
         buyer = company(delhi)
         person = Contact.all_territories.create(
-            territory_id=delhi.pk, name="Ravi", phone="98", email="r@x.test", company=buyer
+            territory_id=delhi.pk,
+            first_name="Ravi",
+            mobile="98",
+            email="r@x.test",
+            customer=buyer,
         )
 
         invoice = standalone(delhi, company_id=buyer.id, contact_id=person.id)

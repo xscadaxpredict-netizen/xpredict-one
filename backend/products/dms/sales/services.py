@@ -13,9 +13,9 @@ import datetime
 import logging
 import uuid
 from decimal import ROUND_HALF_UP, Decimal
-from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError
+from django.db.models import Q
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
@@ -23,7 +23,14 @@ from core.organizations.identifiers import (
     GST_STATES,
     gst_state_code,
     is_valid_gstin,
+    is_valid_pan,
     is_valid_territory_code,
+)
+from products.dms.numbering import (
+    FY_ZONE,
+    financial_year_label,
+    next_number,
+    territory_code,
 )
 from shared.exceptions import (
     AuthorizationError,
@@ -43,10 +50,10 @@ from .exceptions import (
     ItemCodeTakenError,
     PaymentAlreadyVoidError,
     PaymentCodeNotThreeError,
-    TerritoryNeedsACodeError,
 )
 from .models import (
     ADDRESS_PARTS,
+    GSTIN_TREATMENTS,
     ITEM_UNITS,
     LIVE_INVOICE_STATUSES,
     LIVE_ORDER_STATUSES,
@@ -55,13 +62,15 @@ from .models import (
     AgentPayout,
     AgentPayoutAttachment,
     BankAccount,
-    Company,
     ConfirmedSite,
     Contact,
+    Customer,
+    CustomerType,
     DepositKind,
     Enquiry,
     EnquiryStatus,
     Followup,
+    GstTreatment,
     Invoice,
     InvoiceItem,
     InvoiceStatus,
@@ -71,6 +80,7 @@ from .models import (
     PaymentMode,
     PaymentReceived,
     PaymentStatus,
+    PaymentTerms,
     ProductCatalog,
     Quotation,
     QuotationItem,
@@ -85,7 +95,7 @@ from .models import (
     TechnoCommercialDocument,
     quote_today,
 )
-from .selectors import party_sites
+from .selectors import list_quotes_without_enquiry, party_sites, visible_orders_q
 from .signals import amc_quote_unconfirmed
 
 logger = logging.getLogger(__name__)
@@ -93,7 +103,7 @@ logger = logging.getLogger(__name__)
 
 def _get_or_create_customer(
     *, territory_id: uuid.UUID, name: str, actor_user_id: uuid.UUID, defaults: dict
-) -> Company:
+) -> Customer:
     """
     The dealership's customer with this name (case-insensitive), created if new.
 
@@ -101,7 +111,7 @@ def _get_or_create_customer(
     unique constraint (territory_id, name) lets only one insert win, and the other
     falls back to reading the row the winner wrote.
     """
-    existing = Company.objects.filter(territory_id=territory_id, name__iexact=name).first()
+    existing = Customer.objects.filter(territory_id=territory_id, name__iexact=name).first()
     if existing:
         return existing
     # A COLLEAGUE'S CUSTOMER OF THIS NAME, which the people test hides (C72
@@ -110,49 +120,170 @@ def _get_or_create_customer(
     _assert_customer_name_free(territory_id=territory_id, name=name)
     try:
         with tenant_atomic():
-            return Company.objects.create(
+            return Customer.objects.create(
                 territory_id=territory_id, name=name, created_by_user_id=actor_user_id, **defaults
             )
     except IntegrityError:
-        existing = Company.objects.filter(territory_id=territory_id, name__iexact=name).first()
+        existing = Customer.objects.filter(territory_id=territory_id, name__iexact=name).first()
         if existing:
             return existing
         raise
 
 
-# The fields Sales -> Companies may set (2026-11-30): the company's name, email
-# and its two addresses; anything else is not the screen's to change. Its
-# contacts are their own records, attached on Sales -> Contacts.
+# THE CUSTOMER, ZOHO INVENTORY'S KIND (the owner, 2026-12-01): what New / Edit
+# Customer may set besides its contact persons. Anything else is not the
+# screen's to change.
 CUSTOMER_FIELDS = (
+    "customer_type",
     "name",
+    "company_name",
     "email",
+    "work_phone",
+    "mobile",
+    "gst_treatment",
     "gstin",
-    *(f"{kind}_{part}" for kind in ("billing", "shipping") for part in ADDRESS_PARTS),
+    "place_of_supply",
+    "pan",
+    "payment_terms",
+    "website",
+    *(
+        f"{kind}_{part}"
+        for kind in ("billing", "shipping")
+        for part in ("attention", *ADDRESS_PARTS, "phone")
+    ),
 )
 
-#: What a contact may carry (the owner chose the minimal set).
-CONTACT_FIELDS = ("name", "email", "phone")
+#: What a contact person carries (Zoho Inventory's "Contact Persons").
+CONTACT_FIELDS = (
+    "salutation",
+    "first_name",
+    "last_name",
+    "email",
+    "work_phone",
+    "mobile",
+    "designation",
+    "department",
+)
+
+_CUSTOMER_CHOICES = {
+    "customer_type": CustomerType,
+    "gst_treatment": GstTreatment,
+    "payment_terms": PaymentTerms,
+}
 
 
 def _clean_customer_fields(fields: dict) -> dict:
-    return {key: (value or "").strip() for key, value in fields.items() if key in CUSTOMER_FIELDS}
+    """Trimmed, the codes upper-cased, the choices checked; other keys dropped."""
+    cleaned = {
+        key: (value or "").strip() for key, value in fields.items() if key in CUSTOMER_FIELDS
+    }
+    for key in ("gstin", "pan"):
+        if key in cleaned:
+            cleaned[key] = cleaned[key].upper()
+    for key, choices in _CUSTOMER_CHOICES.items():
+        value = cleaned.get(key)
+        allowed = set(choices.values) if key == "customer_type" else {"", *choices.values}
+        if value is not None and value not in allowed:
+            raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {value}.")
+    return cleaned
+
+
+def _assert_tax_details(customer: Customer) -> None:
+    """
+    A registered or SEZ customer has its GSTIN (Zoho asks for it with those
+    treatments); a GSTIN or PAN given has the right shape.
+    """
+    if customer.gst_treatment in GSTIN_TREATMENTS and not customer.gstin:
+        raise InvalidInputError(
+            message=f"A customer with GST treatment “{customer.get_gst_treatment_display()}” "
+            "needs its GSTIN."
+        )
+    if customer.gstin and not is_valid_gstin(customer.gstin):
+        raise InvalidInputError(message=f"{customer.gstin} is not a valid GSTIN.")
+    if customer.pan and not is_valid_pan(customer.pan):
+        raise InvalidInputError(message=f"{customer.pan} is not a valid PAN.")
 
 
 def _assert_customer_name_free(
     *, territory_id: uuid.UUID, name: str, except_id: uuid.UUID | None = None
 ) -> None:
     """
-    One customer per name per territory, ignoring case (the enquiry form's rule too).
+    One customer per DISPLAY NAME per territory, ignoring case (the enquiry
+    form's rule too; kept for the Customer, the owner, 2026-12-01).
 
     `all_territories`, ON PURPOSE: the clash is with EVERY customer at that
     territory, including a colleague's the people test hides (C72 piece 4; the
     owner, 2026-11-28). The refusal says only that the name is taken there.
     """
-    clash = Company.all_territories.filter(territory_id=territory_id, name__iexact=name)
+    clash = Customer.all_territories.filter(territory_id=territory_id, name__iexact=name)
     if except_id:
         clash = clash.exclude(id=except_id)
     if clash.exists():
         raise CustomerNameTakenError(name)
+
+
+def _save_contact_persons(customer: Customer, persons, actor_user_id: uuid.UUID) -> None:
+    """
+    THE CUSTOMER'S PEOPLE BECOME EXACTLY `persons` (Zoho's Contact Persons
+    table): a row with an `id` edits that person, one without adds a person, a
+    person left out is removed. Each needs a first name. ONE IS THE PRIMARY --
+    the one marked, else the first.
+
+    Removing somebody an asset or a request names is refused by name (those
+    point at the person, PROTECT); an enquiry that named them falls back to the
+    primary.
+    """
+    persons = list(persons or [])
+    existing = {str(person.id): person for person in customer.contacts.all()}
+    kept: list[Contact] = []
+    for row in persons:
+        values = {
+            key: (row.get(key) or "").strip() for key in CONTACT_FIELDS if key in row
+        }
+        person_id = str(row.get("id") or "")
+        if person_id:
+            person = existing.get(person_id)
+            if person is None:
+                raise not_found("Contact person")
+        else:
+            person = Contact(
+                customer=customer,
+                territory_id=customer.territory_id,
+                created_by_user_id=actor_user_id,
+            )
+        for key, value in values.items():
+            setattr(person, key, value)
+        if not person.first_name:
+            raise InvalidInputError(message="Every contact person needs a first name.")
+        person.is_primary = bool(row.get("is_primary")) or None
+        kept.append(person)
+
+    kept_ids = {str(person.id) for person in kept if person.pk and str(person.id) in existing}
+    for person_id, person in existing.items():
+        if person_id in kept_ids:
+            continue
+        if person.assets(manager="all_territories").exists():
+            raise ConflictError(
+                code="contact_has_assets",
+                message=f"An asset names {person.name} as its contact, so they cannot be "
+                "removed. Change that asset first.",
+            )
+        if person.service_requests(manager="all_territories").exists():
+            raise ConflictError(
+                code="contact_has_requests",
+                message=f"A service request names {person.name} as its contact, so they "
+                "cannot be removed. Change that request first.",
+            )
+        person.delete()
+
+    # One primary: the one marked (the first marked, if several), else the first.
+    primary = next((person for person in kept if person.is_primary), kept[0] if kept else None)
+    # Clear every flag first, so the unique pair never sees two primaries.
+    Contact.all_territories.filter(customer=customer).update(is_primary=None)
+    for person in kept:
+        person.is_primary = True if person is primary else None
+        person.updated_by_user_id = actor_user_id
+        person.save()
 
 
 @tenant_atomic
@@ -160,23 +291,29 @@ def create_customer(
     *,
     territory_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    contact_persons=(),
     **fields,
-) -> Company:
-    """Sales -> Companies -> New Company: a company filed at `territory_id`."""
+) -> Customer:
+    """
+    Sales -> Customers -> New Customer, filed at `territory_id`: a Business or
+    an Individual, with its contact persons (the first is the primary unless
+    another is marked).
+    """
     cleaned = _clean_customer_fields(fields)
     name = cleaned.get("name", "")
     if not name:
-        raise InvalidInputError(message="A customer needs a name.")
+        raise InvalidInputError(message="A customer needs a display name.")
     _assert_customer_name_free(territory_id=territory_id, name=name)
+    customer = Customer(territory_id=territory_id, created_by_user_id=actor_user_id, **cleaned)
+    _assert_tax_details(customer)
     try:
         with tenant_atomic():
-            company = Company.objects.create(
-                territory_id=territory_id, created_by_user_id=actor_user_id, **cleaned
-            )
+            customer.save()
     except IntegrityError:
         # The same name created at the same moment by somebody else.
         raise CustomerNameTakenError(name) from None
-    return company
+    _save_contact_persons(customer, contact_persons, actor_user_id)
+    return customer
 
 
 @tenant_atomic
@@ -184,143 +321,77 @@ def update_customer(
     *,
     customer_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    contact_persons=None,
     **fields,
-) -> Company:
+) -> Customer:
     """
-    Sales -> Customers -> Edit. Changes the customer only: enquiries and quotes
-    keep the details they were written with (they are snapshots, on purpose).
+    Sales -> Customers -> Edit. Changes the customer (and, when sent, its
+    contact persons) only: enquiries, quotes and orders keep the details they
+    were written with -- they are snapshots, on purpose -- and documents keep
+    the payment terms they were made with.
     """
-    customer = Company.objects.filter(id=customer_id).first()
+    customer = Customer.objects.filter(id=customer_id).first()
     if not customer:
         raise not_found("Customer")
     cleaned = _clean_customer_fields(fields)
     if "name" in cleaned:
         if not cleaned["name"]:
-            raise InvalidInputError(message="A customer needs a name.")
+            raise InvalidInputError(message="A customer needs a display name.")
         _assert_customer_name_free(
             territory_id=customer.territory_id, name=cleaned["name"], except_id=customer.id
         )
     for key, value in cleaned.items():
         setattr(customer, key, value)
+    _assert_tax_details(customer)
     customer.updated_by_user_id = actor_user_id
     try:
         with tenant_atomic():
             customer.save()
     except IntegrityError:
         raise CustomerNameTakenError(cleaned.get("name", customer.name)) from None
+    if contact_persons is not None:
+        _save_contact_persons(customer, contact_persons, actor_user_id)
     return customer
 
 
 def _get_contact(contact_id: uuid.UUID | str | None) -> Contact | None:
-    """A contact the person may see; another territory's or a colleague's is not found."""
+    """
+    A contact person the person may see: one of a customer they may see (a
+    contact person is seen with its customer). Anything else is not found.
+    """
     if not contact_id:
         return None
-    contact = Contact.objects.filter(id=contact_id).first()
+    contact = (
+        Contact.objects.select_related("customer")
+        .filter(id=contact_id, customer__in=Customer.objects.all())
+        .first()
+    )
     if contact is None:
         raise not_found("Contact")
     return contact
 
 
-def _get_company(company_id: uuid.UUID | str | None) -> Company | None:
-    if not company_id:
+def _get_customer(customer_id: uuid.UUID | str | None) -> Customer | None:
+    if not customer_id:
         return None
-    company = Company.objects.filter(id=company_id).first()
-    if company is None:
-        raise not_found("Company")
-    return company
+    customer = Customer.objects.filter(id=customer_id).first()
+    if customer is None:
+        raise not_found("Customer")
+    return customer
 
 
-def _assert_party(customer: Company | None, contact: Contact | None) -> None:
+def _assert_party(customer: Customer | None, contact: Contact | None) -> None:
     """
-    AN ENQUIRY IS FOR A COMPANY, A CONTACT, OR BOTH (the owner, 2026-11-30): at
-    least one; with both, the contact is attached to that company.
+    AN ENQUIRY IS FOR A CUSTOMER (the owner, 2026-12-01), and may name one of
+    its contact persons.
     """
-    if customer is None and contact is None:
-        raise InvalidInputError(message="Choose the company or the contact this enquiry is for.")
-    if customer is not None and contact is not None and contact.company_id != customer.id:
+    if customer is None:
+        raise InvalidInputError(message="Choose the customer this enquiry is for.")
+    if contact is not None and contact.customer_id != customer.id:
         raise InvalidInputError(
-            message=f"{contact.name} is not attached to {customer.name}. "
-            "Attach the contact to the company on Sales -> Contacts, or pick one of its contacts.",
+            message=f"{contact.name} is not a contact person of {customer.name}.",
             contact_id=str(contact.id),
         )
-
-
-# ---------------------------------------------------------------------------
-# Contacts (Sales -> Contacts, 2026-11-30): their own records, attached to a company
-# ---------------------------------------------------------------------------
-
-
-def _clean_contact_fields(fields: dict) -> dict:
-    return {key: (value or "").strip() for key, value in fields.items() if key in CONTACT_FIELDS}
-
-
-@tenant_atomic
-def create_contact(
-    *,
-    territory_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    company_id: uuid.UUID | None = None,
-    **fields,
-) -> Contact:
-    """New Contact: a person, attached to a company or to none."""
-    cleaned = _clean_contact_fields(fields)
-    if not cleaned.get("name"):
-        raise InvalidInputError(message="A contact needs a name.")
-    return Contact.objects.create(
-        territory_id=territory_id,
-        company=_get_company(company_id),
-        created_by_user_id=actor_user_id,
-        **cleaned,
-    )
-
-
-@tenant_atomic
-def update_contact(
-    *, contact_id: uuid.UUID, actor_user_id: uuid.UUID, **fields
-) -> Contact:
-    """
-    Edit a contact, including attaching it to a company (`company_id`, null
-    detaches). Refused while an enquiry for another company names it: the
-    enquiry's contact must stay attached to the enquiry's company.
-    """
-    contact = _get_contact(contact_id)
-    if "company_id" in fields:
-        company = _get_company(fields.pop("company_id"))
-        if company != contact.company:
-            clash = Enquiry.all_territories.filter(contact=contact, customer__isnull=False)
-            if company is not None:
-                clash = clash.exclude(customer=company)
-            if clash.exists():
-                raise ConflictError(
-                    code="contact_on_enquiries",
-                    message=f"{contact.name} is the contact of enquiries for "
-                    f"{contact.company.name if contact.company else 'another company'}. "
-                    "Change those enquiries first.",
-                )
-            contact.company = company
-    cleaned = _clean_contact_fields(fields)
-    if "name" in cleaned and not cleaned["name"]:
-        raise InvalidInputError(message="A contact needs a name.")
-    for key, value in cleaned.items():
-        setattr(contact, key, value)
-    contact.updated_by_user_id = actor_user_id
-    contact.save()
-    return contact
-
-
-@tenant_atomic
-def delete_contact(*, contact_id: uuid.UUID) -> None:
-    """
-    Delete a contact. Refused while an enquiry is for this contact alone (it
-    would be for nobody); enquiries that also have a company just lose it.
-    """
-    contact = _get_contact(contact_id)
-    if Enquiry.all_territories.filter(contact=contact, customer__isnull=True).exists():
-        raise ConflictError(
-            code="contact_in_use",
-            message=f"An enquiry is for {contact.name} alone, so the contact cannot be deleted.",
-        )
-    contact.delete()
 
 
 @tenant_atomic
@@ -341,10 +412,11 @@ def create_enquiry(
     """
     Record a new enquiry, and its initial followup.
 
-    FOR A COMPANY, A CONTACT, OR BOTH (2026-11-30). The company is picked
-    (`customer_id`) or named (`customer_name`: the company of that name at the
-    territory, made if new); the contact is picked (`contact_id`). A contact
-    attached to a company brings that company when none is given.
+    FOR A CUSTOMER (the owner, 2026-12-01). The customer is picked
+    (`customer_id`) or named (`customer_name`: the customer of that display name
+    at the territory, made -- as a Business -- if new); one of its contact
+    persons may be picked (`contact_id`), and a contact picked alone brings its
+    customer.
     """
     clean_name = (customer_name or "").strip()
     contact = _get_contact(contact_id)
@@ -354,7 +426,7 @@ def create_enquiry(
         # everything below it. The manager applies that wall, so another
         # dealership's customer is "not found", as on every other record. The
         # customer may sit elsewhere in the person's area than the enquiry.
-        customer = Company.objects.filter(id=customer_id).first()
+        customer = Customer.objects.filter(id=customer_id).first()
         if not customer:
             raise not_found("Customer")
     elif clean_name:
@@ -365,7 +437,7 @@ def create_enquiry(
             defaults={},
         )
     else:
-        customer = contact.company if contact is not None else None
+        customer = contact.customer if contact is not None else None
     _assert_party(customer, contact)
 
     lead_fee_status = "DUE" if lead_fee and float(lead_fee) > 0 else "NONE"
@@ -440,11 +512,11 @@ def update_enquiry(
             "Void the order first.",
         )
     if customer_given:
-        customer = _get_company(customer_id)
+        customer = _get_customer(customer_id)
         if customer != enquiry.customer:
             enquiry.customer = customer
-            # A contact of the old company is not one of the new one's.
-            if not contact_given and enquiry.contact and enquiry.contact.company != customer:
+            # A contact person of the old customer is not one of the new one's.
+            if not contact_given and enquiry.contact and enquiry.contact.customer_id != customer.id:
                 enquiry.contact = None
     if contact_given:
         enquiry.contact = _get_contact(contact_id)
@@ -457,6 +529,10 @@ def update_enquiry(
 
     enquiry.updated_by_user_id = actor_user_id
     enquiry.save()
+    # ITS QUOTES ARE FOR ITS CUSTOMER (2026-12-02): they carry the customer and
+    # contact themselves now, kept in step here as they used to be read through
+    # the enquiry. Their printed "To" block is a snapshot and is not touched.
+    enquiry.quotations.update(customer=enquiry.customer, contact=enquiry.contact)
     return enquiry
 
 
@@ -616,6 +692,24 @@ def _locked_base_price(item: dict, previous_prices: dict) -> Decimal:
     return product.base_price
 
 
+def _line_item_name(item: dict, index: int) -> str:
+    """
+    A line's ITEM NAME, from the item it picks (2026-12-02) -- never the
+    client's. A line with no item needs a description (the description is
+    otherwise optional, the owner).
+    """
+    product_id = item.get("product_id")
+    if product_id:
+        product = ProductCatalog.objects.filter(id=product_id).only("name").first()
+        if product:
+            return product.name[:255]
+    if not (item.get("description") or "").strip():
+        raise InvalidInputError(
+            message=f"Line {index + 1}: pick an item or type a description.", line=index + 1
+        )
+    return ""
+
+
 def _line_unit(item: dict) -> str:
     """A quote line's unit: the one typed on the line, else its item's, else none."""
     if item.get("unit"):
@@ -631,20 +725,41 @@ def _line_unit(item: dict) -> str:
 @tenant_atomic
 def save_quotation(
     *,
-    enquiry_id: uuid.UUID,
+    enquiry_id: uuid.UUID | None,
     actor_user_id: uuid.UUID,
     quote_data: dict,
     existing_quote_id: uuid.UUID | None = None,
-) -> Enquiry:
+) -> Quotation:
     """
     Save a quote: "Save as Draft" (`status` DRAFT) or "Save and Send" (SENT).
     The status is the server's. ONLY A DRAFT IS EDITED (2026-11-30): a sent
     quote is what the customer holds, so changing it is `revise_quotation()`;
     a confirmed, rejected or revised one, or one with a sales order, is not
-    edited either. Its reference is always its enquiry's number. The enquiry's
-    status follows (`sync_enquiry_status`).
+    edited either.
+
+    MADE FROM AN ENQUIRY (`enquiry_id`): it is for the enquiry's customer and
+    contact, its reference is the enquiry's number, and the enquiry's status
+    follows (`sync_enquiry_status`). WITH NO ENQUIRY (the owner, 2026-12-02,
+    Zoho's way): `customer_id` (required) and `contact_id` (one of that
+    customer's people, optional) come with the form, and `reference_no` is
+    whatever was typed. A quote never moves between the two.
     """
-    enquiry = _locked_enquiry(enquiry_id)
+    customer_id = quote_data.pop("customer_id", None)
+    contact_id = quote_data.pop("contact_id", None)
+    typed_reference = (quote_data.pop("reference_no", None) or "").strip() or None
+    if enquiry_id is not None:
+        enquiry = _locked_enquiry(enquiry_id)
+        customer, contact = enquiry.customer, enquiry.contact
+        reference_no = enquiry.enquiry_no or None
+    else:
+        enquiry = None
+        customer = _get_customer(customer_id)
+        if customer is None:
+            raise InvalidInputError(message="Choose the customer this quote is for.")
+        contact = _get_contact(contact_id)
+        if contact is not None and contact.customer_id != customer.id:
+            raise InvalidInputError(message="That contact person is not one of this customer's.")
+        reference_no = typed_reference
 
     requested = quote_data.pop("status", QuotationStatus.DRAFT)
     if requested not in (QuotationStatus.DRAFT, QuotationStatus.SENT):
@@ -660,16 +775,19 @@ def save_quotation(
     to_details = quote_data.pop("to_details")
     items_data = quote_data.pop("items")
 
-    # THE CUSTOMER IS THE ENQUIRY'S. A quote cannot be addressed to somebody
-    # else by editing a text box; to change the customer, change the enquiry.
-    to_details["company_name"] = enquiry.party_name
+    # THE NAME IS THE CUSTOMER'S. A quote cannot be addressed to somebody else
+    # by editing a text box; to change the customer, change the enquiry (or,
+    # with no enquiry, pick another customer).
+    to_details["company_name"] = enquiry.party_name if enquiry is not None else customer.name
+    # Where the quote lives: its enquiry's territory, else its customer's.
+    home_territory_id = enquiry.territory_id if enquiry is not None else customer.territory_id
 
     # Resolve sender company name and details if missing or empty
     if not from_details.get("company_name"):
         from core.organizations.models import Territory
-        # The sender is the territory the quote's enquiry lives at -- the root
+        # The sender is the territory the quote lives at -- the root
         # (the head office) shows the organisation's name (`display_name`).
-        effective_unit_id = enquiry.territory_id
+        effective_unit_id = home_territory_id
         if effective_unit_id:
             try:
                 unit = (
@@ -703,9 +821,7 @@ def save_quotation(
 
     existing = None
     if existing_quote_id:
-        existing = Quotation.objects.filter(id=existing_quote_id, enquiry=enquiry).first()
-        if not existing:
-            raise not_found("Quotation")
+        existing, _ = _locked_quote(enquiry_id, existing_quote_id)
         if existing.status == QuotationStatus.SENT:
             raise ConflictError(
                 code="quote_sent",
@@ -737,7 +853,9 @@ def save_quotation(
 
     if existing is not None:
         quote = existing
-        quote.reference_no = enquiry.enquiry_no or None
+        quote.reference_no = reference_no
+        quote.customer = customer
+        quote.contact = contact
 
         # A legacy non-machine quote whose commission has already been (partly)
         # paid keeps it: wiping the amount would contradict the payouts on record.
@@ -785,14 +903,16 @@ def save_quotation(
         comm_status = "PENDING" if comm_amount and float(comm_amount) > 0 else "NONE"
 
         quote = Quotation(
-            # The quote lives where its enquiry lives (`home_follows`), so it is
-            # numbered in the enquiry's territory's sequence.
-            quote_no=_generate_quote_number(enquiry.territory_id, quote_data["type"]),
+            # The quote lives where its enquiry (else its customer) lives
+            # (`home_follows`), so it is numbered in that territory's sequence.
+            quote_no=_generate_quote_number(home_territory_id, quote_data["type"]),
             enquiry=enquiry,
+            customer=customer,
+            contact=contact,
             created_by_user_id=actor_user_id,
             bank_account_id=quote_data.pop("selected_bank_id"),
             quote_type=quote_data.pop("type"),
-            reference_no=enquiry.enquiry_no or None,
+            reference_no=reference_no,
             status=QuotationStatus.DRAFT,
             commission_status=comm_status,
             **quote_data,
@@ -804,6 +924,7 @@ def save_quotation(
         quote.save()
         _record_change(
             enquiry=enquiry,
+            customer=customer,
             document=SalesDocument.QUOTATION,
             document_id=quote.id,
             from_status="",
@@ -811,11 +932,12 @@ def save_quotation(
             actor_user_id=actor_user_id,
         )
 
-    for item in items_data:
+    for index, item in enumerate(items_data):
         item["base_price"] = _locked_base_price(item, previous_prices)
         QuotationItem.objects.create(
             quotation=quote,
             product_id=item.get("product_id"),
+            item_name=_line_item_name(item, index),
             description=item.get("description", ""),
             hsn_code=item.get("hsn", ""),
             # The item's unit as the line was written (Items, 2026-11-27).
@@ -831,7 +953,38 @@ def save_quotation(
     if requested == QuotationStatus.SENT and quote.status == QuotationStatus.DRAFT:
         _stamp_validity(quote)
         _move(quote, QuotationStatus.SENT, actor_user_id=actor_user_id)
-    return sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+    sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+    return quote
+
+
+def seller_details(territory_id: uuid.UUID) -> dict:
+    """
+    WHO SELLS, from the territory a document lives at (its "from" block): the
+    root (the head office) shows the organisation's name. A quote keeps its own
+    copy of this; a DIRECT sales order (2026-12-02), which has no quote, reads
+    it here. Empty when the territory cannot be read.
+    """
+    from core.organizations.models import Territory
+
+    empty = {"company_name": "", "address": "", "state": "", "phone": "", "email": "",
+             "gst": "", "pan": ""}
+    unit = (
+        Territory.objects.using("default")
+        .select_related("organization")
+        .filter(id=territory_id)
+        .first()
+    )
+    if unit is None:
+        return empty
+    return {
+        "company_name": unit.display_name,
+        "address": ", ".join(p for p in [unit.city, unit.state, unit.postal_code] if p),
+        "state": unit.state or "",
+        "phone": unit.phone or "",
+        "email": unit.email or "",
+        "gst": unit.gstin or "",
+        "pan": unit.pan or "",
+    }
 
 
 def _stamp_validity(quote: Quotation) -> None:
@@ -850,7 +1003,7 @@ def _stamp_validity(quote: Quotation) -> None:
 _UPCOMING_VISIT_STATUSES = ("SCHEDULED", "IN_PROGRESS")
 
 
-def _quotation_dependencies(enquiry: Enquiry, quote: Quotation) -> dict:
+def _quotation_dependencies(enquiry: Enquiry | None, quote: Quotation) -> dict:
     # Read through the reverse relation: counting needs no import of site_services.
     visits = quote.service_schedules.all()
     upcoming = visits.filter(status__in=_UPCOMING_VISIT_STATUSES).count()
@@ -896,12 +1049,19 @@ def _quotation_dependencies(enquiry: Enquiry, quote: Quotation) -> dict:
     return deps
 
 
-def quotation_dependencies(*, enquiry_id: uuid.UUID, quote_id: uuid.UUID) -> dict:
-    """What deleting this quotation would affect --- shown before the user confirms."""
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-    if not enquiry:
-        raise not_found("Enquiry")
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
+def quotation_dependencies(*, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID) -> dict:
+    """
+    What deleting this quotation would affect --- shown before the user confirms.
+    `enquiry_id` None: a quote made with no enquiry (2026-12-02).
+    """
+    if enquiry_id is not None:
+        enquiry = Enquiry.objects.filter(id=enquiry_id).first()
+        if not enquiry:
+            raise not_found("Enquiry")
+        quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
+    else:
+        enquiry = None
+        quote = Quotation.objects.filter(id=quote_id, enquiry__isnull=True).first()
     if not quote:
         raise not_found("Quotation")
     return _quotation_dependencies(enquiry, quote)
@@ -910,11 +1070,11 @@ def quotation_dependencies(*, enquiry_id: uuid.UUID, quote_id: uuid.UUID) -> dic
 @tenant_atomic
 def delete_quotation(
     *,
-    enquiry_id: uuid.UUID,
+    enquiry_id: uuid.UUID | None,
     quote_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     confirmed: bool = False,
-) -> Enquiry:
+) -> Enquiry | None:
     """
     Delete a quotation, after `quotation_dependencies` has been shown to the user.
 
@@ -922,13 +1082,9 @@ def delete_quotation(
     must be handled first; refused with `has_dependents` when there are
     dependents the user has not confirmed. On delete, an AMC's upcoming visits
     are cancelled; its past visits and any techno-commercial documents are kept,
-    just unlinked.
+    just unlinked. `enquiry_id` None: a quote made with no enquiry.
     """
-    enquiry = _locked_enquiry(enquiry_id)
-
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
-    if not quote:
-        raise not_found("Quotation")
+    quote, enquiry = _locked_quote(enquiry_id, quote_id)
 
     deps = _quotation_dependencies(enquiry, quote)
     if deps["blocked_reason"]:
@@ -943,6 +1099,7 @@ def delete_quotation(
     # its handler listens for this delete (pre_delete on dms_sales.Quotation).
     _record_change(
         enquiry=enquiry,
+        customer=quote.customer,
         document=SalesDocument.QUOTATION,
         document_id=quote.id,
         from_status=quote.status,
@@ -980,6 +1137,7 @@ def _restore_revised(previous: Quotation, *, deleted: Quotation, actor_user_id) 
     previous.save(update_fields=["status", "updated_by_user_id", "updated_at"])
     _record_change(
         enquiry=previous.enquiry,
+        customer=previous.customer,
         document=SalesDocument.QUOTATION,
         document_id=previous.id,
         from_status=QuotationStatus.REVISED,
@@ -989,73 +1147,8 @@ def _restore_revised(previous: Quotation, *, deleted: Quotation, actor_user_id) 
     )
 
 
-#: Indian financial year runs April to March; OC numbers restart each year.
-_FY_ZONE = ZoneInfo("Asia/Kolkata")
-
-
-def _financial_year_label(today: datetime.date) -> str:
-    """26-27 for any date from 1 Apr 2026 to 31 Mar 2027."""
-    start = today.year if today.month >= 4 else today.year - 1
-    return f"{start % 100:02d}-{(start + 1) % 100:02d}"
-
-
-# ---------------------------------------------------------------------------
-# NUMBERS: <PREFIX>/<territory code>/<FY>/<NNNN> (the owner, 2026-11-26)
-#
-#   ENQ/DLM/26-27/0001   QT/DLM/26-27/0001   SPR/...   OC/DLM/26-27/0001
-#
-# AMC QUOTES ARE QT/ TOO (the owner, 2026-11-26): one quote series shared with
-# machine quotes (was AMC/...). The Type says which; nothing reads the prefix.
-#
-# Each territory counts its own 1, 2, 3 per prefix and financial year, and the
-# CODE makes every number unique in the organisation: Delete territory moves
-# records across territories and they keep their numbers without colliding.
-# Replaces `main`'s per-dealership `ENQ/26-27/0001` (PR #36) and the older
-# `STP/OC/26-27/001`.
-# ---------------------------------------------------------------------------
-
-
-def _territory_code(territory_id: uuid.UUID) -> str:
-    """The code of the territory a record is filed at (control database)."""
-    from core.organizations.models import Territory
-
-    territory = (
-        Territory.objects.using("default").select_related("organization").get(pk=territory_id)
-    )
-    if not territory.code:
-        raise TerritoryNeedsACodeError(territory.display_name)
-    return territory.code
-
-
-def _next_number(
-    model, field: str, prefix: str, territory_id: uuid.UUID, also: tuple = ()
-) -> str:
-    """
-    The next `<prefix>/<code>/<FY>/NNNN` for a record filed at `territory_id`.
-
-    Runs inside the creating transaction and locks the territory's rows of
-    `model` first, so two records saved at once queue up instead of reading
-    the same last number.
-
-    COUNTED BY THE NUMBER'S OWN PREFIX ACROSS THE WHOLE ORGANISATION (this
-    tenant database), not by the territory's rows: a record moved in from
-    elsewhere keeps its number, and a code once used by another territory can
-    never be handed out twice. `all_territories`, never `objects`: the scoped
-    manager would hide rows the caller may not see. The unique constraint on
-    the number is the backstop.
-
-    `also` names further (model, field) pairs that draw on the SAME series:
-    OC numbers live on sales orders and on the sites made before sales orders
-    existed (`ConfirmedSite.oc_number`), and must never repeat.
-    """
-    fy = _financial_year_label(timezone.now().astimezone(_FY_ZONE).date())
-    head = f"{prefix}/{_territory_code(territory_id)}/{fy}/"
-    return _next_in_series(model, field, head, territory_id, also)
-
-
 def _next_in_series(model, field: str, head: str, territory_id: uuid.UUID, also=()) -> str:
-    """`head` + the next 4-digit count among numbers starting with `head` (see above)."""
-    # Evaluated for the lock it takes, not for the rows.
+    """`head` + the next 4-digit count among numbers starting with `head`."""
     list(
         model.all_territories.select_for_update()
         .filter(territory_id=territory_id)
@@ -1069,6 +1162,15 @@ def _next_in_series(model, field: str, head: str, territory_id: uuid.UUID, also=
             if tail.isdigit():
                 max_seq = max(max_seq, int(tail))
     return f"{head}{max_seq + 1:04d}"
+
+
+# NUMBERS: <PREFIX>/<territory code>/<FY>/<NNNN> -- the helper is DMS's own now
+# (`products/dms/numbering.py`, 2026-12-01: Services' requests use it too).
+# These names stay for the code and tests that read them here.
+_FY_ZONE = FY_ZONE
+_financial_year_label = financial_year_label
+_territory_code = territory_code
+_next_number = next_number
 
 
 def _generate_enquiry_number(territory_id: uuid.UUID) -> str:
@@ -1154,16 +1256,22 @@ _DOCUMENT_OF = {
 
 def _record_change(
     *,
-    enquiry: Enquiry,
+    enquiry: Enquiry | None,
     document: str,
     document_id: uuid.UUID,
     from_status: str,
     to_status: str,
     actor_user_id: uuid.UUID | None,
     reason: str = "",
+    customer: Customer | None = None,
 ) -> None:
+    """
+    One line of history. A document made from an enquiry hangs it off the
+    enquiry; one with none (a quote made on its own, 2026-12-02) off `customer`.
+    """
     SalesStatusChange.objects.create(
         enquiry=enquiry,
+        customer=None if enquiry is not None else customer,
         document=document,
         document_id=document_id,
         from_status=from_status or "",
@@ -1195,6 +1303,7 @@ def _move(
     record.save(update_fields=["status", "updated_by_user_id", "updated_at"])
     _record_change(
         enquiry=record.enquiry,
+        customer=getattr(record, "customer", None),
         document=document,
         document_id=record.id,
         from_status=from_status,
@@ -1225,8 +1334,15 @@ def enquiry_status_for(enquiry: Enquiry) -> str:
     return EnquiryStatus.QUOTED
 
 
-def sync_enquiry_status(enquiry: Enquiry, *, actor_user_id: uuid.UUID | None) -> Enquiry:
-    """Set the enquiry's status from its documents, recording the change if it moved."""
+def sync_enquiry_status(
+    enquiry: Enquiry | None, *, actor_user_id: uuid.UUID | None
+) -> Enquiry | None:
+    """
+    Set the enquiry's status from its documents, recording the change if it
+    moved. None (a quote with no enquiry) has no status to follow.
+    """
+    if enquiry is None:
+        return None
     status = enquiry_status_for(enquiry)
     if status != enquiry.status:
         was = enquiry.status
@@ -1256,6 +1372,46 @@ def _locked_enquiry(enquiry_id: uuid.UUID) -> Enquiry:
     return enquiry
 
 
+def _locked_quote(
+    enquiry_id: uuid.UUID | None, quote_id: uuid.UUID
+) -> tuple[Quotation, Enquiry | None]:
+    """
+    The quote an action is about, and its enquiry. Made from an enquiry: the
+    ENQUIRY is locked (as every quote and order action on a deal does) and the
+    quote must be one of its own. With no enquiry (2026-12-02): the QUOTE itself
+    is locked, and it must really have none -- a quote of an enquiry is always
+    acted on through its enquiry.
+    """
+    if enquiry_id is not None:
+        enquiry = _locked_enquiry(enquiry_id)
+        quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
+    else:
+        enquiry = None
+        quote = (
+            Quotation.objects.select_for_update()
+            .filter(id=quote_id, enquiry__isnull=True)
+            .first()
+        )
+    if not quote:
+        raise not_found("Quotation")
+    return quote, enquiry
+
+
+def _lock_order_deal(order: SalesOrder) -> Enquiry | None:
+    """
+    Take the lock every order action takes first: its ENQUIRY's -- or, for an
+    order with no enquiry (2026-12-02), its QUOTE's. Returns the enquiry, if any.
+    """
+    if order.enquiry_id is not None:
+        return _locked_enquiry(order.enquiry_id)
+    if order.quotation_id is not None:
+        Quotation.objects.select_for_update().filter(id=order.quotation_id).first()
+    else:
+        # A DIRECT order (2026-12-02) has no deal around it: it locks itself.
+        SalesOrder.objects.select_for_update().filter(id=order.id).first()
+    return None
+
+
 def _live_order(*, enquiry: Enquiry | None = None, quote: Quotation | None = None):
     """The draft or confirmed sales order of this enquiry (or quote), if any."""
     orders = SalesOrder.objects.filter(status__in=LIVE_ORDER_STATUSES)
@@ -1273,13 +1429,10 @@ def _live_order(*, enquiry: Enquiry | None = None, quote: Quotation | None = Non
 
 @tenant_atomic
 def reject_quotation(
-    *, enquiry_id: uuid.UUID, quote_id: uuid.UUID, actor_user_id: uuid.UUID, reason: str = ""
-) -> Enquiry:
+    *, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID, actor_user_id: uuid.UUID, reason: str = ""
+) -> Enquiry | None:
     """The customer turned a sent quote down. The enquiry is Lost once all are."""
-    enquiry = _locked_enquiry(enquiry_id)
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
-    if not quote:
-        raise not_found("Quotation")
+    quote, enquiry = _locked_quote(enquiry_id, quote_id)
     if _live_order(quote=quote) is not None:
         raise ConflictError(
             code="quote_has_order",
@@ -1291,13 +1444,10 @@ def reject_quotation(
 
 @tenant_atomic
 def reopen_quotation(
-    *, enquiry_id: uuid.UUID, quote_id: uuid.UUID, actor_user_id: uuid.UUID
-) -> Enquiry:
+    *, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID, actor_user_id: uuid.UUID
+) -> Enquiry | None:
     """Mark a rejected quote as sent again -- only while its enquiry is not closed."""
-    enquiry = _locked_enquiry(enquiry_id)
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
-    if not quote:
-        raise not_found("Quotation")
+    quote, enquiry = _locked_quote(enquiry_id, quote_id)
     _assert_enquiry_not_closed(enquiry)
     if quote.status != QuotationStatus.REJECTED:
         raise ConflictError(code="not_rejected", message="Only a rejected quote can be reopened.")
@@ -1335,7 +1485,7 @@ def _base_quote_no(quote: Quotation) -> str:
 
 @tenant_atomic
 def revise_quotation(
-    *, enquiry_id: uuid.UUID, quote_id: uuid.UUID, actor_user_id: uuid.UUID, reason: str
+    *, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID, actor_user_id: uuid.UUID, reason: str
 ) -> Quotation:
     """
     REVISE A QUOTE (the owner, 2026-11-30): a sent or rejected quote is copied
@@ -1348,10 +1498,7 @@ def revise_quotation(
     first), a revised one (revise the latest), on a closed enquiry, while the
     quote has a draft sales order, or once commission has been paid on it.
     """
-    enquiry = _locked_enquiry(enquiry_id)
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
-    if not quote:
-        raise not_found("Quotation")
+    quote, enquiry = _locked_quote(enquiry_id, quote_id)
     reason = (reason or "").strip()
     if not reason:
         raise InvalidInputError(message="Say why the quote is being revised.")
@@ -1402,6 +1549,7 @@ def revise_quotation(
     _move(quote, QuotationStatus.REVISED, actor_user_id=actor_user_id, reason=reason)
     _record_change(
         enquiry=enquiry,
+        customer=quote.customer,
         document=SalesDocument.QUOTATION,
         document_id=revision.id,
         from_status="",
@@ -1413,8 +1561,8 @@ def revise_quotation(
     return revision
 
 
-def _assert_enquiry_not_closed(enquiry: Enquiry) -> None:
-    if enquiry.status == EnquiryStatus.CLOSED:
+def _assert_enquiry_not_closed(enquiry: Enquiry | None) -> None:
+    if enquiry is not None and enquiry.status == EnquiryStatus.CLOSED:
         raise ConflictError(
             code="enquiry_closed",
             message="This enquiry is closed: its sales order is confirmed. "
@@ -1440,10 +1588,23 @@ ORDER_EDITABLE = (
     "shipping_pincode",
     "amc_type",
     "service_interval",
+    "payment_terms",
     "amc_start",
     "amc_end",
     "terms",
     "notes",
+    # A DIRECT order's reference (2026-12-02); ignored on an order from a quote.
+    "reference_no",
+    # The quote-style From / To blocks (2026-12-02).
+    "from_company_name",
+    "from_address",
+    "from_phone",
+    "from_email",
+    "from_state",
+    "from_gst",
+    "from_pan",
+    "pan",
+    "place_of_supply",
 )
 
 
@@ -1460,10 +1621,11 @@ def _generate_order_number(territory_id: uuid.UUID) -> str:
 def _get_order(order_id: uuid.UUID) -> SalesOrder:
     """
     A sales order seen when its enquiry is (C72 piece 4): `SalesOrder.objects`
-    is the territory wall only, so the people test comes from the enquiry.
+    is the territory wall only, so the people test comes from the enquiry --
+    or, for an order with no enquiry (2026-12-02), from its quote.
     """
-    orders = SalesOrder.objects.filter(id=order_id, enquiry__in=Enquiry.objects.values("pk"))
-    order = orders.select_related("enquiry", "quotation").first()
+    orders = SalesOrder.objects.filter(id=order_id).filter(visible_orders_q())
+    order = orders.select_related("enquiry", "customer", "quotation").first()
     if not order:
         raise not_found("Sales order")
     return order
@@ -1472,10 +1634,11 @@ def _get_order(order_id: uuid.UUID) -> SalesOrder:
 def _write_order_items(order: SalesOrder, items: list[dict], actor_user_id: uuid.UUID) -> None:
     previous = {i.product_id: i.locked_base_price for i in order.items.all() if i.product_id}
     order.items.all().delete()
-    for item in items:
+    for index, item in enumerate(items):
         SalesOrderItem.objects.create(
             sales_order=order,
             product_id=item.get("product_id"),
+            item_name=_line_item_name(item, index),
             description=item.get("description", ""),
             hsn_code=item.get("hsn", ""),
             unit=_line_unit(item),
@@ -1489,17 +1652,18 @@ def _write_order_items(order: SalesOrder, items: list[dict], actor_user_id: uuid
 
 @tenant_atomic
 def create_sales_order(
-    *, enquiry_id: uuid.UUID, quote_id: uuid.UUID, actor_user_id: uuid.UUID
+    *, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID, actor_user_id: uuid.UUID
 ) -> SalesOrder:
     """
     CONVERT TO SALES ORDER: a DRAFT order from a sent quote, copying its
     customer, lines and terms. The quote stays Sent until the order is
     confirmed (recommendation C), and the enquiry stays Quoted.
+
+    A QUOTE WITH NO ENQUIRY (`enquiry_id` None, the owner, 2026-12-02, step B)
+    makes an order with none either: for the quote's customer, living where
+    they live; one live order per quote instead of per enquiry.
     """
-    enquiry = _locked_enquiry(enquiry_id)
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
-    if not quote:
-        raise not_found("Quotation")
+    quote, enquiry = _locked_quote(enquiry_id, quote_id)
     _assert_enquiry_not_closed(enquiry)
     if quote.status != QuotationStatus.SENT:
         raise ConflictError(
@@ -1515,29 +1679,47 @@ def create_sales_order(
             message=f"Quote {quote.quote_no} expired on {quote.valid_until:%d %b %Y}. "
             "Revise it to send fresh terms.",
         )
-    existing = _live_order(enquiry=enquiry)
+    existing = _live_order(enquiry=enquiry) if enquiry is not None else _live_order(quote=quote)
     if existing is not None:
         raise ConflictError(
             code="enquiry_has_order",
-            message=f"This enquiry already has sales order {existing.order_no}. "
-            "Delete that draft or void that order first.",
+            message=f"This {'enquiry' if enquiry is not None else 'quote'} already has sales "
+            f"order {existing.order_no}. Delete that draft or void that order first.",
         )
 
-    customer = enquiry.customer
-    # Who to reach: the enquiry's contact, else the company's first (2026-11-30).
-    contact = enquiry.the_contact
+    customer = enquiry.customer if enquiry is not None else quote.customer
+    # Who to reach: the enquiry's (or quote's) contact, else the customer's primary.
+    if enquiry is not None:
+        contact = enquiry.the_contact
+    else:
+        contact = quote.contact or customer.primary_contact
     order = SalesOrder.objects.create(
         enquiry=enquiry,
+        customer=customer,
         quotation=quote,
-        order_no=_generate_order_number(enquiry.territory_id),
+        order_no=_generate_order_number(
+            enquiry.territory_id if enquiry is not None else customer.territory_id
+        ),
         order_type=quote.quote_type,
-        customer_name=enquiry.party_name,
+        customer_name=enquiry.party_name if enquiry is not None else customer.name,
         contact_person=quote.to_contact_person or (contact.name if contact else ""),
         phone=quote.to_phone or (contact.phone if contact else ""),
         email=quote.to_email
         or (contact.email if contact else "")
         or (customer.email if customer else ""),
-        gst=quote.to_gst,
+        gst=quote.to_gst or customer.gstin,
+        pan=quote.to_pan or customer.pan,
+        place_of_supply=quote.to_state or customer.place_of_supply,
+        # Who sells: the quote's "From", as the customer received it (2026-12-02).
+        from_company_name=quote.from_company_name,
+        from_address=quote.from_address,
+        from_phone=quote.from_phone,
+        from_email=quote.from_email,
+        from_state=quote.from_state,
+        from_gst=quote.from_gst,
+        from_pan=quote.from_pan,
+        # The customer's payment terms, COPIED (2026-12-01): the order keeps its own.
+        payment_terms=customer.payment_terms,
         # The company's two addresses (2026-11-30); the quote's typed one wins for billing.
         billing_address=quote.to_address or (customer.address("billing") if customer else ""),
         shipping_address=(
@@ -1555,6 +1737,7 @@ def create_sales_order(
         SalesOrderItem.objects.create(
             sales_order=order,
             product_id=line.product_id,
+            item_name=line.item_name,
             description=line.description,
             hsn_code=line.hsn_code,
             unit=line.unit,
@@ -1566,6 +1749,100 @@ def create_sales_order(
         )
     _record_change(
         enquiry=enquiry,
+        customer=customer,
+        document=SalesDocument.SALES_ORDER,
+        document_id=order.id,
+        from_status="",
+        to_status=SalesOrderStatus.DRAFT,
+        actor_user_id=actor_user_id,
+    )
+    return order
+
+
+#: What a direct order takes from its customer when the form leaves it empty.
+_DIRECT_FROM_CUSTOMER = (
+    "pan",
+    "place_of_supply",
+    "customer_name",
+    "contact_person",
+    "phone",
+    "email",
+    "gst",
+    "billing_address",
+    "shipping_address",
+    "shipping_pincode",
+    "payment_terms",
+)
+
+
+@tenant_atomic
+def create_direct_sales_order(
+    *,
+    customer_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    order_type: str = QuoteType.STANDARD,
+    contact_id: uuid.UUID | None = None,
+    items: list[dict] | None = None,
+    **fields,
+) -> SalesOrder:
+    """
+    A DIRECT SALES ORDER (the owner, 2026-12-02): made on Sales Orders with no
+    quote and no enquiry, for a customer the person may see (and maybe one of
+    their contact persons), with a reference typed freely. A DRAFT, like a
+    converted order; the form's details win, and what it leaves empty is taken
+    from the customer (name, contact, addresses, GSTIN, payment terms). It lives
+    -- and is numbered -- where its customer lives.
+    """
+    customer = _get_customer(customer_id)
+    if customer is None:
+        raise InvalidInputError(message="Choose the customer this sales order is for.")
+    contact = _get_contact(contact_id)
+    if contact is not None and contact.customer_id != customer.id:
+        raise InvalidInputError(message="That contact person is not one of this customer's.")
+    if order_type not in QuoteType.values:
+        raise InvalidInputError(message="Unknown sales order type.", order_type=order_type)
+    if not items:
+        raise InvalidInputError(message="A sales order needs at least one line.")
+    contact = contact or customer.primary_contact
+    taken = {
+        "customer_name": customer.name,
+        "contact_person": contact.name if contact else "",
+        "phone": (contact.phone if contact else "") or customer.work_phone or customer.mobile,
+        "email": (contact.email if contact else "") or customer.email,
+        "gst": customer.gstin,
+        "billing_address": customer.address("billing"),
+        "shipping_address": customer.address("shipping") or customer.address("billing"),
+        "shipping_pincode": (customer.shipping_zip_code or customer.billing_zip_code)[:10],
+        "payment_terms": customer.payment_terms,
+        "pan": customer.pan,
+        "place_of_supply": customer.place_of_supply or customer.billing_state,
+    }
+    # Who sells: the territory the order will live at (its customer's).
+    taken.update(
+        {f"from_{key}": value for key, value in seller_details(customer.territory_id).items()}
+    )
+    values = {key: value for key, value in fields.items() if key in ORDER_EDITABLE}
+    for key in (*_DIRECT_FROM_CUSTOMER, *(k for k in taken if k.startswith("from_"))):
+        if not values.get(key):
+            values[key] = taken[key]
+    for key, value in list(values.items()):
+        if value is None:
+            values[key] = _ORDER_FIELD_EMPTY.get(key)
+    if order_type != QuoteType.AMC:
+        values.update(amc_type="", service_interval="", amc_start=None, amc_end=None)
+    if values.get("order_date") is None:
+        values.pop("order_date", None)  # the model's default: today
+    order = SalesOrder.objects.create(
+        customer=customer,
+        order_no=_generate_order_number(customer.territory_id),
+        order_type=order_type,
+        created_by_user_id=actor_user_id,
+        **values,
+    )
+    _write_order_items(order, items, actor_user_id)
+    _record_change(
+        enquiry=None,
+        customer=customer,
         document=SalesDocument.SALES_ORDER,
         document_id=order.id,
         from_status="",
@@ -1581,12 +1858,14 @@ def update_sales_order(
 ) -> SalesOrder:
     """Edit a DRAFT order. A confirmed or void order is a record and is not edited."""
     order = _get_order(order_id)
-    _locked_enquiry(order.enquiry_id)
+    _lock_order_deal(order)
     order.refresh_from_db()
     if order.status != SalesOrderStatus.DRAFT:
         raise ConflictError(
             code="order_not_draft", message="Only a draft sales order can be edited."
         )
+    if order.quotation_id is not None:
+        fields.pop("reference_no", None)
     for key, value in fields.items():
         if key in ORDER_EDITABLE:
             setattr(order, key, value if value is not None else _ORDER_FIELD_EMPTY.get(key))
@@ -1607,10 +1886,10 @@ _ORDER_FIELD_EMPTY = {"order_date": None, "expected_date": None, "amc_start": No
 
 
 @tenant_atomic
-def delete_sales_order(*, order_id: uuid.UUID, actor_user_id: uuid.UUID) -> Enquiry:
+def delete_sales_order(*, order_id: uuid.UUID, actor_user_id: uuid.UUID) -> Enquiry | None:
     """Delete a DRAFT order. Its quote and enquiry never moved, so nothing else changes."""
     order = _get_order(order_id)
-    enquiry = _locked_enquiry(order.enquiry_id)
+    enquiry = _lock_order_deal(order)
     order.refresh_from_db()
     if order.status != SalesOrderStatus.DRAFT:
         raise ConflictError(
@@ -1619,6 +1898,7 @@ def delete_sales_order(*, order_id: uuid.UUID, actor_user_id: uuid.UUID) -> Enqu
         )
     _record_change(
         enquiry=enquiry,
+        customer=order.customer,
         document=SalesDocument.SALES_ORDER,
         document_id=order.id,
         from_status=SalesOrderStatus.DRAFT,
@@ -1645,7 +1925,7 @@ def _overlapping_amc(*, site: ConfirmedSite, start, end, except_id=None) -> Sale
 
 def _site_for_confirm(
     order: SalesOrder, *, site_id: uuid.UUID | None, actor_user_id: uuid.UUID
-) -> ConfirmedSite:
+) -> ConfirmedSite | None:
     """
     THE SITE A CONFIRMED ORDER IS FOR (recommendation E). A STANDARD order makes
     (or, after a void, reopens) its enquiry's site. An AMC covers `site_id` --
@@ -1656,7 +1936,7 @@ def _site_for_confirm(
     if order.order_type == QuoteType.AMC and site_id:
         site = (
             ConfirmedSite.objects.select_for_update()
-            .filter(party_sites(enquiry), id=site_id, is_active=True)
+            .filter(party_sites(order), id=site_id, is_active=True)
             .first()
         )
         if not site:
@@ -1666,6 +1946,14 @@ def _site_for_confirm(
         return site
     if site_id:
         raise InvalidInputError(message="A standard order makes its own site; none is chosen.")
+    if enquiry is None:
+        # NO ENQUIRY (2026-12-02): a site belongs to an enquiry, so a standard
+        # order makes none, and an AMC must cover one the customer already has.
+        if order.order_type == QuoteType.AMC:
+            raise InvalidInputError(
+                message="An AMC with no enquiry covers one of the customer's sites: choose it."
+            )
+        return None
 
     site = ConfirmedSite.all_territories.select_for_update().filter(enquiry=enquiry).first()
     if site is None:
@@ -1697,16 +1985,17 @@ def confirm_sales_order(
     another confirmed AMC on the same site (renewals follow on, never overlap).
     """
     order = _get_order(order_id)
-    enquiry = _locked_enquiry(order.enquiry_id)
+    enquiry = _lock_order_deal(order)
     order.refresh_from_db()
-    quote = Quotation.objects.get(id=order.quotation_id)
+    # None on a DIRECT order (2026-12-02): nothing else moves with it.
+    quote = Quotation.objects.filter(id=order.quotation_id).first() if order.quotation_id else None
     if order.status != SalesOrderStatus.DRAFT:
         raise InvalidStatusMoveError(
             document="sales order",
             from_label=SalesOrderStatus(order.status).label,
             to_label=SalesOrderStatus.CONFIRMED.label,
         )
-    if quote.status != QuotationStatus.SENT:
+    if quote is not None and quote.status != QuotationStatus.SENT:
         raise ConflictError(
             code="quote_not_sent",
             message=f"Quote {quote.quote_no} is no longer sent, so this order cannot be confirmed.",
@@ -1720,7 +2009,7 @@ def confirm_sales_order(
             raise InvalidInputError(message="The AMC cannot end before it starts.")
 
     site = _site_for_confirm(order, site_id=site_id, actor_user_id=actor_user_id)
-    if order.order_type == QuoteType.AMC:
+    if order.order_type == QuoteType.AMC and site is not None:
         clash = _overlapping_amc(site=site, start=order.amc_start, end=order.amc_end)
         if clash is not None:
             raise ConflictError(
@@ -1733,6 +2022,8 @@ def confirm_sales_order(
     order.confirmed_at = timezone.now()
     order.save(update_fields=["site", "confirmed_at", "updated_at"])
     _move(order, SalesOrderStatus.CONFIRMED, actor_user_id=actor_user_id)
+    if quote is None:
+        return order
     _move(quote, QuotationStatus.CONFIRMED, actor_user_id=actor_user_id)
     # The agent's commission is NOT payable yet: it becomes payable once the
     # order is INVOICED (the owner, 2026-11-30, answering Q102) -- `issue_invoice`.
@@ -1744,9 +2035,12 @@ def confirm_sales_order(
 _DELIVERED_VISIT_STATUSES = ("IN_PROGRESS", "COMPLETED")
 
 
-def _void_blockers(order: SalesOrder, quote: Quotation) -> list[str]:
+def _void_blockers(order: SalesOrder, quote: Quotation | None) -> list[str]:
     """What stops a confirmed order being voided: records that happened under it."""
     reasons = []
+    if quote is None:
+        # A DIRECT order (2026-12-02): no commission, no AMC visits, no site of its own.
+        return reasons
     if quote.commission_status == "PAID" or quote.total_commission_paid > 0:
         reasons.append("commission already paid out")
     if order.order_type == QuoteType.AMC:
@@ -1788,9 +2082,9 @@ def void_sales_order(
     closed again.
     """
     order = _get_order(order_id)
-    enquiry = _locked_enquiry(order.enquiry_id)
+    enquiry = _lock_order_deal(order)
     order.refresh_from_db()
-    quote = Quotation.objects.get(id=order.quotation_id)
+    quote = Quotation.objects.filter(id=order.quotation_id).first() if order.quotation_id else None
     invoice = _live_invoice(order)
     if invoice is not None:
         # INVOICED ORDERS ARE NOT VOIDED (Q100): the invoice is a legal document.
@@ -1810,7 +2104,7 @@ def void_sales_order(
             code="order_has_records",
             message="This order cannot be voided: " + ", ".join(blockers) + ".",
         )
-    if order.order_type == QuoteType.AMC:
+    if order.order_type == QuoteType.AMC and quote is not None:
         upcoming = quote.service_schedules.filter(status="SCHEDULED").count()
         if upcoming and not confirmed:
             raise ConflictError(
@@ -1824,6 +2118,8 @@ def void_sales_order(
     order.void_reason = reason or ""
     order.save(update_fields=["voided_at", "void_reason", "updated_at"])
     _move(order, SalesOrderStatus.VOID, actor_user_id=actor_user_id, reason=reason)
+    if quote is None:
+        return order
     _move(quote, QuotationStatus.SENT, actor_user_id=actor_user_id, reason="Sales order voided")
     if quote.commission_status == "PAYABLE":
         quote.commission_status = "PENDING"
@@ -1908,7 +2204,7 @@ def _seller_of(territory_id: uuid.UUID, quote: Quotation | None) -> dict:
     }
 
 
-def _place_of_supply_for(company: Company | None, buyer_gstin: str) -> str:
+def _place_of_supply_for(company: Customer | None, buyer_gstin: str) -> str:
     """
     THE DEFAULT PLACE OF SUPPLY: where the goods go (the company's shipping
     state), else its billing state, else the state its GSTIN is registered in.
@@ -2089,10 +2385,14 @@ def prepare_invoice(
         order = _get_order(order_id)
         quote = order.quotation
         enquiry = order.enquiry
-        company, contact = enquiry.customer, enquiry.contact
+        if enquiry is not None:
+            company, contact = enquiry.customer, enquiry.contact
+        else:
+            company = order.customer
+            contact = company.contacts.filter(is_primary=True).first() if company else None
     else:
         enquiry = None
-        company = Company.objects.filter(id=company_id).first() if company_id else None
+        company = Customer.objects.filter(id=company_id).first() if company_id else None
         contact = Contact.objects.filter(id=contact_id).first() if contact_id else None
         if company_id and company is None:
             raise not_found("Company")
@@ -2100,13 +2400,15 @@ def prepare_invoice(
             raise not_found("Contact")
         if territory_id is None:
             raise InvalidInputError(message="A standalone invoice needs a territory to file at.")
-        if company and contact and contact.company_id != company.id:
+        if company and contact and contact.customer_id != company.id:
             raise _field_error(
                 "contact", "not_of_company", "That contact is not attached to this company."
             )
 
     if enquiry is not None:
         territory_id = enquiry.territory_id
+    elif order is not None:
+        territory_id = order.territory_id
     seller = _seller_of(territory_id, quote)
     # OUR DETAILS ARE THE TERRITORY'S, NEVER CHANGED ON AN INVOICE (the owner,
     # 2026-12-01): change them on the territory.
@@ -2139,7 +2441,7 @@ def prepare_invoice(
         # NONE PICKED: THE COMPANY'S FIRST CONTACT IS SHOWN, as on the enquiry
         # page (2026-12-01); printed, not linked.
         shown = contact or (
-            Contact.all_territories.filter(company=company).order_by("created_at").first()
+            Contact.all_territories.filter(customer=company).order_by("created_at").first()
             if company
             else None
         )
@@ -2241,7 +2543,8 @@ def create_invoice(*, actor_user_id: uuid.UUID, **choices) -> Invoice:
     order = None
     if choices.get("order_id"):
         order = _get_order(choices["order_id"])
-        _locked_enquiry(order.enquiry_id)
+        if order.enquiry_id:
+            _locked_enquiry(order.enquiry_id)
         order = SalesOrder.objects.select_for_update().get(id=order.id)
         existing = _live_invoice(order)
         if existing is not None:
@@ -2307,24 +2610,26 @@ def create_invoice(*, actor_user_id: uuid.UUID, **choices) -> Invoice:
         item.save()
 
     if order is not None:
-        _record_change(
-            enquiry=order.enquiry,
-            document=SalesDocument.INVOICE,
-            document_id=invoice.id,
-            from_status="",
-            to_status=InvoiceStatus.SENT,
-            actor_user_id=actor_user_id,
-        )
+        if order.enquiry_id:
+            _record_change(
+                enquiry=order.enquiry,
+                document=SalesDocument.INVOICE,
+                document_id=invoice.id,
+                from_status="",
+                to_status=InvoiceStatus.SENT,
+                actor_user_id=actor_user_id,
+            )
         _move(order, SalesOrderStatus.INVOICED, actor_user_id=actor_user_id)
         # THE AGENT'S COMMISSION IS PAYABLE ONCE THE ORDER IS INVOICED (Q102).
-        quote = Quotation.objects.get(id=order.quotation_id)
-        if (
-            quote.commission_amount
-            and quote.commission_amount > 0
-            and quote.commission_status not in ("PAID", "PARTIALLY_PAID")
-        ):
-            quote.commission_status = "PAYABLE"
-            quote.save(update_fields=["commission_status"])
+        if order.quotation_id:
+            quote = Quotation.objects.get(id=order.quotation_id)
+            if (
+                quote.commission_amount
+                and quote.commission_amount > 0
+                and quote.commission_status not in ("PAID", "PARTIALLY_PAID")
+            ):
+                quote.commission_status = "PAYABLE"
+                quote.save(update_fields=["commission_status"])
 
     # LAST: the territory lives in the control database, outside this transaction.
     if not territory.gstin:
@@ -2368,13 +2673,14 @@ def void_invoice(
     order = quote = None
     if invoice.sales_order_id:
         order = SalesOrder.objects.select_for_update().get(id=invoice.sales_order_id)
-        quote = Quotation.objects.get(id=order.quotation_id)
-        if quote.commission_status == "PAID" or quote.total_commission_paid > 0:
-            raise ConflictError(
-                code="commission_paid",
-                message="The agent's commission on this order has been paid out, so its "
-                "invoice cannot be voided.",
-            )
+        if order.quotation_id:
+            quote = Quotation.objects.get(id=order.quotation_id)
+            if quote.commission_status == "PAID" or quote.total_commission_paid > 0:
+                raise ConflictError(
+                    code="commission_paid",
+                    message="The agent's commission on this order has been paid out, so its "
+                    "invoice cannot be voided.",
+                )
 
     invoice.status = InvoiceStatus.VOID
     invoice.voided_at = timezone.now()
@@ -2383,18 +2689,19 @@ def void_invoice(
     invoice.save(update_fields=["status", "voided_at", "void_reason", "updated_by_user_id",
                                 "updated_at"])
     if order is not None:
-        _record_change(
-            enquiry=order.enquiry,
-            document=SalesDocument.INVOICE,
-            document_id=invoice.id,
-            from_status=InvoiceStatus.SENT,
-            to_status=InvoiceStatus.VOID,
-            actor_user_id=actor_user_id,
-            reason=invoice.void_reason,
-        )
+        if order.enquiry_id:
+            _record_change(
+                enquiry=order.enquiry,
+                document=SalesDocument.INVOICE,
+                document_id=invoice.id,
+                from_status=InvoiceStatus.SENT,
+                to_status=InvoiceStatus.VOID,
+                actor_user_id=actor_user_id,
+                reason=invoice.void_reason,
+            )
         _move(order, SalesOrderStatus.CONFIRMED, actor_user_id=actor_user_id,
               reason="Invoice voided")
-        if quote.commission_status == "PAYABLE":
+        if quote is not None and quote.commission_status == "PAYABLE":
             quote.commission_status = "PENDING"
             quote.save(update_fields=["commission_status"])
     return invoice
@@ -2896,10 +3203,16 @@ def record_commission_payment(
     from django.utils.dateparse import parse_date, parse_datetime
 
     # Seen when its enquiry is (C72 piece 4): `Quotation.objects` is the
-    # territory wall only, so the people test comes from the enquiry.
-    quote = Quotation.objects.filter(
-        id=quote_id, enquiry__in=Enquiry.objects.values("pk")
-    ).first()
+    # territory wall only, so the people test comes from the enquiry -- or, for
+    # a quote with no enquiry (2026-12-02), from its own maker.
+    quote = (
+        Quotation.objects.filter(id=quote_id)
+        .filter(
+            Q(enquiry__in=Enquiry.objects.values("pk"))
+            | Q(pk__in=list_quotes_without_enquiry().values("pk"))
+        )
+        .first()
+    )
     if not quote:
         raise not_found("Quotation")
 
@@ -3275,13 +3588,13 @@ def record_payment(
     if len(locked_by_id) != len(parsed_allocs):
         raise not_found("Invoice")
 
-    company = Company.objects.filter(id=company_id).first() if company_id else None
+    company = Customer.objects.filter(id=company_id).first() if company_id else None
     contact = Contact.objects.filter(id=contact_id).first() if contact_id else None
     if company_id and company is None:
         raise not_found("Company")
     if contact_id and contact is None:
         raise not_found("Contact")
-    if company and contact and contact.company_id != company.id:
+    if company and contact and contact.customer_id != company.id:
         raise _field_error(
             "contact", "not_of_company", "That contact is not attached to this company."
         )

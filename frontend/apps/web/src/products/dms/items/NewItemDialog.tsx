@@ -8,7 +8,7 @@
 import { useEffect, useRef } from "react";
 
 import type { Item } from "./api/items";
-import { ItemForm } from "./ItemFormScreen";
+import { ItemForm } from "./ItemForm";
 
 export function NewItemDialog({
   initialName,

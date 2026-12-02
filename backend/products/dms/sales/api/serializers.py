@@ -12,14 +12,15 @@ from rest_framework import serializers
 
 from core.organizations.identifiers import is_valid_gstin
 
+from .. import services
 from ..models import (
     ADDRESS_PARTS,
     LIVE_ORDER_STATUSES,
     QUOTE_ZONE,
     WON_ORDER_STATUSES,
     BankAccount,
-    Company,
     Contact,
+    Customer,
     DepositKind,
     Enquiry,
     Followup,
@@ -30,9 +31,11 @@ from ..models import (
     PaymentAttachment,
     PaymentMode,
     PaymentReceived,
+    PaymentTerms,
     ProductCatalog,
     Quotation,
     QuotationItem,
+    QuoteType,
     QuoteValidity,
     SalesOrder,
     SalesOrderItem,
@@ -62,35 +65,75 @@ def validated_gstin(value: str) -> str:
 
 # ---- Read Serializers (Outgoing) --------------------------------------------
 
-def _address(company: Company, kind: str) -> dict:
-    return {part: getattr(company, f"{kind}_{part}") for part in ADDRESS_PARTS}
+#: An address block as the API sends it: Zoho's, attention and phone included.
+ADDRESS_BLOCK_PARTS = ("attention", *ADDRESS_PARTS, "phone")
+
+
+def _address(customer: Customer, kind: str) -> dict:
+    return {part: getattr(customer, f"{kind}_{part}") for part in ADDRESS_BLOCK_PARTS}
 
 
 class ContactSerializer(serializers.ModelSerializer):
+    """
+    A CONTACT PERSON of a customer (2026-12-01, Zoho Inventory's): the name in
+    parts and whole, the ways to reach them, and whether they are the primary.
+    `phone` is the number to call (mobile, else work phone).
+    """
+
+    name = serializers.CharField(read_only=True)
+    phone = serializers.CharField(read_only=True)
+    is_primary = serializers.SerializerMethodField()
+
     class Meta:
         model = Contact
-        fields = ["id", "name", "email", "phone"]
+        fields = [
+            "id",
+            "salutation",
+            "first_name",
+            "last_name",
+            "name",
+            "email",
+            "work_phone",
+            "mobile",
+            "phone",
+            "designation",
+            "department",
+            "is_primary",
+        ]
         read_only_fields = fields
+
+    def get_is_primary(self, obj: Contact) -> bool:
+        return bool(obj.is_primary)
 
 
 class CustomerSerializer(serializers.ModelSerializer):
     """
-    A customer -- a COMPANY with its contacts (2026-11-30): name, email, the
-    billing and shipping addresses as blocks (Street 1, Street 2, City, State,
-    Zip Code, Country), and its contacts, oldest first.
+    A CUSTOMER, ZOHO INVENTORY'S KIND (the owner, 2026-12-01): Business or
+    Individual, its display name (`name`), company name, ways to reach it, GST
+    and PAN, payment terms, website, the billing and shipping addresses as
+    blocks, and its contact persons -- the primary first.
     """
 
     billing_address = serializers.SerializerMethodField()
     shipping_address = serializers.SerializerMethodField()
-    contacts = ContactSerializer(many=True, read_only=True)
+    contacts = serializers.SerializerMethodField()
 
     class Meta:
-        model = Company
+        model = Customer
         fields = [
             "id",
+            "customer_type",
             "name",
+            "company_name",
             "email",
+            "work_phone",
+            "mobile",
+            "gst_treatment",
             "gstin",
+            "place_of_supply",
+            "pan",
+            "payment_terms",
+            "website",
             "billing_address",
             "shipping_address",
             "contacts",
@@ -98,11 +141,15 @@ class CustomerSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_billing_address(self, obj: Company) -> dict:
+    def get_billing_address(self, obj: Customer) -> dict:
         return _address(obj, "billing")
 
-    def get_shipping_address(self, obj: Company) -> dict:
+    def get_shipping_address(self, obj: Customer) -> dict:
         return _address(obj, "shipping")
+
+    def get_contacts(self, obj: Customer) -> list[dict]:
+        people = sorted(obj.contacts.all(), key=lambda c: (not c.is_primary, c.created_at))
+        return ContactSerializer(people, many=True).data
 
 
 class CustomerRecordSerializer(CustomerSerializer):
@@ -112,7 +159,7 @@ class CustomerRecordSerializer(CustomerSerializer):
     # Every sales order of its enquiries, any status (2026-11-30: the panel's
     # Sales Orders tab lists them all, so the count matches it).
     order_count = serializers.IntegerField(read_only=True, default=0)
-    # WHERE IT IS FILED (2026-11-30): two companies may share a name in two
+    # WHERE IT IS FILED (2026-11-30): two customers may share a name in two
     # territories, so the list tells them apart by this. The view passes the
     # names (control plane); the root shows the organisation's name.
     territory_name = serializers.SerializerMethodField()
@@ -126,67 +173,76 @@ class CustomerRecordSerializer(CustomerSerializer):
             "territory_name",
         ]
 
-    def get_territory_name(self, obj: Company) -> str:
+    def get_territory_name(self, obj: Customer) -> str:
         names = self.context.get("territory_names", {})
         return names.get(obj.territory_id) or self.context.get("organisation_name", "")
 
 
+class ContactPickerSerializer(serializers.ModelSerializer):
+    """A contact person the enquiry form offers, with the customer it brings."""
+
+    name = serializers.CharField(read_only=True)
+    phone = serializers.CharField(read_only=True)
+    customer = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Contact
+        fields = ["id", "name", "email", "phone", "customer"]
+        read_only_fields = fields
+
+    def get_customer(self, obj: Contact) -> dict:
+        return {"id": str(obj.customer_id), "name": obj.customer.name}
+
+
 class AddressBlockSerializer(serializers.Serializer):
+    attention = serializers.CharField(max_length=255, required=False, allow_blank=True)
     street1 = serializers.CharField(max_length=255, required=False, allow_blank=True)
     street2 = serializers.CharField(max_length=255, required=False, allow_blank=True)
     city = serializers.CharField(max_length=100, required=False, allow_blank=True)
     state = serializers.CharField(max_length=100, required=False, allow_blank=True)
     zip_code = serializers.CharField(max_length=20, required=False, allow_blank=True)
     country = serializers.CharField(max_length=100, required=False, allow_blank=True)
-
-
-class ContactWriteSerializer(serializers.Serializer):
-    """New Contact / Edit contact. `company_id`: the company it is attached to; null detaches."""
-
-    name = serializers.CharField(max_length=255, allow_blank=True)
-    email = serializers.EmailField(required=False, allow_blank=True)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
-    company_id = serializers.UUIDField(required=False, allow_null=True)
 
 
-class ContactRecordSerializer(serializers.ModelSerializer):
-    """A contact on Sales -> Contacts: the person, the company it is attached to, its enquiries."""
+class ContactPersonWriteSerializer(serializers.Serializer):
+    """One row of the customer form's Contact Persons table; `id` for a person kept."""
 
-    company = serializers.SerializerMethodField()
-    enquiry_count = serializers.IntegerField(read_only=True, default=0)
-
-    class Meta:
-        model = Contact
-        fields = [
-            "id",
-            "name",
-            "email",
-            "phone",
-            "company",
-            "enquiry_count",
-            "created_at",
-            "updated_at",
-        ]
-        read_only_fields = fields
-
-    def get_company(self, obj: Contact) -> dict | None:
-        company = obj.company
-        return {"id": str(company.id), "name": company.name} if company else None
+    id = serializers.UUIDField(required=False, allow_null=True)
+    salutation = serializers.CharField(max_length=10, required=False, allow_blank=True)
+    first_name = serializers.CharField(max_length=255, allow_blank=True)
+    last_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    work_phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    mobile = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    designation = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    department = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    is_primary = serializers.BooleanField(required=False, default=False)
 
 
 class CustomerWriteSerializer(serializers.Serializer):
     """
-    New Company / Edit company. Shape and length only; "a name is required" and
-    "one per name per territory" are the services' rules. The address blocks
-    come back FLAT (`billing_city`, ...), as the services take them. Contacts
-    are their own records (Sales -> Contacts), not edited here.
+    New Customer / Edit customer. Shape and length only: "a display name is
+    required", "one per name per territory", the GSTIN rules and the choices
+    are the services'. The address blocks come back FLAT (`billing_city`, ...),
+    as the services take them. `contact_persons`, when sent, is the whole list.
     """
 
+    customer_type = serializers.CharField(max_length=10, required=False)
     name = serializers.CharField(max_length=255, allow_blank=True)
+    company_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
     email = serializers.EmailField(required=False, allow_blank=True)
+    work_phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    mobile = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    gst_treatment = serializers.CharField(max_length=24, required=False, allow_blank=True)
     gstin = serializers.CharField(max_length=15, required=False, allow_blank=True)
+    place_of_supply = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    pan = serializers.CharField(max_length=10, required=False, allow_blank=True)
+    payment_terms = serializers.CharField(max_length=16, required=False, allow_blank=True)
+    website = serializers.CharField(max_length=200, required=False, allow_blank=True)
     billing_address = AddressBlockSerializer(required=False)
     shipping_address = AddressBlockSerializer(required=False)
+    contact_persons = ContactPersonWriteSerializer(many=True, required=False)
 
     def validate_gstin(self, value: str) -> str:
         return validated_gstin(value)
@@ -223,6 +279,7 @@ class QuotationItemReadSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "product_id",
+            "item_name",
             "description",
             "hsn",
             "unit",
@@ -251,9 +308,14 @@ class QuotationReadSerializer(serializers.ModelSerializer):
     paid_amount = serializers.SerializerMethodField()
     balance_amount = serializers.SerializerMethodField()
     payouts = serializers.SerializerMethodField()
-    # WHAT THE QUOTE IS FOR: always its enquiry (2026-11-28); `reference_no`
-    # is that enquiry's number. Its live sales order, if any, as a summary.
-    enquiry_id = serializers.UUIDField(read_only=True)
+    # WHAT THE QUOTE IS FOR: its enquiry, if it was made from one (then
+    # `reference_no` is that enquiry's number), and always its CUSTOMER and
+    # maybe one of their contact persons (2026-12-02: a quote may have no
+    # enquiry). Its live sales order, if any, as a summary.
+    enquiry_id = serializers.UUIDField(read_only=True, allow_null=True)
+    customer_id = serializers.UUIDField(read_only=True)
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    contact_id = serializers.UUIDField(read_only=True, allow_null=True)
     sales_order = serializers.SerializerMethodField()
 
     class Meta:
@@ -261,6 +323,9 @@ class QuotationReadSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "enquiry_id",
+            "customer_id",
+            "customer_name",
+            "contact_id",
             "reference_no",
             "sales_order",
             "title",
@@ -392,17 +457,17 @@ class EnquiryReadSerializer(serializers.ModelSerializer):
         contact = obj.the_contact
         return ContactSerializer(contact).data if contact else None
 
-    # Its company (None for an enquiry for a contact alone, 2026-11-30).
-    customer = CustomerSerializer(read_only=True, allow_null=True)
-    # WHO IT IS FOR, by name: the company's, else the contact's (`party_name`).
+    # Its customer (2026-12-01: every enquiry has one).
+    customer = CustomerSerializer(read_only=True)
+    # WHO IT IS FOR, by name: the customer's display name (`party_name`).
     customer_name = serializers.CharField(source="party_name", read_only=True)
     # Worked out from the quote it was won on (2026-11-27, `0023`): the enquiry
     # stores neither. None while it is not won.
     confirmed_quote_id = serializers.SerializerMethodField()
     oc_number = serializers.SerializerMethodField()
     sales_order = serializers.SerializerMethodField()
-    # Who at the company (2026-11-30): the contact named, else the company's
-    # first; `contact_id` is the one actually named (None = not chosen).
+    # Who at the customer: the contact person named, else its primary;
+    # `contact_id` is the one actually named (None = not chosen).
     contact = serializers.SerializerMethodField()
     contact_id = serializers.UUIDField(read_only=True, allow_null=True)
     followups = FollowupReadSerializer(many=True, read_only=True)
@@ -644,7 +709,12 @@ class AddressDetailsSerializer(serializers.Serializer):
 
 class QuotationItemCreateSerializer(serializers.Serializer):
     product_id = serializers.UUIDField(required=False, allow_null=True)
-    description = serializers.CharField(max_length=500)
+    # OPTIONAL (the owner, 2026-12-02): a line names an item, a description, or
+    # both -- the services refuse a line with neither. The item's name is the
+    # server's, from the item; a client cannot send it.
+    description = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
     hsn = serializers.CharField(max_length=20, required=False, allow_blank=True)
     unit = serializers.CharField(max_length=20, required=False, allow_blank=True)
     base_price = serializers.DecimalField(max_digits=12, decimal_places=2)
@@ -655,6 +725,14 @@ class QuotationItemCreateSerializer(serializers.Serializer):
 
 class QuotationCreateSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=255)
+    # A QUOTE WITH NO ENQUIRY (2026-12-02): who it is for, and the reference
+    # typed on it. Ignored on a quote made from an enquiry, which takes the
+    # enquiry's customer, contact and number.
+    customer_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    contact_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    reference_no = serializers.CharField(
+        max_length=50, required=False, allow_blank=True, allow_null=True, default=""
+    )
     # Assigned by the server (QT/26-27/0001); whatever a client sends is ignored.
     quote_no = serializers.CharField(max_length=50, required=False, allow_blank=True)
     type = serializers.CharField(max_length=10)
@@ -778,6 +856,7 @@ class SalesOrderItemReadSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "product_id",
+            "item_name",
             "description",
             "hsn",
             "unit",
@@ -796,9 +875,11 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
     items = SalesOrderItemReadSerializer(many=True)
     amount = serializers.SerializerMethodField()
     type = serializers.CharField(source="order_type")
-    enquiry_no = serializers.CharField(source="enquiry.enquiry_no")
-    quote_no = serializers.CharField(source="quotation.quote_no")
-    quote_title = serializers.CharField(source="quotation.title")
+    # None for an order made from a quote with no enquiry (2026-12-02).
+    enquiry_no = serializers.CharField(source="enquiry.enquiry_no", allow_null=True, default=None)
+    # None on a DIRECT order (2026-12-02): it has no quote.
+    quote_no = serializers.CharField(source="quotation.quote_no", allow_null=True, default=None)
+    quote_title = serializers.CharField(source="quotation.title", allow_null=True, default=None)
     site_name = serializers.SerializerMethodField()
     # WHO SELLS: the seller's details as its quote printed them (the quote's
     # "from" snapshot), so the order document matches the quote.
@@ -818,7 +899,9 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "enquiry_id",
             "company_id",
             "enquiry_no",
+            "customer_id",
             "quotation_id",
+            "reference_no",
             "quote_no",
             "quote_title",
             "site_id",
@@ -826,14 +909,24 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "from_details",
             "order_date",
             "expected_date",
+            "from_company_name",
+            "from_address",
+            "from_phone",
+            "from_email",
+            "from_state",
+            "from_gst",
+            "from_pan",
             "customer_name",
             "contact_person",
             "phone",
             "email",
             "gst",
+            "pan",
+            "place_of_supply",
             "billing_address",
             "shipping_address",
             "shipping_pincode",
+            "payment_terms",
             "amc_type",
             "service_interval",
             "amc_start",
@@ -861,7 +954,21 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
         return {"id": str(invoice.id), "invoice_no": invoice.invoice_no, "status": invoice.status}
 
     def get_from_details(self, obj: SalesOrder) -> dict:
+        # The order's own "From" (2026-12-02) once it has one.
+        if obj.from_company_name:
+            return {
+                "company_name": obj.from_company_name,
+                "address": obj.from_address,
+                "state": obj.from_state,
+                "phone": obj.from_phone,
+                "email": obj.from_email,
+                "gst": obj.from_gst,
+                "pan": obj.from_pan,
+            }
         quote = obj.quotation
+        if quote is None:
+            # A DIRECT order (2026-12-02): the seller is the territory it lives at.
+            return services.seller_details(obj.territory_id)
         return {
             "company_name": quote.from_company_name,
             "address": quote.from_address,
@@ -900,7 +1007,35 @@ class SalesOrderWriteSerializer(serializers.Serializer):
     amc_end = serializers.DateField(required=False, allow_null=True)
     terms = serializers.CharField(required=False, allow_blank=True)
     notes = serializers.CharField(required=False, allow_blank=True)
+    # This order's own copy of the customer's payment terms (2026-12-01).
+    payment_terms = serializers.ChoiceField(
+        choices=["", *PaymentTerms.values], required=False
+    )
+    # A DIRECT order's own reference (2026-12-02); ignored on an order from a quote.
+    reference_no = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    # The quote-style From / To blocks (2026-12-02).
+    from_company_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    from_address = serializers.CharField(required=False, allow_blank=True)
+    from_phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    from_email = serializers.EmailField(required=False, allow_blank=True)
+    from_state = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    from_gst = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    from_pan = serializers.CharField(max_length=15, required=False, allow_blank=True)
+    pan = serializers.CharField(max_length=15, required=False, allow_blank=True)
+    place_of_supply = serializers.CharField(max_length=100, required=False, allow_blank=True)
     items = QuotationItemCreateSerializer(many=True, required=False)
+
+
+class SalesOrderCreateSerializer(SalesOrderWriteSerializer):
+    """
+    New Sales Order: a DIRECT order (2026-12-02), with no quote and no enquiry,
+    for the customer named (and maybe one of their contact persons).
+    """
+
+    customer_id = serializers.UUIDField()
+    contact_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    type = serializers.ChoiceField(choices=QuoteType.values, default=QuoteType.STANDARD)
+    items = QuotationItemCreateSerializer(many=True)
 
 
 class SalesOrderConfirmSerializer(serializers.Serializer):

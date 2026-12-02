@@ -60,6 +60,15 @@
   border-radius: var(--radius-md);
 }
 
+/* A line's item picker opens a list below it (2026-12-02); a scrolling wrapper
+   would cut that list off at the table's edge. Wide enough for the columns,
+   nothing needs to scroll, so let the list hang out over the card. */
+@media (min-width: 900px) {
+  .tableWrapper {
+    overflow: visible;
+  }
+}
+
 .itemsTable {
   width: 100%;
   border-collapse: collapse;

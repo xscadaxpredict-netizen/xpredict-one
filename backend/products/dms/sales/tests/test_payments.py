@@ -27,7 +27,7 @@ from products.dms.sales.exceptions import (
 )
 from products.dms.sales.models import (
     BankAccount,
-    Company,
+    Customer,
     DepositKind,
     InvoiceStatus,
     PaymentMode,
@@ -100,7 +100,7 @@ def bank(delhi):
 
 
 def _company(territory, name=None):
-    return Company.all_territories.create(
+    return Customer.all_territories.create(
         territory_id=territory.pk,
         name=name or f"Company {uuid.uuid4().hex[:8]}",
         billing_state="Maharashtra",

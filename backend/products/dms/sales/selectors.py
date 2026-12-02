@@ -23,8 +23,8 @@ from .models import (
     PAYABLE_INVOICE_STATUSES,
     WON_ORDER_STATUSES,
     BankAccount,
-    Company,
     Contact,
+    Customer,
     Enquiry,
     Followup,
     Invoice,
@@ -83,14 +83,43 @@ def get_enquiry(*, enquiry_id: uuid.UUID | str) -> Enquiry | None:
     return list_enquiries().filter(pk=enquiry_id).first()
 
 
+def list_quotes_without_enquiry() -> QuerySet[Quotation]:
+    """
+    QUOTES MADE WITH NO ENQUIRY (the owner, 2026-12-02), newest first. A quote
+    of an enquiry is seen with its enquiry (`list_enquiries()`); one with none
+    is seen by the same two walls an enquiry is: filed inside the caller's
+    territories (the manager) AND made by them or somebody below them on DMS's
+    chart (`visible_people`, as `PeopleScopedManager` does for an enquiry).
+    """
+    people = visible_people.get()
+    if people is NOT_SET:
+        raise PeopleScopeMissingError(
+            "Quotes were listed with nobody deciding whose records may be shown."
+        )
+    qs = Quotation.objects.filter(enquiry__isnull=True)
+    if people is not None:
+        qs = qs.filter(created_by_user_id__in=people)
+    return (
+        qs.select_related("customer", "contact")
+        .prefetch_related("items", "sales_orders", "payouts__attachments")
+        .order_by("-created_at")
+    )
+
+
+def get_quote_without_enquiry(*, quote_id: uuid.UUID | str) -> Quotation | None:
+    """One quote of `list_quotes_without_enquiry()`; None when out of reach (404)."""
+    return list_quotes_without_enquiry().filter(pk=quote_id).first()
+
+
 def list_sales_orders() -> QuerySet[SalesOrder]:
     """
     Sales -> Sales Orders: every order whose enquiry the caller may see (both
-    walls come from the enquiry), newest first, with lines and quote.
+    walls come from the enquiry) -- or, for an order with no enquiry
+    (2026-12-02), whose quote they may see -- newest first, with lines and quote.
     """
     return (
-        SalesOrder.objects.filter(enquiry__in=visible_enquiry_ids())
-        .select_related("enquiry", "quotation", "site")
+        SalesOrder.objects.filter(visible_orders_q())
+        .select_related("enquiry", "customer", "quotation", "site")
         .prefetch_related("items", "invoices")
         .order_by("-created_at")
     )
@@ -99,18 +128,19 @@ def list_sales_orders() -> QuerySet[SalesOrder]:
 def list_invoices() -> QuerySet[Invoice]:
     """
     Sales -> Invoices (2026-11-30), newest first: an ORDER'S invoice is seen
-    when its enquiry is (both walls come from the enquiry, as for orders); a
-    STANDALONE one -- which may be linked to nobody (2026-12-01) -- by both
-    walls of its own: its territory (the manager) and the people test on who
-    made it (C77: they and everybody above them).
+    when its order/enquiry is; a STANDALONE one by both territory and people.
     """
     people = visible_people.get()
     if people is NOT_SET:
         raise PeopleScopeMissingError("Invoices were listed with nobody deciding whose.")
-    standalone = Q(enquiry__isnull=True)
+    standalone = Q(enquiry__isnull=True, sales_order__isnull=True)
     if people is not None:
         standalone &= Q(created_by_user_id__in=people)
-    visible = Q(enquiry__in=visible_enquiry_ids()) | standalone
+    visible = (
+        Q(enquiry__in=visible_enquiry_ids())
+        | Q(sales_order_id__in=SalesOrder.objects.filter(visible_orders_q()).values("id"))
+        | standalone
+    )
     return (
         Invoice.objects.filter(visible)
         .select_related("enquiry", "sales_order", "bank_account", "company", "contact")
@@ -164,14 +194,36 @@ def get_payment(*, payment_id: uuid.UUID | str) -> PaymentReceived | None:
     return list_payments().filter(pk=payment_id).first()
 
 
-def party_sites(enquiry: Enquiry) -> Q:
+def visible_orders_q() -> Q:
     """
-    THE SITES OF WHOEVER AN ENQUIRY IS FOR (2026-11-30): its company's, or for
-    an enquiry with no company its contact's -- the sites an AMC order may cover.
+    WHICH SALES ORDERS THE CALLER MAY SEE (the territory wall is the manager's):
+    one of an enquiry when its enquiry is visible; one from a quote with no
+    enquiry when that quote is; a DIRECT order (no quote, no enquiry,
+    2026-12-02) when its maker is the caller or somebody below them on DMS's
+    chart -- the people test an enquiry gets.
     """
-    if enquiry.customer_id:
-        return Q(enquiry__customer_id=enquiry.customer_id)
-    return Q(enquiry__contact_id=enquiry.contact_id, enquiry__customer__isnull=True)
+    people = visible_people.get()
+    if people is NOT_SET:
+        raise PeopleScopeMissingError(
+            "Sales orders were read with nobody deciding whose records may be shown."
+        )
+    direct = Q(enquiry__isnull=True, quotation__isnull=True)
+    if people is not None:
+        direct &= Q(created_by_user_id__in=people)
+    return (
+        Q(enquiry__in=visible_enquiry_ids())
+        | Q(enquiry__isnull=True, quotation__in=list_quotes_without_enquiry().values("pk"))
+        | direct
+    )
+
+
+def party_sites(record: Enquiry | SalesOrder) -> Q:
+    """
+    THE SITES OF WHOEVER AN ENQUIRY (or a sales order) IS FOR: its customer's
+    (2026-12-01: every enquiry has one; every order too, 2026-12-02) -- the
+    sites an AMC order may cover.
+    """
+    return Q(enquiry__customer_id=record.customer_id)
 
 
 def get_sales_order(*, order_id: uuid.UUID | str) -> SalesOrder | None:
@@ -192,7 +244,7 @@ def amc_site_choices(*, order: SalesOrder):
     from .models import ConfirmedSite
 
     return ConfirmedSite.objects.filter(
-        party_sites(order.enquiry), is_active=True
+        party_sites(order), is_active=True
     ).order_by("-created_at")
 
 
@@ -301,8 +353,13 @@ def list_agent_commissions(
     # A QUOTE IS SEEN WHEN ITS ENQUIRY IS (C72 piece 4): `Quotation.objects` is
     # the territory wall only -- Site Services reads quotes through it -- so the
     # people test comes from the enquiry's manager here.
+    # A quote with no enquiry (2026-12-02) is seen by its own people test.
     quotes_qs = (
-        Quotation.objects.filter(commission_amount__gt=0, enquiry__in=visible_enquiry_ids())
+        Quotation.objects.filter(commission_amount__gt=0)
+        .filter(
+            Q(enquiry__in=visible_enquiry_ids())
+            | Q(pk__in=list_quotes_without_enquiry().values("pk"))
+        )
         # An earlier version of a revised quote owes nothing: its revision
         # carries the commission (2026-11-30).
         .exclude(status=QuotationStatus.REVISED)
@@ -428,9 +485,9 @@ def list_agent_commissions(
     return results
 
 
-def list_customers(*, search: str = "") -> QuerySet[Company]:
+def list_customers(*, search: str = "") -> QuerySet[Customer]:
     """Dealer-scoped list of customers."""
-    qs = Company.objects.prefetch_related("contacts").order_by("name")
+    qs = Customer.objects.prefetch_related("contacts").order_by("name")
     if search:
         qs = qs.filter(name__icontains=search)
     return qs
@@ -438,31 +495,28 @@ def list_customers(*, search: str = "") -> QuerySet[Company]:
 
 def list_contacts(*, search: str = "") -> QuerySet[Contact]:
     """
-    Sales -> Contacts (2026-11-30): every contact the person may see (both walls
-    are the manager's), with its company and how many of their enquiries name it.
+    The enquiry form's contact-person picker (2026-12-01): the people of every
+    customer the person may see -- a contact person is seen with its customer --
+    each with its customer, primaries first.
     """
     qs = (
-        Contact.objects.select_related("company")
-        .annotate(
-            enquiry_count=Count(
-                "enquiries", filter=Q(enquiries__in=visible_enquiry_ids()), distinct=True
-            )
-        )
-        .order_by("name")
+        Contact.objects.select_related("customer")
+        .filter(customer__in=Customer.objects.all())
+        .order_by("first_name", "last_name")
     )
     if search:
-        qs = qs.filter(Q(name__icontains=search) | Q(company__name__icontains=search))
+        qs = qs.filter(
+            Q(first_name__icontains=search)
+            | Q(last_name__icontains=search)
+            | Q(customer__name__icontains=search)
+        )
     return qs
 
 
-def get_contact(*, contact_id: uuid.UUID | str) -> Contact | None:
-    return list_contacts().filter(id=contact_id).first()
-
-
-def list_customer_directory() -> QuerySet[Company]:
+def list_customer_directory() -> QuerySet[Customer]:
     """
     Every customer the caller may see (the territory wall applies through the
-    manager), for Sales -> Companies, with how many enquiries and sales orders
+    manager), for Sales -> Customers, with how many enquiries and sales orders
     point at each. Sales orders of ANY status (2026-11-30): the panel's Sales
     Orders tab lists drafts and voided ones too, and the count matches it.
 
@@ -472,12 +526,12 @@ def list_customer_directory() -> QuerySet[Company]:
     table directly and would otherwise count a colleague's hidden enquiries.
     """
     visible = Q(enquiries__in=visible_enquiry_ids())
-    return Company.objects.prefetch_related("contacts").annotate(
+    return Customer.objects.prefetch_related("contacts").annotate(
         enquiry_count=Count("enquiries", filter=visible, distinct=True),
         order_count=Count("enquiries__sales_orders", filter=visible, distinct=True),
     ).order_by("name")
 
 
-def get_customer_record(*, customer_id: uuid.UUID) -> Company | None:
+def get_customer_record(*, customer_id: uuid.UUID) -> Customer | None:
     """One customer of the directory, counts included; None when out of reach."""
     return list_customer_directory().filter(id=customer_id).first()

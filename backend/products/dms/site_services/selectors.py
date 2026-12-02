@@ -16,10 +16,172 @@ import uuid
 
 from django.db.models import Max, Q, QuerySet
 
-from products.dms.sales.models import ConfirmedSite, EnquiryStatus
+from products.dms.sales.models import (
+    ConfirmedSite,
+    Contact,
+    Customer,
+    EnquiryStatus,
+    ItemType,
+    ProductCatalog,
+)
 
 from .exceptions import not_found
-from .models import Complaint, ServiceReport, ServiceSchedule, WaterReport
+from .models import (
+    Asset,
+    AssetStatus,
+    Complaint,
+    RequestStatus,
+    ServiceReport,
+    ServiceRequest,
+    ServiceSchedule,
+    WaterReport,
+)
+
+# ---------------------------------------------------------------------------
+# Assets (Services -> Assets, 2026-12-01)
+# ---------------------------------------------------------------------------
+
+#: How many rows a picker sends: enough to choose from, never the whole table.
+PICKER_LIMIT = 50
+
+
+def list_assets(
+    *,
+    search: str = "",
+    status: str = "",
+    item_id: uuid.UUID | str | None = None,
+    customer_id: uuid.UUID | str | None = None,
+    contact_id: uuid.UUID | str | None = None,
+) -> QuerySet[Asset]:
+    """
+    Every asset the person may see (both walls are the manager's), by name.
+    `status` ACTIVE / INACTIVE narrows it ("" = all); `search` matches the name,
+    serial number, item, customer or contact.
+    """
+    qs = Asset.objects.select_related("item", "customer", "contact").order_by("name")
+    if status in AssetStatus.values:
+        qs = qs.filter(status=status)
+    if item_id:
+        qs = qs.filter(item_id=item_id)
+    if customer_id:
+        qs = qs.filter(customer_id=customer_id)
+    if contact_id:
+        qs = qs.filter(contact_id=contact_id)
+    if search:
+        qs = qs.filter(
+            Q(name__icontains=search)
+            | Q(serial_number__icontains=search)
+            | Q(item__name__icontains=search)
+            | Q(customer__name__icontains=search)
+            | Q(contact__first_name__icontains=search)
+            | Q(contact__last_name__icontains=search)
+        )
+    return qs
+
+
+def get_asset(*, asset_id: uuid.UUID | str) -> Asset | None:
+    return list_assets().filter(id=asset_id).first()
+
+
+def list_requests(
+    *,
+    search: str = "",
+    status: str = "",
+    customer_id: uuid.UUID | str | None = None,
+    contact_id: uuid.UUID | str | None = None,
+    asset_id: uuid.UUID | str | None = None,
+) -> QuerySet[ServiceRequest]:
+    """
+    Services -> Requests (2026-12-01): every request the person may see (both
+    walls are the manager's), newest first, with its customer and assets.
+    `status` narrows it ("" = all); `search` matches the number, summary,
+    customer, contact, an asset's name or serial number, or the city.
+    """
+    qs = (
+        ServiceRequest.objects.select_related("customer", "contact")
+        .prefetch_related("request_assets__asset__item")
+        .order_by("-created_at")
+    )
+    if status in RequestStatus.values:
+        qs = qs.filter(status=status)
+    if customer_id:
+        qs = qs.filter(customer_id=customer_id)
+    if contact_id:
+        qs = qs.filter(contact_id=contact_id)
+    if asset_id:
+        qs = qs.filter(request_assets__asset_id=asset_id)
+    if search:
+        qs = qs.filter(
+            Q(request_no__icontains=search)
+            | Q(summary__icontains=search)
+            | Q(customer__name__icontains=search)
+            | Q(contact__first_name__icontains=search)
+            | Q(contact__last_name__icontains=search)
+            | Q(request_assets__asset__name__icontains=search)
+            | Q(request_assets__asset__serial_number__icontains=search)
+            | Q(city__icontains=search)
+        ).distinct()
+    return qs
+
+
+def get_request(*, request_id: uuid.UUID | str) -> ServiceRequest | None:
+    return list_requests().filter(id=request_id).first()
+
+
+def request_asset_choices(*, search: str = "") -> QuerySet[Asset]:
+    """
+    The request form's asset picker: ACTIVE assets the person may see, with
+    whose they are, so picking one fills the customer and the address.
+    """
+    qs = (
+        Asset.objects.filter(status=AssetStatus.ACTIVE)
+        .select_related("item", "customer", "contact")
+        .order_by("name")
+    )
+    if search:
+        qs = qs.filter(
+            Q(name__icontains=search)
+            | Q(serial_number__icontains=search)
+            | Q(customer__name__icontains=search)
+            | Q(contact__first_name__icontains=search)
+            | Q(contact__last_name__icontains=search)
+        )
+    return qs[:PICKER_LIMIT]
+
+
+def asset_item_choices(*, search: str = "") -> QuerySet[ProductCatalog]:
+    """What an asset may be: the active GOODS items the person may see."""
+    qs = ProductCatalog.objects.filter(item_type=ItemType.GOODS, is_active=True).order_by("name")
+    if search:
+        qs = qs.filter(Q(name__icontains=search) | Q(item_code__icontains=search))
+    return qs[:PICKER_LIMIT]
+
+
+def asset_customer_choices(*, search: str = "") -> QuerySet[Customer]:
+    """The customers the person may see, for the asset form's customer picker."""
+    qs = Customer.objects.order_by("name")
+    if search:
+        qs = qs.filter(name__icontains=search)
+    return qs[:PICKER_LIMIT]
+
+
+def asset_contact_choices(*, search: str = "") -> QuerySet[Contact]:
+    """
+    The contact persons of every customer the person may see (a contact person
+    is seen with its customer), each with its customer, for the contact picker.
+    """
+    qs = (
+        Contact.objects.select_related("customer")
+        .filter(customer__in=Customer.objects.all())
+        .order_by("first_name", "last_name")
+    )
+    if search:
+        qs = qs.filter(
+            Q(first_name__icontains=search)
+            | Q(last_name__icontains=search)
+            | Q(customer__name__icontains=search)
+        )
+    return qs[:PICKER_LIMIT]
 
 
 def list_sites() -> QuerySet[ConfirmedSite]:

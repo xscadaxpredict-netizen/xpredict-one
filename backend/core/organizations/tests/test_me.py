@@ -108,7 +108,6 @@ WHOLE_DMS = [
     module(
         "sales",
         sub("customer"),
-        sub("contact"),
         sub("enquiry"),
         sub("quotation"),
         sub("order"),
@@ -116,6 +115,7 @@ WHOLE_DMS = [
         sub("techno_commercial"),
         sub("commission"),
     ),
+    module("services", sub("request"), sub("asset")),
     module("users_and_roles", sub("user"), sub("role")),
     module(
         "security_and_controls",
@@ -277,8 +277,9 @@ class TestTheOwner:
         # 56: Timer Calculation's permission went with the feature (`main`'s
         # `permissions/0005`, merged 2026-11-26). 60: Items' four (`permissions/0028`).
         # 87: DMS on the section tree (`permissions/0029`, 2026-11-28).
-        # 97: Invoices' three (`permissions/0032`, 2026-11-30).
-        assert len(dms.permissions) == 97
+        # 99: Sales -> Contacts' four folded into customers (`permissions/0034`).
+        # 102: Invoices' three (`permissions/0035`).
+        assert len(dms.permissions) == 102
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """

@@ -18,7 +18,7 @@ import { versionsOf } from "../../products/dms/sales/components/salesWords";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { aCustomer, me, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -71,7 +71,7 @@ function enquiryWith(quotes: Quotation[]): Enquiry {
     enquiry_no: "ENQ/HO/26-27/0001",
     customer_id: "c1",
     customer_name: "Acme Foods",
-    customer: null,
+    customer: aCustomer(),
     remarks: "",
     status: "QUOTED",
     confirmed_quote_id: null,
@@ -89,6 +89,8 @@ function enquiryWith(quotes: Quotation[]): Enquiry {
 vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   ...(await importOriginal<typeof enquiriesApi>()),
   fetchEnquiries: vi.fn(),
+  // Quotes with no enquiry (2026-12-02): none unless a test says otherwise.
+  fetchQuotesWithoutEnquiry: vi.fn(() => Promise.resolve([])),
   reviseQuotation: vi.fn(),
 }));
 

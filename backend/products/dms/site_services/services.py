@@ -13,18 +13,35 @@ from django.utils import timezone
 
 from config.transactions import tenant_atomic
 from core.organizations.selectors import dms_people_for_territory
-from products.dms.sales.models import ConfirmedSite
+from products.dms.numbering import next_number
+from products.dms.sales.models import (
+    ConfirmedSite,
+    Contact,
+    Customer,
+    ItemType,
+    ProductCatalog,
+)
 from products.dms.sales.selectors import confirmed_amc_quotes
 from shared.exceptions import AuthorizationError, ConflictError, FieldError, InvalidInputError
 
-from .exceptions import not_found
+from .exceptions import AssetSerialTakenError, not_found
 from .models import (
+    ASSET_ADDRESS_PARTS,
+    Asset,
+    AssetStatus,
     Complaint,
     ComplaintStatus,
+    PreferredTime,
+    RaisedVia,
     ReportAttachment,
     ReportStatus,
+    RequestAsset,
+    RequestPriority,
+    RequestStatus,
+    RequestType,
     ScheduleStatus,
     ServiceReport,
+    ServiceRequest,
     ServiceSchedule,
     SiteServiceProfile,
     WaterReport,
@@ -43,6 +60,431 @@ def _decode_base64_signature(b64_string: str, name_prefix: str) -> ContentFile |
         return ContentFile(data, name=f"{name_prefix}_{uuid.uuid4().hex[:8]}.{ext}")
     except Exception:
         return None
+
+
+# ---------------------------------------------------------------------------
+# Assets (Services, 2026-12-01): one installed machine each
+# ---------------------------------------------------------------------------
+
+#: What New / Edit Asset may set besides the item, the customer and the address.
+ASSET_TEXT_FIELDS = ("name", "notes")
+ASSET_DATE_FIELDS = ("installed_on", "warranty_expires_on")
+
+
+def _get_asset(asset_id: uuid.UUID | str) -> Asset:
+    """An asset the person may see; another territory's or a colleague's is not found."""
+    asset = Asset.objects.filter(id=asset_id).first()
+    if asset is None:
+        raise not_found("Asset")
+    return asset
+
+
+def _asset_item(item_id: uuid.UUID | str | None) -> ProductCatalog:
+    """The item an asset is a copy of: required, a GOODS item, still active."""
+    if not item_id:
+        raise InvalidInputError(message="Choose the item this asset is.")
+    item = ProductCatalog.objects.filter(id=item_id).first()
+    if item is None:
+        raise not_found("Item")
+    if item.item_type != ItemType.GOODS:
+        raise InvalidInputError(
+            message=f"{item.name} is a service. An asset is a machine: choose a goods item."
+        )
+    if not item.is_active:
+        raise InvalidInputError(message=f"{item.name} is inactive. Choose an active item.")
+    return item
+
+
+def _asset_party(
+    customer_id: uuid.UUID | str | None,
+    contact_id: uuid.UUID | str | None,
+    *,
+    missing: str = "Choose the customer this asset belongs to.",
+) -> tuple[Customer, Contact | None]:
+    """
+    A CUSTOMER, AND MAYBE ONE OF ITS CONTACT PERSONS (the owner, 2026-12-01):
+    the customer is required; a contact person picked alone brings its
+    customer; with both, the person must be that customer's. A contact person
+    is seen with its customer. Assets and requests share it.
+    """
+    customer = None
+    if customer_id:
+        customer = Customer.objects.filter(id=customer_id).first()
+        if customer is None:
+            raise not_found("Customer")
+    contact = None
+    if contact_id:
+        contact = (
+            Contact.objects.select_related("customer")
+            .filter(id=contact_id, customer__in=Customer.objects.all())
+            .first()
+        )
+        if contact is None:
+            raise not_found("Contact")
+    if customer is None and contact is not None:
+        customer = contact.customer
+    if customer is None:
+        raise InvalidInputError(message=missing)
+    if contact is not None and contact.customer_id != customer.id:
+        raise InvalidInputError(
+            message=f"{contact.name} is not a contact person of {customer.name}.",
+        )
+    return customer, contact
+
+
+def _asset_serial(serial_number: str | None, *, except_id: uuid.UUID | None = None) -> str | None:
+    """
+    Optional, unique in the organisation when given (any case). `all_territories`
+    ON PURPOSE: the clash is with every asset, including one the person cannot
+    see -- otherwise the database's unique index answers instead.
+    """
+    serial = (serial_number or "").strip() or None
+    if serial is None:
+        return None
+    clash = Asset.all_territories.filter(serial_number__iexact=serial)
+    if except_id:
+        clash = clash.exclude(id=except_id)
+    if clash.exists():
+        raise AssetSerialTakenError(serial)
+    return serial
+
+
+def _assert_asset_dates(asset: Asset) -> None:
+    if (
+        asset.installed_on
+        and asset.warranty_expires_on
+        and asset.warranty_expires_on < asset.installed_on
+    ):
+        raise InvalidInputError(message="The warranty cannot end before the asset was installed.")
+
+
+def _set_asset_fields(asset: Asset, fields: dict) -> None:
+    """Name, notes, dates, status and address parts, as given; other keys are ignored."""
+    for key in ASSET_TEXT_FIELDS + ASSET_ADDRESS_PARTS:
+        if key in fields:
+            setattr(asset, key, (fields[key] or "").strip())
+    for key in ASSET_DATE_FIELDS:
+        if key in fields:
+            setattr(asset, key, fields[key] or None)
+    if "status" in fields:
+        if fields["status"] not in AssetStatus.values:
+            raise InvalidInputError(message="An asset is Active or Inactive.")
+        asset.status = fields["status"]
+    if not asset.name:
+        raise InvalidInputError(message="An asset needs a name.")
+    _assert_asset_dates(asset)
+
+
+@tenant_atomic
+def create_asset(
+    *,
+    territory_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    item_id: uuid.UUID | str | None,
+    customer_id: uuid.UUID | str | None = None,
+    contact_id: uuid.UUID | str | None = None,
+    serial_number: str | None = None,
+    **fields,
+) -> Asset:
+    """
+    New Asset. With no address given, it takes the customer's SHIPPING address
+    (the machine is usually where the goods were shipped); the screen shows
+    that address filled in, so the person can change it before saving.
+    """
+    customer, contact = _asset_party(customer_id, contact_id)
+    asset = Asset(
+        territory_id=territory_id,
+        item=_asset_item(item_id),
+        customer=customer,
+        contact=contact,
+        serial_number=_asset_serial(serial_number),
+        created_by_user_id=actor_user_id,
+    )
+    address_given = any((fields.get(part) or "").strip() for part in ASSET_ADDRESS_PARTS)
+    if customer is not None and not address_given:
+        for part in ASSET_ADDRESS_PARTS:
+            setattr(asset, part, getattr(customer, f"shipping_{part}"))
+    _set_asset_fields(asset, fields)
+    asset.save()
+    return asset
+
+
+@tenant_atomic
+def update_asset(*, asset_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> Asset:
+    """
+    Edit an asset. Only the keys given change; `customer_id` / `contact_id`
+    given together or alone re-check the customer rule against what stays.
+    """
+    asset = _get_asset(asset_id)
+    if "item_id" in fields:
+        item_id = fields.pop("item_id")
+        if str(item_id) != str(asset.item_id):
+            asset.item = _asset_item(item_id)
+    if "customer_id" in fields or "contact_id" in fields:
+        asset.customer, asset.contact = _asset_party(
+            fields.pop("customer_id", asset.customer_id),
+            fields.pop("contact_id", asset.contact_id),
+        )
+    if "serial_number" in fields:
+        asset.serial_number = _asset_serial(fields.pop("serial_number"), except_id=asset.id)
+    _set_asset_fields(asset, fields)
+    asset.updated_by_user_id = actor_user_id
+    asset.save()
+    return asset
+
+
+@tenant_atomic
+def delete_asset(*, asset_id: uuid.UUID) -> None:
+    """
+    Delete an asset. Refused while a request names it (`RequestAsset` is
+    PROTECT): refused by name here, never a bare ProtectedError. Visits and
+    plans will refuse it too when they exist.
+    """
+    asset = _get_asset(asset_id)
+    if asset.request_links(manager="all_territories").exists():
+        raise ConflictError(
+            code="asset_on_requests",
+            message=f"A request names {asset.name}, so the asset cannot be deleted. "
+            "Mark it inactive instead.",
+        )
+    asset.delete()
+
+
+# ---------------------------------------------------------------------------
+# Requests (Services, 2026-12-01): a customer's ask for service
+# ---------------------------------------------------------------------------
+
+#: What New / Edit Request may set besides the customer, the assets and the address.
+REQUEST_TEXT_FIELDS = ("summary", "description")
+REQUEST_DATE_FIELDS = ("due_date", "preferred_date")
+REQUEST_CHOICE_FIELDS = {
+    "request_type": RequestType,
+    "priority": RequestPriority,
+    "raised_via": RaisedVia,
+    "preferred_time": PreferredTime,
+}
+
+#: THE ALLOWED MOVES (the owner, 2026-12-01). A finished request can be taken
+#: back: Completed -> In Progress (it was not fixed after all), Cancelled ->
+#: New (the customer asked again).
+REQUEST_MOVES: dict[str, frozenset[str]] = {
+    RequestStatus.NEW: frozenset({RequestStatus.IN_PROGRESS, RequestStatus.CANCELLED}),
+    RequestStatus.IN_PROGRESS: frozenset({RequestStatus.COMPLETED, RequestStatus.CANCELLED}),
+    RequestStatus.COMPLETED: frozenset({RequestStatus.IN_PROGRESS}),
+    RequestStatus.CANCELLED: frozenset({RequestStatus.NEW}),
+}
+
+_OPEN_REQUEST = (RequestStatus.NEW, RequestStatus.IN_PROGRESS)
+
+
+def _get_request(request_id: uuid.UUID | str) -> ServiceRequest:
+    """A request the person may see; another territory's or a colleague's is not found."""
+    service_request = ServiceRequest.objects.filter(id=request_id).first()
+    if service_request is None:
+        raise not_found("Request")
+    return service_request
+
+
+def _request_assets(asset_ids) -> list[Asset]:
+    """The assets named, in the order given, each one the person may see and active."""
+    assets = []
+    for asset_id in dict.fromkeys(str(a) for a in asset_ids or ()):
+        asset = Asset.objects.select_related("customer", "contact").filter(id=asset_id).first()
+        if asset is None:
+            raise not_found("Asset")
+        if asset.status != AssetStatus.ACTIVE:
+            raise InvalidInputError(message=f"{asset.name} is inactive. Mark it active first.")
+        assets.append(asset)
+    return assets
+
+
+def _assert_assets_belong(
+    assets: list[Asset], customer: Customer | None, contact: Contact | None
+) -> None:
+    """
+    A REQUEST IS ABOUT ITS OWN CUSTOMER'S MACHINES: each asset is that customer's.
+    """
+    for asset in assets:
+        if asset.customer_id != customer.id:
+            raise InvalidInputError(message=f"{asset.name} is not {customer.name}'s asset.")
+
+
+def _request_party(customer_id, contact_id, assets: list[Asset]):
+    """
+    The customer: as given; or, when none is given, the first asset's (picking an
+    asset fills the customer, the owner's "pick one thing" rule).
+    """
+    if not customer_id and not contact_id and assets:
+        customer_id, contact_id = assets[0].customer_id, assets[0].contact_id
+    customer, contact = _asset_party(
+        customer_id,
+        contact_id,
+        missing="Choose the customer who asked, or an asset of theirs.",
+    )
+    _assert_assets_belong(assets, customer, contact)
+    return customer, contact
+
+
+def _set_request_fields(service_request: ServiceRequest, fields: dict) -> None:
+    """Text, dates, choices and address parts, as given; other keys are ignored."""
+    for key in REQUEST_TEXT_FIELDS + ASSET_ADDRESS_PARTS:
+        if key in fields:
+            setattr(service_request, key, (fields[key] or "").strip())
+    for key in REQUEST_DATE_FIELDS:
+        if key in fields:
+            setattr(service_request, key, fields[key] or None)
+    for key, choices in REQUEST_CHOICE_FIELDS.items():
+        if key in fields:
+            if fields[key] not in choices.values:
+                raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {fields[key]}.")
+            setattr(service_request, key, fields[key])
+    if not service_request.summary:
+        raise InvalidInputError(message="A request needs a summary.")
+
+
+def _history_entry(*, actor_user_id, to: str, from_: str | None = None, reason: str = "") -> dict:
+    entry = {"at": timezone.now().isoformat(), "by": str(actor_user_id), "to": to}
+    if from_:
+        entry["from"] = from_
+    if reason:
+        entry["reason"] = reason
+    return entry
+
+
+def _link_assets(service_request: ServiceRequest, assets: list[Asset], actor_user_id) -> None:
+    """The request's assets become exactly `assets`."""
+    keep = {asset.id for asset in assets}
+    service_request.request_assets.exclude(asset_id__in=keep).delete()
+    have = set(service_request.request_assets.values_list("asset_id", flat=True))
+    for asset in assets:
+        if asset.id not in have:
+            RequestAsset.objects.create(
+                territory_id=service_request.territory_id,
+                request=service_request,
+                asset=asset,
+                created_by_user_id=actor_user_id,
+            )
+
+
+@tenant_atomic
+def create_request(
+    *,
+    territory_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    customer_id: uuid.UUID | str | None = None,
+    contact_id: uuid.UUID | str | None = None,
+    asset_ids=(),
+    **fields,
+) -> ServiceRequest:
+    """
+    New Request, raised by staff for a customer. With no address given it takes
+    the first asset's, else the customer's shipping address.
+    """
+    assets = _request_assets(asset_ids)
+    customer, contact = _request_party(customer_id, contact_id, assets)
+    service_request = ServiceRequest(
+        territory_id=territory_id,
+        customer=customer,
+        contact=contact,
+        created_by_user_id=actor_user_id,
+    )
+    address_given = any((fields.get(part) or "").strip() for part in ASSET_ADDRESS_PARTS)
+    if not address_given:
+        if assets:
+            source = {part: getattr(assets[0], part) for part in ASSET_ADDRESS_PARTS}
+        elif customer is not None:
+            source = {part: getattr(customer, f"shipping_{part}") for part in ASSET_ADDRESS_PARTS}
+        else:
+            source = {}
+        for part, value in source.items():
+            setattr(service_request, part, value)
+    _set_request_fields(service_request, fields)
+    service_request.request_no = next_number(ServiceRequest, "request_no", "REQ", territory_id)
+    service_request.history = [_history_entry(actor_user_id=actor_user_id, to=RequestStatus.NEW)]
+    service_request.save()
+    _link_assets(service_request, assets, actor_user_id)
+    return service_request
+
+
+@tenant_atomic
+def update_request(*, request_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> ServiceRequest:
+    """
+    Edit an open request (New or In Progress); a Completed or Cancelled one is
+    read only until it is taken back. Only the keys given change; a new
+    customer or asset list re-checks that the assets are the customer's.
+    """
+    service_request = _get_request(request_id)
+    if service_request.status not in _OPEN_REQUEST:
+        raise ConflictError(
+            code="request_closed",
+            message=f"{service_request.request_no} is {service_request.get_status_display()}. "
+            "Take it back to change it.",
+        )
+    if {"customer_id", "contact_id", "asset_ids"} & fields.keys():
+        assets = (
+            _request_assets(fields.pop("asset_ids"))
+            if "asset_ids" in fields
+            else [link.asset for link in service_request.request_assets.select_related("asset")]
+        )
+        customer, contact = _asset_party(
+            fields.pop("customer_id", service_request.customer_id),
+            fields.pop("contact_id", service_request.contact_id),
+            missing="Choose the customer who asked.",
+        )
+        _assert_assets_belong(assets, customer, contact)
+        service_request.customer, service_request.contact = customer, contact
+        _link_assets(service_request, assets, actor_user_id)
+    _set_request_fields(service_request, fields)
+    service_request.updated_by_user_id = actor_user_id
+    service_request.save()
+    return service_request
+
+
+@tenant_atomic
+def set_request_status(
+    *, request_id: uuid.UUID, actor_user_id: uuid.UUID, status: str, reason: str = ""
+) -> ServiceRequest:
+    """
+    Move a request along `REQUEST_MOVES`. Cancelling needs a reason. Each move
+    is written to its history; taking one back clears when it finished.
+    """
+    service_request = _get_request(request_id)
+    current = service_request.status
+    if status not in REQUEST_MOVES.get(current, frozenset()):
+        wanted = RequestStatus(status).label if status in RequestStatus.values else status
+        raise ConflictError(
+            code="invalid_status_move",
+            message=f"{service_request.request_no} is {service_request.get_status_display()}; "
+            f"it cannot become {wanted}.",
+        )
+    reason = (reason or "").strip()
+    if status == RequestStatus.CANCELLED and not reason:
+        raise InvalidInputError(message="Say why the request is cancelled.")
+    now = timezone.now()
+    service_request.status = status
+    service_request.completed_at = now if status == RequestStatus.COMPLETED else None
+    service_request.cancelled_at = now if status == RequestStatus.CANCELLED else None
+    service_request.cancel_reason = reason if status == RequestStatus.CANCELLED else ""
+    service_request.history = [
+        *service_request.history,
+        _history_entry(actor_user_id=actor_user_id, to=status, from_=current, reason=reason),
+    ]
+    service_request.updated_by_user_id = actor_user_id
+    service_request.save()
+    return service_request
+
+
+@tenant_atomic
+def delete_request(*, request_id: uuid.UUID) -> None:
+    """Delete a New request (raised by mistake). Once work has started, cancel it instead."""
+    service_request = _get_request(request_id)
+    if service_request.status != RequestStatus.NEW:
+        raise ConflictError(
+            code="request_not_new",
+            message=f"{service_request.request_no} is {service_request.get_status_display()}. "
+            "Cancel it instead of deleting it.",
+        )
+    service_request.delete()
 
 
 @tenant_atomic

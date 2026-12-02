@@ -36,7 +36,7 @@ from core.organizations.models import (
     Organization,
     OrganizationStatus,
 )
-from products.dms.sales.models import Company, ConfirmedSite, Enquiry
+from products.dms.sales.models import ConfirmedSite, Customer, Enquiry
 from products.dms.site_services.models import ReportAttachment, ServiceReport
 from shared.base_models import (
     NOT_SET,
@@ -244,7 +244,7 @@ class TestARequestStartsUndecided:
 
 def report_at(territory_id: uuid.UUID) -> ServiceReport:
     with territory_scope(None), people_scope(None):
-        customer = Company.objects.create(territory_id=territory_id, name="Company")
+        customer = Customer.objects.create(territory_id=territory_id, name="Customer")
         enquiry = Enquiry.objects.create(
             enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
             territory_id=territory_id,
@@ -294,10 +294,10 @@ class TestThePublicSignLink:
 
         response = APIClient().post(
             self.url(organization, report, "sign/"),
-            {"signature": png, "client_name": "Company"},
+            {"signature": png, "client_name": "Customer"},
             format="json",
         )
 
         assert response.status_code == 200
         with territory_scope(None), people_scope(None):
-            assert ServiceReport.objects.get(pk=report.pk).client_name == "Company"
+            assert ServiceReport.objects.get(pk=report.pk).client_name == "Customer"

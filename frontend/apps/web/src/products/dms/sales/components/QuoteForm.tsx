@@ -8,9 +8,8 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { UNITS } from "../../items/itemWords";
 import type {
-  Enquiry,
+  Customer,
   QuotationItem,
   QuoteType,
   AmcType,
@@ -20,9 +19,16 @@ import {
   useBanks,
   useDealerProfile,
   useProductPresets,
+  useCustomers,
   useEnquiries,
+  useQuotesWithoutEnquiry,
   useSaveQuotation,
 } from "../hooks/useEnquiries";
+import { CustomerPicker } from "./CustomerPicker";
+import { CustomerFormDialog } from "./CustomerFormDialog";
+import { SearchPicker } from "./SearchPicker";
+import { LineItemsCard, emptyLine, lineTotals } from "./LineItemsCard";
+import { PartyCards } from "./PartyCards";
 import { useDialog } from "../../shared/hooks/useDialog";
 import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
@@ -31,15 +37,16 @@ import { formPageStyles as page } from "@xpredict/ui";
 import styles from "./QuoteForm.module.css";
 import { fieldLabel, serverFieldErrors, validateQuote, type FieldErrors } from "./quoteValidation";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
-import { formatDate } from "../../shared/format/date";
 import { VALIDITY_OPTIONS, formatAddress } from "./salesWords";
-import { ItemSearch } from "./SearchSelect";
-import { NewItemDialog } from "../../items/NewItemDialog";
 
 interface QuoteFormProps {
   /** Cancel, the back arrow, and a successful save: back where the person came from. */
   onClose: () => void;
-  enquiryId?: string; // Optional: If missing, show enquiry selector
+  /**
+   * The enquiry the quote is made from (Create quote on the enquiry). Missing: a
+   * DIRECT quote for a customer picked on the form (the owner, 2026-12-02).
+   */
+  enquiryId?: string;
   existingQuoteId?: string; // If provided, we are editing.
   /**
    * The quote types this screen may create; the first is preselected. EVERY
@@ -57,17 +64,6 @@ const QUOTE_TYPE_LABELS: Record<QuoteType, string> = {
   AMC: "AMC Quote",
 };
 
-const EMPTY_ITEM: QuotationItem = {
-  id: "",
-  product_id: null,
-  description: "",
-  hsn: "",
-  unit: "nos",
-  base_price: 0,
-  margin: 0,
-  gst_rate: 18,
-  quantity: 1,
-};
 
 export function QuoteForm({
   onClose,
@@ -85,16 +81,34 @@ export function QuoteForm({
   const { DialogComponent } = useDialog();
   const { membership } = useShellContext();
 
-  const [selectedEnquiryId, setSelectedEnquiryId] = useState(enquiryId || "");
+  // NO ENQUIRY PICKER (the owner, 2026-12-02): a quote OF an enquiry is made
+  // from the enquiry (Create quote there), which hands its id to this page; New
+  // Quote on Quotations is a DIRECT quote, for a customer picked below.
+  const selectedEnquiryId = enquiryId || "";
   const currentEnquiry = enquiries?.find((e) => e.id === selectedEnquiryId);
-  const existingQuote = currentEnquiry?.quotes.find((q) => q.id === existingQuoteId);
+  // A QUOTE WITH NO ENQUIRY (2026-12-02) is found in its own list.
+  const { data: looseQuotes } = useQuotesWithoutEnquiry();
+  const existingQuote =
+    currentEnquiry?.quotes.find((q) => q.id === existingQuoteId) ??
+    (selectedEnquiryId ? undefined : looseQuotes?.find((q) => q.id === existingQuoteId));
+  /** No enquiry: the customer, its contact person and the reference are picked here. */
+  const withoutEnquiry = !selectedEnquiryId;
+
+  // ---- The customer of a quote with no enquiry ----
+  const { data: customers, isFetching: customersRefreshing } = useCustomers();
+  const canAddCustomer = useAccess().can("dms.customer.create");
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [customerTyped, setCustomerTyped] = useState("");
+  const [contactId, setContactId] = useState("");
+  const [contactTyped, setContactTyped] = useState("");
+  const [referenceNo, setReferenceNo] = useState("");
+  // "+ Add new customer" opens New Customer as a DIALOG with the typed name;
+  // the customer it makes is picked once the list has it.
+  const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
+  const [madeCustomerId, setMadeCustomerId] = useState<string | null>(null);
   // SENDING is its own permission (`permissions/0029`): a new quote or a draft
   // saved as sent needs it; a quote already sent stays sent and needs only update.
-  const access = useAccess();
-  const canSend = access.can("dms.quotation.send");
-  // "+ Add new item" on a line (2026-12-01): New Item opens for that line.
-  const canAddItem = access.can("dms.item.create");
-  const [addingItem, setAddingItem] = useState<{ index: number; name: string } | null>(null);
+  const canSend = useAccess().can("dms.quotation.send");
   const canFinalize = canSend || (Boolean(existingQuote) && existingQuote?.status !== "DRAFT");
 
   // ---- Form State ----
@@ -169,6 +183,90 @@ export function QuoteForm({
    * quote and the next revision -- so nobody types them twice. The customer
    * name always comes from the enquiry itself.
    */
+  /**
+   * Picking the customer of a quote with no enquiry fills its "To" block from
+   * the customer (and the contact person, when one is picked): the same
+   * details an enquiry's quote takes from its enquiry. All but the name stay
+   * editable; the quote keeps its own copy.
+   */
+  const fillFromCustomer = (picked: Customer, contact?: Customer["contacts"][number]) => {
+    const person = contact ?? picked.contacts[0];
+    setTitle("Quotation for " + picked.name);
+    setToName(picked.name);
+    setToAddress(formatAddress(picked.billing_address));
+    setToContactPerson(person?.name || "");
+    setToPhone(person?.phone || picked.work_phone || picked.mobile || "");
+    setToEmail(person?.email || picked.email || "");
+    setToGst(picked.gstin || "");
+    setToPan(picked.pan || "");
+    setToState(picked.place_of_supply || picked.billing_address.state || "");
+  };
+
+  const pickCustomer = (picked: Customer) => {
+    if (picked.id !== customer?.id) {
+      setContactId("");
+      setContactTyped("");
+      fillFromCustomer(picked);
+    }
+    setCustomer(picked);
+    setCustomerTyped(picked.name);
+  };
+
+  /** Typing searches; an exact name picks that customer, anything else un-picks. */
+  const typeCustomer = (value: string) => {
+    setCustomerTyped(value);
+    const match = customers?.find((c) => c.name.trim().toLowerCase() === value.trim().toLowerCase());
+    if (match) pickCustomer(match);
+    else {
+      setCustomer(null);
+      setContactId("");
+      setContactTyped("");
+    }
+  };
+
+  const pickContact = (person: Customer["contacts"][number]) => {
+    setContactId(person.id);
+    setContactTyped(person.name);
+    if (customer) fillFromCustomer(customer, person);
+  };
+
+  const typeContact = (value: string) => {
+    setContactTyped(value);
+    const named = (customer?.contacts ?? []).filter(
+      (c) => c.name.trim().toLowerCase() === value.trim().toLowerCase(),
+    );
+    setContactId(named.length === 1 ? named[0]!.id : "");
+  };
+
+  // A customer just made in the New Customer dialog: pick it once the
+  // refreshed list has it (the list first shown may be the cached one).
+  useEffect(() => {
+    if (!madeCustomerId || !customers) return;
+    const made = customers.find((c) => c.id === madeCustomerId);
+    if (!made && customersRefreshing) return;
+    if (made) pickCustomer(made);
+    setMadeCustomerId(null);
+    // Once per made customer: `pickCustomer` changes on every render.
+  }, [madeCustomerId, customers, customersRefreshing]);
+
+  // Editing a quote with no enquiry: its customer and contact person, once loaded.
+  const pickedSavedRef = useRef(false);
+  useEffect(() => {
+    if (pickedSavedRef.current || !existingQuote || existingQuote.enquiry_id || !customers) return;
+    const saved = customers.find((c) => c.id === existingQuote.customer_id);
+    if (saved) {
+      setCustomer(saved);
+      setCustomerTyped(saved.name);
+      const person = saved.contacts.find((c) => c.id === existingQuote.contact_id);
+      setContactId(person?.id ?? "");
+      setContactTyped(person?.name ?? "");
+    } else {
+      setCustomerTyped(existingQuote.customer_name);
+    }
+    setReferenceNo(existingQuote.reference_no ?? "");
+    pickedSavedRef.current = true;
+  }, [existingQuote, customers]);
+
   const fillNewQuoteDetails = (enquiry: typeof currentEnquiry) => {
     const latest = [...(enquiry?.quotes ?? [])].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
     const from = latest?.from_details;
@@ -187,10 +285,13 @@ export function QuoteForm({
     setToAddress(to?.address || formatAddress(enquiry?.customer?.billing_address));
     setToContactPerson(to?.contact_person || enquiry?.contact?.name || "");
     setToPhone(to?.phone || enquiry?.contact?.phone || "");
-    setToEmail(to?.email || "");
-    setToGst(to?.gst || "");
-    setToPan(to?.pan || "");
-    setToState(to?.state || "");
+    // THE CUSTOMER'S TAX DETAILS (2026-12-01): its email, GSTIN, PAN and place of
+    // supply start the quote's "To" block; the quote keeps its own copy.
+    const customer = enquiry?.customer;
+    setToEmail(to?.email || enquiry?.contact?.email || customer?.email || "");
+    setToGst(to?.gst || customer?.gstin || "");
+    setToPan(to?.pan || customer?.pan || "");
+    setToState(to?.state || customer?.place_of_supply || customer?.billing_address.state || "");
 
     setHasAgentCommission(Boolean(enquiry?.agent_name));
     setAgentName(enquiry?.agent_name || "");
@@ -252,7 +353,7 @@ export function QuoteForm({
     setQuoteType(defaultType);
     setQuoteNo(""); // assigned by the server when the quote is saved
     fillNewQuoteDetails(currentEnquiry);
-    setItems([{ ...EMPTY_ITEM, id: window.crypto.randomUUID() }]);
+    setItems([emptyLine()]);
     const defaultBank = banks?.find((b) => b.is_default) || banks?.[0];
     setBankId(defaultBank?.id || "");
     // Validity is its own field now and prints as "Valid Till" (2026-11-30).
@@ -263,23 +364,8 @@ export function QuoteForm({
     initialisedRef.current = true;
   }, [open, existingQuoteId, existingQuote, currentEnquiry, selectedEnquiryId, banks, banksLoading, dealerProfile, profileLoading, defaultType]);
 
-  // Picking a different enquiry in the selector (Quotations page) fills in
-  // that enquiry's details -- the one deliberate refill.
-  const lastEnquiryRef = useRef(selectedEnquiryId);
-  useEffect(() => {
-    if (!open || existingQuoteId || !initialisedRef.current) return;
-    if (lastEnquiryRef.current === selectedEnquiryId || !currentEnquiry) return;
-    lastEnquiryRef.current = selectedEnquiryId;
-    fillNewQuoteDetails(currentEnquiry);
-  }, [open, existingQuoteId, selectedEnquiryId, currentEnquiry]);
-
   // ---- Calculations ----
-  const taxableTotal = items.reduce((sum, item) => sum + item.quantity * item.base_price * (1 + item.margin / 100), 0);
-  const taxTotal = items.reduce(
-    (sum, item) => sum + item.quantity * item.base_price * (1 + item.margin / 100) * (item.gst_rate / 100),
-    0,
-  );
-  const grandTotal = taxableTotal + taxTotal;
+  const { taxable: taxableTotal, grand: grandTotal } = lineTotals(items);
   const commissionAmount = commissionType === "PERCENTAGE"
     ? Math.round((taxableTotal * (commissionRate || 0)) / 100)
     : (commissionRate || 0);
@@ -292,50 +378,13 @@ export function QuoteForm({
   const ourCashInflowAfterCommission = Math.max(0, grandTotal - activeCommission);
 
   // ---- Handlers ----
-  const handleAddItem = () => {
-    setItems([...items, { ...EMPTY_ITEM, id: window.crypto.randomUUID() }]);
-  };
-
-  const handleRemoveItem = (id: string) => {
-    setItems(items.filter((i) => i.id !== id));
-  };
-
-  const handleItemChange = (id: string, field: keyof QuotationItem, value: string | number | null) => {
-    setItems(items.map((i) => (i.id === id ? { ...i, [field]: value } : i)));
-  };
-
-  const applyPreset = (presetId: string, index: number) => {
-    const preset = products?.find((p) => p.id === presetId);
-    if (preset) fillFromItem(preset, index);
-  };
-  /** A line takes an item -- picked from the list, or just made in New Item. */
-  const fillFromItem = (preset: NonNullable<typeof products>[number], index: number) => {
-    const newItems = [...items];
-    const targetItem = newItems[index];
-    if (!targetItem) return;
-    
-    newItems[index] = {
-      ...targetItem,
-      product_id: preset.id,
-      // The item's SALES description (Items, 2026-11-27).
-      description: preset.sales_description,
-      hsn: preset.hsn,
-      // The item's unit (Items, 2026-11-27); the server stores it on the line.
-      unit: preset.unit ?? targetItem.unit,
-      // Base price comes from the catalogue and is locked; margin is the
-      // quote-maker's, so a row keeps whatever margin was already typed.
-      base_price: preset.base_price,
-      gst_rate: preset.gst_rate,
-    };
-    setItems(newItems);
-  };
-
   // ---- Validation: what is missing or wrong, shown on the field itself -----
   const [attempted, setAttempted] = useState(false);
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
   const errorSummaryRef = useRef<HTMLDivElement>(null);
   const draft = () => ({
     enquiryId: selectedEnquiryId || "",
+    customerId: withoutEnquiry ? customer?.id ?? "" : "",
     title, quoteNo, isAmc: quoteType === "AMC", serviceInterval: serviceInterval || "",
     fromName, fromAddress, fromPhone, fromEmail,
     toName, toAddress, toPhone, toEmail,
@@ -343,7 +392,7 @@ export function QuoteForm({
     commission: commissionApplies && hasAgentCommission && agentName.trim() !== ""
       ? { type: commissionType, value: commissionRate || 0 }
       : null,
-    items: items.map((it) => ({ description: it.description, quantity: it.quantity, base_price: it.base_price })),
+    items: items.map((it) => ({ product_id: it.product_id, description: it.description, quantity: it.quantity, base_price: it.base_price })),
   });
   // Re-checked on every render once a save was tried, so a fixed field clears at once.
   const fieldErrors: FieldErrors = attempted ? { ...serverErrors, ...validateQuote(draft()) } : serverErrors;
@@ -365,9 +414,13 @@ export function QuoteForm({
 
     saveQuote.mutate(
       {
-        enquiryId: selectedEnquiryId,
+        enquiryId: selectedEnquiryId || null,
         existingQuoteId,
         body: {
+          // A quote with no enquiry names its customer, contact and reference.
+          ...(withoutEnquiry
+            ? { customer_id: customer?.id ?? null, contact_id: contactId || null, reference_no: referenceNo }
+            : {}),
           title,
           quote_no: quoteNo,
           validity_days: validityDays,
@@ -431,7 +484,7 @@ export function QuoteForm({
           <div>
             <h1 className={page.title}>{existingQuote ? "Edit Quote" : "New Quote"}</h1>
             <p className={page.subtitle}>
-              {currentEnquiry?.customer_name || "Choose what the quote is for"}
+              {currentEnquiry?.customer_name || customer?.name || "Choose what the quote is for"}
             </p>
           </div>
         </div>
@@ -454,8 +507,6 @@ export function QuoteForm({
           <section className={page.card} aria-labelledby="quote-details-title">
           <h2 id="quote-details-title" className={page.cardTitle}>Quote details</h2>
           <div className={styles.grid2}>
-            {/* If no enquiryId is passed via props, allow selection */}
-            
             <div className={styles.field}>
               <label className={styles.label} htmlFor="quote-type">Quote Type</label>
               <select
@@ -520,76 +571,102 @@ export function QuoteForm({
               </span>
             </div>
 
-            {!enquiryId && !existingQuote && (
-              <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
-                <label className={styles.label} htmlFor="quote-reference-enquiry">
-                  Enquiry <span style={{ color: "red" }}>*</span>
-                </label>
-                <select
-                  id="quote-reference-enquiry"
-                  required
-                  className={styles.select}
-                  {...inv("enquiry")}
-                  value={selectedEnquiryId}
-                  onChange={(e) => setSelectedEnquiryId(e.target.value)}
-                >
-                  <option value="" disabled>Select an enquiry...</option>
-                  {/* Only enquiries not closed (a won one takes no new quote), grouped by
-                      customer, newest first. The enquiry number tells a customer's
-                      several enquiries apart; date, contact and remark help recognise them. */}
-                  {groupOpenEnquiries(enquiries ?? []).map(([customer, list]) => (
-                    <optgroup key={customer} label={customer}>
-                      {list.map((enq) => (
-                        <option key={enq.id} value={enq.id}>
-                          {[
-                            enq.enquiry_no,
-                            formatDate(enq.created_at),
-                            enq.contact?.name,
-                            enq.remarks ? `"${enq.remarks}"` : "",
-                          ].filter(Boolean).join(" · ")}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                {msg("enquiry")}
-              </div>
+            {/* A QUOTE WITH NO ENQUIRY (2026-12-02): its customer (required, with
+                "+ Add new customer" in a dialog), one of their contact persons,
+                and a reference typed freely. Picking them fills "To". */}
+            {withoutEnquiry && (
+              <>
+                <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
+                  <label className={styles.label} htmlFor="quote-customer">
+                    Customer <span style={{ color: "red" }}>*</span>
+                  </label>
+                  <div data-field="customer">
+                    <CustomerPicker
+                      inputId="quote-customer"
+                      customers={customers}
+                      value={customerTyped}
+                      selectedId={customer?.id ?? null}
+                      onType={typeCustomer}
+                      onPick={pickCustomer}
+                      onAddNew={canAddCustomer ? (name) => setNewCustomerName(name) : undefined}
+                    />
+                  </div>
+                  {msg("customer")}
+                </div>
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor="quote-contact">
+                    Contact person
+                  </label>
+                  <SearchPicker
+                    items={customer?.contacts ?? []}
+                    value={contactTyped}
+                    selectedId={contactId || null}
+                    onType={typeContact}
+                    onPick={pickContact}
+                    meta={(c) => [c.phone, c.email].filter(Boolean).join(" · ")}
+                    searchText={(c) => [c.phone, c.email].filter(Boolean).join(" ")}
+                    noun={{ one: "contact person", many: "contact persons" }}
+                    inputId="quote-contact"
+                    emptyHint={
+                      !customer
+                        ? "Pick the customer first."
+                        : customer.contacts.length === 0
+                          ? "No contact persons yet: add them on the customer."
+                          : "None picked: the customer's primary contact is used."
+                    }
+                    disabled={!customer}
+                  />
+                </div>
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor="quote-free-reference">
+                    Reference
+                  </label>
+                  <input
+                    id="quote-free-reference"
+                    className={styles.input}
+                    maxLength={50}
+                    value={referenceNo}
+                    onChange={(e) => setReferenceNo(e.target.value)}
+                    placeholder="e.g. the customer's PO or your own reference"
+                  />
+                </div>
+              </>
             )}
 
-            {/* AMC FIELDS: on for an AMC, greyed for a Standard quote (2026-11-28). */}
+            {/* AMC FIELDS: shown only for an AMC quote (the owner, 2026-12-02; were
+                greyed for a Standard one). */}
+            {quoteType === "AMC" && (
               <>
                 <div className={styles.field}>
                   <label className={styles.label} htmlFor="quote-amc-type">AMC Type</label>
                   <select
                     id="quote-amc-type"
                     className={styles.select}
-                    value={quoteType === "AMC" ? amcType : ""}
+                    value={amcType}
                     onChange={(e) => setAmcType(e.target.value as AmcType)}
-                    disabled={quoteType !== "AMC"}
                   >
-                    {quoteType !== "AMC" && <option value="">Not an AMC</option>}
                     <option value="COMPREHENSIVE">Comprehensive</option>
                     <option value="NON_COMPREHENSIVE">Non-Comprehensive</option>
                   </select>
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label} htmlFor="quote-service-interval">
-                    Service Interval {quoteType === "AMC" && <span style={{ color: "red" }}>*</span>}
+                    Service Interval <span style={{ color: "red" }}>*</span>
                   </label>
                   <input
                     id="quote-service-interval"
-                    required={quoteType === "AMC"}
+                    required
                     className={styles.input}
                     {...inv("service_interval")}
-                    value={quoteType === "AMC" ? serviceInterval : ""}
+                    value={serviceInterval}
                     onChange={(e) => setServiceInterval(e.target.value)}
-                    placeholder={quoteType === "AMC" ? "e.g. 3 Months" : "Not an AMC"}
-                    disabled={quoteType !== "AMC"}
+                    placeholder="e.g. 3 Months"
                   />
                   {msg("service_interval")}
                 </div>
               </>
-            
+            )}
+
             <div className={styles.field} style={{ gridColumn: "1 / -1" }}>
               <label className={styles.label}>
                               Quote Title <span style={{ color: "red" }}>*</span>
@@ -606,276 +683,63 @@ export function QuoteForm({
           </div>
           </section>
 
-          <div className={page.cards}>
-            {/* From Details */}
-            <div className={page.card}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h3 className={page.cardTitle}>From (Our Details)</h3>
-                <span style={{ fontSize: "0.72rem", color: "var(--color-text-3, #64748b)" }}>From Dealership Profile</span>
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Company Name <span style={{ color: "red" }}>*</span>
-                </label>
-                <input {...inv("from_details.company_name")} required className={styles.input} value={fromName} onChange={(e) => setFromName(e.target.value)} />
-                {msg("from_details.company_name")}
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>Phone Number</label>
-                  <input {...inv("from_details.phone")} className={styles.input} value={fromPhone} onChange={(e) => setFromPhone(e.target.value)} placeholder="e.g. 9876543210" />
-                  {msg("from_details.phone")}
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>Email Address</label>
-                  <input {...inv("from_details.email")} type="email" className={styles.input} value={fromEmail} onChange={(e) => setFromEmail(e.target.value)} placeholder="e.g. info@company.com" />
-                  {msg("from_details.email")}
-                </div>
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>State</label>
-                <input className={styles.input} value={fromState} onChange={(e) => setFromState(e.target.value)} placeholder="e.g. Karnataka" />
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Address <span style={{ color: "red" }}>*</span>
-                </label>
-                <textarea {...inv("from_details.address")} required className={styles.textarea} value={fromAddress} onChange={(e) => setFromAddress(e.target.value)} style={{ minHeight: "50px" }} />
-                {msg("from_details.address")}
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>Our GSTIN</label>
-                  <input className={styles.input} value={fromGst} onChange={(e) => setFromGst(e.target.value)} placeholder="29AAAAA0000A1Z5" />
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>Our PAN</label>
-                  <input className={styles.input} value={fromPan} onChange={(e) => setFromPan(e.target.value)} placeholder="AAAAA0000A" />
-                </div>
-              </div>
-            </div>
+          {/* FROM / TO: the cards shared with the sales order page (2026-12-02). */}
+          <PartyCards
+            from={{
+              company_name: fromName,
+              phone: fromPhone,
+              email: fromEmail,
+              state: fromState,
+              address: fromAddress,
+              gst: fromGst,
+              pan: fromPan,
+            }}
+            to={{
+              company_name: toName,
+              contact_person: toContactPerson,
+              phone: toPhone,
+              email: toEmail,
+              state: toState,
+              address: toAddress,
+              gst: toGst,
+              pan: toPan,
+            }}
+            onFrom={(patch) => {
+              if (patch.company_name !== undefined) setFromName(patch.company_name);
+              if (patch.phone !== undefined) setFromPhone(patch.phone);
+              if (patch.email !== undefined) setFromEmail(patch.email);
+              if (patch.state !== undefined) setFromState(patch.state);
+              if (patch.address !== undefined) setFromAddress(patch.address);
+              if (patch.gst !== undefined) setFromGst(patch.gst);
+              if (patch.pan !== undefined) setFromPan(patch.pan);
+            }}
+            onTo={(patch) => {
+              if (patch.contact_person !== undefined) setToContactPerson(patch.contact_person);
+              if (patch.phone !== undefined) setToPhone(patch.phone);
+              if (patch.email !== undefined) setToEmail(patch.email);
+              if (patch.state !== undefined) setToState(patch.state);
+              if (patch.address !== undefined) setToAddress(patch.address);
+              if (patch.gst !== undefined) setToGst(patch.gst);
+              if (patch.pan !== undefined) setToPan(patch.pan);
+            }}
+            toNameTitle={
+              withoutEnquiry
+                ? "The customer's name. Pick another customer above to change it."
+                : "Comes from the enquiry. Change the customer on the enquiry itself."
+            }
+            invalid={inv}
+            message={msg}
+          />
 
-            {/* To Details */}
-            <div className={page.card}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <h3 className={page.cardTitle}>To (Company / Contact)</h3>
-                <span style={{ fontSize: "0.72rem", color: "var(--color-text-3, #64748b)" }}>Name from the enquiry · other details editable</span>
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Company / Contact Name <span style={{ color: "red" }}>*</span>
-                </label>
-                <input
-                  {...inv("to_details.company_name")}
-                  required
-                  readOnly
-                  className={styles.input}
-                  value={toName}
-                  title="Comes from the enquiry. Change the customer on the enquiry itself."
-                  style={{ background: "var(--color-surface-alt, #f1f5f9)", cursor: "not-allowed" }}
-                />
-                {msg("to_details.company_name")}
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>Contact Person</label>
-                  <input className={styles.input} value={toContactPerson} onChange={(e) => setToContactPerson(e.target.value)} placeholder="e.g. Ramesh" />
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>Phone Number</label>
-                  <input {...inv("to_details.phone")} className={styles.input} value={toPhone} onChange={(e) => setToPhone(e.target.value)} placeholder="e.g. 9876543210" />
-                  {msg("to_details.phone")}
-                </div>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>Email Address</label>
-                  <input {...inv("to_details.email")} type="email" className={styles.input} value={toEmail} onChange={(e) => setToEmail(e.target.value)} placeholder="e.g. client@domain.com" />
-                  {msg("to_details.email")}
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>State / Place of Supply</label>
-                  <input className={styles.input} value={toState} onChange={(e) => setToState(e.target.value)} placeholder="e.g. Karnataka" />
-                </div>
-              </div>
-              <div className={styles.field}>
-                <label className={styles.label}>
-                  Billing Address <span style={{ color: "red" }}>*</span>
-                </label>
-                <textarea {...inv("to_details.address")} required className={styles.textarea} value={toAddress} onChange={(e) => setToAddress(e.target.value)} style={{ minHeight: "50px" }} />
-                {msg("to_details.address")}
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" }}>
-                <div className={styles.field}>
-                  <label className={styles.label}>
-                    Customer GSTIN <span style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 400 }}>(Optional for B2B)</span>
-                  </label>
-                  <input className={styles.input} value={toGst} onChange={(e) => setToGst(e.target.value.toUpperCase())} placeholder="e.g. 29ABCDE1234F1Z5" />
-                </div>
-                <div className={styles.field}>
-                  <label className={styles.label}>
-                    Customer PAN <span style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 400 }}>(Optional)</span>
-                  </label>
-                  <input className={styles.input} value={toPan} onChange={(e) => setToPan(e.target.value.toUpperCase())} placeholder="e.g. ABCDE1234F" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Items */}
-          <div className={page.card}>
-            <div className={page.cardHeader}>
-              <h3 className={page.cardTitle}>Items</h3>
-              <button type="button" className={page.btnSecondary} onClick={handleAddItem}>
-                + Add Item
-              </button>
-            </div>
-
-            <div className={styles.tableWrapper}>
-              <table className={styles.itemsTable}>
-                <thead>
-                  <tr>
-                    <th>Item / Description</th>
-                    <th style={{ width: "80px" }}>Qty</th>
-                    <th style={{ width: "90px" }}>Unit</th>
-                    <th style={{ width: "120px" }}>Base (₹)</th>
-                    <th style={{ width: "80px" }}>Margin %</th>
-                    <th style={{ width: "80px" }}>Tax %</th>
-                    <th style={{ width: "120px", textAlign: "right" }}>Total</th>
-                    <th style={{ width: "40px" }}></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item, index) => (
-                    <tr key={item.id}>
-                      <td>
-                        <div style={{ display: "flex", gap: "8px", flexDirection: "column" }}>
-                          {/* DMS -> Items (2026-11-27): code · name, every sellable
-                              item for any quote type (the server sends only active
-                              items with sales information on) -- SEARCHABLE
-                              (the owner, 2026-12-01). */}
-                          <ItemSearch
-                            aria-label={`Item of line ${String(index + 1)}`}
-                            items={products}
-                            selectedId={item.product_id}
-                            onPick={(id) => applyPreset(id, index)}
-                            onAddNew={
-                              canAddItem ? (name) => setAddingItem({ index, name }) : undefined
-                            }
-                          />
-                          <input
-                            required
-                            className={styles.input}
-                            {...inv(`items.${index}.description`)}
-                            value={item.description}
-                            onChange={(e) => handleItemChange(item.id, "description", e.target.value)}
-                            placeholder="Custom description..."
-                          />
-                          {msg(`items.${index}.description`)}
-                        </div>
-                      </td>
-                      <td>
-                        <input
-                          required
-                          type="number"
-                          min="1"
-                          className={styles.input}
-                          {...inv(`items.${index}.quantity`)}
-                          value={item.quantity === 0 ? "" : item.quantity}
-                          placeholder="1"
-                          onChange={(e) => handleItemChange(item.id, "quantity", e.target.value === "" ? 0 : parseInt(e.target.value) || 0)}
-                        />
-                        {msg(`items.${index}.quantity`)}
-                      </td>
-                      <td>
-                        <select
-                          className={styles.select}
-                          aria-label={`Unit of line ${String(index + 1)}`}
-                          value={item.unit || ""}
-                          onChange={(e) => handleItemChange(item.id, "unit", e.target.value)}
-                        >
-                          {!item.unit && <option value="">—</option>}
-                          {UNITS.map((unit) => (
-                            <option key={unit} value={unit}>
-                              {unit}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <input
-                          required
-                          type="number"
-                          min="0"
-                          className={styles.input}
-                          {...inv(`items.${index}.base_price`)}
-                          value={item.base_price === 0 ? "" : item.base_price}
-                          placeholder="0"
-                          readOnly={Boolean(item.product_id)}
-                          style={item.product_id ? { background: "var(--color-surface-2, #f1f5f9)", cursor: "not-allowed" } : undefined}
-                          title={item.product_id ? "Base price comes from the product catalogue and cannot be changed here" : undefined}
-                          onChange={(e) => handleItemChange(item.id, "base_price", e.target.value === "" ? 0 : parseFloat(e.target.value) || 0)}
-                        />
-                        {msg(`items.${index}.base_price`)}
-                      </td>
-                      <td>
-                        <input
-                          required
-                          type="number"
-                          min="0"
-                          className={styles.input}
-                          value={item.margin === 0 ? "" : item.margin}
-                          placeholder="0"
-                          onChange={(e) => handleItemChange(item.id, "margin", e.target.value === "" ? 0 : parseFloat(e.target.value) || 0)}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          required
-                          type="number"
-                          min="0"
-                          max="100"
-                          className={styles.input}
-                          value={item.gst_rate === 0 ? "" : item.gst_rate}
-                          placeholder="0"
-                          onChange={(e) => handleItemChange(item.id, "gst_rate", e.target.value === "" ? 0 : parseFloat(e.target.value) || 0)}
-                        />
-                      </td>
-                      <td style={{ textAlign: "right", fontWeight: 600 }}>
-                        {((item.quantity * item.base_price * (1 + item.margin / 100)) * (1 + item.gst_rate / 100)).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className={styles.btnIconDanger}
-                          onClick={() => handleRemoveItem(item.id)}
-                          disabled={items.length === 1}
-                        >
-                          <TrashIcon />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className={styles.totals}>
-              <div className={styles.totalRow}>
-                <span>Subtotal (taxable)</span>
-                <span>₹ {taxableTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
-              </div>
-              <div className={styles.totalRow}>
-                <span>GST</span>
-                <span>₹ {taxTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
-              </div>
-              <div className={`${styles.totalRow} ${styles.grandTotal}`}>
-                <span>Grand total</span>
-                <span>₹ {grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
-              </div>
-
-            </div>
-          </div>
+          {/* LINE ITEMS: the table shared with the sales order page (2026-12-02). */}
+          <LineItemsCard
+            lines={items}
+            onChange={setItems}
+            products={products}
+            idPrefix="quote-item"
+            invalid={inv}
+            message={msg}
+          />
 
           <div className={page.cards}>
             {/* Bank Details */}
@@ -1051,42 +915,15 @@ export function QuoteForm({
           </button>
       </footer>
       <DialogComponent />
-      {addingItem && (
-        <NewItemDialog
-          initialName={addingItem.name}
-          onClose={() => setAddingItem(null)}
-          onSaved={(saved) => {
-            // The new item is the line's, and is in Items for next time.
-            fillFromItem(saved, addingItem.index);
-            setAddingItem(null);
-          }}
-        />
-      )}
+      <CustomerFormDialog
+        initialName={newCustomerName}
+        onClose={() => setNewCustomerName(null)}
+        onSaved={(saved) => {
+          setNewCustomerName(null);
+          setMadeCustomerId(saved.id);
+        }}
+      />
     </div>
   );
 }
 
-
-function TrashIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <path d="M3 6h18" />
-      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-    </svg>
-  );
-}
-
-/** Enquiries not closed, grouped by customer name; customers and their enquiries newest first. */
-function groupOpenEnquiries(enquiries: readonly Enquiry[]): [string, Enquiry[]][] {
-  const open = enquiries
-    .filter((e) => e.status !== "CLOSED")
-    .slice()
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const groups = new Map<string, Enquiry[]>();
-  for (const e of open) {
-    const list = groups.get(e.customer_name);
-    if (list) list.push(e);
-    else groups.set(e.customer_name, [e]);
-  }
-  return [...groups.entries()];
-}
