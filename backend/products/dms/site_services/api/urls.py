@@ -10,6 +10,7 @@ from .views import (
     PublicServiceReportSignView,
     PublicServiceReportView,
     RequestChoicesView,
+    RequestConvertView,
     RequestDetailView,
     RequestListView,
     RequestStatusView,
@@ -25,6 +26,10 @@ from .views import (
     VisitRescheduleView,
     WaterReportDetailView,
     WaterReportListCreateView,
+    WorkOrderChoicesView,
+    WorkOrderDetailView,
+    WorkOrderListView,
+    WorkOrderStatusView,
 )
 
 app_name = "dms_site_services"
@@ -39,6 +44,20 @@ urlpatterns = [
     path("requests/choices/<str:kind>/", RequestChoicesView.as_view(), name="request-choices"),
     path("requests/<uuid:pk>/", RequestDetailView.as_view(), name="request-detail"),
     path("requests/<uuid:pk>/status/", RequestStatusView.as_view(), name="request-status"),
+    path("requests/<uuid:pk>/convert/", RequestConvertView.as_view(), name="request-convert"),
+    # Work orders (Services -> Work Orders, 2026-12-02)
+    path("work-orders/", WorkOrderListView.as_view(), name="work-order-list"),
+    path(
+        "work-orders/choices/<str:kind>/",
+        WorkOrderChoicesView.as_view(),
+        name="work-order-choices",
+    ),
+    path("work-orders/<uuid:pk>/", WorkOrderDetailView.as_view(), name="work-order-detail"),
+    path(
+        "work-orders/<uuid:pk>/status/",
+        WorkOrderStatusView.as_view(),
+        name="work-order-status",
+    ),
 
     # Sites
     path("sites/", SiteListView.as_view(), name="site-list"),

@@ -23,6 +23,8 @@ from ..models import (
     ServiceSchedule,
     SiteServiceProfile,
     WaterReport,
+    WorkOrder,
+    WorkOrderStatus,
 )
 
 
@@ -486,6 +488,8 @@ class RequestRecordSerializer(serializers.ModelSerializer):
     is_overdue = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
+    # ITS WORK ORDER (2026-12-02): the live one (not cancelled), if any.
+    work_order = serializers.SerializerMethodField()
 
     class Meta:
         model = ServiceRequest
@@ -511,12 +515,20 @@ class RequestRecordSerializer(serializers.ModelSerializer):
             "cancelled_at",
             "cancel_reason",
             "history",
+            "work_order",
             "territory_id",
             "created_by_name",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_work_order(self, obj: ServiceRequest) -> dict | None:
+        live = [wo for wo in obj.work_orders.all() if wo.status != WorkOrderStatus.CANCELLED]
+        if not live:
+            return None
+        wo = live[0]
+        return {"id": str(wo.id), "wo_no": wo.wo_no, "status": wo.status}
 
     def get_customer(self, obj: ServiceRequest) -> dict | None:
         customer = obj.customer
@@ -549,6 +561,171 @@ class RequestRecordSerializer(serializers.ModelSerializer):
         return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
 
     def get_created_by_name(self, obj: ServiceRequest) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
+class WorkOrderLineSerializer(serializers.Serializer):
+    """
+    A service or part sent with a work order: the quote's line shape. The
+    item's name is the server's; "an item or a description" and the catalogue
+    price are the services' rules.
+    """
+
+    product_id = serializers.UUIDField(required=False, allow_null=True)
+    description = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
+    hsn = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    unit = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    base_price = serializers.DecimalField(max_digits=12, decimal_places=2, default=0)
+    margin = serializers.DecimalField(max_digits=5, decimal_places=2, default=0)
+    gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, default=18)
+    quantity = serializers.IntegerField(min_value=1, default=1)
+
+
+class WorkOrderWriteSerializer(serializers.Serializer):
+    """
+    New Work Order / Edit work order. Shape only: "the assets are the
+    customer's", "a converted one keeps its customer" and the status rules are
+    the services'. The address comes back FLAT; `asset_ids` and `items` replace
+    their lists.
+    """
+
+    summary = serializers.CharField(max_length=255, allow_blank=True)
+    description = serializers.CharField(required=False, allow_blank=True)
+    work_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
+    priority = serializers.ChoiceField(choices=RequestPriority.choices, required=False)
+    customer_id = serializers.UUIDField(required=False, allow_null=True)
+    contact_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    street1 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    street2 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    state = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    zip_code = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    country = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    due_date = serializers.DateField(required=False, allow_null=True)
+    preferred_date = serializers.DateField(required=False, allow_null=True)
+    preferred_time = serializers.ChoiceField(choices=PreferredTime.choices, required=False)
+    items = WorkOrderLineSerializer(many=True, required=False)
+
+
+class WorkOrderStatusSerializer(serializers.Serializer):
+    """Move a work order along: In Progress, Completed, Cancelled (with a reason), or back."""
+
+    status = serializers.ChoiceField(choices=WorkOrderStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class WorkOrderRecordSerializer(serializers.ModelSerializer):
+    """
+    A work order on Services -> Work Orders: the job, whose it is, where, its
+    request, its services & parts with their amounts, and its history.
+    `is_overdue` is worked out on every read (an open one past its due date,
+    on India's date).
+    """
+
+    request = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    contact = serializers.SerializerMethodField()
+    party_name = serializers.CharField(read_only=True)
+    assets = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
+    amount = serializers.SerializerMethodField()
+    is_overdue = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WorkOrder
+        fields = [
+            "id",
+            "wo_no",
+            "request",
+            "summary",
+            "description",
+            "work_type",
+            "priority",
+            "customer",
+            "contact",
+            "party_name",
+            "assets",
+            "address",
+            "due_date",
+            "preferred_date",
+            "preferred_time",
+            "items",
+            "amount",
+            "status",
+            "is_overdue",
+            "completed_at",
+            "cancelled_at",
+            "cancel_reason",
+            "history",
+            "territory_id",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_request(self, obj: WorkOrder) -> dict | None:
+        req = obj.request
+        return {"id": str(req.id), "request_no": req.request_no} if req else None
+
+    def get_customer(self, obj: WorkOrder) -> dict:
+        return {"id": str(obj.customer.id), "name": obj.customer.name}
+
+    def get_contact(self, obj: WorkOrder) -> dict | None:
+        contact = obj.contact
+        return {"id": str(contact.id), "name": contact.name} if contact else None
+
+    def get_assets(self, obj: WorkOrder) -> list[dict]:
+        return [
+            {
+                "id": str(link.asset.id),
+                "name": link.asset.name,
+                "serial_number": link.asset.serial_number or "",
+                "item_name": link.asset.item.name,
+            }
+            for link in obj.work_order_assets.all()
+        ]
+
+    def get_address(self, obj: WorkOrder) -> dict:
+        return {part: getattr(obj, part) for part in ASSET_ADDRESS_PARTS}
+
+    def get_items(self, obj: WorkOrder) -> list[dict]:
+        return [
+            {
+                "id": str(line.id),
+                "product_id": str(line.product_id) if line.product_id else None,
+                "item_name": line.item_name,
+                "description": line.description,
+                "hsn": line.hsn_code,
+                "unit": line.unit,
+                "base_price": float(line.locked_base_price),
+                "margin": float(line.locked_margin),
+                "gst_rate": float(line.locked_gst_rate),
+                "quantity": line.quantity,
+                "total_amount": float(line.total_amount),
+            }
+            for line in obj.items.all()
+        ]
+
+    def get_amount(self, obj: WorkOrder) -> float:
+        return float(sum((line.total_amount for line in obj.items.all()), 0))
+
+    def get_is_overdue(self, obj: WorkOrder) -> bool:
+        open_ = obj.status in (WorkOrderStatus.NEW, WorkOrderStatus.IN_PROGRESS)
+        return bool(open_ and obj.due_date and obj.due_date < quote_today())
+
+    def get_history(self, obj: WorkOrder) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj: WorkOrder) -> str:
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 

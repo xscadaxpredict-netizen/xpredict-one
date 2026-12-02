@@ -147,6 +147,24 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ),
     ("dms.request.delete", "dms", "services", "Requests", "Delete a new service request"),
     ("dms.request.cancel", "dms", "services", "Requests", "Cancel a service request"),
+    # Services -> Work Orders (`permissions/0035`, 2026-12-02): owner only at first.
+    ("dms.work_order.view", "dms", "services", "Work Orders", "See work orders"),
+    (
+        "dms.work_order.create",
+        "dms",
+        "services",
+        "Work Orders",
+        "Create a work order, or convert a request",
+    ),
+    (
+        "dms.work_order.update",
+        "dms",
+        "services",
+        "Work Orders",
+        "Edit a work order and move it along",
+    ),
+    ("dms.work_order.delete", "dms", "services", "Work Orders", "Delete a new work order"),
+    ("dms.work_order.cancel", "dms", "services", "Work Orders", "Cancel a work order"),
     # --- DMS on the section tree (`permissions/0029`, 2026-11-28): what the
     # Sales screens do and nothing checked separately before.
     ("dms.dashboard.view", "dms", "home", "Dashboard", "See the dashboard"),
@@ -384,6 +402,11 @@ _OWNER_ONLY = [
     "dms.request.update",
     "dms.request.delete",
     "dms.request.cancel",
+    "dms.work_order.view",
+    "dms.work_order.create",
+    "dms.work_order.update",
+    "dms.work_order.delete",
+    "dms.work_order.cancel",
 ]
 
 _DMS_READS = [

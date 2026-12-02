@@ -10,10 +10,18 @@ from rest_framework.views import APIView
 
 from core.api import TenantAPIView
 from core.organizations.selectors import dms_people_for_territory, permissions_for
+from products.dms.sales.api.serializers import ProductPresetReadSerializer
 from shared.base_models import people_scope, territory_scope
 
 from .. import selectors, services
-from ..models import Asset, RequestStatus, ServiceReport, ServiceRequest
+from ..models import (
+    Asset,
+    RequestStatus,
+    ServiceReport,
+    ServiceRequest,
+    WorkOrder,
+    WorkOrderStatus,
+)
 from .serializers import (
     AssetContactChoiceSerializer,
     AssetCustomerChoiceSerializer,
@@ -35,6 +43,9 @@ from .serializers import (
     VisitCancelSerializer,
     VisitRescheduleSerializer,
     WaterReportReadSerializer,
+    WorkOrderRecordSerializer,
+    WorkOrderStatusSerializer,
+    WorkOrderWriteSerializer,
 )
 
 #: Holding either of these means managing visits: seeing every visit in the
@@ -698,6 +709,150 @@ class RequestChoicesView(TenantAPIView):
         "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
         "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer),
         "contact": (selectors.asset_contact_choices, AssetContactChoiceSerializer),
+    }
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind not in self.PICKERS:
+            raise NotFound("No such picker.")
+        choose, serializer = self.PICKERS[kind]
+        rows = choose(search=request.query_params.get("search", "").strip())
+        return Response(serializer(rows, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# Work orders (Services -> Work Orders, 2026-12-02)
+# ---------------------------------------------------------------------------
+
+
+class WorkOrderListView(TenantAPIView):
+    """
+    Services -> Work Orders. GET: the list (`search`, `status`, `customer_id`,
+    `asset_id`, `request_id`). POST: a work order made DIRECTLY (no request),
+    filed where the person files.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.work_order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.work_order.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_work_orders(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            customer_id=params.get("customer_id") or None,
+            asset_id=params.get("asset_id") or None,
+            request_id=params.get("request_id") or None,
+        )
+        return Response(WorkOrderRecordSerializer(rows, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = WorkOrderWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_work_order(
+            territory_id=self.home_for(WorkOrder),
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_work_order(work_order_id=made.id)
+        return Response(WorkOrderRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class WorkOrderDetailView(TenantAPIView):
+    """One work order: GET, PATCH (only what is sent; open ones only), DELETE (New only)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.work_order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.work_order.update"],
+        "DELETE": ["dms.work_order.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_work_order(work_order_id=pk)
+        if not record:
+            raise NotFound("Work order not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(WorkOrderRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = WorkOrderWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_work_order(
+            work_order_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(WorkOrderRecordSerializer(self._record(pk)).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_work_order(work_order_id=pk, actor_user_id=request.user.id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WorkOrderStatusView(TenantAPIView):
+    """
+    POST {status, reason}: move a work order along (by hand until appointments
+    exist). Cancelling needs `dms.work_order.cancel`; every other move
+    `dms.work_order.update` -- which one depends on what is sent, so it is
+    checked here, beside the page's `view`. Its request follows.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.work_order.view"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_work_order(work_order_id=pk):
+            raise NotFound("Work order not found.")
+        payload = WorkOrderStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        wanted = payload.validated_data["status"]
+        self.require_permissions(
+            "dms.work_order.cancel"
+            if wanted == WorkOrderStatus.CANCELLED
+            else "dms.work_order.update"
+        )
+        services.set_work_order_status(
+            work_order_id=pk,
+            actor_user_id=request.user.id,
+            status=wanted,
+            reason=payload.validated_data["reason"],
+        )
+        return Response(
+            WorkOrderRecordSerializer(selectors.get_work_order(work_order_id=pk)).data
+        )
+
+
+class RequestConvertView(TenantAPIView):
+    """
+    POST: CONVERT a request TO A WORK ORDER (2026-12-02). Seeing the request
+    (`dms.request.view`) and creating work orders (`dms.work_order.create`).
+    Answers with the new work order, which the screen opens.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.request.view", "dms.work_order.create"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_request(request_id=pk):
+            raise NotFound("Request not found.")
+        made = services.convert_request_to_work_order(request_id=pk, actor_user_id=request.user.id)
+        record = selectors.get_work_order(work_order_id=made.id)
+        return Response(WorkOrderRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class WorkOrderChoicesView(TenantAPIView):
+    """
+    The work order form's pickers: `kind` = asset | customer | contact | item,
+    `search`. On `dms.work_order.view`: whoever makes work orders may not hold
+    the asset, customer or request permissions.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.work_order.view"]
+
+    PICKERS: ClassVar[dict] = {
+        "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
+        "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer),
+        "contact": (selectors.asset_contact_choices, AssetContactChoiceSerializer),
+        "item": (selectors.work_order_item_choices, ProductPresetReadSerializer),
     }
 
     def get(self, request: Request, org_slug: str, kind: str) -> Response:

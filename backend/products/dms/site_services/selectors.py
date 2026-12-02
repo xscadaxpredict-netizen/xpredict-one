@@ -35,6 +35,8 @@ from .models import (
     ServiceRequest,
     ServiceSchedule,
     WaterReport,
+    WorkOrder,
+    WorkOrderStatus,
 )
 
 # ---------------------------------------------------------------------------
@@ -99,7 +101,7 @@ def list_requests(
     """
     qs = (
         ServiceRequest.objects.select_related("customer", "contact")
-        .prefetch_related("request_assets__asset__item")
+        .prefetch_related("request_assets__asset__item", "work_orders")
         .order_by("-created_at")
     )
     if status in RequestStatus.values:
@@ -126,6 +128,64 @@ def list_requests(
 
 def get_request(*, request_id: uuid.UUID | str) -> ServiceRequest | None:
     return list_requests().filter(id=request_id).first()
+
+
+def list_work_orders(
+    *,
+    search: str = "",
+    status: str = "",
+    customer_id: uuid.UUID | str | None = None,
+    asset_id: uuid.UUID | str | None = None,
+    request_id: uuid.UUID | str | None = None,
+) -> QuerySet[WorkOrder]:
+    """
+    Services -> Work Orders (2026-12-02): every work order the person may see
+    (both walls are the manager's), newest first, with its customer, request,
+    assets and lines. `status` narrows it ("" = all); `search` matches the
+    number, summary, customer, contact, the request's number, an asset's name
+    or serial number, or the city.
+    """
+    qs = (
+        WorkOrder.objects.select_related("customer", "contact", "request")
+        .prefetch_related("work_order_assets__asset__item", "items")
+        .order_by("-created_at")
+    )
+    if status in WorkOrderStatus.values:
+        qs = qs.filter(status=status)
+    if customer_id:
+        qs = qs.filter(customer_id=customer_id)
+    if asset_id:
+        qs = qs.filter(work_order_assets__asset_id=asset_id)
+    if request_id:
+        qs = qs.filter(request_id=request_id)
+    if search:
+        qs = qs.filter(
+            Q(wo_no__icontains=search)
+            | Q(summary__icontains=search)
+            | Q(customer__name__icontains=search)
+            | Q(contact__first_name__icontains=search)
+            | Q(contact__last_name__icontains=search)
+            | Q(request__request_no__icontains=search)
+            | Q(work_order_assets__asset__name__icontains=search)
+            | Q(work_order_assets__asset__serial_number__icontains=search)
+            | Q(city__icontains=search)
+        ).distinct()
+    return qs
+
+
+def get_work_order(*, work_order_id: uuid.UUID | str) -> WorkOrder | None:
+    return list_work_orders().filter(id=work_order_id).first()
+
+
+def work_order_item_choices(*, search: str = "") -> QuerySet[ProductCatalog]:
+    """
+    The work order's services & parts picker: active items with Sales
+    information on (the quote's rule), that the person may see.
+    """
+    qs = ProductCatalog.objects.filter(is_active=True, is_sellable=True).order_by("name")
+    if search:
+        qs = qs.filter(Q(name__icontains=search) | Q(item_code__icontains=search))
+    return qs[:PICKER_LIMIT]
 
 
 def request_asset_choices(*, search: str = "") -> QuerySet[Asset]:
