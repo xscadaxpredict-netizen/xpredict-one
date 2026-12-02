@@ -11,12 +11,13 @@
  * fills its details, which stay editable. An enquiry and a quote are tied to an
  * order only by converting the quote (Quotations -> Convert to sales order).
  *
- * Each line's item is searched and picked as on a quote, with "+ Add new item"
- * in a dialog; a catalogue item's price is the catalogue's. A line needs an item
- * or a description. A confirmed or void order is a record and opens no form.
+ * THE LINES ARE THE QUOTE'S TABLE (`LineItemsCard`, the owner, 2026-12-02):
+ * item searched and picked ("+ Add new item" in a dialog), Qty, Unit, Base,
+ * Margin, Tax, Total, and the totals under it. A line needs an item or a
+ * description. A confirmed or void order is a record and opens no form.
  */
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
@@ -26,7 +27,7 @@ import { useAccess } from "../../../../shell/access";
 import type {
   AmcType,
   Customer,
-  ProductPreset,
+  QuotationItem,
   QuoteType,
   SalesOrder,
   SalesOrderUpdate,
@@ -39,25 +40,11 @@ import {
 import { useCustomers, useProductPresets } from "../hooks/useEnquiries";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { safeBack } from "../quoteFormPath";
-import { formatAddress, money } from "../components/salesWords";
+import { formatAddress } from "../components/salesWords";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
 import { SearchPicker } from "../components/SearchPicker";
-import { ItemFormDialog } from "../../items/ItemFormDialog";
-
-interface Line {
-  key: string;
-  product_id: string | null;
-  /** The item's name as the line was written (2026-12-02); blank on a custom line. */
-  item_name: string;
-  description: string;
-  hsn: string;
-  unit: string;
-  base_price: number;
-  margin: number;
-  gst_rate: number;
-  quantity: number;
-}
+import { LineItemsCard, emptyLine } from "../components/LineItemsCard";
 
 type Fields = Required<Omit<SalesOrderUpdate, "items">>;
 
@@ -109,19 +96,6 @@ const NEW_FIELDS: Fields = {
   notes: "",
   reference_no: "",
 };
-
-const newLine = (): Line => ({
-  key: `new-${String(Date.now())}-${String(Math.random())}`,
-  product_id: null,
-  item_name: "",
-  description: "",
-  hsn: "",
-  unit: "nos",
-  base_price: 0,
-  margin: 0,
-  gst_rate: 18,
-  quantity: 1,
-});
 
 export function SalesOrderFormScreen() {
   const { membership } = useShellContext();
@@ -184,10 +158,10 @@ function OrderForm({
 
   const [orderType, setOrderType] = useState<QuoteType>(order?.type ?? "STANDARD");
   const [fields, setFields] = useState<Fields>(order ? fieldsOf(order) : NEW_FIELDS);
-  const [lines, setLines] = useState<Line[]>(() =>
+  const [lines, setLines] = useState<QuotationItem[]>(() =>
     order
       ? order.items.map((item) => ({
-          key: item.id,
+          id: item.id,
           product_id: item.product_id,
           item_name: item.item_name ?? "",
           description: item.description,
@@ -198,7 +172,7 @@ function OrderForm({
           gst_rate: Number(item.gst_rate),
           quantity: item.quantity,
         }))
-      : [newLine()],
+      : [emptyLine()],
   );
   const [error, setError] = useState("");
 
@@ -262,41 +236,6 @@ function OrderForm({
     setMadeCustomerId(null);
     // Once per made customer: `pickCustomer` changes on every render.
   }, [madeCustomerId, customers, customersRefreshing]);
-
-  // ---- Lines: the item searched and picked (2026-12-02), as on a quote ----
-  const [itemTyped, setItemTyped] = useState<Record<string, string>>({});
-  const [newItemFor, setNewItemFor] = useState<{ lineKey: string; name: string } | null>(null);
-  const setLine = (key: string, patch: Partial<Line>) =>
-    setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
-  const itemNameOf = (line: Line) =>
-    line.item_name || products?.find((p) => p.id === line.product_id)?.name || "";
-  const applyItem = (preset: ProductPreset, lineKey: string) => {
-    setLine(lineKey, {
-      product_id: preset.id,
-      item_name: preset.name,
-      description: preset.sales_description ?? "",
-      hsn: preset.hsn,
-      unit: preset.unit ?? "nos",
-      base_price: Number(preset.base_price),
-      gst_rate: Number(preset.gst_rate),
-    });
-    setItemTyped((current) => {
-      const rest = { ...current };
-      delete rest[lineKey];
-      return rest;
-    });
-  };
-  const typeItem = (line: Line, text: string) => {
-    setItemTyped((current) => ({ ...current, [line.key]: text }));
-    const match = products?.find((p) => p.name.trim().toLowerCase() === text.trim().toLowerCase());
-    if (match) applyItem(match, line.key);
-    else if (line.product_id) setLine(line.key, { product_id: null, item_name: "" });
-  };
-
-  const total = lines.reduce(
-    (sum, l) => sum + l.quantity * l.base_price * (1 + l.margin / 100) * (1 + l.gst_rate / 100),
-    0,
-  );
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -540,80 +479,8 @@ function OrderForm({
           </div>
         </section>
 
-        <section className={page.card} aria-labelledby="so-lines">
-          <h2 id="so-lines" className={page.cardTitle}>
-            Lines · {money(total.toFixed(2))}
-          </h2>
-          {lines.map((line, index) => (
-            <div key={line.key} className={page.pair}>
-              <div className={page.fieldWide}>
-                <span className={page.label}>Line {index + 1}</span>
-                <SearchPicker
-                  items={products}
-                  value={itemTyped[line.key] ?? itemNameOf(line)}
-                  selectedId={line.product_id}
-                  onType={(value) => typeItem(line, value)}
-                  onPick={(picked) => applyItem(picked, line.key)}
-                  onAddNew={
-                    access.can("dms.item.create")
-                      ? (name) => setNewItemFor({ lineKey: line.key, name })
-                      : undefined
-                  }
-                  meta={(p) =>
-                    [p.item_code, `₹${Number(p.base_price).toLocaleString("en-IN")}`]
-                      .filter(Boolean)
-                      .join(" · ")
-                  }
-                  searchText={(p) => [p.item_code, p.hsn].filter(Boolean).join(" ")}
-                  noun={{ one: "item", many: "items" }}
-                  inputId={`so-item-${line.key}`}
-                  ariaLabel={`Item on line ${String(index + 1)}`}
-                  emptyHint="Pick an item, or leave it and type a description."
-                />
-                <input
-                  className={page.input}
-                  aria-label={`Description on line ${String(index + 1)}`}
-                  value={line.description}
-                  placeholder={line.product_id ? "Description (optional)" : "Description"}
-                  onChange={(e) => setLine(line.key, { description: e.target.value })}
-                  style={{ marginTop: "var(--space-2)" }}
-                />
-              </div>
-              <NumberField
-                label="Quantity"
-                value={line.quantity}
-                min={1}
-                onChange={(v) => setLine(line.key, { quantity: Math.max(1, Math.round(v)) })}
-              />
-              <NumberField
-                label="Price"
-                value={line.base_price}
-                // A catalogue item's price is the catalogue's (the server's rule too).
-                readOnly={Boolean(line.product_id)}
-                onChange={(v) => setLine(line.key, { base_price: v })}
-              />
-              <NumberField label="Margin %" value={line.margin} onChange={(v) => setLine(line.key, { margin: v })} />
-              <NumberField label="GST %" value={line.gst_rate} onChange={(v) => setLine(line.key, { gst_rate: v })} />
-              <div className={page.field}>
-                <button
-                  type="button"
-                  className={page.btnSecondary}
-                  onClick={() => setLines((current) => current.filter((l) => l.key !== line.key))}
-                  disabled={lines.length === 1}
-                >
-                  Remove line
-                </button>
-              </div>
-            </div>
-          ))}
-          <button
-            type="button"
-            className={page.btnSecondary}
-            onClick={() => setLines((current) => [...current, newLine()])}
-          >
-            Add line
-          </button>
-        </section>
+        {/* The quote's line table (2026-12-02). */}
+        <LineItemsCard lines={lines} onChange={setLines} products={products} idPrefix="so-item" />
 
         <section className={page.card} aria-labelledby="so-terms">
           <h2 id="so-terms" className={page.cardTitle}>
@@ -640,47 +507,6 @@ function OrderForm({
           setNewCustomerName(null);
           setMadeCustomerId(saved.id);
         }}
-      />
-      <ItemFormDialog
-        initialName={newItemFor?.name ?? null}
-        onClose={() => setNewItemFor(null)}
-        onSaved={(saved) => {
-          if (newItemFor) applyItem(saved, newItemFor.lineKey);
-          setNewItemFor(null);
-        }}
-      />
-    </div>
-  );
-}
-
-function NumberField({
-  label,
-  value,
-  min = 0,
-  readOnly = false,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min?: number;
-  readOnly?: boolean;
-  onChange: (value: number) => void;
-}) {
-  const id = useId();
-  return (
-    <div className={page.field}>
-      <label className={page.label} htmlFor={id}>
-        {label}
-      </label>
-      <input
-        id={id}
-        type="number"
-        min={min}
-        step="any"
-        className={page.input}
-        value={value}
-        readOnly={readOnly}
-        onChange={(e) => onChange(Number(e.target.value) || 0)}
       />
     </div>
   );

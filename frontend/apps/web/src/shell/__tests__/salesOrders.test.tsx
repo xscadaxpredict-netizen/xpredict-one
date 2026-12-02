@@ -275,6 +275,19 @@ describe("a DIRECT sales order (the owner, 2026-12-02)", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/o9`));
   });
 
+  it("lays its lines out as a quote's: one table and its totals (2026-12-02)", async () => {
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Sales Order" });
+
+    const table = screen.getByRole("table");
+    for (const heading of ["Item / Description", "Qty", "Unit", "Base (₹)", "Margin %", "Tax %", "Total"]) {
+      expect(within(table).getByRole("columnheader", { name: heading })).toBeInTheDocument();
+    }
+    expect(screen.getByText("Grand total")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Item" }));
+    expect(screen.getByRole("combobox", { name: "Item on line 2" })).toBeInTheDocument();
+  });
+
   it("will not save without a customer", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Sales Order" });

@@ -8,7 +8,6 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { UNITS } from "../../items/itemWords";
 import type {
   Customer,
   QuotationItem,
@@ -28,8 +27,7 @@ import {
 import { CustomerPicker } from "./CustomerPicker";
 import { CustomerFormDialog } from "./CustomerFormDialog";
 import { SearchPicker } from "./SearchPicker";
-import { ItemFormDialog } from "../../items/ItemFormDialog";
-import type { ProductPreset } from "../api/types";
+import { LineItemsCard, emptyLine, lineTotals } from "./LineItemsCard";
 import { useDialog } from "../../shared/hooks/useDialog";
 import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
@@ -65,18 +63,6 @@ const QUOTE_TYPE_LABELS: Record<QuoteType, string> = {
   AMC: "AMC Quote",
 };
 
-const EMPTY_ITEM: QuotationItem = {
-  id: "",
-  product_id: null,
-  item_name: "",
-  description: "",
-  hsn: "",
-  unit: "nos",
-  base_price: 0,
-  margin: 0,
-  gst_rate: 18,
-  quantity: 1,
-};
 
 export function QuoteForm({
   onClose,
@@ -110,7 +96,6 @@ export function QuoteForm({
   // ---- The customer of a quote with no enquiry ----
   const { data: customers, isFetching: customersRefreshing } = useCustomers();
   const canAddCustomer = useAccess().can("dms.customer.create");
-  const canAddItem = useAccess().can("dms.item.create");
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [customerTyped, setCustomerTyped] = useState("");
   const [contactId, setContactId] = useState("");
@@ -367,7 +352,7 @@ export function QuoteForm({
     setQuoteType(defaultType);
     setQuoteNo(""); // assigned by the server when the quote is saved
     fillNewQuoteDetails(currentEnquiry);
-    setItems([{ ...EMPTY_ITEM, id: window.crypto.randomUUID() }]);
+    setItems([emptyLine()]);
     const defaultBank = banks?.find((b) => b.is_default) || banks?.[0];
     setBankId(defaultBank?.id || "");
     // Validity is its own field now and prints as "Valid Till" (2026-11-30).
@@ -379,12 +364,7 @@ export function QuoteForm({
   }, [open, existingQuoteId, existingQuote, currentEnquiry, selectedEnquiryId, banks, banksLoading, dealerProfile, profileLoading, defaultType]);
 
   // ---- Calculations ----
-  const taxableTotal = items.reduce((sum, item) => sum + item.quantity * item.base_price * (1 + item.margin / 100), 0);
-  const taxTotal = items.reduce(
-    (sum, item) => sum + item.quantity * item.base_price * (1 + item.margin / 100) * (item.gst_rate / 100),
-    0,
-  );
-  const grandTotal = taxableTotal + taxTotal;
+  const { taxable: taxableTotal, grand: grandTotal } = lineTotals(items);
   const commissionAmount = commissionType === "PERCENTAGE"
     ? Math.round((taxableTotal * (commissionRate || 0)) / 100)
     : (commissionRate || 0);
@@ -397,67 +377,6 @@ export function QuoteForm({
   const ourCashInflowAfterCommission = Math.max(0, grandTotal - activeCommission);
 
   // ---- Handlers ----
-  const handleAddItem = () => {
-    setItems([...items, { ...EMPTY_ITEM, id: window.crypto.randomUUID() }]);
-  };
-
-  const handleRemoveItem = (id: string) => {
-    setItems(items.filter((i) => i.id !== id));
-  };
-
-  const handleItemChange = (id: string, field: keyof QuotationItem, value: string | number | null) => {
-    setItems(items.map((i) => (i.id === id ? { ...i, [field]: value } : i)));
-  };
-
-  /** Put an item on a line: its name, sales description, HSN, unit, price and tax. */
-  const applyItem = (preset: ProductPreset, lineId: string) => {
-    setItems((current) =>
-      current.map((line) =>
-        line.id !== lineId
-          ? line
-          : {
-              ...line,
-              product_id: preset.id,
-              item_name: preset.name,
-              // The item's SALES description (Items, 2026-11-27); optional now.
-              description: preset.sales_description ?? "",
-              hsn: preset.hsn,
-              // The item's unit (Items, 2026-11-27); the server stores it on the line.
-              unit: preset.unit ?? line.unit,
-              // Base price comes from the catalogue and is locked; margin is the
-              // quote-maker's, so a row keeps whatever margin was already typed.
-              base_price: Number(preset.base_price),
-              gst_rate: Number(preset.gst_rate),
-            },
-      ),
-    );
-    setItemTyped((current) => {
-      const rest = { ...current };
-      delete rest[lineId];
-      return rest;
-    });
-  };
-
-  // THE LINE'S ITEM IS SEARCHED AND PICKED (the owner, 2026-12-02), like the
-  // customer; a name nobody has is offered as "+ Add new item", which opens
-  // New Item as a DIALOG and puts the saved item on that line.
-  const [itemTyped, setItemTyped] = useState<Record<string, string>>({});
-  const [newItemFor, setNewItemFor] = useState<{ lineId: string; name: string } | null>(null);
-  const itemNameOf = (line: QuotationItem) =>
-    line.item_name || products?.find((p) => p.id === line.product_id)?.name || "";
-
-  /** Typing searches; an exact name picks that item; anything else frees the line. */
-  const typeItem = (line: QuotationItem, text: string) => {
-    setItemTyped((current) => ({ ...current, [line.id]: text }));
-    const match = products?.find((p) => p.name.trim().toLowerCase() === text.trim().toLowerCase());
-    if (match) applyItem(match, line.id);
-    else if (line.product_id) {
-      setItems((current) =>
-        current.map((l) => (l.id === line.id ? { ...l, product_id: null, item_name: "" } : l)),
-      );
-    }
-  };
-
   // ---- Validation: what is missing or wrong, shown on the field itself -----
   const [attempted, setAttempted] = useState(false);
   const [serverErrors, setServerErrors] = useState<FieldErrors>({});
@@ -883,170 +802,15 @@ export function QuoteForm({
             </div>
           </div>
 
-          {/* Line Items */}
-          <div className={page.card}>
-            <div className={page.cardHeader}>
-              <h3 className={page.cardTitle}>Line Items</h3>
-              <button type="button" className={page.btnSecondary} onClick={handleAddItem}>
-                + Add Item
-              </button>
-            </div>
-
-            <div className={styles.tableWrapper}>
-              <table className={styles.itemsTable}>
-                <thead>
-                  <tr>
-                    <th>Item / Description</th>
-                    <th style={{ width: "80px" }}>Qty</th>
-                    <th style={{ width: "90px" }}>Unit</th>
-                    <th style={{ width: "120px" }}>Base (₹)</th>
-                    <th style={{ width: "80px" }}>Margin %</th>
-                    <th style={{ width: "80px" }}>Tax %</th>
-                    <th style={{ width: "120px", textAlign: "right" }}>Total</th>
-                    <th style={{ width: "40px" }}></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item, index) => (
-                    <tr key={item.id}>
-                      <td>
-                        <div style={{ display: "flex", gap: "8px", flexDirection: "column" }}>
-                          {/* DMS -> Items: every sellable item (the server sends only
-                              active items with sales information on), searched by
-                              name, code or HSN (2026-12-02). */}
-                          <SearchPicker
-                            items={products}
-                            value={itemTyped[item.id] ?? itemNameOf(item)}
-                            selectedId={item.product_id}
-                            onType={(text) => typeItem(item, text)}
-                            onPick={(picked) => applyItem(picked, item.id)}
-                            onAddNew={
-                              canAddItem ? (name) => setNewItemFor({ lineId: item.id, name }) : undefined
-                            }
-                            meta={(p) =>
-                              [p.item_code, `₹${Number(p.base_price).toLocaleString("en-IN")}`]
-                                .filter(Boolean)
-                                .join(" · ")
-                            }
-                            searchText={(p) => [p.item_code, p.hsn].filter(Boolean).join(" ")}
-                            noun={{ one: "item", many: "items" }}
-                            inputId={`quote-item-${String(index)}`}
-                            ariaLabel={`Item on line ${String(index + 1)}`}
-                            emptyHint="Pick an item, or leave it and type a description."
-                          />
-                          <input
-                            className={styles.input}
-                            {...inv(`items.${index}.description`)}
-                            aria-label={`Description on line ${String(index + 1)}`}
-                            value={item.description}
-                            onChange={(e) => handleItemChange(item.id, "description", e.target.value)}
-                            placeholder={item.product_id ? "Description (optional)" : "Description"}
-                          />
-                          {msg(`items.${index}.description`)}
-                        </div>
-                      </td>
-                      <td>
-                        <input
-                          required
-                          type="number"
-                          min="1"
-                          className={styles.input}
-                          {...inv(`items.${index}.quantity`)}
-                          value={item.quantity === 0 ? "" : item.quantity}
-                          placeholder="1"
-                          onChange={(e) => handleItemChange(item.id, "quantity", e.target.value === "" ? 0 : parseInt(e.target.value) || 0)}
-                        />
-                        {msg(`items.${index}.quantity`)}
-                      </td>
-                      <td>
-                        <select
-                          className={styles.select}
-                          aria-label={`Unit of line ${String(index + 1)}`}
-                          value={item.unit || ""}
-                          onChange={(e) => handleItemChange(item.id, "unit", e.target.value)}
-                        >
-                          {!item.unit && <option value="">—</option>}
-                          {UNITS.map((unit) => (
-                            <option key={unit} value={unit}>
-                              {unit}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <input
-                          required
-                          type="number"
-                          min="0"
-                          className={styles.input}
-                          {...inv(`items.${index}.base_price`)}
-                          value={item.base_price === 0 ? "" : item.base_price}
-                          placeholder="0"
-                          readOnly={Boolean(item.product_id)}
-                          style={item.product_id ? { background: "var(--color-surface-2, #f1f5f9)", cursor: "not-allowed" } : undefined}
-                          title={item.product_id ? "Base price comes from the product catalogue and cannot be changed here" : undefined}
-                          onChange={(e) => handleItemChange(item.id, "base_price", e.target.value === "" ? 0 : parseFloat(e.target.value) || 0)}
-                        />
-                        {msg(`items.${index}.base_price`)}
-                      </td>
-                      <td>
-                        <input
-                          required
-                          type="number"
-                          min="0"
-                          className={styles.input}
-                          value={item.margin === 0 ? "" : item.margin}
-                          placeholder="0"
-                          onChange={(e) => handleItemChange(item.id, "margin", e.target.value === "" ? 0 : parseFloat(e.target.value) || 0)}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          required
-                          type="number"
-                          min="0"
-                          max="100"
-                          className={styles.input}
-                          value={item.gst_rate === 0 ? "" : item.gst_rate}
-                          placeholder="0"
-                          onChange={(e) => handleItemChange(item.id, "gst_rate", e.target.value === "" ? 0 : parseFloat(e.target.value) || 0)}
-                        />
-                      </td>
-                      <td style={{ textAlign: "right", fontWeight: 600 }}>
-                        {((item.quantity * item.base_price * (1 + item.margin / 100)) * (1 + item.gst_rate / 100)).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className={styles.btnIconDanger}
-                          onClick={() => handleRemoveItem(item.id)}
-                          disabled={items.length === 1}
-                        >
-                          <TrashIcon />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className={styles.totals}>
-              <div className={styles.totalRow}>
-                <span>Subtotal (taxable)</span>
-                <span>₹ {taxableTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
-              </div>
-              <div className={styles.totalRow}>
-                <span>GST</span>
-                <span>₹ {taxTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
-              </div>
-              <div className={`${styles.totalRow} ${styles.grandTotal}`}>
-                <span>Grand total</span>
-                <span>₹ {grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
-              </div>
-
-            </div>
-          </div>
+          {/* LINE ITEMS: the table shared with the sales order page (2026-12-02). */}
+          <LineItemsCard
+            lines={items}
+            onChange={setItems}
+            products={products}
+            idPrefix="quote-item"
+            invalid={inv}
+            message={msg}
+          />
 
           <div className={page.cards}>
             {/* Bank Details */}
@@ -1222,14 +986,6 @@ export function QuoteForm({
           </button>
       </footer>
       <DialogComponent />
-      <ItemFormDialog
-        initialName={newItemFor?.name ?? null}
-        onClose={() => setNewItemFor(null)}
-        onSaved={(saved) => {
-          if (newItemFor) applyItem(saved, newItemFor.lineId);
-          setNewItemFor(null);
-        }}
-      />
       <CustomerFormDialog
         initialName={newCustomerName}
         onClose={() => setNewCustomerName(null)}
@@ -1242,12 +998,3 @@ export function QuoteForm({
   );
 }
 
-
-function TrashIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <path d="M3 6h18" />
-      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-    </svg>
-  );
-}
