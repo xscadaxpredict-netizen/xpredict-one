@@ -148,6 +148,9 @@ class TestEveryRecordTypeDeclaresItsHome:
             "Asset",
             # A service request, filed like an asset (2026-12-01).
             "ServiceRequest",
+            # A work order made directly, filed like a request (2026-12-02); one
+            # converted from a request lives where the request lives.
+            "WorkOrder",
             "CallRequest",
             "TechnoCommercialDocument",
             "AgentPayout",

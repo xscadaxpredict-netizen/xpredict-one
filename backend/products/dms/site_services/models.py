@@ -1,6 +1,6 @@
 """
-Site Services models: Asset, ServiceSchedule, ServiceReport, ReportAttachment,
-WaterReport, Complaint.
+Site Services models: Asset, ServiceRequest, WorkOrder, ServiceSchedule, ServiceReport,
+ReportAttachment, WaterReport, Complaint.
 
 `Asset` is the new base for Services (the owner, 2026-12-01, after Zoho FSM):
 one installed machine. The older models still hang off `ConfirmedSite`; each is
@@ -15,6 +15,7 @@ as file paths, not Base64 (schema review #10).
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 
 from django.db import models
 
@@ -288,6 +289,190 @@ class RequestAsset(TerritoryScopedModel):
 
     def __str__(self) -> str:
         return f"{self.request_id} -> {self.asset_id}"
+
+
+# ============================================================================
+# Work Order -- the job itself (Services, 2026-12-02)
+# ============================================================================
+
+
+class WorkOrderStatus(models.TextChoices):
+    """
+    New -> In Progress -> Completed, or Cancelled with a reason (the owner,
+    2026-12-02), the same moves as a request's. Moved by hand until service
+    appointments exist; then its appointments will move it. Only services move it.
+    """
+
+    NEW = "NEW", "New"
+    IN_PROGRESS = "IN_PROGRESS", "In Progress"
+    COMPLETED = "COMPLETED", "Completed"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class WorkOrder(TerritoryScopedModel):
+    """
+    A WORK ORDER (Zoho FSM's job; the owner, 2026-12-02): WHAT is to be done,
+    for which customer, on which of their machines, and where. WHEN and WHO go
+    on its service appointments (the next step), never on the work order.
+
+    Made three ways:
+    - from a REQUEST ("Convert to work order"): it copies the request and the
+      two stay linked; ONE LIVE work order per request (a cancelled one does not
+      count), and the request follows it (In Progress, Completed, back to New);
+    - DIRECTLY, for a customer picked on it (no request);
+    - later from an AMC plan, automatically.
+
+    - `wo_no` WO/<code>/<FY>/<NNNN>, given at creation, never changed;
+    - a summary (required), a description, a type, a priority (a request's lists);
+    - a customer (required), maybe one of its contact persons, and zero or more
+      of THAT customer's active assets (`WorkOrderAsset`);
+    - where to go; when it is due, and the preferred date and time;
+    - SERVICES AND PARTS (`WorkOrderItem`, optional): the quote's line table,
+      so chargeable work can be invoiced.
+
+    Filed and seen like a request: the creator's record, inside the territory
+    wall; one made from a request lives where the request lives.
+    """
+
+    home_kinds = DEALERSHIP_RECORD
+
+    wo_no = models.CharField(max_length=50, unique=True)
+    # The request it was made from, if any. PROTECT: a request with a work
+    # order is not deleted (`delete_request()` refuses first, by name).
+    request = models.ForeignKey(
+        ServiceRequest,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="work_orders",
+    )
+    summary = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    work_type = models.CharField(
+        max_length=20, choices=RequestType.choices, default=RequestType.BREAKDOWN
+    )
+    priority = models.CharField(
+        max_length=10, choices=RequestPriority.choices, default=RequestPriority.MEDIUM
+    )
+
+    customer = models.ForeignKey(
+        "dms_sales.Customer",
+        on_delete=models.PROTECT,
+        related_name="work_orders",
+    )
+    contact = models.ForeignKey(
+        "dms_sales.Contact",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="work_orders",
+    )
+
+    street1 = models.CharField(max_length=255, blank=True, default="")
+    street2 = models.CharField(max_length=255, blank=True, default="")
+    city = models.CharField(max_length=100, blank=True, default="")
+    state = models.CharField(max_length=100, blank=True, default="")
+    zip_code = models.CharField(max_length=20, blank=True, default="")
+    country = models.CharField(max_length=100, blank=True, default="")
+
+    due_date = models.DateField(null=True, blank=True)
+    preferred_date = models.DateField(null=True, blank=True)
+    preferred_time = models.CharField(
+        max_length=10, choices=PreferredTime.choices, default=PreferredTime.ANY
+    )
+
+    status = models.CharField(
+        max_length=12, choices=WorkOrderStatus.choices, default=WorkOrderStatus.NEW
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.TextField(blank=True, default="")
+    # WHAT HAPPENED TO IT, oldest first, as on a request. Written only by services.
+    history = models.JSONField(default=list, blank=True)
+
+    people_fields = ("created_by_user_id",)
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "-created_at"]),
+        ]
+
+    @property
+    def party_name(self) -> str:
+        return self.customer.name
+
+    def __str__(self) -> str:
+        return f"{self.wo_no} {self.summary}"
+
+
+class WorkOrderAsset(TerritoryScopedModel):
+    """One asset a work order is for. PROTECT: `delete_asset()` refuses first, by name."""
+
+    home_follows = ("work_order",)
+
+    work_order = models.ForeignKey(
+        WorkOrder, on_delete=models.CASCADE, related_name="work_order_assets"
+    )
+    asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="work_order_links")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["work_order", "asset"], name="uq_work_order_asset"),
+        ]
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.work_order_id} -> {self.asset_id}"
+
+
+class WorkOrderItem(TerritoryScopedModel):
+    """
+    A SERVICE OR PART on a work order (2026-12-02): the quote's line, so
+    chargeable work can be invoiced. The item's name is the server's (from the
+    item); the description is optional beside an item; a catalogue item's base
+    price is the catalogue's.
+    """
+
+    home_follows = ("work_order",)
+
+    work_order = models.ForeignKey(WorkOrder, on_delete=models.CASCADE, related_name="items")
+    product = models.ForeignKey(
+        "dms_sales.ProductCatalog",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="work_order_items",
+    )
+    item_name = models.CharField(max_length=255, blank=True, default="")
+    description = models.CharField(max_length=500, blank=True, default="")
+    hsn_code = models.CharField(max_length=20, blank=True, default="")
+    unit = models.CharField(max_length=20, blank=True, default="")
+    locked_base_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    locked_margin = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    locked_gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    quantity = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    @property
+    def taxable_amount(self) -> Decimal:
+        return (
+            self.quantity * self.locked_base_price * (1 + self.locked_margin / Decimal(100))
+        ).quantize(Decimal("0.01"))
+
+    @property
+    def total_amount(self) -> Decimal:
+        return (self.taxable_amount * (1 + self.locked_gst_rate / Decimal(100))).quantize(
+            Decimal("0.01")
+        )
+
+    def __str__(self) -> str:
+        return self.item_name or self.description
 
 
 # ============================================================================

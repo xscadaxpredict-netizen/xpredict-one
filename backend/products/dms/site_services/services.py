@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import random
 import uuid
+from decimal import Decimal
 
 from django.core.files.base import ContentFile
 from django.utils import timezone
@@ -45,6 +46,10 @@ from .models import (
     ServiceSchedule,
     SiteServiceProfile,
     WaterReport,
+    WorkOrder,
+    WorkOrderAsset,
+    WorkOrderItem,
+    WorkOrderStatus,
 )
 
 
@@ -245,6 +250,12 @@ def delete_asset(*, asset_id: uuid.UUID) -> None:
         raise ConflictError(
             code="asset_on_requests",
             message=f"A request names {asset.name}, so the asset cannot be deleted. "
+            "Mark it inactive instead.",
+        )
+    if asset.work_order_links(manager="all_territories").exists():
+        raise ConflictError(
+            code="asset_on_work_orders",
+            message=f"A work order names {asset.name}, so the asset cannot be deleted. "
             "Mark it inactive instead.",
         )
     asset.delete()
@@ -450,6 +461,14 @@ def set_request_status(
     """
     service_request = _get_request(request_id)
     current = service_request.status
+    # THE REQUEST FOLLOWS ITS WORK ORDER (2026-12-02): move that instead.
+    work_order = _live_work_order(service_request)
+    if work_order is not None:
+        raise ConflictError(
+            code="request_has_work_order",
+            message=f"{service_request.request_no} follows its work order {work_order.wo_no}. "
+            "Move the work order instead.",
+        )
     if status not in REQUEST_MOVES.get(current, frozenset()):
         wanted = RequestStatus(status).label if status in RequestStatus.values else status
         raise ConflictError(
@@ -478,6 +497,12 @@ def set_request_status(
 def delete_request(*, request_id: uuid.UUID) -> None:
     """Delete a New request (raised by mistake). Once work has started, cancel it instead."""
     service_request = _get_request(request_id)
+    if WorkOrder.all_territories.filter(request=service_request).exists():
+        raise ConflictError(
+            code="request_has_work_order",
+            message=f"{service_request.request_no} has a work order, so it cannot be deleted. "
+            "Cancel it instead.",
+        )
     if service_request.status != RequestStatus.NEW:
         raise ConflictError(
             code="request_not_new",
@@ -485,6 +510,391 @@ def delete_request(*, request_id: uuid.UUID) -> None:
             "Cancel it instead of deleting it.",
         )
     service_request.delete()
+
+
+# ---------------------------------------------------------------------------
+# Work orders (Services, 2026-12-02): the job itself
+# ---------------------------------------------------------------------------
+
+#: What New / Edit Work Order may set besides the customer, assets, address and lines.
+WORK_ORDER_TEXT_FIELDS = ("summary", "description")
+WORK_ORDER_DATE_FIELDS = ("due_date", "preferred_date")
+WORK_ORDER_CHOICE_FIELDS = {
+    "work_type": RequestType,
+    "priority": RequestPriority,
+    "preferred_time": PreferredTime,
+}
+
+#: THE ALLOWED MOVES: a request's (the owner, 2026-12-02). A finished work order
+#: can be taken back: Completed -> In Progress, Cancelled -> New.
+WORK_ORDER_MOVES: dict[str, frozenset[str]] = {
+    WorkOrderStatus.NEW: frozenset({WorkOrderStatus.IN_PROGRESS, WorkOrderStatus.CANCELLED}),
+    WorkOrderStatus.IN_PROGRESS: frozenset(
+        {WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELLED}
+    ),
+    WorkOrderStatus.COMPLETED: frozenset({WorkOrderStatus.IN_PROGRESS}),
+    WorkOrderStatus.CANCELLED: frozenset({WorkOrderStatus.NEW}),
+}
+
+_OPEN_WORK_ORDER = (WorkOrderStatus.NEW, WorkOrderStatus.IN_PROGRESS)
+
+#: What the REQUEST becomes when its work order moves (the request follows it).
+_REQUEST_FOLLOWS = {
+    WorkOrderStatus.IN_PROGRESS: RequestStatus.IN_PROGRESS,
+    WorkOrderStatus.COMPLETED: RequestStatus.COMPLETED,
+    WorkOrderStatus.NEW: RequestStatus.IN_PROGRESS,
+    WorkOrderStatus.CANCELLED: RequestStatus.NEW,
+}
+
+
+def _get_work_order(work_order_id: uuid.UUID | str) -> WorkOrder:
+    """A work order the person may see; another territory's or a colleague's is not found."""
+    work_order = WorkOrder.objects.filter(id=work_order_id).first()
+    if work_order is None:
+        raise not_found("Work order")
+    return work_order
+
+
+def _live_work_order(service_request: ServiceRequest) -> WorkOrder | None:
+    """The request's work order that is not cancelled, if any (one at a time)."""
+    return (
+        WorkOrder.all_territories.filter(request=service_request)
+        .exclude(status=WorkOrderStatus.CANCELLED)
+        .first()
+    )
+
+
+def _set_work_order_fields(work_order: WorkOrder, fields: dict) -> None:
+    """Text, dates, choices and address parts, as given; other keys are ignored."""
+    for key in WORK_ORDER_TEXT_FIELDS + ASSET_ADDRESS_PARTS:
+        if key in fields:
+            setattr(work_order, key, (fields[key] or "").strip())
+    for key in WORK_ORDER_DATE_FIELDS:
+        if key in fields:
+            setattr(work_order, key, fields[key] or None)
+    for key, choices in WORK_ORDER_CHOICE_FIELDS.items():
+        if key in fields:
+            if fields[key] not in choices.values:
+                raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {fields[key]}.")
+            setattr(work_order, key, fields[key])
+    if not work_order.summary:
+        raise InvalidInputError(message="A work order needs a summary.")
+
+
+def _link_work_order_assets(work_order: WorkOrder, assets: list[Asset], actor_user_id) -> None:
+    """The work order's assets become exactly `assets`."""
+    keep = {asset.id for asset in assets}
+    work_order.work_order_assets.exclude(asset_id__in=keep).delete()
+    have = set(work_order.work_order_assets.values_list("asset_id", flat=True))
+    for asset in assets:
+        if asset.id not in have:
+            WorkOrderAsset.objects.create(
+                work_order=work_order, asset=asset, created_by_user_id=actor_user_id
+            )
+
+
+def _line_price(product: ProductCatalog | None, item: dict) -> Decimal:
+    """A catalogue item's base price is the catalogue's; a custom line's is as typed."""
+    if product is not None:
+        return product.base_price
+    return Decimal(str(item.get("base_price") or 0))
+
+
+def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None:
+    """
+    The work order's SERVICES AND PARTS become exactly `items` (the quote's line
+    rules): each names an active item of the catalogue, a description, or both;
+    the item's name and (for a catalogue item) its base price are the server's.
+    """
+    work_order.items.all().delete()
+    for index, item in enumerate(items or ()):
+        product = None
+        if item.get("product_id"):
+            product = ProductCatalog.objects.filter(
+                id=item["product_id"], is_active=True
+            ).first()
+            if product is None:
+                raise InvalidInputError(
+                    message=f"Line {index + 1}: that item no longer exists. Pick it again.",
+                )
+        description = (item.get("description") or "").strip()
+        if product is None and not description:
+            raise InvalidInputError(
+                message=f"Line {index + 1}: pick an item or type a description."
+            )
+        quantity = int(item.get("quantity") or 0)
+        if quantity < 1:
+            raise InvalidInputError(message=f"Line {index + 1}: the quantity is at least 1.")
+        WorkOrderItem.objects.create(
+            work_order=work_order,
+            product=product,
+            item_name=product.name[:255] if product else "",
+            description=description[:500],
+            hsn_code=(item.get("hsn") or (product.hsn_code if product else ""))[:20],
+            unit=(item.get("unit") or (product.unit if product else ""))[:20],
+            locked_base_price=_line_price(product, item),
+            locked_margin=Decimal(str(item.get("margin") or 0)),
+            locked_gst_rate=Decimal(
+                str(item.get("gst_rate") if item.get("gst_rate") is not None else 18)
+            ),
+            quantity=quantity,
+            created_by_user_id=actor_user_id,
+        )
+
+
+def _move_request(service_request: ServiceRequest, to: str, *, actor_user_id, reason: str) -> None:
+    """
+    THE REQUEST FOLLOWS ITS WORK ORDER (the owner, 2026-12-02): moved by the
+    system, outside `REQUEST_MOVES` (a person cannot move a request that has a
+    live work order), and written to its history with why.
+    """
+    current = service_request.status
+    if current == to:
+        return
+    now = timezone.now()
+    service_request.status = to
+    service_request.completed_at = now if to == RequestStatus.COMPLETED else None
+    service_request.cancelled_at = None
+    service_request.cancel_reason = ""
+    service_request.history = [
+        *service_request.history,
+        _history_entry(actor_user_id=actor_user_id, to=to, from_=current, reason=reason),
+    ]
+    service_request.updated_by_user_id = actor_user_id
+    service_request.save()
+
+
+@tenant_atomic
+def create_work_order(
+    *,
+    territory_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    customer_id: uuid.UUID | str | None = None,
+    contact_id: uuid.UUID | str | None = None,
+    asset_ids=(),
+    items=(),
+    **fields,
+) -> WorkOrder:
+    """
+    New Work Order, DIRECTLY (no request): for the customer named, or the first
+    asset's. With no address given it takes the first asset's, else the
+    customer's shipping address.
+    """
+    assets = _request_assets(asset_ids)
+    customer, contact = _request_party(customer_id, contact_id, assets)
+    work_order = WorkOrder(
+        territory_id=territory_id,
+        customer=customer,
+        contact=contact,
+        created_by_user_id=actor_user_id,
+    )
+    if not any((fields.get(part) or "").strip() for part in ASSET_ADDRESS_PARTS):
+        if assets:
+            source = {part: getattr(assets[0], part) for part in ASSET_ADDRESS_PARTS}
+        else:
+            source = {part: getattr(customer, f"shipping_{part}") for part in ASSET_ADDRESS_PARTS}
+        for part, value in source.items():
+            setattr(work_order, part, value)
+    _set_work_order_fields(work_order, fields)
+    work_order.wo_no = next_number(WorkOrder, "wo_no", "WO", territory_id)
+    work_order.history = [_history_entry(actor_user_id=actor_user_id, to=WorkOrderStatus.NEW)]
+    work_order.save()
+    _link_work_order_assets(work_order, assets, actor_user_id)
+    _write_work_order_items(work_order, items, actor_user_id)
+    return work_order
+
+
+@tenant_atomic
+def convert_request_to_work_order(*, request_id: uuid.UUID, actor_user_id: uuid.UUID) -> WorkOrder:
+    """
+    CONVERT TO WORK ORDER (the owner, 2026-12-02): a New work order copying the
+    request -- summary, description, type, priority, customer, contact, assets,
+    address and dates -- living where the request lives. Refused for a
+    completed or cancelled request, and while the request already has a live
+    work order (one at a time). The request becomes In Progress.
+    """
+    service_request = (
+        ServiceRequest.objects.select_for_update().filter(id=request_id).first()
+    )
+    if service_request is None:
+        raise not_found("Request")
+    if service_request.status not in _OPEN_REQUEST:
+        raise ConflictError(
+            code="request_closed",
+            message=f"{service_request.request_no} is {service_request.get_status_display()}. "
+            "Take it back before converting it.",
+        )
+    existing = _live_work_order(service_request)
+    if existing is not None:
+        raise ConflictError(
+            code="request_has_work_order",
+            message=f"{service_request.request_no} already has work order {existing.wo_no}. "
+            "Cancel that one first.",
+        )
+    work_order = WorkOrder(
+        territory_id=service_request.territory_id,
+        request=service_request,
+        summary=service_request.summary,
+        description=service_request.description,
+        work_type=service_request.request_type,
+        priority=service_request.priority,
+        customer=service_request.customer,
+        contact=service_request.contact,
+        due_date=service_request.due_date,
+        preferred_date=service_request.preferred_date,
+        preferred_time=service_request.preferred_time,
+        created_by_user_id=actor_user_id,
+        **{part: getattr(service_request, part) for part in ASSET_ADDRESS_PARTS},
+    )
+    work_order.wo_no = next_number(WorkOrder, "wo_no", "WO", service_request.territory_id)
+    work_order.history = [
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=WorkOrderStatus.NEW,
+            reason=f"Made from request {service_request.request_no}.",
+        )
+    ]
+    work_order.save()
+    _link_work_order_assets(
+        work_order,
+        [link.asset for link in service_request.request_assets.select_related("asset")],
+        actor_user_id,
+    )
+    _move_request(
+        service_request,
+        RequestStatus.IN_PROGRESS,
+        actor_user_id=actor_user_id,
+        reason=f"Work order {work_order.wo_no} made.",
+    )
+    return work_order
+
+
+@tenant_atomic
+def update_work_order(
+    *, work_order_id: uuid.UUID, actor_user_id: uuid.UUID, items=None, **fields
+) -> WorkOrder:
+    """
+    Edit an open work order (New or In Progress); a Completed or Cancelled one
+    is read only until it is taken back. Only the keys given change; a new
+    customer or asset list re-checks that the assets are the customer's. One
+    made from a request keeps the request's customer.
+    """
+    work_order = _get_work_order(work_order_id)
+    if work_order.status not in _OPEN_WORK_ORDER:
+        raise ConflictError(
+            code="work_order_closed",
+            message=f"{work_order.wo_no} is {work_order.get_status_display()}. "
+            "Take it back to change it.",
+        )
+    if work_order.request_id is not None and "customer_id" in fields and str(
+        fields["customer_id"]
+    ) != str(work_order.customer_id):
+        raise ConflictError(
+            code="customer_locked",
+            message=f"{work_order.wo_no} was made from request {work_order.request.request_no}, "
+            "so its customer cannot change.",
+        )
+    if {"customer_id", "contact_id", "asset_ids"} & fields.keys():
+        assets = (
+            _request_assets(fields.pop("asset_ids"))
+            if "asset_ids" in fields
+            else [link.asset for link in work_order.work_order_assets.select_related("asset")]
+        )
+        customer, contact = _asset_party(
+            fields.pop("customer_id", work_order.customer_id),
+            fields.pop("contact_id", work_order.contact_id),
+            missing="Choose the customer the work order is for.",
+        )
+        _assert_assets_belong(assets, customer, contact)
+        work_order.customer, work_order.contact = customer, contact
+        _link_work_order_assets(work_order, assets, actor_user_id)
+    _set_work_order_fields(work_order, fields)
+    work_order.updated_by_user_id = actor_user_id
+    work_order.save()
+    if items is not None:
+        _write_work_order_items(work_order, items, actor_user_id)
+    return work_order
+
+
+@tenant_atomic
+def set_work_order_status(
+    *, work_order_id: uuid.UUID, actor_user_id: uuid.UUID, status: str, reason: str = ""
+) -> WorkOrder:
+    """
+    Move a work order along `WORK_ORDER_MOVES` (by hand until appointments
+    exist). Cancelling needs a reason. Each move is written to its history;
+    taking one back clears when it finished. ITS REQUEST FOLLOWS: In Progress
+    while worked on, Completed with it, back to New when it is cancelled (and
+    In Progress again when it is taken back). Taking a cancelled one back is
+    refused while its request has another live work order.
+    """
+    work_order = _get_work_order(work_order_id)
+    current = work_order.status
+    if status not in WORK_ORDER_MOVES.get(current, frozenset()):
+        wanted = WorkOrderStatus(status).label if status in WorkOrderStatus.values else status
+        raise ConflictError(
+            code="invalid_status_move",
+            message=f"{work_order.wo_no} is {work_order.get_status_display()}; "
+            f"it cannot become {wanted}.",
+        )
+    reason = (reason or "").strip()
+    if status == WorkOrderStatus.CANCELLED and not reason:
+        raise InvalidInputError(message="Say why the work order is cancelled.")
+    service_request = None
+    if work_order.request_id is not None:
+        service_request = ServiceRequest.objects.select_for_update().get(id=work_order.request_id)
+        if current == WorkOrderStatus.CANCELLED:
+            other = _live_work_order(service_request)
+            if other is not None:
+                raise ConflictError(
+                    code="request_has_work_order",
+                    message=f"Request {service_request.request_no} has work order "
+                    f"{other.wo_no} now, so {work_order.wo_no} cannot be taken back.",
+                )
+    now = timezone.now()
+    work_order.status = status
+    work_order.completed_at = now if status == WorkOrderStatus.COMPLETED else None
+    work_order.cancelled_at = now if status == WorkOrderStatus.CANCELLED else None
+    work_order.cancel_reason = reason if status == WorkOrderStatus.CANCELLED else ""
+    work_order.history = [
+        *work_order.history,
+        _history_entry(actor_user_id=actor_user_id, to=status, from_=current, reason=reason),
+    ]
+    work_order.updated_by_user_id = actor_user_id
+    work_order.save()
+    if service_request is not None:
+        _move_request(
+            service_request,
+            _REQUEST_FOLLOWS[status],
+            actor_user_id=actor_user_id,
+            reason=f"Work order {work_order.wo_no}: {WorkOrderStatus(status).label}.",
+        )
+    return work_order
+
+
+@tenant_atomic
+def delete_work_order(*, work_order_id: uuid.UUID, actor_user_id: uuid.UUID) -> None:
+    """
+    Delete a New work order (made by mistake). Once work has started, cancel it
+    instead. One made from a request puts the request back to New.
+    """
+    work_order = _get_work_order(work_order_id)
+    if work_order.status != WorkOrderStatus.NEW:
+        raise ConflictError(
+            code="work_order_not_new",
+            message=f"{work_order.wo_no} is {work_order.get_status_display()}. "
+            "Cancel it instead of deleting it.",
+        )
+    service_request = work_order.request
+    wo_no = work_order.wo_no
+    work_order.delete()
+    if service_request is not None and _live_work_order(service_request) is None:
+        _move_request(
+            service_request,
+            RequestStatus.NEW,
+            actor_user_id=actor_user_id,
+            reason=f"Work order {wo_no} deleted.",
+        )
 
 
 @tenant_atomic
