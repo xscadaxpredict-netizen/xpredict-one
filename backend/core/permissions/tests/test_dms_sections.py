@@ -65,6 +65,12 @@ LINKED = {
     "dms.work_order.update": ("work_order", "update"),
     "dms.work_order.delete": ("work_order", "delete"),
     "dms.work_order.cancel": ("work_order", "cancel"),
+    # Services -> Service Appointments (`permissions/0037`, 2026-12-03).
+    "dms.service_appointment.view": ("service_appointment", "view"),
+    "dms.service_appointment.create": ("service_appointment", "create"),
+    "dms.service_appointment.update": ("service_appointment", "update"),
+    "dms.service_appointment.delete": ("service_appointment", "delete"),
+    "dms.service_appointment.cancel": ("service_appointment", "cancel"),
     "dms.techno_commercial.view": ("techno_commercial", "view"),
     "dms.techno_commercial.create": ("techno_commercial", "create"),
     "dms.techno_commercial.update": ("techno_commercial", "update"),
@@ -104,7 +110,7 @@ OWNER_ONLY = {
     for code, (section, _action) in LINKED.items()
     if section
     in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "asset",
-        "request", "work_order"}
+        "request", "work_order", "service_appointment"}
 }
 
 
@@ -151,6 +157,8 @@ class TestTheTree:
             ("sub_module", "asset", "Assets", "services"),
             ("sub_module", "request", "Requests", "services"),
             ("sub_module", "work_order", "Work Orders", "services"),
+            # Service Appointments, fourth (`permissions/0037`, 2026-12-03).
+            ("sub_module", "service_appointment", "Service Appointments", "services"),
             ("module", "users_and_roles", "Users & Roles", None),
             ("sub_module", "user", "Users", "users_and_roles"),
             ("sub_module", "role", "Roles", "users_and_roles"),

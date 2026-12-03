@@ -1,6 +1,7 @@
 
 from typing import ClassVar
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -15,6 +16,7 @@ from shared.base_models import people_scope, territory_scope
 
 from .. import selectors, services
 from ..models import (
+    AppointmentStatus,
     Asset,
     RequestStatus,
     ServiceReport,
@@ -23,6 +25,11 @@ from ..models import (
     WorkOrderStatus,
 )
 from .serializers import (
+    AppointmentCreateSerializer,
+    AppointmentRecordSerializer,
+    AppointmentStatusSerializer,
+    AppointmentWorkOrderChoiceSerializer,
+    AppointmentWriteSerializer,
     AssetContactChoiceSerializer,
     AssetCustomerChoiceSerializer,
     AssetItemChoiceSerializer,
@@ -876,3 +883,173 @@ class WorkOrderChoicesView(TenantAPIView):
         )
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# Service appointments (Services -> Service Appointments, 2026-12-03)
+# ---------------------------------------------------------------------------
+
+
+class AppointmentListView(TenantAPIView):
+    """
+    Services -> Service Appointments. GET: the list (`when` = today |
+    upcoming | overdue, `status`, `work_order_id`, `technician_user_id`,
+    `search`). POST: a new appointment for an open work order -- filed at its
+    technician's place, so the service decides where it lives, not `home_for`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["dms.service_appointment.create"]
+    }
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_appointments(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            when=params.get("when", ""),
+            work_order_id=params.get("work_order_id") or None,
+            technician_user_id=params.get("technician_user_id") or None,
+        )
+        return Response(AppointmentRecordSerializer(rows, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = AppointmentCreateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_appointment(
+            organization=self.organization,
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_appointment(appointment_id=made.id) or made
+        return Response(
+            AppointmentRecordSerializer(record).data, status=status.HTTP_201_CREATED
+        )
+
+
+class AppointmentDetailView(TenantAPIView):
+    """One appointment: GET, PATCH (only what is sent; open ones only), DELETE (Scheduled only)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.service_appointment.update"],
+        "DELETE": ["dms.service_appointment.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_appointment(appointment_id=pk)
+        if not record:
+            raise NotFound("Appointment not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(AppointmentRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = AppointmentWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        changed = services.update_appointment(
+            organization=self.organization,
+            appointment_id=pk,
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        # A new technician may move it out of this person's sight; they still
+        # see what they just saved.
+        record = selectors.get_appointment(appointment_id=pk) or changed
+        return Response(AppointmentRecordSerializer(record).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_appointment(appointment_id=pk, actor_user_id=request.user.id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AppointmentStatusView(TenantAPIView):
+    """
+    POST {status, reason}: start, complete, cancel or take back an appointment.
+    Cancelling needs `dms.service_appointment.cancel`; every other move
+    `dms.service_appointment.update` -- which one depends on what is sent, so it
+    is checked here, beside the page's `view`. Starting one moves a New work
+    order to In Progress.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_appointment(appointment_id=pk):
+            raise NotFound("Appointment not found.")
+        payload = AppointmentStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        wanted = payload.validated_data["status"]
+        self.require_permissions(
+            "dms.service_appointment.cancel"
+            if wanted == AppointmentStatus.CANCELLED
+            else "dms.service_appointment.update"
+        )
+        services.set_appointment_status(
+            appointment_id=pk,
+            actor_user_id=request.user.id,
+            status=wanted,
+            reason=payload.validated_data["reason"],
+        )
+        return Response(
+            AppointmentRecordSerializer(selectors.get_appointment(appointment_id=pk)).data
+        )
+
+
+class AppointmentChoicesView(TenantAPIView):
+    """
+    The appointment form's pickers, on `dms.service_appointment.view`:
+
+    - `work_order`: open work orders the person may see (`search`);
+    - `technician`: who may go for the work order named -- DMS people at its
+      territory or under it (`work_order_id`, or `appointment_id` when editing);
+    - `service`: that work order's SERVICE lines, each with the appointment that
+      holds it (`booked_on`; the one being edited does not count).
+
+    A work order or appointment the person may not see is not found.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        params = request.query_params
+        if kind == "work_order":
+            rows = selectors.appointment_work_order_choices(
+                search=params.get("search", "").strip()
+            )
+            return Response(AppointmentWorkOrderChoiceSerializer(rows, many=True).data)
+        if kind not in ("technician", "service"):
+            raise NotFound("No such picker.")
+        appointment_id = params.get("appointment_id") or None
+        work_order = self._work_order(params.get("work_order_id"), appointment_id)
+        if kind == "technician":
+            people = dms_people_for_territory(
+                organization=self.organization,
+                territory_id=work_order.territory_id,
+                include_below=True,
+            )
+            return Response(UnitPersonSerializer(people, many=True).data)
+        return Response(
+            selectors.appointment_service_choices(
+                work_order=work_order, appointment_id=appointment_id
+            )
+        )
+
+    @staticmethod
+    def _work_order(work_order_id, appointment_id):
+        try:
+            if appointment_id:
+                appointment = selectors.get_appointment(appointment_id=appointment_id)
+                if appointment is not None:
+                    return appointment.work_order
+            elif work_order_id:
+                work_order = selectors.get_work_order(work_order_id=work_order_id)
+                if work_order is not None:
+                    return work_order
+        except DjangoValidationError:
+            pass  # not an id at all: not found, like any other
+        raise NotFound("Work order not found.")

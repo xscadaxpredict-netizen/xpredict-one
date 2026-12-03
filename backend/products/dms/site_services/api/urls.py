@@ -1,6 +1,10 @@
 from django.urls import path
 
 from .views import (
+    AppointmentChoicesView,
+    AppointmentDetailView,
+    AppointmentListView,
+    AppointmentStatusView,
     AssetChoicesView,
     AssetDetailView,
     AssetListView,
@@ -57,6 +61,19 @@ urlpatterns = [
         "work-orders/<uuid:pk>/status/",
         WorkOrderStatusView.as_view(),
         name="work-order-status",
+    ),
+    # Service appointments (Services -> Service Appointments, 2026-12-03)
+    path("appointments/", AppointmentListView.as_view(), name="appointment-list"),
+    path(
+        "appointments/choices/<str:kind>/",
+        AppointmentChoicesView.as_view(),
+        name="appointment-choices",
+    ),
+    path("appointments/<uuid:pk>/", AppointmentDetailView.as_view(), name="appointment-detail"),
+    path(
+        "appointments/<uuid:pk>/status/",
+        AppointmentStatusView.as_view(),
+        name="appointment-status",
     ),
 
     # Sites

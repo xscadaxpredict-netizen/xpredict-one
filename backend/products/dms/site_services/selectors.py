@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 
-from django.db.models import Max, Q, QuerySet
+from django.db.models import Max, Prefetch, Q, QuerySet
 
 from products.dms.sales.models import (
     ConfirmedSite,
@@ -23,19 +23,26 @@ from products.dms.sales.models import (
     EnquiryStatus,
     ItemType,
     ProductCatalog,
+    quote_today,
 )
 
 from .exceptions import not_found
 from .models import (
+    AppointmentStatus,
     Asset,
     AssetStatus,
     Complaint,
     RequestStatus,
+    ServiceAppointment,
+    ServiceAppointmentLine,
     ServiceReport,
     ServiceRequest,
     ServiceSchedule,
     WaterReport,
     WorkOrder,
+    WorkOrderAsset,
+    WorkOrderItem,
+    WorkOrderLineType,
     WorkOrderStatus,
 )
 
@@ -175,6 +182,133 @@ def list_work_orders(
 
 def get_work_order(*, work_order_id: uuid.UUID | str) -> WorkOrder | None:
     return list_work_orders().filter(id=work_order_id).first()
+
+
+# ---------------------------------------------------------------------------
+# Service appointments (Services -> Service Appointments, 2026-12-03)
+# ---------------------------------------------------------------------------
+
+_OPEN_APPOINTMENT = (AppointmentStatus.SCHEDULED, AppointmentStatus.IN_PROGRESS)
+_HOLDING_APPOINTMENT = (*_OPEN_APPOINTMENT, AppointmentStatus.COMPLETED)
+
+
+def list_appointments(
+    *,
+    search: str = "",
+    status: str = "",
+    when: str = "",
+    work_order_id: uuid.UUID | str | None = None,
+    technician_user_id: uuid.UUID | str | None = None,
+) -> QuerySet[ServiceAppointment]:
+    """
+    Services -> Service Appointments (2026-12-03): every appointment the person
+    may see (both walls are the manager's: theirs, their technician's, below
+    them), in date and time order. `when`: "today", "upcoming" (after today,
+    still open) or "overdue" (before today, still open); `status` narrows it.
+    `search` matches the number, the work order's number or summary, the
+    customer, or the city.
+
+    The work order's lines and assets are read with `all_territories`: the
+    appointment is filed at its technician's place, which may sit BELOW the
+    work order's, and a branch technician still sees what the visit is for.
+    """
+    qs = (
+        ServiceAppointment.objects.select_related("work_order__customer")
+        .prefetch_related(
+            Prefetch(
+                "lines",
+                queryset=ServiceAppointmentLine.all_territories.select_related(
+                    "work_order_item"
+                ).order_by("created_at"),
+            ),
+            Prefetch(
+                "work_order__work_order_assets",
+                queryset=WorkOrderAsset.all_territories.select_related("asset__item"),
+            ),
+        )
+        .order_by("scheduled_date", "start_time", "sa_no")
+    )
+    today = quote_today()
+    if when == "today":
+        qs = qs.filter(scheduled_date=today)
+    elif when == "upcoming":
+        qs = qs.filter(scheduled_date__gt=today, status__in=_OPEN_APPOINTMENT)
+    elif when == "overdue":
+        qs = qs.filter(scheduled_date__lt=today, status__in=_OPEN_APPOINTMENT)
+    if status in AppointmentStatus.values:
+        qs = qs.filter(status=status)
+    if work_order_id:
+        qs = qs.filter(work_order_id=work_order_id)
+    if technician_user_id:
+        qs = qs.filter(technician_user_id=technician_user_id)
+    if search:
+        qs = qs.filter(
+            Q(sa_no__icontains=search)
+            | Q(work_order__wo_no__icontains=search)
+            | Q(work_order__summary__icontains=search)
+            | Q(work_order__customer__name__icontains=search)
+            | Q(work_order__city__icontains=search)
+        )
+    return qs
+
+
+def get_appointment(*, appointment_id: uuid.UUID | str) -> ServiceAppointment | None:
+    return list_appointments().filter(id=appointment_id).first()
+
+
+def appointment_work_order_choices(*, search: str = "") -> QuerySet[WorkOrder]:
+    """The appointment form's work orders: OPEN ones the person may see, newest first."""
+    qs = (
+        WorkOrder.objects.filter(status__in=(WorkOrderStatus.NEW, WorkOrderStatus.IN_PROGRESS))
+        .select_related("customer")
+        .order_by("-created_at")
+    )
+    if search:
+        qs = qs.filter(
+            Q(wo_no__icontains=search)
+            | Q(summary__icontains=search)
+            | Q(customer__name__icontains=search)
+        )
+    return qs[:PICKER_LIMIT]
+
+
+def appointment_service_choices(
+    *, work_order: WorkOrder, appointment_id: uuid.UUID | str | None = None
+) -> list[dict]:
+    """
+    The work order's SERVICE lines, each with the appointment that holds it
+    (`booked_on`, None when free) -- the appointment being edited does not
+    count. Parts are never offered.
+    """
+    holders = (
+        ServiceAppointmentLine.all_territories.filter(
+            work_order_item__work_order=work_order,
+            appointment__status__in=_HOLDING_APPOINTMENT,
+        )
+        .exclude(appointment_id=appointment_id)
+        .select_related("appointment")
+    )
+    booked = {link.work_order_item_id: link.appointment for link in holders}
+    choices = []
+    for line in WorkOrderItem.all_territories.filter(
+        work_order=work_order, line_type=WorkOrderLineType.SERVICE
+    ).order_by("created_at"):
+        holder = booked.get(line.id)
+        choices.append(
+            {
+                "id": str(line.id),
+                "item_name": line.item_name,
+                "description": line.description,
+                "quantity": line.quantity,
+                "unit": line.unit,
+                "booked_on": (
+                    {"id": str(holder.id), "sa_no": holder.sa_no, "status": holder.status}
+                    if holder
+                    else None
+                ),
+            }
+        )
+    return choices
 
 
 def work_order_item_choices(*, search: str = "") -> QuerySet[ProductCatalog]:

@@ -9,6 +9,7 @@ from products.dms.sales.models import ConfirmedSite, quote_today
 
 from ..models import (
     ASSET_ADDRESS_PARTS,
+    AppointmentStatus,
     Asset,
     AssetStatus,
     Complaint,
@@ -18,6 +19,7 @@ from ..models import (
     RequestPriority,
     RequestStatus,
     RequestType,
+    ServiceAppointment,
     ServiceReport,
     ServiceRequest,
     ServiceSchedule,
@@ -758,3 +760,139 @@ class RequestAssetChoiceSerializer(serializers.Serializer):
 
     def get_address(self, obj) -> dict:
         return {part: getattr(obj, part) for part in ASSET_ADDRESS_PARTS}
+
+
+# ---------------------------------------------------------------------------
+# Service appointments (Services -> Service Appointments, 2026-12-03)
+# ---------------------------------------------------------------------------
+
+
+class AppointmentWriteSerializer(serializers.Serializer):
+    """
+    Edit an appointment: only what is sent changes. Shape only: "the
+    technician is placed at the work order's territory or under it", "a
+    service on one appointment at a time", the date and times are the
+    services' rules. `line_ids` replaces its services.
+    """
+
+    technician_user_id = serializers.UUIDField(required=False)
+    line_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    scheduled_date = serializers.DateField(required=False)
+    start_time = serializers.TimeField(required=False)
+    end_time = serializers.TimeField(required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class AppointmentCreateSerializer(AppointmentWriteSerializer):
+    """New appointment: for one work order, which never changes afterwards."""
+
+    work_order_id = serializers.UUIDField()
+
+
+class AppointmentStatusSerializer(serializers.Serializer):
+    """Move an appointment along: start, complete, cancel (with a reason), or take back."""
+
+    status = serializers.ChoiceField(choices=AppointmentStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AppointmentRecordSerializer(serializers.Serializer):
+    """
+    An appointment on Services -> Service Appointments: the visit, what it is
+    for (its work order's number, summary, customer, assets and address, read
+    from the work order), its technician by name, the services it does, and
+    its history. `is_overdue` (still open, its date passed, on India's date)
+    is worked out on every read.
+    """
+
+    id = serializers.UUIDField()
+    sa_no = serializers.CharField()
+    work_order = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    assets = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+    scheduled_date = serializers.DateField()
+    start_time = serializers.TimeField(format="%H:%M")
+    end_time = serializers.TimeField(format="%H:%M")
+    technician = serializers.SerializerMethodField()
+    notes = serializers.CharField()
+    services = serializers.SerializerMethodField()
+    status = serializers.CharField()
+    is_overdue = serializers.SerializerMethodField()
+    started_at = serializers.DateTimeField(allow_null=True)
+    completed_at = serializers.DateTimeField(allow_null=True)
+    cancelled_at = serializers.DateTimeField(allow_null=True)
+    cancel_reason = serializers.CharField()
+    history = serializers.SerializerMethodField()
+    territory_id = serializers.UUIDField()
+    created_by_name = serializers.SerializerMethodField()
+    created_at = serializers.DateTimeField()
+    updated_at = serializers.DateTimeField()
+
+    def get_work_order(self, obj: ServiceAppointment) -> dict:
+        work_order = obj.work_order
+        return {
+            "id": str(work_order.id),
+            "wo_no": work_order.wo_no,
+            "summary": work_order.summary,
+            "status": work_order.status,
+        }
+
+    def get_customer(self, obj: ServiceAppointment) -> dict:
+        customer = obj.work_order.customer
+        return {"id": str(customer.id), "name": customer.name}
+
+    def get_assets(self, obj: ServiceAppointment) -> list[dict]:
+        return [
+            {
+                "id": str(link.asset.id),
+                "name": link.asset.name,
+                "serial_number": link.asset.serial_number or "",
+                "item_name": link.asset.item.name,
+            }
+            for link in obj.work_order.work_order_assets.all()
+        ]
+
+    def get_address(self, obj: ServiceAppointment) -> dict:
+        return {part: getattr(obj.work_order, part) for part in ASSET_ADDRESS_PARTS}
+
+    def get_technician(self, obj: ServiceAppointment) -> dict:
+        uid = str(obj.technician_user_id)
+        return {"id": uid, "name": _user_names(self, [uid]).get(uid, "")}
+
+    def get_services(self, obj: ServiceAppointment) -> list[dict]:
+        return [
+            {
+                "id": str(link.work_order_item.id),
+                "item_name": link.work_order_item.item_name,
+                "description": link.work_order_item.description,
+                "quantity": link.work_order_item.quantity,
+                "unit": link.work_order_item.unit,
+            }
+            for link in obj.lines.all()
+        ]
+
+    def get_is_overdue(self, obj: ServiceAppointment) -> bool:
+        open_ = obj.status in (AppointmentStatus.SCHEDULED, AppointmentStatus.IN_PROGRESS)
+        return bool(open_ and obj.scheduled_date < quote_today())
+
+    def get_history(self, obj: ServiceAppointment) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj: ServiceAppointment) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
+class AppointmentWorkOrderChoiceSerializer(serializers.Serializer):
+    """An open work order the appointment form offers."""
+
+    id = serializers.UUIDField()
+    wo_no = serializers.CharField()
+    summary = serializers.CharField()
+    status = serializers.CharField()
+    customer = serializers.SerializerMethodField()
+
+    def get_customer(self, obj) -> dict:
+        return {"id": str(obj.customer.id), "name": obj.customer.name}
