@@ -53,8 +53,8 @@ from products.dms.homes import DEALERSHIP_RECORD
 from products.dms.sales import services
 from products.dms.sales.models import (
     BankAccount,
-    Customer,
     ConfirmedSite,
+    Customer,
     Enquiry,
     Followup,
     ProductCatalog,

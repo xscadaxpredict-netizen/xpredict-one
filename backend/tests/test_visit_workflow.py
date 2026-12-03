@@ -29,7 +29,7 @@ from core.organizations.models import (
 from core.organizations.selectors import dms_people_for_territory
 from core.organizations.services import grant_app_access
 from core.permissions.models import AppCode, Role
-from products.dms.sales.models import Customer, ConfirmedSite, Enquiry, Quotation, SalesOrder
+from products.dms.sales.models import ConfirmedSite, Customer, Enquiry, Quotation, SalesOrder
 from products.dms.site_services import selectors, services
 from products.dms.site_services.models import ServiceReport, SiteServiceProfile
 from shared.base_models import people_scope, territory_scope

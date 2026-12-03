@@ -36,7 +36,7 @@ from core.organizations.models import (
     Organization,
     OrganizationStatus,
 )
-from products.dms.sales.models import Customer, ConfirmedSite, Enquiry
+from products.dms.sales.models import ConfirmedSite, Customer, Enquiry
 from products.dms.site_services.models import ReportAttachment, ServiceReport
 from shared.base_models import (
     NOT_SET,
