@@ -16,11 +16,16 @@ export const WORK_ORDER_STATUS_LABEL: Record<WorkOrderStatus, string> = {
   CANCELLED: "Cancelled",
 };
 
-/** The moves the server allows (`WORK_ORDER_MOVES`), as the menu offers them. */
+/**
+ * The moves a person makes (`WORK_ORDER_MOVES`), as the menu offers them. NO
+ * "Start work" (the owner, 2026-12-03): a work order starts when its first
+ * appointment starts. "Mark completed" on a New one is for a work order with no
+ * services (the screen greys it otherwise; the server refuses it too).
+ */
 export const WORK_ORDER_MOVES: Record<WorkOrderStatus, { to: WorkOrderStatus; label: string }[]> =
   {
     NEW: [
-      { to: "IN_PROGRESS", label: "Start work" },
+      { to: "COMPLETED", label: "Mark completed" },
       { to: "CANCELLED", label: "Cancel work order" },
     ],
     IN_PROGRESS: [

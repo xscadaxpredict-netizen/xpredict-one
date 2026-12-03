@@ -299,8 +299,8 @@ class RequestAsset(TerritoryScopedModel):
 class WorkOrderStatus(models.TextChoices):
     """
     New -> In Progress -> Completed, or Cancelled with a reason (the owner,
-    2026-12-02), the same moves as a request's. Its APPOINTMENTS move it too
-    (2026-12-03): the first one starting makes it In Progress, the last one
+    2026-12-02). Its APPOINTMENTS move it (2026-12-03) -- NEVER started by hand:
+    the first one starting makes it In Progress, the last one
     completing (every service done) makes it Completed, a completed one taken
     back reopens it. Only services move it.
     """

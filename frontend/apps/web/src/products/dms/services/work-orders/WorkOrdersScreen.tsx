@@ -133,7 +133,11 @@ export function WorkOrdersScreen() {
         },
         ...WORK_ORDER_MOVES[req.status].map((step) => ({
           label: step.label,
-          disabled: step.to === "CANCELLED" ? !canCancel : !canUpdate,
+          disabled:
+            step.to === "CANCELLED"
+              ? !canCancel
+              : // A New one with services finishes through its appointments.
+                !canUpdate || (req.status === "NEW" && hasServices(req)),
           onSelect: () => moveTo(req, step.to),
         })),
         {
@@ -373,6 +377,8 @@ function WorkOrderRow({
     </tr>
   );
 }
+
+const hasServices = (req: WorkOrder) => req.items.some((line) => line.line_type === "SERVICE");
 
 /** Case-insensitive, across number, summary, customer, assets and city. */
 function matches(req: WorkOrder, query: string): boolean {

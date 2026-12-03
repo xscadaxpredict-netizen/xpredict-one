@@ -16,6 +16,7 @@ import type * as workOrdersApi from "../../products/dms/services/work-orders/api
 import {
   convertRequest,
   createWorkOrder,
+  fetchWorkOrders,
   setWorkOrderStatus,
   type WorkOrder,
 } from "../../products/dms/services/work-orders/api/workOrders";
@@ -265,14 +266,33 @@ describe("the Work Orders list", () => {
     expect(within(panel).getByText("Made as New")).toBeInTheDocument();
   });
 
-  it("starts work from the ⋮", async () => {
+  it("is never started by hand; a New one with no services is completed by hand", async () => {
+    // The owner, 2026-12-03: its first appointment starting starts it.
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    // w1 has a part and no services: no visit can be made for it.
+    const menu = await openMenu("WO/HO/26-27/0001");
+    expect(within(menu).queryByRole("menuitem", { name: "Start work" })).not.toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Mark completed" }));
+    await waitFor(() => expect(setWorkOrderStatus).toHaveBeenCalled());
+    expect(vi.mocked(setWorkOrderStatus).mock.calls[0]!.slice(1, 3)).toEqual(["w1", "COMPLETED"]);
+  });
+
+  it("greys Mark completed on a New one with services: its appointments finish it", async () => {
+    vi.mocked(fetchWorkOrders).mockResolvedValueOnce([
+      wo({
+        items: [{ ...WORK_ORDERS[0]!.items[0]!, item_name: "Membrane cleaning", line_type: "SERVICE" }],
+      }),
+    ]);
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
     const menu = await openMenu("WO/HO/26-27/0001");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Start work" }));
-    await waitFor(() => expect(setWorkOrderStatus).toHaveBeenCalled());
-    expect(vi.mocked(setWorkOrderStatus).mock.calls[0]!.slice(1, 3)).toEqual(["w1", "IN_PROGRESS"]);
+    expect(within(menu).getByRole("menuitem", { name: "Mark completed" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 });
 

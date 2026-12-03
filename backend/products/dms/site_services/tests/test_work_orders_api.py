@@ -206,7 +206,7 @@ class TestPermissions:
         made = _make(world)
         work_order_id = made.json()["id"]
         # The planner (a manager above the maker) moves it along but cannot cancel.
-        assert _move(world, world["planner_a"], work_order_id, "IN_PROGRESS").status_code == 200
+        assert _move(world, world["planner_a"], work_order_id, "COMPLETED").status_code == 200
         cancel = _move(world, world["planner_a"], work_order_id, "CANCELLED", "Postponed")
         assert cancel.status_code == status.HTTP_403_FORBIDDEN
         view_only = _move(world, world["viewer_a"], work_order_id, "COMPLETED")
@@ -239,12 +239,13 @@ class TestStates:
         work_order_id = _make(world).json()["id"]
         no_reason = _move(world, world["coord_a"], work_order_id, "CANCELLED")
         assert no_reason.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-        wrong = _move(world, world["coord_a"], work_order_id, "COMPLETED")
+        # Nobody starts one by hand (2026-12-03).
+        wrong = _move(world, world["coord_a"], work_order_id, "IN_PROGRESS")
         assert wrong.status_code == status.HTTP_409_CONFLICT
 
-    def test_a_started_one_is_not_deleted(self, world):
+    def test_a_finished_one_is_not_deleted(self, world):
         work_order_id = _make(world).json()["id"]
-        _move(world, world["coord_a"], work_order_id, "IN_PROGRESS")
+        _move(world, world["coord_a"], work_order_id, "COMPLETED")
         refused = _as(world["coord_a"]).delete(f"{world['wo']}/{work_order_id}/")
         assert refused.status_code == status.HTTP_409_CONFLICT
 

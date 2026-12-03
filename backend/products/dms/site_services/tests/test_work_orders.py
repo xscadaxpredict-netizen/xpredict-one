@@ -219,7 +219,7 @@ class TestTheRequestFollows:
         service_request = _request(world)
         work_order = _convert(service_request)
 
-        _move(work_order, WorkOrderStatus.IN_PROGRESS)
+        # No services on it, so it is completed by hand straight from New.
         _move(work_order, WorkOrderStatus.COMPLETED)
         service_request.refresh_from_db()
         assert service_request.status == RequestStatus.COMPLETED
@@ -251,7 +251,7 @@ class TestStatus:
     def test_moves_only_as_allowed_and_cancelling_needs_a_reason(self, world):  # noqa: F811
         work_order = _direct(world)
         with pytest.raises(ConflictError):
-            _move(work_order, WorkOrderStatus.COMPLETED)
+            _move(work_order, WorkOrderStatus.NEW)
         with pytest.raises(InvalidInputError):
             _move(work_order, WorkOrderStatus.CANCELLED)
         _move(work_order, WorkOrderStatus.CANCELLED, reason="Duplicate")
@@ -259,9 +259,26 @@ class TestStatus:
         assert work_order.cancel_reason == "Duplicate"
         assert [h["to"] for h in work_order.history] == ["NEW", "CANCELLED"]
 
+    def test_nobody_starts_one_by_hand(self, world):  # noqa: F811
+        # The owner, 2026-12-03: its first appointment starting does that.
+        work_order = _direct(world)
+        with pytest.raises(ConflictError) as refused:
+            _move(work_order, WorkOrderStatus.IN_PROGRESS)
+        assert refused.value.code == "starts_with_appointment"
+
+    def test_new_to_completed_by_hand_only_without_services(self, world):  # noqa: F811
+        # Parts only: no visit can be made for it, so it is finished by hand.
+        parts_only = _direct(world)
+        assert _move(parts_only, WorkOrderStatus.COMPLETED).status == WorkOrderStatus.COMPLETED
+        cleaning = ProductCatalog.all_territories.create(
+            name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
+        )
+        with_service = _direct(world, items=[{"product_id": cleaning.id, "quantity": 1}])
+        with pytest.raises(ConflictError, match="Membrane cleaning"):
+            _move(with_service, WorkOrderStatus.COMPLETED)
+
     def test_a_finished_one_is_read_only(self, world):  # noqa: F811
         work_order = _direct(world)
-        _move(work_order, WorkOrderStatus.IN_PROGRESS)
         _move(work_order, WorkOrderStatus.COMPLETED)
         with pytest.raises(ConflictError):
             services.update_work_order(work_order_id=work_order.id, actor_user_id=ME, summary="x")
@@ -276,10 +293,10 @@ class TestDeleting:
         assert service_request.status == RequestStatus.NEW
         assert not WorkOrder.all_territories.filter(pk=work_order.pk).exists()
 
-        started = _direct(world)
-        _move(started, WorkOrderStatus.IN_PROGRESS)
+        finished = _direct(world)
+        _move(finished, WorkOrderStatus.COMPLETED)
         with pytest.raises(ConflictError):
-            services.delete_work_order(work_order_id=started.id, actor_user_id=ME)
+            services.delete_work_order(work_order_id=finished.id, actor_user_id=ME)
 
     def test_a_request_or_asset_with_a_work_order_is_not_deleted(self, world):  # noqa: F811
         service_request = _request(world)

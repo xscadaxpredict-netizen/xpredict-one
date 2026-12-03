@@ -560,10 +560,14 @@ WORK_ORDER_CHOICE_FIELDS = {
     "preferred_time": PreferredTime,
 }
 
-#: THE ALLOWED MOVES: a request's (the owner, 2026-12-02). A finished work order
-#: can be taken back: Completed -> In Progress, Cancelled -> New.
+#: THE MOVES A PERSON MAKES (the owner, 2026-12-02; amended 2026-12-03). A finished
+#: work order can be taken back: Completed -> In Progress, Cancelled -> New.
+#: NOBODY STARTS ONE BY HAND (the owner, 2026-12-03): New -> In Progress happens
+#: only when its first appointment starts (`set_appointment_status()`). New ->
+#: Completed is by hand for a work order with NO services (parts only, no visit
+#: possible); one with services is refused by `_assert_appointments_finished()`.
 WORK_ORDER_MOVES: dict[str, frozenset[str]] = {
-    WorkOrderStatus.NEW: frozenset({WorkOrderStatus.IN_PROGRESS, WorkOrderStatus.CANCELLED}),
+    WorkOrderStatus.NEW: frozenset({WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELLED}),
     WorkOrderStatus.IN_PROGRESS: frozenset(
         {WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELLED}
     ),
@@ -919,8 +923,9 @@ def set_work_order_status(
     *, work_order_id: uuid.UUID, actor_user_id: uuid.UUID, status: str, reason: str = ""
 ) -> WorkOrder:
     """
-    Move a work order along `WORK_ORDER_MOVES` (by hand until appointments
-    exist). Cancelling needs a reason. Each move is written to its history;
+    Move a work order along `WORK_ORDER_MOVES`, by hand. It is never STARTED by
+    hand -- its first appointment starting does that. Cancelling needs a
+    reason. Each move is written to its history;
     taking one back clears when it finished. ITS REQUEST FOLLOWS: In Progress
     while worked on, Completed with it, back to New when it is cancelled (and
     In Progress again when it is taken back). Taking a cancelled one back is
@@ -928,6 +933,11 @@ def set_work_order_status(
     """
     work_order = _get_work_order(work_order_id)
     current = work_order.status
+    if current == WorkOrderStatus.NEW and status == WorkOrderStatus.IN_PROGRESS:
+        raise ConflictError(
+            code="starts_with_appointment",
+            message=f"{work_order.wo_no} starts when its first appointment starts.",
+        )
     if status not in WORK_ORDER_MOVES.get(current, frozenset()):
         wanted = WorkOrderStatus(status).label if status in WorkOrderStatus.values else status
         raise ConflictError(
