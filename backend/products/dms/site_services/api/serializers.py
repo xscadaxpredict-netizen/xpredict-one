@@ -572,6 +572,9 @@ class WorkOrderLineSerializer(serializers.Serializer):
     whether it is a service or a part are the services' rules.
     """
 
+    # A line already on the work order is sent with its id and changed in
+    # place (2026-12-03), so a service booked on an appointment stays booked.
+    id = serializers.UUIDField(required=False)
     product_id = serializers.UUIDField(required=False, allow_null=True)
     description = serializers.CharField(
         max_length=500, required=False, allow_blank=True, default=""

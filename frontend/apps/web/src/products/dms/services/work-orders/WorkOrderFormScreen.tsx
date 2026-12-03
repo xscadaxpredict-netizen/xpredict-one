@@ -304,6 +304,8 @@ function WorkOrderForm({
       due_date: fields.due_date || null,
       preferred_date: fields.preferred_date || null,
       items: lines.map((line) => ({
+        // Kept so a service booked on an appointment stays booked (2026-12-03).
+        id: line.id,
         product_id: line.product_id,
         description: line.description,
         hsn: line.hsn,

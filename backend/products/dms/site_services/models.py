@@ -494,6 +494,122 @@ class WorkOrderItem(TerritoryScopedModel):
 
 
 # ============================================================================
+# Service appointments (Zoho FSM's; the owner, 2026-12-03)
+# ============================================================================
+
+
+class AppointmentStatus(models.TextChoices):
+    """
+    Scheduled -> In Progress -> Completed, or Cancelled with a reason (the
+    owner, 2026-12-03; no "Dispatched" until there are notifications).
+    """
+
+    SCHEDULED = "SCHEDULED", "Scheduled"
+    IN_PROGRESS = "IN_PROGRESS", "In Progress"
+    COMPLETED = "COMPLETED", "Completed"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class ServiceAppointment(TerritoryScopedModel):
+    """
+    A SERVICE APPOINTMENT (Zoho FSM's; the owner, 2026-12-03): ONE VISIT by
+    one technician, on a date between two times, to do SOME OR ALL OF ONE WORK
+    ORDER'S SERVICE LINES. A work order may have several; each service line is
+    in one appointment at a time (`ServiceAppointmentLine`). Parts are never
+    on an appointment -- the service report will say which were used.
+
+    - `sa_no` SA/<code>/<FY>/<NNNN>, given at creation, never changed;
+    - the work order (PROTECT: `delete_work_order()` refuses first, by name) --
+      its customer, assets and address are the appointment's, read from it;
+    - the TECHNICIAN: one person placed at the work order's territory or
+      anywhere under it, with DMS (required);
+    - the date, start and end time; notes for the technician;
+    - status, with history, as a work order's.
+
+    FILED AT THE TECHNICIAN'S PLACE (the owner, 2026-12-03): the place they
+    hold at the work order's territory or under it (`dms_place_within()`), so
+    a branch technician sees a visit for their dealer's work order, and
+    everybody above them -- the dealer included -- sees it too; another dealer
+    does not. A new technician moves it. Seen by its creator AND its
+    technician (and the people above them), inside the territory wall.
+    """
+
+    home_kinds = DEALERSHIP_RECORD
+
+    sa_no = models.CharField(max_length=50, unique=True)
+    work_order = models.ForeignKey(
+        WorkOrder, on_delete=models.PROTECT, related_name="appointments"
+    )
+    scheduled_date = models.DateField()
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    technician_user_id = models.UUIDField()
+    notes = models.TextField(blank=True, default="")
+
+    status = models.CharField(
+        max_length=12, choices=AppointmentStatus.choices, default=AppointmentStatus.SCHEDULED
+    )
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.TextField(blank=True, default="")
+    # WHAT HAPPENED TO IT, oldest first, as on a work order. Written only by services.
+    history = models.JSONField(default=list, blank=True)
+
+    people_fields = ("created_by_user_id", "technician_user_id")
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "scheduled_date"]),
+            # "My appointments": one technician's visits in date order.
+            models.Index(
+                fields=["territory_id", "technician_user_id", "scheduled_date"],
+                name="appt_technician_date",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(end_time__gt=models.F("start_time")),
+                name="appt_ends_after_it_starts",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.sa_no} on {self.scheduled_date}"
+
+
+class ServiceAppointmentLine(TerritoryScopedModel):
+    """
+    One of the work order's SERVICE lines that an appointment does. PROTECT on
+    the line: a work order edit never drops a booked service silently
+    (`_write_work_order_items()` refuses first, by name).
+    """
+
+    home_follows = ("appointment",)
+
+    appointment = models.ForeignKey(
+        ServiceAppointment, on_delete=models.CASCADE, related_name="lines"
+    )
+    work_order_item = models.ForeignKey(
+        WorkOrderItem, on_delete=models.PROTECT, related_name="appointment_lines"
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["appointment", "work_order_item"], name="uq_appointment_line"
+            ),
+        ]
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.appointment_id} -> {self.work_order_item_id}"
+
+
+# ============================================================================
 # SiteServiceProfile
 # ============================================================================
 

@@ -13,7 +13,7 @@ from django.core.files.base import ContentFile
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
-from core.organizations.selectors import dms_people_for_territory
+from core.organizations.selectors import dms_people_for_territory, dms_place_within
 from products.dms.numbering import next_number
 from products.dms.sales.models import (
     ConfirmedSite,
@@ -29,6 +29,7 @@ from shared.exceptions import AuthorizationError, ConflictError, FieldError, Inv
 from .exceptions import AssetSerialTakenError, not_found
 from .models import (
     ASSET_ADDRESS_PARTS,
+    AppointmentStatus,
     Asset,
     AssetStatus,
     Complaint,
@@ -42,6 +43,8 @@ from .models import (
     RequestStatus,
     RequestType,
     ScheduleStatus,
+    ServiceAppointment,
+    ServiceAppointmentLine,
     ServiceReport,
     ServiceRequest,
     ServiceSchedule,
@@ -637,6 +640,28 @@ def _line_type(product: ProductCatalog) -> str:
     )
 
 
+#: An appointment that still holds its services: any but a cancelled one (a
+#: completed appointment did them).
+_HOLDING_APPOINTMENT = (
+    AppointmentStatus.SCHEDULED,
+    AppointmentStatus.IN_PROGRESS,
+    AppointmentStatus.COMPLETED,
+)
+_OPEN_APPOINTMENT = (AppointmentStatus.SCHEDULED, AppointmentStatus.IN_PROGRESS)
+
+
+def _holding_appointment(
+    line: WorkOrderItem, *, exclude: ServiceAppointment | None = None
+) -> ServiceAppointment | None:
+    """The appointment that holds this service line, if any (one at a time)."""
+    qs = ServiceAppointment.all_territories.filter(
+        lines__work_order_item=line, status__in=_HOLDING_APPOINTMENT
+    )
+    if exclude is not None and exclude.pk:
+        qs = qs.exclude(id=exclude.pk)
+    return qs.first()
+
+
 def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None:
     """
     The work order's SERVICES AND PARTS become exactly `items`. EVERY LINE IS AN
@@ -644,8 +669,16 @@ def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None
     "+ Add new item"), so no line is typed by hand; the description is an
     optional note. The item's name, base price and whether it is a service or a
     part (`_line_type`) are the server's.
+
+    LINES KEEP WHO THEY ARE (service appointments, 2026-12-03): a line sent with
+    its `id` is changed in place, so a service booked on an appointment stays
+    booked through an edit. A line left out is removed -- refused while an
+    appointment holds it -- and a booked service keeps its item.
     """
-    work_order.items.all().delete()
+    existing = {str(line.id): line for line in WorkOrderItem.all_territories.filter(
+        work_order=work_order
+    )}
+    kept: set[str] = set()
     for index, item in enumerate(items or ()):
         if not item.get("product_id"):
             raise InvalidInputError(
@@ -660,23 +693,48 @@ def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None
         quantity = int(item.get("quantity") or 0)
         if quantity < 1:
             raise InvalidInputError(message=f"Line {index + 1}: the quantity is at least 1.")
-        WorkOrderItem.objects.create(
-            work_order=work_order,
-            product=product,
-            item_name=product.name[:255],
-            description=description[:500],
-            hsn_code=(item.get("hsn") or product.hsn_code)[:20],
-            unit=(item.get("unit") or product.unit)[:20],
-            # The catalogue's price, whatever the screen sent.
-            locked_base_price=product.base_price,
-            locked_margin=Decimal(str(item.get("margin") or 0)),
-            locked_gst_rate=Decimal(
-                str(item.get("gst_rate") if item.get("gst_rate") is not None else 18)
-            ),
-            quantity=quantity,
-            line_type=_line_type(product),
-            created_by_user_id=actor_user_id,
+        line = existing.get(str(item.get("id") or ""))
+        if line is None:
+            line = WorkOrderItem(work_order=work_order, created_by_user_id=actor_user_id)
+        else:
+            kept.add(str(line.id))
+            if line.product_id != product.id:
+                holder = _holding_appointment(line)
+                if holder is not None:
+                    raise ConflictError(
+                        code="service_booked",
+                        message=f"Line {index + 1} ({line.item_name}) is on appointment "
+                        f"{holder.sa_no}, so its item cannot change. Take it off that "
+                        "appointment first.",
+                    )
+            line.updated_by_user_id = actor_user_id
+        line.product = product
+        line.item_name = product.name[:255]
+        line.description = description[:500]
+        line.hsn_code = (item.get("hsn") or product.hsn_code)[:20]
+        line.unit = (item.get("unit") or product.unit)[:20]
+        # The catalogue's price, whatever the screen sent.
+        line.locked_base_price = product.base_price
+        line.locked_margin = Decimal(str(item.get("margin") or 0))
+        line.locked_gst_rate = Decimal(
+            str(item.get("gst_rate") if item.get("gst_rate") is not None else 18)
         )
+        line.quantity = quantity
+        line.line_type = _line_type(product)
+        line.save()
+    for line_id, line in existing.items():
+        if line_id in kept:
+            continue
+        holder = _holding_appointment(line)
+        if holder is not None:
+            raise ConflictError(
+                code="service_booked",
+                message=f"{line.item_name} is on appointment {holder.sa_no}. Take it off "
+                "that appointment before removing it.",
+            )
+        # Only cancelled appointments name it now; they let it go.
+        ServiceAppointmentLine.all_territories.filter(work_order_item=line).delete()
+        line.delete()
 
 
 def _move_request(service_request: ServiceRequest, to: str, *, actor_user_id, reason: str) -> None:
@@ -880,9 +938,62 @@ def set_work_order_status(
     reason = (reason or "").strip()
     if status == WorkOrderStatus.CANCELLED and not reason:
         raise InvalidInputError(message="Say why the work order is cancelled.")
+    if status in (WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELLED):
+        _assert_appointments_finished(work_order, completing=status == WorkOrderStatus.COMPLETED)
+    return _apply_work_order_move(
+        work_order, status, actor_user_id=actor_user_id, reason=reason
+    )
+
+
+def _assert_appointments_finished(work_order: WorkOrder, *, completing: bool) -> None:
+    """
+    THE OWNER'S RULE (2026-12-03): a work order is completed or cancelled BY
+    HAND, but not while one of its appointments is still Scheduled or In
+    Progress -- and it is completed only when every service on it was done on a
+    completed appointment. A work order with no services is not held back.
+    """
+    still_open = (
+        ServiceAppointment.all_territories.filter(
+            work_order=work_order, status__in=_OPEN_APPOINTMENT
+        )
+        .order_by("scheduled_date", "start_time")
+        .first()
+    )
+    if still_open is not None:
+        raise ConflictError(
+            code="appointment_open",
+            message=f"Appointment {still_open.sa_no} is still "
+            f"{still_open.get_status_display()}. Complete or cancel it first.",
+        )
+    if not completing:
+        return
+    not_done = [
+        line.item_name
+        for line in WorkOrderItem.all_territories.filter(
+            work_order=work_order, line_type=WorkOrderLineType.SERVICE
+        ).exclude(appointment_lines__appointment__status=AppointmentStatus.COMPLETED)
+    ]
+    if not_done:
+        raise ConflictError(
+            code="services_not_done",
+            message="Not done on an appointment yet: " + ", ".join(not_done) + ".",
+        )
+
+
+def _apply_work_order_move(
+    work_order: WorkOrder, status: str, *, actor_user_id: uuid.UUID, reason: str = ""
+) -> WorkOrder:
+    """
+    The move itself, written to the work order's history; ITS REQUEST FOLLOWS.
+    Also made by the system: an appointment starting moves a New work order to
+    In Progress, whoever may see the work order.
+    """
+    current = work_order.status
     service_request = None
     if work_order.request_id is not None:
-        service_request = ServiceRequest.objects.select_for_update().get(id=work_order.request_id)
+        service_request = ServiceRequest.all_territories.select_for_update().get(
+            id=work_order.request_id
+        )
         if current == WorkOrderStatus.CANCELLED:
             other = _live_work_order(service_request)
             if other is not None:
@@ -925,6 +1036,11 @@ def delete_work_order(*, work_order_id: uuid.UUID, actor_user_id: uuid.UUID) -> 
             message=f"{work_order.wo_no} is {work_order.get_status_display()}. "
             "Cancel it instead of deleting it.",
         )
+    if ServiceAppointment.all_territories.filter(work_order=work_order).exists():
+        raise ConflictError(
+            code="work_order_has_appointments",
+            message=f"{work_order.wo_no} has appointments. Cancel it instead of deleting it.",
+        )
     service_request = work_order.request
     wo_no = work_order.wo_no
     work_order.delete()
@@ -935,6 +1051,337 @@ def delete_work_order(*, work_order_id: uuid.UUID, actor_user_id: uuid.UUID) -> 
             actor_user_id=actor_user_id,
             reason=f"Work order {wo_no} deleted.",
         )
+
+
+# ============================================================================
+# Service appointments (the owner, 2026-12-03)
+# ============================================================================
+
+#: THE ALLOWED MOVES. A finished appointment can be taken back: Completed ->
+#: In Progress, Cancelled -> Scheduled (if its services are still free).
+APPOINTMENT_MOVES: dict[str, frozenset[str]] = {
+    AppointmentStatus.SCHEDULED: frozenset(
+        {AppointmentStatus.IN_PROGRESS, AppointmentStatus.CANCELLED}
+    ),
+    AppointmentStatus.IN_PROGRESS: frozenset(
+        {AppointmentStatus.COMPLETED, AppointmentStatus.CANCELLED}
+    ),
+    AppointmentStatus.COMPLETED: frozenset({AppointmentStatus.IN_PROGRESS}),
+    AppointmentStatus.CANCELLED: frozenset({AppointmentStatus.SCHEDULED}),
+}
+
+_WHEN = ("scheduled_date", "start_time", "end_time")
+
+
+def _get_appointment(appointment_id: uuid.UUID | str) -> ServiceAppointment:
+    """An appointment the person may see (theirs, their technician's, or below them)."""
+    appointment = ServiceAppointment.objects.filter(id=appointment_id).first()
+    if appointment is None:
+        raise not_found("Appointment")
+    return appointment
+
+
+def _lock_work_order(work_order_id) -> WorkOrder:
+    """
+    The appointment's work order, locked, so two appointments cannot book the
+    same service at once. `all_territories`: a branch technician may not see a
+    dealer's work order, yet works on its appointment.
+    """
+    return WorkOrder.all_territories.select_for_update().get(id=work_order_id)
+
+
+def _assert_work_order_open(work_order: WorkOrder) -> None:
+    if work_order.status not in _OPEN_WORK_ORDER:
+        raise ConflictError(
+            code="work_order_closed",
+            message=f"{work_order.wo_no} is {work_order.get_status_display()}. "
+            "Appointments are for open work orders only.",
+        )
+
+
+def _technician_home(*, organization, work_order: WorkOrder, technician_user_id) -> uuid.UUID:
+    """
+    WHO MAY GO (the owner, 2026-12-03): somebody with DMS placed at the work
+    order's territory OR ANYWHERE UNDER IT -- never above, never another
+    branch of the tree. Their place there is where the appointment is filed.
+    """
+    home = None
+    if technician_user_id:
+        try:
+            user_id = uuid.UUID(str(technician_user_id))
+        except ValueError:
+            user_id = None
+        if user_id is not None:
+            home = dms_place_within(
+                organization=organization, territory_id=work_order.territory_id, user_id=user_id
+            )
+    if home is None:
+        raise InvalidInputError(
+            "Choose the technician.",
+            field_errors=[
+                FieldError(
+                    field="technician_user_id",
+                    code="not_assignable",
+                    detail="Choose someone with DMS who is placed at the work order's "
+                    "territory or under it.",
+                )
+            ],
+        )
+    return home
+
+
+def _set_when(appointment: ServiceAppointment, fields: dict, *, before) -> str:
+    """
+    THE DATE AND TIMES: all three needed; it ends after it starts; a date set
+    or changed now is not in the past (India's today), one left alone is kept.
+    Answers how it was before, for the history, when it changed.
+    """
+    was = "" if before is None else _when_words(*before)
+    for key in _WHEN:
+        if key in fields:
+            setattr(appointment, key, fields[key] or None)
+    if not all(getattr(appointment, key) for key in _WHEN):
+        raise InvalidInputError(message="Choose the date, the start time and the end time.")
+    if appointment.end_time <= appointment.start_time:
+        raise InvalidInputError(message="The appointment ends after it starts.")
+    if (before is None or before[0] != appointment.scheduled_date) and (
+        appointment.scheduled_date < quote_today()
+    ):
+        raise InvalidInputError(message="The appointment date cannot be in the past.")
+    now = _when_words(appointment.scheduled_date, appointment.start_time, appointment.end_time)
+    return was if was and was != now else ""
+
+
+def _when_words(day, start, end) -> str:
+    return f"{day:%d %b %Y} {start:%H:%M}-{end:%H:%M}"
+
+
+def _book_services(
+    appointment: ServiceAppointment, work_order: WorkOrder, line_ids, actor_user_id
+) -> None:
+    """
+    The appointment's services become exactly `line_ids`: at least one; each a
+    SERVICE line of this work order (never a part); none held by another
+    appointment (one at a time -- a cancelled one lets go).
+    """
+    wanted: list[str] = []
+    for raw in line_ids or ():
+        try:
+            line_id = str(uuid.UUID(str(raw)))
+        except ValueError as error:
+            raise InvalidInputError(message="That service is not on the work order.") from error
+        if line_id not in wanted:
+            wanted.append(line_id)
+    if not wanted:
+        raise InvalidInputError(message="Pick at least one of the work order's services.")
+    lines = {
+        str(line.id): line
+        for line in WorkOrderItem.all_territories.filter(work_order=work_order, id__in=wanted)
+    }
+    for line_id in wanted:
+        line = lines.get(line_id)
+        if line is None:
+            raise InvalidInputError(message=f"That service is not on {work_order.wo_no}.")
+        if line.line_type != WorkOrderLineType.SERVICE:
+            raise InvalidInputError(
+                message=f"{line.item_name} is a part. An appointment takes services only."
+            )
+        holder = _holding_appointment(line, exclude=appointment)
+        if holder is not None:
+            raise ConflictError(
+                code="service_booked",
+                message=f"{line.item_name} is already on appointment {holder.sa_no}.",
+            )
+    ServiceAppointmentLine.all_territories.filter(appointment=appointment).exclude(
+        work_order_item_id__in=wanted
+    ).delete()
+    have = {
+        str(item_id)
+        for item_id in ServiceAppointmentLine.all_territories.filter(
+            appointment=appointment
+        ).values_list("work_order_item_id", flat=True)
+    }
+    for line_id in wanted:
+        if line_id not in have:
+            ServiceAppointmentLine(
+                appointment=appointment,
+                work_order_item=lines[line_id],
+                created_by_user_id=actor_user_id,
+            ).save()
+
+
+@tenant_atomic
+def create_appointment(
+    *,
+    organization,
+    work_order_id: uuid.UUID | str,
+    actor_user_id: uuid.UUID,
+    technician_user_id=None,
+    line_ids=(),
+    notes: str = "",
+    **when,
+) -> ServiceAppointment:
+    """
+    New appointment for an OPEN work order the person may see: one technician
+    (placed at the work order's territory or under it), a date, a start and an
+    end time, and some of the work order's free service lines. Filed at the
+    technician's place; numbered SA/<code>/<FY>/<NNNN> there.
+    """
+    work_order = _lock_work_order(_get_work_order(work_order_id).id)
+    _assert_work_order_open(work_order)
+    home = _technician_home(
+        organization=organization, work_order=work_order, technician_user_id=technician_user_id
+    )
+    appointment = ServiceAppointment(
+        work_order=work_order,
+        territory_id=home,
+        technician_user_id=technician_user_id,
+        notes=(notes or "").strip(),
+        created_by_user_id=actor_user_id,
+    )
+    _set_when(appointment, when, before=None)
+    appointment.sa_no = next_number(ServiceAppointment, "sa_no", "SA", home)
+    appointment.history = [
+        _history_entry(actor_user_id=actor_user_id, to=AppointmentStatus.SCHEDULED)
+    ]
+    appointment.save()
+    _book_services(appointment, work_order, line_ids, actor_user_id)
+    return appointment
+
+
+@tenant_atomic
+def update_appointment(
+    *, organization, appointment_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+) -> ServiceAppointment:
+    """
+    Edit an open appointment (Scheduled or In Progress) of an open work order:
+    date and times (a change is written to its history as a reschedule), the
+    technician (who moves it to their place), notes, and its services
+    (`line_ids`). Only the keys given change.
+    """
+    appointment = _get_appointment(appointment_id)
+    if appointment.status not in _OPEN_APPOINTMENT:
+        raise ConflictError(
+            code="appointment_closed",
+            message=f"{appointment.sa_no} is {appointment.get_status_display()}. "
+            "Take it back to change it.",
+        )
+    work_order = _lock_work_order(appointment.work_order_id)
+    _assert_work_order_open(work_order)
+    if "technician_user_id" in fields and str(fields["technician_user_id"]) != str(
+        appointment.technician_user_id
+    ):
+        appointment.territory_id = _technician_home(
+            organization=organization,
+            work_order=work_order,
+            technician_user_id=fields["technician_user_id"],
+        )
+        appointment.technician_user_id = fields["technician_user_id"]
+    rescheduled_from = _set_when(
+        appointment,
+        fields,
+        before=(appointment.scheduled_date, appointment.start_time, appointment.end_time),
+    )
+    if "notes" in fields:
+        appointment.notes = (fields["notes"] or "").strip()
+    if rescheduled_from:
+        appointment.history = [
+            *appointment.history,
+            _history_entry(
+                actor_user_id=actor_user_id,
+                to=appointment.status,
+                from_=appointment.status,
+                reason=f"Rescheduled from {rescheduled_from}.",
+            ),
+        ]
+    appointment.updated_by_user_id = actor_user_id
+    appointment.save()
+    # Its services live where it lives.
+    ServiceAppointmentLine.all_territories.filter(appointment=appointment).update(
+        territory_id=appointment.territory_id
+    )
+    if "line_ids" in fields:
+        _book_services(appointment, work_order, fields["line_ids"], actor_user_id)
+    return appointment
+
+
+@tenant_atomic
+def set_appointment_status(
+    *,
+    appointment_id: uuid.UUID | str,
+    actor_user_id: uuid.UUID,
+    status: str,
+    reason: str = "",
+) -> ServiceAppointment:
+    """
+    Move an appointment along `APPOINTMENT_MOVES`, only while its work order is
+    open. Cancelling needs a reason and frees its services; taking a cancelled
+    one back needs them still free. STARTING ONE moves a New work order to In
+    Progress (and its request with it).
+    """
+    appointment = _get_appointment(appointment_id)
+    current = appointment.status
+    if status not in APPOINTMENT_MOVES.get(current, frozenset()):
+        wanted = (
+            AppointmentStatus(status).label if status in AppointmentStatus.values else status
+        )
+        raise ConflictError(
+            code="invalid_status_move",
+            message=f"{appointment.sa_no} is {appointment.get_status_display()}; "
+            f"it cannot become {wanted}.",
+        )
+    reason = (reason or "").strip()
+    if status == AppointmentStatus.CANCELLED and not reason:
+        raise InvalidInputError(message="Say why the appointment is cancelled.")
+    work_order = _lock_work_order(appointment.work_order_id)
+    _assert_work_order_open(work_order)
+    if current == AppointmentStatus.CANCELLED:
+        for link in ServiceAppointmentLine.all_territories.filter(
+            appointment=appointment
+        ).select_related("work_order_item"):
+            holder = _holding_appointment(link.work_order_item, exclude=appointment)
+            if holder is not None:
+                raise ConflictError(
+                    code="service_booked",
+                    message=f"{link.work_order_item.item_name} is on appointment "
+                    f"{holder.sa_no} now, so {appointment.sa_no} cannot be taken back.",
+                )
+    now = timezone.now()
+    appointment.status = status
+    if status == AppointmentStatus.IN_PROGRESS and appointment.started_at is None:
+        appointment.started_at = now
+    if status == AppointmentStatus.SCHEDULED:
+        appointment.started_at = None
+    appointment.completed_at = now if status == AppointmentStatus.COMPLETED else None
+    appointment.cancelled_at = now if status == AppointmentStatus.CANCELLED else None
+    appointment.cancel_reason = reason if status == AppointmentStatus.CANCELLED else ""
+    appointment.history = [
+        *appointment.history,
+        _history_entry(actor_user_id=actor_user_id, to=status, from_=current, reason=reason),
+    ]
+    appointment.updated_by_user_id = actor_user_id
+    appointment.save()
+    if status == AppointmentStatus.IN_PROGRESS and work_order.status == WorkOrderStatus.NEW:
+        _apply_work_order_move(
+            work_order,
+            WorkOrderStatus.IN_PROGRESS,
+            actor_user_id=actor_user_id,
+            reason=f"Appointment {appointment.sa_no} started.",
+        )
+    return appointment
+
+
+@tenant_atomic
+def delete_appointment(*, appointment_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> None:
+    """Delete a Scheduled appointment (made by mistake); once started, cancel it instead."""
+    appointment = _get_appointment(appointment_id)
+    if appointment.status != AppointmentStatus.SCHEDULED:
+        raise ConflictError(
+            code="appointment_not_scheduled",
+            message=f"{appointment.sa_no} is {appointment.get_status_display()}. "
+            "Cancel it instead of deleting it.",
+        )
+    appointment.delete()
 
 
 @tenant_atomic

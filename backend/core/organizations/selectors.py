@@ -2537,8 +2537,51 @@ class UnitPerson:
     email: str
 
 
+def dms_place_within(
+    *, organization: Organization, territory_id: uuid.UUID, user_id: uuid.UUID
+) -> uuid.UUID | None:
+    """
+    WHERE A TECHNICIAN'S APPOINTMENT IS FILED (the owner, 2026-12-03): the
+    place `user_id` holds in DMS at `territory_id` or anywhere under it (open
+    territories only) -- the HIGHEST such place, so the most of the chain above
+    them sees it. None when they are placed at none of them (the owner counts
+    as placed at the root). The same people `dms_people_for_territory(...,
+    include_below=True)` offers.
+    """
+    territory = Territory.objects.of(organization, AppCode.DMS).filter(id=territory_id).first()
+    if territory is None:
+        return None
+    inside = [
+        territory,
+        *Territory.objects.get_descendants(territory).exclude(status=UnitStatus.DISABLED),
+    ]
+    placed = [
+        row.territory
+        for row in MembershipAppTerritory.objects.filter(
+            app_access__app_id=AppCode.DMS,
+            app_access__status=GrantStatus.ACTIVE,
+            app_access__membership__organization=organization,
+            app_access__membership__status=MembershipStatus.ACTIVE,
+            app_access__membership__user_id=user_id,
+            app_access__membership__user__is_active=True,
+            territory__in=inside,
+        ).select_related("territory")
+    ]
+    if placed:
+        return min(placed, key=lambda t: (t.depth, t.path)).id
+    if territory.is_root and Membership.objects.filter(
+        organization=organization,
+        user_id=user_id,
+        is_owner=True,
+        status=MembershipStatus.ACTIVE,
+        user__is_active=True,
+    ).exists():
+        return territory.id
+    return None
+
+
 def dms_people_for_territory(
-    *, organization: Organization, territory_id: uuid.UUID | None
+    *, organization: Organization, territory_id: uuid.UUID | None, include_below: bool = False
 ) -> list[UnitPerson]:
     """
     Who can be assigned work (a visit, a complaint) on a record filed at
@@ -2556,6 +2599,12 @@ def dms_people_for_territory(
     deleted (C72 step 2d); this reads the grants. A disabled grant opens and
     permits nothing (C85), so it puts nobody in the list. Which ROLE they hold
     is deliberately not a filter (Nishanth's rule, kept).
+
+    `include_below` (service appointments, the owner, 2026-12-03): the
+    territory AND EVERYTHING UNDER IT -- a dealer's work order may go to its
+    branches' people, a region's to everybody in its dealers -- but never
+    upward or sideways. A CLOSED territory below adds nobody (its records are
+    read only, C63). The old visits keep "exactly there".
     """
     if territory_id is None:
         return []
@@ -2567,6 +2616,11 @@ def dms_people_for_territory(
         return []
     if territory is None:
         return []
+    places = [territory]
+    if include_below:
+        places += list(
+            Territory.objects.get_descendants(territory).exclude(status=UnitStatus.DISABLED)
+        )
 
     members = [
         grant.membership
@@ -2576,8 +2630,10 @@ def dms_people_for_territory(
             membership__organization=organization,
             membership__status=MembershipStatus.ACTIVE,
             membership__user__is_active=True,
-            territories__territory=territory,
-        ).select_related("membership__user")
+            territories__territory__in=places,
+        )
+        .distinct()
+        .select_related("membership__user")
     ]
     if territory.is_root:
         owner = (

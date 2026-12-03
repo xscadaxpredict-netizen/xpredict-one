@@ -85,7 +85,8 @@ export interface WorkOrderInput extends Address {
   due_date: string | null;
   preferred_date: string | null;
   preferred_time: PreferredTime;
-  items: Omit<QuotationItem, "id" | "item_name">[];
+  /** A line already on the work order keeps its `id` (a new line's is unknown to the server). */
+  items: Omit<QuotationItem, "item_name">[];
 }
 
 const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/work-orders`;
