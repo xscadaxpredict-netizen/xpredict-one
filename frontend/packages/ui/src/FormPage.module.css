@@ -67,6 +67,13 @@
 
 /* THE ONLY PART THAT SCROLLS: header and footer stay put. */
 .body {
+  /* THE FORM KEEPS ITS OWN (the owner, 2026-12-03): anything positioned
+     absolutely inside -- a visually hidden caption, a measuring box -- is
+     measured from, and clipped by, this scroll box. Without it such an element
+     escaped to the page and gave the PAGE a second scrollbar (New
+     Appointment's services). Dropdowns measure from their own wrapper and are
+     unaffected; fixed overlays ignore it. */
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
