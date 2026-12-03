@@ -4,8 +4,9 @@
  * the list format (today and upcoming by default), the panel with Details,
  * Services and History, the moves on the ⋮ (Cancel asks for a reason), and New
  * / Edit Appointment on their own page: work order, technician, date and
- * times, and the work order's services as ticks (one already on another
- * appointment cannot be ticked).
+ * times, and the work order's services picked Zoho's way -- chips in the box,
+ * the list under it (one already on another appointment is greyed and cannot
+ * be picked).
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -270,6 +271,12 @@ describe("New / Edit Appointment", () => {
     fireEvent.mouseDown(await screen.findByRole("option", { name: /WO\/DLA\/26-27\/0001/ }));
   }
 
+  /** Opens the services list and answers its options. */
+  async function servicesList() {
+    fireEvent.focus(document.getElementById("sa-services")!);
+    return within(await screen.findByRole("listbox"));
+  }
+
   it("picks the work order, then its technician and free services, and saves", async () => {
     const { router } = renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Appointment" });
@@ -279,11 +286,21 @@ describe("New / Edit Appointment", () => {
     await pickWorkOrder();
     await waitFor(() => expect(screen.getByLabelText(/^Technician/)).toBeEnabled());
 
-    // A service on another appointment is shown, and cannot be ticked.
-    const cleaning = await screen.findByRole("checkbox", { name: /Membrane cleaning/ });
-    expect(cleaning).toBeDisabled();
-    expect(screen.getByText(/On SA\/DLA\/26-27\/0001/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("checkbox", { name: /Filter replacement/ }));
+    // A service on another appointment is greyed and says where; picking it does nothing.
+    let list = await servicesList();
+    const cleaning = await list.findByRole("option", { name: /Membrane cleaning/ });
+    expect(cleaning).toHaveAttribute("aria-disabled", "true");
+    expect(cleaning).toHaveTextContent("On SA/DLA/26-27/0001");
+    fireEvent.mouseDown(cleaning);
+    expect(screen.queryByRole("button", { name: "Remove Membrane cleaning" })).not.toBeInTheDocument();
+    // A free one becomes a chip in the box, and the list stays open with it ticked.
+    fireEvent.mouseDown(list.getByRole("option", { name: /Filter replacement/ }));
+    expect(screen.getByRole("button", { name: "Remove Filter replacement" })).toBeInTheDocument();
+    list = within(screen.getByRole("listbox"));
+    expect(list.getByRole("option", { name: /Filter replacement/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
 
     fireEvent.change(screen.getByLabelText(/^Technician/), { target: { value: "u6" } });
     fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: dayFromToday(1) } });
@@ -315,7 +332,7 @@ describe("New / Edit Appointment", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save Appointment" }));
     expect(await screen.findByText("Choose the work order this visit is for.")).toBeInTheDocument();
     expect(screen.getByText("Choose the technician.")).toBeInTheDocument();
-    expect(screen.getByText("Tick at least one of the work order's services.")).toBeInTheDocument();
+    expect(screen.getByText("Pick at least one of the work order's services.")).toBeInTheDocument();
     expect(createAppointment).not.toHaveBeenCalled();
   });
 
@@ -326,7 +343,11 @@ describe("New / Edit Appointment", () => {
     await waitFor(() =>
       expect(document.getElementById("sa-work-order")).toHaveValue("WO/DLA/26-27/0001"),
     );
-    expect(await screen.findByRole("checkbox", { name: /Filter replacement/ })).toBeEnabled();
+    await waitFor(() => expect(document.getElementById("sa-services")).toBeEnabled());
+    const list = await servicesList();
+    expect(await list.findByRole("option", { name: /Filter replacement/ })).not.toHaveAttribute(
+      "aria-disabled",
+    );
   });
 
   it("edits one: its work order is fixed and its own services count as free", async () => {
@@ -342,9 +363,16 @@ describe("New / Edit Appointment", () => {
       workOrderId: "w1",
       appointmentId: "s1",
     });
-    const cleaning = await screen.findByRole("checkbox", { name: /Membrane cleaning/ });
-    expect(cleaning).toBeChecked();
-    fireEvent.click(screen.getByRole("checkbox", { name: /Filter replacement/ }));
+    // Its own service is already a chip.
+    expect(
+      await screen.findByRole("button", { name: "Remove Membrane cleaning" }),
+    ).toBeInTheDocument();
+    const list = await servicesList();
+    fireEvent.mouseDown(await list.findByRole("option", { name: /Filter replacement/ }));
+    // Backspace in the empty search takes the last chip off; × takes any off.
+    fireEvent.keyDown(document.getElementById("sa-services")!, { key: "Backspace" });
+    expect(screen.queryByRole("button", { name: "Remove Filter replacement" })).not.toBeInTheDocument();
+    fireEvent.mouseDown(list.getByRole("option", { name: /Filter replacement/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save Appointment" }));
 
     await waitFor(() => expect(updateAppointment).toHaveBeenCalled());

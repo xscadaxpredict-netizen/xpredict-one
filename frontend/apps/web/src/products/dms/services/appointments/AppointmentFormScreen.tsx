@@ -5,9 +5,10 @@
  *                customer and address are the visit's, shown, not typed.
  *   Visit        the technician (people at the work order's territory or under
  *                it), the date, start and end time, notes for the technician
- *   Services     the work order's services as ticks: at least one; one already
- *                on another appointment is shown and cannot be ticked. Parts are
- *                never here -- the service report will say which were used.
+ *   Services     the work order's services, picked Zoho's way (`MultiPicker`:
+ *                chips in the box, the list under it): at least one; one already
+ *                on another appointment is shown greyed and cannot be picked.
+ *                Parts are never here -- the service report will say which were used.
  *
  * The server checks all of it again (the technician, the date not in the past,
  * the end after the start, a service on one appointment at a time).
@@ -21,6 +22,7 @@ import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/
 import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { MultiPicker } from "../../sales/components/MultiPicker";
 import { SearchPicker } from "../../sales/components/SearchPicker";
 import type { Named } from "../assets/api/assets";
 import type {
@@ -163,20 +165,12 @@ function AppointmentForm({
     if (!presetWorkOrderId || workOrder) return;
     const found = workOrderChoices?.find((choice) => choice.id === presetWorkOrderId);
     if (found) pickWorkOrder(found);
-    // Once, when the choices arrive.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Once, when the choices arrive (`pickWorkOrder` is new every render).
   }, [presetWorkOrderId, workOrderChoices]);
 
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     setFields((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, when: undefined, form: undefined }));
-  };
-
-  const toggle = (lineId: string, on: boolean) => {
-    setLineIds((current) =>
-      on ? [...current.filter((id) => id !== lineId), lineId] : current.filter((id) => id !== lineId),
-    );
-    setErrors((current) => ({ ...current, services: undefined }));
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -192,7 +186,7 @@ function AppointmentForm({
     } else if (dateChanged && fields.scheduled_date < today) {
       found.when = "The appointment date cannot be in the past.";
     }
-    if (lineIds.length === 0) found.services = "Tick at least one of the work order's services.";
+    if (lineIds.length === 0) found.services = "Pick at least one of the work order's services.";
     setErrors(found);
     if (Object.keys(found).length > 0 || !workOrder) return;
 
@@ -390,46 +384,40 @@ function AppointmentForm({
           <h2 id="sa-card-services" className={page.cardTitle}>
             Services
           </h2>
-          {!workOrder ? (
-            <p className={page.hint}>Pick the work order first.</p>
-          ) : serviceChoices && serviceChoices.length === 0 ? (
-            <p className={page.hint}>
-              {workOrder.wo_no} has no services. Add a service line to the work order first.
-            </p>
-          ) : (
-            // Named by the card's own heading. NOT a visually hidden <legend>: that
-            // is position:absolute, and the form's scroll box (`page.body`) is not
-            // positioned, so it escaped to the page and gave the PAGE a second
-            // scrollbar (the owner, 2026-12-03).
-            <fieldset className={styles.serviceTicks} aria-labelledby="sa-card-services">
-              {serviceChoices?.map((service) => {
-                const elsewhere = service.booked_on;
-                return (
-                  <label key={service.id} className={styles.serviceTick}>
-                    <input
-                      type="checkbox"
-                      checked={lineIds.includes(service.id)}
-                      disabled={Boolean(elsewhere)}
-                      onChange={(event) => toggle(service.id, event.target.checked)}
-                    />
-                    <span>
-                      {service.item_name}
-                      <span className={styles.historyMeta}>
-                        {[
-                          `${String(service.quantity)} ${service.unit}`.trim(),
-                          service.description,
-                          elsewhere ? `On ${elsewhere.sa_no}` : "",
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </span>
-                    </span>
-                  </label>
-                );
-              })}
-            </fieldset>
-          )}
-          {fieldError("services")}
+          <div className={page.field}>
+            <label className={page.label} htmlFor="sa-services">
+              Services to do<span className={page.required}>*</span>
+            </label>
+            <MultiPicker
+              items={serviceChoices?.map((service) => ({ ...service, name: service.item_name }))}
+              selectedIds={lineIds}
+              onChange={(ids) => {
+                setLineIds(ids);
+                setErrors((current) => ({ ...current, services: undefined }));
+              }}
+              meta={(service) =>
+                [`${String(service.quantity)} ${service.unit}`.trim(), service.description]
+                  .filter(Boolean)
+                  .join(" · ")
+              }
+              unavailable={(service) =>
+                service.booked_on ? `On ${service.booked_on.sa_no}` : undefined
+              }
+              noun={{ one: "service", many: "services" }}
+              inputId="sa-services"
+              disabled={!workOrder}
+              invalid={Boolean(errors.services)}
+              describedBy={errors.services ? "sa-services-error" : undefined}
+              emptyHint={
+                !workOrder
+                  ? "Pick the work order first."
+                  : serviceChoices?.length === 0
+                    ? `${workOrder.wo_no} has no services. Add a service line to the work order first.`
+                    : "The work order's services this visit does."
+              }
+            />
+            {fieldError("services")}
+          </div>
         </section>
       </form>
 
