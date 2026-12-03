@@ -625,68 +625,56 @@ def _link_work_order_assets(work_order: WorkOrder, assets: list[Asset], actor_us
             )
 
 
-def _line_price(product: ProductCatalog | None, item: dict) -> Decimal:
-    """A catalogue item's base price is the catalogue's; a custom line's is as typed."""
-    if product is not None:
-        return product.base_price
-    return Decimal(str(item.get("base_price") or 0))
-
-
-def _line_type(product: ProductCatalog | None, item: dict) -> str:
+def _line_type(product: ProductCatalog) -> str:
     """
-    SERVICE OR PART (the owner, 2026-12-03): an item decides it -- a Service
-    item is a Service line, a Goods item a Part -- whatever the screen sent; a
-    typed line with no item is what it says, Service unless told.
+    SERVICE OR PART (the owner, 2026-12-03): the item decides -- a Service item
+    is a Service line, a Goods item a Part. Nothing the screen sends changes it.
     """
-    if product is not None:
-        return (
-            WorkOrderLineType.SERVICE
-            if product.item_type == ItemType.SERVICE
-            else WorkOrderLineType.PART
-        )
-    return item.get("line_type") or WorkOrderLineType.SERVICE
+    return (
+        WorkOrderLineType.SERVICE
+        if product.item_type == ItemType.SERVICE
+        else WorkOrderLineType.PART
+    )
 
 
 def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None:
     """
-    The work order's SERVICES AND PARTS become exactly `items` (the quote's line
-    rules): each names an active item of the catalogue, a description, or both;
-    the item's name and (for a catalogue item) its base price are the server's,
-    and so is whether it is a service or a part (`_line_type`).
+    The work order's SERVICES AND PARTS become exactly `items`. EVERY LINE IS AN
+    ITEM (the owner, 2026-12-03): one not in the list is added first (the line's
+    "+ Add new item"), so no line is typed by hand; the description is an
+    optional note. The item's name, base price and whether it is a service or a
+    part (`_line_type`) are the server's.
     """
     work_order.items.all().delete()
     for index, item in enumerate(items or ()):
-        product = None
-        if item.get("product_id"):
-            product = ProductCatalog.objects.filter(
-                id=item["product_id"], is_active=True
-            ).first()
-            if product is None:
-                raise InvalidInputError(
-                    message=f"Line {index + 1}: that item no longer exists. Pick it again.",
-                )
-        description = (item.get("description") or "").strip()
-        if product is None and not description:
+        if not item.get("product_id"):
             raise InvalidInputError(
-                message=f"Line {index + 1}: pick an item or type a description."
+                message=f"Line {index + 1}: pick an item, or add it as a new item."
             )
+        product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+        if product is None:
+            raise InvalidInputError(
+                message=f"Line {index + 1}: that item no longer exists. Pick it again.",
+            )
+        description = (item.get("description") or "").strip()
         quantity = int(item.get("quantity") or 0)
         if quantity < 1:
             raise InvalidInputError(message=f"Line {index + 1}: the quantity is at least 1.")
         WorkOrderItem.objects.create(
             work_order=work_order,
             product=product,
-            item_name=product.name[:255] if product else "",
+            item_name=product.name[:255],
             description=description[:500],
-            hsn_code=(item.get("hsn") or (product.hsn_code if product else ""))[:20],
-            unit=(item.get("unit") or (product.unit if product else ""))[:20],
-            locked_base_price=_line_price(product, item),
+            hsn_code=(item.get("hsn") or product.hsn_code)[:20],
+            unit=(item.get("unit") or product.unit)[:20],
+            # The catalogue's price, whatever the screen sent.
+            locked_base_price=product.base_price,
             locked_margin=Decimal(str(item.get("margin") or 0)),
             locked_gst_rate=Decimal(
                 str(item.get("gst_rate") if item.get("gst_rate") is not None else 18)
             ),
             quantity=quantity,
-            line_type=_line_type(product, item),
+            line_type=_line_type(product),
             created_by_user_id=actor_user_id,
         )
 

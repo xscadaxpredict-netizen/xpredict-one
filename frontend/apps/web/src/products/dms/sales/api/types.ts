@@ -231,8 +231,9 @@ export interface QuotationItem {
   gst_rate: number;
   quantity: number;
   /**
-   * WORK ORDER LINES ONLY (2026-12-03): Service or Part. A picked item decides
-   * it (a Service item is a Service, a Goods item a Part); a typed line says.
+   * WORK ORDER LINES ONLY (2026-12-03): Service or Part, as the picked item
+   * is (a Service item is a Service, a Goods item a Part). Every work order
+   * line is an item, so nothing else decides it.
    */
   line_type?: LineType;
 }

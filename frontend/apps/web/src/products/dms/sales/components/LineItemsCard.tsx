@@ -13,9 +13,11 @@
  * server's rule too). The DESCRIPTION is optional beside an item; a line with
  * no item needs one (checked by the form that owns the lines).
  *
- * `withType` (work orders, 2026-12-03) adds a TYPE column, Service or Part: a
- * picked item decides it (a Service item is a Service, a Goods item a Part) and
- * the box is locked; a typed line picks it, Service to start with.
+ * `itemsOnly` (work orders, the owner, 2026-12-03): EVERY LINE IS AN ITEM --
+ * one not in the list is added with "+ Add new item", whose dialog already asks
+ * Goods or Service -- so the description is only a note, and a TYPE column
+ * shows, as plain text, what the item makes the line: a Service item a Service,
+ * a Goods item a Part. Nothing on the line chooses it.
  */
 
 import { useState, type ReactNode } from "react";
@@ -43,11 +45,6 @@ export function emptyLine(): QuotationItem {
     quantity: 1,
   };
 }
-
-const LINE_TYPES: { value: LineType; label: string }[] = [
-  { value: "SERVICE", label: "Service" },
-  { value: "PART", label: "Part" },
-];
 
 /** A picked item's type on a work order line: a Service item is a Service, else a Part. */
 export function lineTypeOf(preset: Pick<ProductPreset, "item_type">): LineType {
@@ -79,8 +76,8 @@ interface LineItemsCardProps {
   message?: (key: string) => ReactNode;
   /** The card's heading: "Line Items", or a work order's "Services & parts". */
   title?: string;
-  /** Show the Service / Part column (work orders only). */
-  withType?: boolean;
+  /** Work orders: every line is an item, and the Service / Part column shows. */
+  itemsOnly?: boolean;
 }
 
 const NO_ERROR = () => ({});
@@ -94,7 +91,7 @@ export function LineItemsCard({
   invalid = NO_ERROR,
   message = NO_MESSAGE,
   title = "Line Items",
-  withType = false,
+  itemsOnly = false,
 }: LineItemsCardProps) {
   const canAddItem = useAccess().can("dms.item.create");
   const [itemTyped, setItemTyped] = useState<Record<string, string>>({});
@@ -117,7 +114,7 @@ export function LineItemsCard({
       // The base price is the catalogue's; the margin typed on the line stays.
       base_price: Number(preset.base_price),
       gst_rate: Number(preset.gst_rate),
-      ...(withType ? { line_type: lineTypeOf(preset) } : {}),
+      ...(itemsOnly ? { line_type: lineTypeOf(preset) } : {}),
     });
     setItemTyped((current) => {
       const rest = { ...current };
@@ -157,7 +154,7 @@ export function LineItemsCard({
           <thead>
             <tr>
               <th>Item / Description</th>
-              {withType && <th style={{ width: "100px" }}>Type</th>}
+              {itemsOnly && <th style={{ width: "90px" }}>Type</th>}
               <th style={{ width: "80px" }}>Qty</th>
               <th style={{ width: "90px" }}>Unit</th>
               <th style={{ width: "120px" }}>Base (₹)</th>
@@ -192,7 +189,11 @@ export function LineItemsCard({
                       noun={{ one: "item", many: "items" }}
                       inputId={`${idPrefix}-${String(index)}`}
                       ariaLabel={`Item on line ${String(index + 1)}`}
-                      emptyHint="Pick an item, or leave it and type a description."
+                      emptyHint={
+                        itemsOnly
+                          ? "Pick an item, or type its name to add a new one."
+                          : "Pick an item, or leave it and type a description."
+                      }
                     />
                     <input
                       className={styles.input}
@@ -200,31 +201,23 @@ export function LineItemsCard({
                       aria-label={`Description on line ${String(index + 1)}`}
                       value={line.description}
                       onChange={(e) => change(line.id, { description: e.target.value })}
-                      placeholder={line.product_id ? "Description (optional)" : "Description"}
+                      placeholder={
+                        itemsOnly
+                          ? "Note (optional)"
+                          : line.product_id
+                            ? "Description (optional)"
+                            : "Description"
+                      }
                     />
                     {message(`items.${index}.description`)}
                   </div>
                 </td>
-                {withType && (
+                {itemsOnly && (
                   <td>
-                    <select
-                      className={styles.select}
-                      aria-label={`Type of line ${String(index + 1)}`}
-                      value={line.line_type ?? "SERVICE"}
-                      disabled={Boolean(line.product_id)}
-                      title={
-                        line.product_id
-                          ? "The item decides: a Service item is a Service, a Goods item a Part"
-                          : undefined
-                      }
-                      onChange={(e) => change(line.id, { line_type: e.target.value as LineType })}
-                    >
-                      {LINE_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </select>
+                    {/* The item's: plain text, nothing to choose (2026-12-03). */}
+                    <span aria-label={`Type of line ${String(index + 1)}`}>
+                      {line.product_id ? (line.line_type === "PART" ? "Part" : "Service") : "—"}
+                    </span>
                   </td>
                 )}
                 <td>

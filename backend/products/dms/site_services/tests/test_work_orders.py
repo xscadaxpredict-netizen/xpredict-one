@@ -91,69 +91,67 @@ class TestDirect:
             _direct(world, asset_ids=[world["ravis_ro"].id])
 
 
+def _catalogue():
+    cartridge = ProductCatalog.all_territories.create(
+        name="Filter cartridge", item_type=ItemType.GOODS, base_price=Decimal("450")
+    )
+    cleaning = ProductCatalog.all_territories.create(
+        name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
+    )
+    return cartridge, cleaning
+
+
 class TestServicesAndParts:
     def test_follow_the_quote_line_rules(self, world):  # noqa: F811
-        filter_cartridge = ProductCatalog.all_territories.create(
-            name="Filter cartridge", item_type=ItemType.GOODS, base_price=Decimal("450")
-        )
+        cartridge, cleaning = _catalogue()
         work_order = _direct(
             world,
             items=[
                 # The catalogue's price wins; the item's name is the server's.
-                {"product_id": filter_cartridge.id, "base_price": 1, "quantity": 2, "gst_rate": 18},
-                {"description": "Labour, 2 hours", "base_price": 800, "quantity": 1},
+                {"product_id": cartridge.id, "base_price": 1, "quantity": 2, "gst_rate": 18},
+                {"product_id": cleaning.id, "description": "Two hours", "quantity": 1},
             ],
         )
         lines = list(work_order.items.all())
-        assert [line.item_name for line in lines] == ["Filter cartridge", ""]
+        assert [line.item_name for line in lines] == ["Filter cartridge", "Membrane cleaning"]
         assert lines[0].locked_base_price == Decimal("450")
         assert lines[0].total_amount == Decimal("1062.00")
-        assert lines[1].description == "Labour, 2 hours"
+        assert lines[1].description == "Two hours"  # an optional note beside the item
 
-    def test_a_line_with_neither_item_nor_description_is_refused(self, world):  # noqa: F811
+    def test_every_line_is_an_item(self, world):  # noqa: F811
+        # The owner, 2026-12-03: one not in the list is added as a new item first.
+        with pytest.raises(InvalidInputError, match="Line 1: pick an item"):
+            _direct(world, items=[{"description": "Labour, 2 hours", "quantity": 1}])
         with pytest.raises(InvalidInputError):
             _direct(world, items=[{"description": " ", "quantity": 1}])
 
     def test_are_replaced_as_a_whole_on_edit(self, world):  # noqa: F811
-        work_order = _direct(world, items=[{"description": "Visit", "quantity": 1}])
+        cartridge, cleaning = _catalogue()
+        work_order = _direct(world, items=[{"product_id": cartridge.id, "quantity": 1}])
         services.update_work_order(
             work_order_id=work_order.id,
             actor_user_id=ME,
-            items=[{"description": "Visit and chemicals", "quantity": 1}],
+            items=[{"product_id": cleaning.id, "quantity": 1}],
         )
-        assert [line.description for line in work_order.items.all()] == ["Visit and chemicals"]
+        assert [line.item_name for line in work_order.items.all()] == ["Membrane cleaning"]
 
 
 class TestServiceOrPart:
-    """Each line says whether it is a service or a part (the owner, 2026-12-03)."""
+    """Each line is a service or a part, as its item is (the owner, 2026-12-03)."""
 
     def _items(self):
-        cartridge = ProductCatalog.all_territories.create(
-            name="Filter cartridge", item_type=ItemType.GOODS, base_price=Decimal("450")
-        )
-        cleaning = ProductCatalog.all_territories.create(
-            name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
-        )
-        return cartridge, cleaning
+        return _catalogue()
 
-    def test_an_item_decides_and_a_typed_line_says(self, world):  # noqa: F811
+    def test_the_item_decides_whatever_the_screen_sent(self, world):  # noqa: F811
         cartridge, cleaning = self._items()
         work_order = _direct(
             world,
             items=[
-                # The item decides, whatever the screen sent.
                 {"product_id": cartridge.id, "line_type": "SERVICE", "quantity": 1},
                 {"product_id": cleaning.id, "line_type": "PART", "quantity": 1},
-                {"description": "Site visit", "quantity": 1},
-                {"description": "Chemicals", "line_type": "PART", "quantity": 1},
             ],
         )
-        assert [line.line_type for line in work_order.items.all()] == [
-            "PART",
-            "SERVICE",
-            "SERVICE",  # a typed line is a Service unless told
-            "PART",
-        ]
+        assert [line.line_type for line in work_order.items.all()] == ["PART", "SERVICE"]
 
     def test_the_item_changing_later_leaves_the_line_alone(self, world):  # noqa: F811
         cartridge, _ = self._items()

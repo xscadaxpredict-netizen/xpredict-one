@@ -24,7 +24,6 @@ from ..models import (
     SiteServiceProfile,
     WaterReport,
     WorkOrder,
-    WorkOrderLineType,
     WorkOrderStatus,
 )
 
@@ -568,9 +567,9 @@ class RequestRecordSerializer(serializers.ModelSerializer):
 
 class WorkOrderLineSerializer(serializers.Serializer):
     """
-    A service or part sent with a work order: the quote's line shape. The
-    item's name is the server's; "an item or a description" and the catalogue
-    price are the services' rules.
+    A service or part sent with a work order: the quote's line shape. "Every
+    line is an item" (2026-12-03), the item's name, its catalogue price and
+    whether it is a service or a part are the services' rules.
     """
 
     product_id = serializers.UUIDField(required=False, allow_null=True)
@@ -583,8 +582,6 @@ class WorkOrderLineSerializer(serializers.Serializer):
     margin = serializers.DecimalField(max_digits=5, decimal_places=2, default=0)
     gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, default=18)
     quantity = serializers.IntegerField(min_value=1, default=1)
-    # Read only for a line with no item; a picked item decides (the services).
-    line_type = serializers.ChoiceField(choices=WorkOrderLineType.choices, required=False)
 
 
 class WorkOrderWriteSerializer(serializers.Serializer):

@@ -76,6 +76,9 @@ def world():
         cartridge = ProductCatalog.all_territories.create(
             name="Filter cartridge", item_type=ItemType.GOODS, base_price=450
         )
+        labour = ProductCatalog.all_territories.create(
+            name="Labour", item_type=ItemType.SERVICE, base_price=800
+        )
         narang = Customer.all_territories.create(
             territory_id=dealer_a.id, created_by_user_id=coord_id, name="Narang Plastics",
             shipping_city="Bengaluru",
@@ -88,9 +91,9 @@ def world():
             territory_id=dealer_a.id, actor_user_id=coord_id, item_id=ro.id,
             customer_id=narang.id, name="Narang RO - Peenya", city="Peenya",
         )
-        return narang, machine, cartridge
+        return narang, machine, cartridge, labour
 
-    narang, machine, cartridge = _tenant_rows(rows)
+    narang, machine, cartridge, labour = _tenant_rows(rows)
     base = f"/api/v1/orgs/{org.slug}/dms/site-services"
     return {
         **people,
@@ -98,6 +101,7 @@ def world():
         "narang": narang,
         "machine": machine,
         "cartridge": cartridge,
+        "labour": labour,
         "wo": f"{base}/work-orders",
         "requests": f"{base}/requests",
     }
@@ -122,7 +126,12 @@ class TestMakingOne:
             priority="HIGH",
             items=[
                 {"product_id": str(world["cartridge"].id), "quantity": 2, "gst_rate": "18"},
-                {"description": "Labour", "base_price": "800", "quantity": 1, "gst_rate": "0"},
+                {
+                    "product_id": str(world["labour"].id),
+                    "description": "Two hours",
+                    "quantity": 1,
+                    "gst_rate": "0",
+                },
             ],
         )
 
@@ -132,7 +141,7 @@ class TestMakingOne:
         assert body["request"] is None
         assert body["customer"]["name"] == "Narang Plastics"
         assert body["address"]["city"] == "Peenya"
-        assert [line["item_name"] for line in body["items"]] == ["Filter cartridge", ""]
+        assert [line["item_name"] for line in body["items"]] == ["Filter cartridge", "Labour"]
         assert body["amount"] == 1862.0  # 2 x 450 x 1.18 + 800
         assert body["created_by_name"] == "Meena"
         assert [h["to"] for h in body["history"]] == ["NEW"]
@@ -157,29 +166,25 @@ class TestMakingOne:
         again = _as(world["coord_a"]).post(f"{world['requests']}/{raised['id']}/convert/")
         assert again.status_code == status.HTTP_409_CONFLICT
 
-    def test_a_line_with_neither_item_nor_description_is_422(self, world):
-        response = _make(world, items=[{"quantity": 1}])
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    def test_a_line_with_no_item_is_422(self, world):
+        # Every line is an item (2026-12-03), even one with a description.
+        for line in ({"quantity": 1}, {"description": "Labour", "quantity": 1}):
+            response = _make(world, items=[line])
+            assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
-    def test_each_line_says_service_or_part(self, world):
+    def test_each_line_says_service_or_part_as_its_item_is(self, world):
         response = _make(
             world,
             items=[
                 {"product_id": str(world["cartridge"].id), "quantity": 1},
-                {"description": "Labour", "quantity": 1},
-                {"description": "Chemicals", "line_type": "PART", "quantity": 1},
+                {"product_id": str(world["labour"].id), "line_type": "PART", "quantity": 1},
             ],
         )
         assert response.status_code == status.HTTP_201_CREATED, response.json()
         assert [line["line_type"] for line in response.json()["items"]] == [
             "PART",  # the cartridge is a Goods item
-            "SERVICE",
-            "PART",
+            "SERVICE",  # Labour is a Service item, whatever was sent
         ]
-
-    def test_a_line_type_other_than_service_or_part_is_422(self, world):
-        response = _make(world, items=[{"description": "Labour", "line_type": "TOOL"}])
-        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
 class TestPermissions:

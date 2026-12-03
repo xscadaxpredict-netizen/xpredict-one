@@ -16,7 +16,6 @@ import type * as workOrdersApi from "../../products/dms/services/work-orders/api
 import {
   convertRequest,
   createWorkOrder,
-  fetchWorkOrderItemChoices,
   setWorkOrderStatus,
   type WorkOrder,
 } from "../../products/dms/services/work-orders/api/workOrders";
@@ -36,6 +35,7 @@ vi.mock("../api/auth", async (importOriginal) => ({
 }));
 
 const NO_ADDRESS = { street1: "", street2: "", city: "", state: "", zip_code: "", country: "" };
+const PRESET = { hsn: "", unit: "nos", gst_rate: 18, sales_description: "" };
 
 function wo(overrides: Partial<WorkOrder>): WorkOrder {
   return {
@@ -121,7 +121,12 @@ vi.mock("../../products/dms/services/work-orders/api/workOrders", async (importO
     Promise.resolve([{ id: "c1", name: "Narang Plastics", shipping_address: NO_ADDRESS }]),
   ),
   fetchWorkOrderContactChoices: vi.fn(() => Promise.resolve([])),
-  fetchWorkOrderItemChoices: vi.fn(() => Promise.resolve([])),
+  fetchWorkOrderItemChoices: vi.fn(() =>
+    Promise.resolve([
+      { ...PRESET, id: "i2", name: "Membrane cleaning", item_type: "SERVICE", base_price: 2000 },
+      { ...PRESET, id: "i1", name: "Filter cartridge", item_type: "GOODS", base_price: 450 },
+    ]),
+  ),
   createWorkOrder: vi.fn(() => Promise.resolve({ ...WORK_ORDERS[1]!, id: "w9" })),
   setWorkOrderStatus: vi.fn(() => Promise.resolve(WORK_ORDERS[0])),
   convertRequest: vi.fn(() => Promise.resolve({ ...WORK_ORDERS[0]!, id: "w8" })),
@@ -286,15 +291,20 @@ describe("New Work Order", () => {
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang RO – Peenya/ }));
     expect(screen.getByLabelText("City")).toHaveValue("Peenya");
 
-    // The quote's line table; a custom line needs its description.
+    // EVERY LINE IS AN ITEM (2026-12-03): a typed line alone is not saved.
     fireEvent.click(screen.getByRole("button", { name: "+ Add Item" }));
     fireEvent.change(screen.getByLabelText("Description on line 1"), {
-      target: { value: "Labour" },
+      target: { value: "Two hours" },
     });
-    // A typed line starts as a Service and may be made a Part.
-    expect(screen.getByLabelText("Type of line 1")).toHaveValue("SERVICE");
-    expect(screen.getByLabelText("Type of line 1")).toBeEnabled();
-    fireEvent.change(screen.getByLabelText("Type of line 1"), { target: { value: "PART" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Work Order" }));
+    expect(await screen.findByText(/Every line needs an item/)).toBeInTheDocument();
+    expect(createWorkOrder).not.toHaveBeenCalled();
+
+    fireEvent.focus(screen.getByRole("combobox", { name: "Item on line 1" }));
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Membrane cleaning/ }));
+    fireEvent.change(screen.getByLabelText("Description on line 1"), {
+      target: { value: "Two hours" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save Work Order" }));
 
     await waitFor(() => expect(createWorkOrder).toHaveBeenCalled());
@@ -302,17 +312,12 @@ describe("New Work Order", () => {
       summary: "Quarterly service",
       customer_id: "c1",
       asset_ids: ["a1"],
-      items: [expect.objectContaining({ description: "Labour", quantity: 1, line_type: "PART" })],
+      items: [expect.objectContaining({ product_id: "i2", description: "Two hours", quantity: 1 })],
     });
     await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/w9`));
   });
 
-  it("a picked item decides Service or Part, and the box is locked", async () => {
-    const preset = { hsn: "", unit: "nos", gst_rate: 18, sales_description: "" };
-    vi.mocked(fetchWorkOrderItemChoices).mockResolvedValue([
-      { ...preset, id: "i2", name: "Membrane cleaning", item_type: "SERVICE", base_price: 2000 },
-      { ...preset, id: "i1", name: "Filter cartridge", item_type: "GOODS", base_price: 450 },
-    ]);
+  it("shows Service or Part as the picked item is, with nothing to choose", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Work Order" });
 
@@ -323,10 +328,10 @@ describe("New Work Order", () => {
     fireEvent.focus(screen.getByRole("combobox", { name: "Item on line 2" }));
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Filter cartridge/ }));
 
-    expect(screen.getByLabelText("Type of line 1")).toHaveValue("SERVICE");
-    expect(screen.getByLabelText("Type of line 1")).toBeDisabled();
-    expect(screen.getByLabelText("Type of line 2")).toHaveValue("PART");
-    expect(screen.getByLabelText("Type of line 2")).toBeDisabled();
+    expect(screen.getByLabelText("Type of line 1")).toHaveTextContent("Service");
+    expect(screen.getByLabelText("Type of line 2")).toHaveTextContent("Part");
+    // Plain text: no box to change it.
+    expect(screen.queryByRole("combobox", { name: /Type of line/ })).not.toBeInTheDocument();
   });
 });
 

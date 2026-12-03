@@ -276,8 +276,10 @@ function WorkOrderForm({
     if (!customer) {
       found.party = "Choose the customer first, then their machines.";
     }
-    if (lines.some((line) => (!line.product_id && !line.description.trim()) || line.quantity < 1)) {
-      found.lines = "Every line needs an item or a description, and a quantity of at least 1.";
+    // EVERY LINE IS AN ITEM (2026-12-03): one not in the list is added as a new item.
+    if (lines.some((line) => !line.product_id || line.quantity < 1)) {
+      found.lines =
+        "Every line needs an item (pick one, or type its name to add a new one) and a quantity of at least 1.";
     }
     // THE DATES (2026-12-03): preferred on or before due; a date set or changed
     // now is not in the past (one left as it was is kept). The server checks too.
@@ -310,8 +312,6 @@ function WorkOrderForm({
         margin: line.margin,
         gst_rate: line.gst_rate,
         quantity: line.quantity,
-        // A picked item's type is the server's call; a typed line's is sent.
-        line_type: line.line_type ?? "SERVICE",
       })),
     };
     const onError = (err: unknown) => {
@@ -639,7 +639,7 @@ function WorkOrderForm({
           products={products}
           idPrefix="wo-item"
           title="Services & parts"
-          withType
+          itemsOnly
         />
         {fieldError("lines")}
       </form>
