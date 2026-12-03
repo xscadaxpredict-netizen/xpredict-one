@@ -397,10 +397,11 @@ function AppointmentForm({
               {workOrder.wo_no} has no services. Add a service line to the work order first.
             </p>
           ) : (
-            <fieldset className={styles.serviceTicks}>
-              <legend className={styles.visuallyHidden}>
-                Services this visit does<span aria-hidden="true">*</span>
-              </legend>
+            // Named by the card's own heading. NOT a visually hidden <legend>: that
+            // is position:absolute, and the form's scroll box (`page.body`) is not
+            // positioned, so it escaped to the page and gave the PAGE a second
+            // scrollbar (the owner, 2026-12-03).
+            <fieldset className={styles.serviceTicks} aria-labelledby="sa-card-services">
               {serviceChoices?.map((service) => {
                 const elsewhere = service.booked_on;
                 return (
