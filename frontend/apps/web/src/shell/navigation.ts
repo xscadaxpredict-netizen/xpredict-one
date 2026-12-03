@@ -256,6 +256,8 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Assets", path: "services/assets", icon: "gauge", section: "asset", search: "assets" },
           { label: "Requests", path: "services/requests", icon: "alert-circle", section: "request", search: "requests" },
           { label: "Work Orders", path: "services/work-orders", icon: "wrench", section: "work_order", search: "work orders" },
+          // The visits made for a work order's services (2026-12-03).
+          { label: "Service Appointments", path: "services/appointments", icon: "calendar", section: "service_appointment", search: "appointments" },
         ],
       },
       {
