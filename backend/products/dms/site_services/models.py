@@ -429,12 +429,27 @@ class WorkOrderAsset(TerritoryScopedModel):
         return f"{self.work_order_id} -> {self.asset_id}"
 
 
+class WorkOrderLineType(models.TextChoices):
+    """
+    Whether a work order line is work done or a thing supplied (the owner,
+    2026-12-03): service appointments take SERVICE lines only.
+    """
+
+    SERVICE = "SERVICE", "Service"
+    PART = "PART", "Part"
+
+
 class WorkOrderItem(TerritoryScopedModel):
     """
     A SERVICE OR PART on a work order (2026-12-02): the quote's line, so
     chargeable work can be invoiced. The item's name is the server's (from the
     item); the description is optional beside an item; a catalogue item's base
     price is the catalogue's.
+
+    `line_type` (the owner, 2026-12-03) is WRITTEN ON THE LINE when it is
+    saved, as the price is: a Service item makes a Service line, a Goods item a
+    Part; a typed line with no item says which it is (Service unless told).
+    The item changing or going later never changes it.
     """
 
     home_follows = ("work_order",)
@@ -455,6 +470,9 @@ class WorkOrderItem(TerritoryScopedModel):
     locked_margin = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     locked_gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)
     quantity = models.PositiveIntegerField(default=1)
+    line_type = models.CharField(
+        max_length=10, choices=WorkOrderLineType.choices, default=WorkOrderLineType.SERVICE
+    )
 
     class Meta:
         ordering = ["created_at"]

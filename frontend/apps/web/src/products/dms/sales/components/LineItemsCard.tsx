@@ -12,6 +12,10 @@
  * HSN, unit, price and tax; its base price is the catalogue's (read only -- the
  * server's rule too). The DESCRIPTION is optional beside an item; a line with
  * no item needs one (checked by the form that owns the lines).
+ *
+ * `withType` (work orders, 2026-12-03) adds a TYPE column, Service or Part: a
+ * picked item decides it (a Service item is a Service, a Goods item a Part) and
+ * the box is locked; a typed line picks it, Service to start with.
  */
 
 import { useState, type ReactNode } from "react";
@@ -20,7 +24,7 @@ import { formPageStyles as page } from "@xpredict/ui";
 import { useAccess } from "../../../../shell/access";
 import { UNITS } from "../../items/itemWords";
 import { ItemFormDialog } from "../../items/ItemFormDialog";
-import type { ProductPreset, QuotationItem } from "../api/types";
+import type { LineType, ProductPreset, QuotationItem } from "../api/types";
 import { SearchPicker } from "./SearchPicker";
 import styles from "./QuoteForm.module.css";
 
@@ -38,6 +42,16 @@ export function emptyLine(): QuotationItem {
     gst_rate: 18,
     quantity: 1,
   };
+}
+
+const LINE_TYPES: { value: LineType; label: string }[] = [
+  { value: "SERVICE", label: "Service" },
+  { value: "PART", label: "Part" },
+];
+
+/** A picked item's type on a work order line: a Service item is a Service, else a Part. */
+export function lineTypeOf(preset: Pick<ProductPreset, "item_type">): LineType {
+  return preset.item_type === "SERVICE" ? "SERVICE" : "PART";
 }
 
 /** Taxable, GST and grand totals of some lines. */
@@ -65,6 +79,8 @@ interface LineItemsCardProps {
   message?: (key: string) => ReactNode;
   /** The card's heading: "Line Items", or a work order's "Services & parts". */
   title?: string;
+  /** Show the Service / Part column (work orders only). */
+  withType?: boolean;
 }
 
 const NO_ERROR = () => ({});
@@ -78,6 +94,7 @@ export function LineItemsCard({
   invalid = NO_ERROR,
   message = NO_MESSAGE,
   title = "Line Items",
+  withType = false,
 }: LineItemsCardProps) {
   const canAddItem = useAccess().can("dms.item.create");
   const [itemTyped, setItemTyped] = useState<Record<string, string>>({});
@@ -100,6 +117,7 @@ export function LineItemsCard({
       // The base price is the catalogue's; the margin typed on the line stays.
       base_price: Number(preset.base_price),
       gst_rate: Number(preset.gst_rate),
+      ...(withType ? { line_type: lineTypeOf(preset) } : {}),
     });
     setItemTyped((current) => {
       const rest = { ...current };
@@ -139,6 +157,7 @@ export function LineItemsCard({
           <thead>
             <tr>
               <th>Item / Description</th>
+              {withType && <th style={{ width: "100px" }}>Type</th>}
               <th style={{ width: "80px" }}>Qty</th>
               <th style={{ width: "90px" }}>Unit</th>
               <th style={{ width: "120px" }}>Base (₹)</th>
@@ -186,6 +205,28 @@ export function LineItemsCard({
                     {message(`items.${index}.description`)}
                   </div>
                 </td>
+                {withType && (
+                  <td>
+                    <select
+                      className={styles.select}
+                      aria-label={`Type of line ${String(index + 1)}`}
+                      value={line.line_type ?? "SERVICE"}
+                      disabled={Boolean(line.product_id)}
+                      title={
+                        line.product_id
+                          ? "The item decides: a Service item is a Service, a Goods item a Part"
+                          : undefined
+                      }
+                      onChange={(e) => change(line.id, { line_type: e.target.value as LineType })}
+                    >
+                      {LINE_TYPES.map((t) => (
+                        <option key={t.value} value={t.value}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                )}
                 <td>
                   <input
                     required

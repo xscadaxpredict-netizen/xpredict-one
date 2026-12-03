@@ -310,6 +310,8 @@ function WorkOrderForm({
         margin: line.margin,
         gst_rate: line.gst_rate,
         quantity: line.quantity,
+        // A picked item's type is the server's call; a typed line's is sent.
+        line_type: line.line_type ?? "SERVICE",
       })),
     };
     const onError = (err: unknown) => {
@@ -637,6 +639,7 @@ function WorkOrderForm({
           products={products}
           idPrefix="wo-item"
           title="Services & parts"
+          withType
         />
         {fieldError("lines")}
       </form>

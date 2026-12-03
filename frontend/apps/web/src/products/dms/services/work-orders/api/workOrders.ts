@@ -14,7 +14,7 @@
  */
 
 import { request } from "../../../shared/api/request";
-import type { Address, ProductPreset, QuotationItem } from "../../../sales/api/types";
+import type { Address, LineType, ProductPreset, QuotationItem } from "../../../sales/api/types";
 import type { CustomerChoice, ContactChoice, Named } from "../../assets/api/assets";
 import type {
   PreferredTime,
@@ -35,8 +35,9 @@ export interface WorkOrderHistoryEntry {
   reason?: string;
 }
 
-/** A service or part on a work order: the quote's line, with its total. */
+/** A service or part on a work order: the quote's line, with its type and total. */
 export interface WorkOrderLine extends QuotationItem {
+  line_type: LineType;
   total_amount: number;
 }
 

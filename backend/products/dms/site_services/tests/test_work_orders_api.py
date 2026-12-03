@@ -161,6 +161,26 @@ class TestMakingOne:
         response = _make(world, items=[{"quantity": 1}])
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
+    def test_each_line_says_service_or_part(self, world):
+        response = _make(
+            world,
+            items=[
+                {"product_id": str(world["cartridge"].id), "quantity": 1},
+                {"description": "Labour", "quantity": 1},
+                {"description": "Chemicals", "line_type": "PART", "quantity": 1},
+            ],
+        )
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        assert [line["line_type"] for line in response.json()["items"]] == [
+            "PART",  # the cartridge is a Goods item
+            "SERVICE",
+            "PART",
+        ]
+
+    def test_a_line_type_other_than_service_or_part_is_422(self, world):
+        response = _make(world, items=[{"description": "Labour", "line_type": "TOOL"}])
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
 
 class TestPermissions:
     def test_making_one_needs_create(self, world):

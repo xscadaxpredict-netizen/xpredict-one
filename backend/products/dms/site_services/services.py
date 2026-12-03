@@ -50,6 +50,7 @@ from .models import (
     WorkOrder,
     WorkOrderAsset,
     WorkOrderItem,
+    WorkOrderLineType,
     WorkOrderStatus,
 )
 
@@ -631,11 +632,27 @@ def _line_price(product: ProductCatalog | None, item: dict) -> Decimal:
     return Decimal(str(item.get("base_price") or 0))
 
 
+def _line_type(product: ProductCatalog | None, item: dict) -> str:
+    """
+    SERVICE OR PART (the owner, 2026-12-03): an item decides it -- a Service
+    item is a Service line, a Goods item a Part -- whatever the screen sent; a
+    typed line with no item is what it says, Service unless told.
+    """
+    if product is not None:
+        return (
+            WorkOrderLineType.SERVICE
+            if product.item_type == ItemType.SERVICE
+            else WorkOrderLineType.PART
+        )
+    return item.get("line_type") or WorkOrderLineType.SERVICE
+
+
 def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None:
     """
     The work order's SERVICES AND PARTS become exactly `items` (the quote's line
     rules): each names an active item of the catalogue, a description, or both;
-    the item's name and (for a catalogue item) its base price are the server's.
+    the item's name and (for a catalogue item) its base price are the server's,
+    and so is whether it is a service or a part (`_line_type`).
     """
     work_order.items.all().delete()
     for index, item in enumerate(items or ()):
@@ -669,6 +686,7 @@ def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None
                 str(item.get("gst_rate") if item.get("gst_rate") is not None else 18)
             ),
             quantity=quantity,
+            line_type=_line_type(product, item),
             created_by_user_id=actor_user_id,
         )
 

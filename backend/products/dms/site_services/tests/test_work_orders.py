@@ -124,6 +124,45 @@ class TestServicesAndParts:
         assert [line.description for line in work_order.items.all()] == ["Visit and chemicals"]
 
 
+class TestServiceOrPart:
+    """Each line says whether it is a service or a part (the owner, 2026-12-03)."""
+
+    def _items(self):
+        cartridge = ProductCatalog.all_territories.create(
+            name="Filter cartridge", item_type=ItemType.GOODS, base_price=Decimal("450")
+        )
+        cleaning = ProductCatalog.all_territories.create(
+            name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
+        )
+        return cartridge, cleaning
+
+    def test_an_item_decides_and_a_typed_line_says(self, world):  # noqa: F811
+        cartridge, cleaning = self._items()
+        work_order = _direct(
+            world,
+            items=[
+                # The item decides, whatever the screen sent.
+                {"product_id": cartridge.id, "line_type": "SERVICE", "quantity": 1},
+                {"product_id": cleaning.id, "line_type": "PART", "quantity": 1},
+                {"description": "Site visit", "quantity": 1},
+                {"description": "Chemicals", "line_type": "PART", "quantity": 1},
+            ],
+        )
+        assert [line.line_type for line in work_order.items.all()] == [
+            "PART",
+            "SERVICE",
+            "SERVICE",  # a typed line is a Service unless told
+            "PART",
+        ]
+
+    def test_the_item_changing_later_leaves_the_line_alone(self, world):  # noqa: F811
+        cartridge, _ = self._items()
+        work_order = _direct(world, items=[{"product_id": cartridge.id, "quantity": 1}])
+        cartridge.item_type = ItemType.SERVICE
+        cartridge.save()
+        assert [line.line_type for line in work_order.items.all()] == ["PART"]
+
+
 class TestConvert:
     def test_copies_the_request_links_it_and_moves_it(self, world):  # noqa: F811
         service_request = _request(

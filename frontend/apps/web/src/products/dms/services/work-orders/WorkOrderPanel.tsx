@@ -184,6 +184,7 @@ function LinesTab({ req }: { req: WorkOrder }) {
       <thead>
         <tr>
           <th scope="col">Item</th>
+          <th scope="col">Type</th>
           <th scope="col">Qty</th>
           <th scope="col">Total</th>
         </tr>
@@ -197,6 +198,7 @@ function LinesTab({ req }: { req: WorkOrder }) {
                 <span className={styles.historyMeta}>{line.description}</span>
               )}
             </td>
+            <td>{line.line_type === "PART" ? "Part" : "Service"}</td>
             <td>
               {line.quantity} {line.unit}
             </td>
@@ -206,7 +208,7 @@ function LinesTab({ req }: { req: WorkOrder }) {
       </tbody>
       <tfoot>
         <tr>
-          <th scope="row" colSpan={2}>
+          <th scope="row" colSpan={3}>
             Total (with tax)
           </th>
           <td>{money(req.amount)}</td>

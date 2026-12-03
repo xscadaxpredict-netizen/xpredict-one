@@ -24,6 +24,7 @@ from ..models import (
     SiteServiceProfile,
     WaterReport,
     WorkOrder,
+    WorkOrderLineType,
     WorkOrderStatus,
 )
 
@@ -582,6 +583,8 @@ class WorkOrderLineSerializer(serializers.Serializer):
     margin = serializers.DecimalField(max_digits=5, decimal_places=2, default=0)
     gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, default=18)
     quantity = serializers.IntegerField(min_value=1, default=1)
+    # Read only for a line with no item; a picked item decides (the services).
+    line_type = serializers.ChoiceField(choices=WorkOrderLineType.choices, required=False)
 
 
 class WorkOrderWriteSerializer(serializers.Serializer):
@@ -709,6 +712,7 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
                 "margin": float(line.locked_margin),
                 "gst_rate": float(line.locked_gst_rate),
                 "quantity": line.quantity,
+                "line_type": line.line_type,
                 "total_amount": float(line.total_amount),
             }
             for line in obj.items.all()
