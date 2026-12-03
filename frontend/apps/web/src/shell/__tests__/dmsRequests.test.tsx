@@ -23,6 +23,8 @@ import {
 } from "../../products/dms/services/requests/api/requests";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
+import { createCustomer } from "../../products/dms/sales/api/customers";
+import type * as customersApi from "../../products/dms/sales/api/customers";
 import { renderRoute } from "./harness";
 import { me, ownerMembership } from "./factories";
 
@@ -129,6 +131,11 @@ vi.mock("../../products/dms/services/requests/api/requests", async (importOrigin
   updateRequest: vi.fn(() => Promise.resolve(REQUESTS[0])),
   deleteRequest: vi.fn(() => Promise.resolve(undefined)),
   setRequestStatus: vi.fn(() => Promise.resolve(REQUESTS[0])),
+}));
+
+vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
+  ...(await importOriginal<typeof customersApi>()),
+  createCustomer: vi.fn(),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -423,5 +430,49 @@ describe("Edit Request", () => {
       screen.getByText("This request is finished. Reopen or restore it to change it."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+  });
+});
+
+describe("+ Add new customer (the owner, 2026-12-03)", () => {
+  const SRI = {
+    id: "c9",
+    name: "Sri Water",
+    shipping_address: { ...NO_ADDRESS, city: "Hebbal" },
+    contacts: [],
+  };
+
+  it("adds a customer in the New Customer dialog and picks them", async () => {
+    signedInWith([...ALL, "dms.customer.create"]);
+    vi.mocked(createCustomer).mockResolvedValue(SRI as never);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Request" });
+
+    const box = document.getElementById("request-customer")!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Sri Water" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new customer “Sri Water”/ }));
+
+    // The same New Customer form as Sales -> Customers, never inside this page's form.
+    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    expect(dialog.parentElement?.closest("form")).toBeNull();
+    expect(within(dialog).getByLabelText(/^Display Name/)).toHaveValue("Sri Water");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(createCustomer).toHaveBeenCalled());
+    // Still on this page, with the new customer picked and their address filled.
+    await waitFor(() => expect(box).toHaveValue("Sri Water"));
+    expect(screen.getByRole("heading", { level: 1, name: "New Request" })).toBeInTheDocument();
+    expect(screen.getByLabelText("City")).toHaveValue("Hebbal");
+  });
+
+  it("is not offered to somebody who may not add customers", async () => {
+    signedInWith(ALL);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Request" });
+
+    const box = document.getElementById("request-customer")!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Sri Water" } });
+    expect(screen.queryByRole("option", { name: /Add new customer/ })).not.toBeInTheDocument();
   });
 });

@@ -23,6 +23,8 @@ import type * as requestsApi from "../../products/dms/services/requests/api/requ
 import type { ServiceRequest } from "../../products/dms/services/requests/api/requests";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
+import { createCustomer } from "../../products/dms/sales/api/customers";
+import type * as customersApi from "../../products/dms/sales/api/customers";
 import { renderRoute } from "./harness";
 import { me, ownerMembership } from "./factories";
 
@@ -167,6 +169,11 @@ vi.mock("../../products/dms/services/requests/api/requests", async (importOrigin
     ]),
   ),
   setRequestStatus: vi.fn(),
+}));
+
+vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
+  ...(await importOriginal<typeof customersApi>()),
+  createCustomer: vi.fn(),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -314,5 +321,37 @@ describe("Convert to work order, on Requests", () => {
     expect(within(menu).getByRole("menuitem", { name: "Open work order WO/HO/26-27/0001" })).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "Mark completed" })).toHaveAttribute("data-disabled");
     expect(within(menu).getByText(/follows work order WO\/HO\/26-27\/0001/)).toBeInTheDocument();
+  });
+});
+
+describe("+ Add new customer (the owner, 2026-12-03)", () => {
+  const SRI = {
+    id: "c9",
+    name: "Sri Water",
+    shipping_address: { ...NO_ADDRESS, city: "Hebbal" },
+    contacts: [],
+  };
+
+  it("adds a customer in the New Customer dialog and picks them", async () => {
+    vi.mocked(createCustomer).mockResolvedValue(SRI as never);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Work Order" });
+
+    const box = document.getElementById("request-customer")!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Sri Water" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new customer “Sri Water”/ }));
+
+    // The same New Customer form as Sales -> Customers, never inside this page's form.
+    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    expect(dialog.parentElement?.closest("form")).toBeNull();
+    expect(within(dialog).getByLabelText(/^Display Name/)).toHaveValue("Sri Water");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(createCustomer).toHaveBeenCalled());
+    // Still on this page, with the new customer picked and their address filled.
+    await waitFor(() => expect(box).toHaveValue("Sri Water"));
+    expect(screen.getByRole("heading", { level: 1, name: "New Work Order" })).toBeInTheDocument();
+    expect(screen.getByLabelText("City")).toHaveValue("Hebbal");
   });
 });

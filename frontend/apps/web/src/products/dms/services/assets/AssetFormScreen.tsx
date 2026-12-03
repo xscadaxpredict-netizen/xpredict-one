@@ -21,12 +21,13 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, useOrgQueryClient } from "@xpredict/api-client";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { CustomerFormDialog } from "../../sales/components/CustomerFormDialog";
 import { SearchPicker } from "../../sales/components/SearchPicker";
 import type { Address } from "../../sales/api/types";
 import type {
@@ -150,6 +151,10 @@ function AssetForm({
   onSaved: (saved: Asset) => void;
 }) {
   const access = useAccess();
+  // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
+  // a quote; the saved customer is picked here.
+  const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
+  const orgQuery = useOrgQueryClient();
   const allowed = access.can(existing ? "dms.asset.update" : "dms.asset.create");
   const [fields, setFields] = useState<Fields>(() => fieldsOf(existing));
   const [errors, setErrors] = useState<Errors>({});
@@ -431,6 +436,9 @@ function AssetForm({
                 }
                 noun={{ one: "customer", many: "customers" }}
                 inputId="asset-customer"
+                onAddNew={
+                  access.can("dms.customer.create") ? (name) => setNewCustomerName(name) : undefined
+                }
               />
             </div>
             <div className={page.field}>
@@ -526,6 +534,17 @@ function AssetForm({
           Cancel
         </button>
       </footer>
+
+      <CustomerFormDialog
+        initialName={newCustomerName}
+        onClose={() => setNewCustomerName(null)}
+        onSaved={(saved) => {
+          setNewCustomerName(null);
+          // The pickers ask the server: let them see the new customer too.
+          void orgQuery.invalidate(["dms", "assets", "choices", "customer"]);
+          pickCustomer(saved);
+        }}
+      />
     </div>
   );
 }
