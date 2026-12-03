@@ -188,16 +188,23 @@ def work_order_item_choices(*, search: str = "") -> QuerySet[ProductCatalog]:
     return qs[:PICKER_LIMIT]
 
 
-def request_asset_choices(*, search: str = "") -> QuerySet[Asset]:
+def request_asset_choices(
+    *, search: str = "", customer_id: uuid.UUID | str | None = None
+) -> QuerySet[Asset]:
     """
-    The request form's asset picker: ACTIVE assets the person may see, with
-    whose they are, so picking one fills the customer and the address.
+    The request and work order forms' asset picker: ACTIVE assets the person
+    may see, with whose they are and where they stand. CUSTOMER FIRST (the
+    owner, 2026-12-03): the forms pick the customer, then ask for THAT
+    customer's machines only (`customer_id`), filtered here rather than on
+    the screen so nothing is lost to the picker's limit.
     """
     qs = (
         Asset.objects.filter(status=AssetStatus.ACTIVE)
         .select_related("item", "customer", "contact")
         .order_by("name")
     )
+    if customer_id:
+        qs = qs.filter(customer_id=customer_id)
     if search:
         qs = qs.filter(
             Q(name__icontains=search)

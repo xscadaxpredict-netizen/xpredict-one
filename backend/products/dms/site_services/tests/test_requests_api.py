@@ -16,6 +16,8 @@ record's shape (number, assets, address, history with names, overdue).
 
 from __future__ import annotations
 
+import datetime
+
 import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -34,6 +36,7 @@ from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Permission, Role, RoleLevel, RolePermission
 from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
 from products.dms.site_services import services
+from products.dms.site_services.models import ServiceRequest
 from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -206,9 +209,17 @@ class TestRaiseARequest:
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
     def test_a_past_due_open_request_reads_overdue(self, world):
-        body = _raise(world, due_date="2020-01-01").json()
-        assert body["is_overdue"] is True
-        assert _raise(world, due_date="2099-01-01").json()["is_overdue"] is False
+        # A past due date cannot be SET (2026-12-03), but one can pass: made
+        # for tomorrow, then the day is moved back in the database.
+        body = _raise(world, due_date="2099-01-01").json()
+        assert body["is_overdue"] is False
+        _tenant_rows(
+            lambda: ServiceRequest.all_territories.filter(id=body["id"]).update(
+                due_date=datetime.date(2020, 1, 1)
+            )
+        )
+        again = _as(world["desk_a"]).get(f"{world['base']}/{body['id']}/").json()
+        assert again["is_overdue"] is True
 
     def test_needs_dms_request_create(self, world):
         assert _raise(world, user=world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN

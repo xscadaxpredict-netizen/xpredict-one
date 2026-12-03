@@ -21,6 +21,7 @@ from products.dms.sales.models import (
     Customer,
     ItemType,
     ProductCatalog,
+    quote_today,
 )
 from products.dms.sales.selectors import confirmed_amc_quotes
 from shared.exceptions import AuthorizationError, ConflictError, FieldError, InvalidInputError
@@ -353,6 +354,33 @@ def _set_request_fields(service_request: ServiceRequest, fields: dict) -> None:
         raise InvalidInputError(message="A request needs a summary.")
 
 
+#: What a request's / work order's dates are called in messages.
+_DATE_WORDS = {"due_date": "due date", "preferred_date": "preferred date"}
+
+
+def _assert_dates(record, *, before: dict | None) -> None:
+    """
+    THE DUE AND PREFERRED DATES (the owner, 2026-12-03), for requests and work
+    orders alike. The due date is the deadline; the preferred date is when the
+    customer would like the visit -- so it is ON OR BEFORE the due date. A date
+    set now (`before` None: a new record) or changed now is not in the past
+    (India's today); one left as it was is not re-checked, so an old job can
+    still be saved. Converting a request copies its dates as they are.
+    """
+    today = quote_today()
+    for name, word in _DATE_WORDS.items():
+        value = getattr(record, name)
+        changed = before is None or before.get(name) != value
+        if value and changed and value < today:
+            raise InvalidInputError(message=f"The {word} cannot be in the past.")
+    if record.due_date and record.preferred_date and record.preferred_date > record.due_date:
+        raise InvalidInputError(message="The preferred date cannot be after the due date.")
+
+
+def _dates_of(record) -> dict:
+    return {name: getattr(record, name) for name in _DATE_WORDS}
+
+
 def _history_entry(*, actor_user_id, to: str, from_: str | None = None, reason: str = "") -> dict:
     entry = {"at": timezone.now().isoformat(), "by": str(actor_user_id), "to": to}
     if from_:
@@ -410,6 +438,7 @@ def create_request(
         for part, value in source.items():
             setattr(service_request, part, value)
     _set_request_fields(service_request, fields)
+    _assert_dates(service_request, before=None)
     service_request.request_no = next_number(ServiceRequest, "request_no", "REQ", territory_id)
     service_request.history = [_history_entry(actor_user_id=actor_user_id, to=RequestStatus.NEW)]
     service_request.save()
@@ -445,7 +474,9 @@ def update_request(*, request_id: uuid.UUID, actor_user_id: uuid.UUID, **fields)
         _assert_assets_belong(assets, customer, contact)
         service_request.customer, service_request.contact = customer, contact
         _link_assets(service_request, assets, actor_user_id)
+    dates_before = _dates_of(service_request)
     _set_request_fields(service_request, fields)
+    _assert_dates(service_request, before=dates_before)
     service_request.updated_by_user_id = actor_user_id
     service_request.save()
     return service_request
@@ -696,6 +727,7 @@ def create_work_order(
         for part, value in source.items():
             setattr(work_order, part, value)
     _set_work_order_fields(work_order, fields)
+    _assert_dates(work_order, before=None)
     work_order.wo_no = next_number(WorkOrder, "wo_no", "WO", territory_id)
     work_order.history = [_history_entry(actor_user_id=actor_user_id, to=WorkOrderStatus.NEW)]
     work_order.save()
@@ -808,7 +840,9 @@ def update_work_order(
         _assert_assets_belong(assets, customer, contact)
         work_order.customer, work_order.contact = customer, contact
         _link_work_order_assets(work_order, assets, actor_user_id)
+    dates_before = _dates_of(work_order)
     _set_work_order_fields(work_order, fields)
+    _assert_dates(work_order, before=dates_before)
     work_order.updated_by_user_id = actor_user_id
     work_order.save()
     if items is not None:

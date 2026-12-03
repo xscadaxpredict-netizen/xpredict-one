@@ -56,9 +56,9 @@ export const DMS_TREE: AppModule[] = [
   {
     code: "services",
     sub_modules: [
+      { code: "asset", tabs: [] },
       { code: "request", tabs: [] },
       { code: "work_order", tabs: [] },
-      { code: "asset", tabs: [] },
     ],
   },
   {

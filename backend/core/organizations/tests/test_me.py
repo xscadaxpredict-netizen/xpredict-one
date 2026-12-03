@@ -114,7 +114,8 @@ WHOLE_DMS = [
         sub("techno_commercial"),
         sub("commission"),
     ),
-    module("services", sub("request"), sub("work_order"), sub("asset")),
+    # Assets, Requests, Work Orders (`permissions/0036`, 2026-12-03).
+    module("services", sub("asset"), sub("request"), sub("work_order")),
     module("users_and_roles", sub("user"), sub("role")),
     module(
         "security_and_controls",

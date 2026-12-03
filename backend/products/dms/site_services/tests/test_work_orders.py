@@ -23,11 +23,13 @@ from products.dms.sales.models import ItemType, ProductCatalog
 from products.dms.site_services import services
 from products.dms.site_services.models import (
     RequestStatus,
+    ServiceRequest,
     WorkOrder,
     WorkOrderStatus,
 )
 from products.dms.site_services.tests.test_requests import (  # noqa: F401 -- fixtures
     FY,
+    IN_A_WEEK,
     ME,
     _request,
     tenant,
@@ -128,7 +130,7 @@ class TestConvert:
             world,
             asset_ids=[world["peenya_ro"].id],
             priority="HIGH",
-            due_date=datetime.date(2026, 12, 10),
+            due_date=IN_A_WEEK,
         )
         work_order = _convert(service_request)
 
@@ -136,7 +138,7 @@ class TestConvert:
         assert work_order.request_id == service_request.id
         assert work_order.summary == service_request.summary
         assert work_order.priority == "HIGH"
-        assert work_order.due_date == datetime.date(2026, 12, 10)
+        assert work_order.due_date == IN_A_WEEK
         assert work_order.customer_id == world["narang"].id
         assert work_order.territory_id == service_request.territory_id
         assert [link.asset_id for link in work_order.work_order_assets.all()] == [
@@ -262,3 +264,22 @@ class TestWhoSeesIt:
         with people_scope(frozenset()):
             with pytest.raises(NotFoundError):
                 _move(work_order, WorkOrderStatus.IN_PROGRESS)
+
+
+class TestDates:
+    """A work order follows a request's date rules (the owner, 2026-12-03)."""
+
+    def test_preferred_after_due_or_a_past_date_is_refused(self, world):  # noqa: F811
+        with pytest.raises(InvalidInputError):
+            later = IN_A_WEEK + datetime.timedelta(days=1)
+            _direct(world, due_date=IN_A_WEEK, preferred_date=later)
+        with pytest.raises(InvalidInputError):
+            _direct(world, due_date=datetime.date(2020, 1, 1))
+
+    def test_converting_copies_the_requests_dates_as_they_are(self, world):  # noqa: F811
+        service_request = _request(world, due_date=IN_A_WEEK)
+        ServiceRequest.all_territories.filter(pk=service_request.pk).update(
+            due_date=datetime.date(2020, 1, 1)
+        )
+        service_request.refresh_from_db()
+        assert _convert(service_request).due_date == datetime.date(2020, 1, 1)

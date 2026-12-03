@@ -233,3 +233,19 @@ class TestPickers:
         # The viewer is a manager above the asset's maker, so sees it.
         assert [row["name"] for row in assets.json()] == ["Narang RO - Peenya"]
         assert _as(world["viewer_a"]).get(f"{world['wo']}/choices/nope/").status_code == 404
+
+
+class TestCustomerFirst:
+    def test_the_machine_picker_lists_only_the_picked_customers(self, world):
+        url = f"{world['wo']}/choices/asset/"
+        mine = _as(world["coord_a"]).get(f"{url}?customer_id={world['narang'].id}")
+        assert [row["name"] for row in mine.json()] == ["Narang RO - Peenya"]
+        other = _tenant_rows(
+            lambda: Customer.all_territories.create(
+                territory_id=world["a"].id,
+                created_by_user_id=world["coord_a"].id,
+                name="Someone else",
+            )
+        )
+        none = _as(world["coord_a"]).get(f"{url}?customer_id={other.id}")
+        assert none.json() == []

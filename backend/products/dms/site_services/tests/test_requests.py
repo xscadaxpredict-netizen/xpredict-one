@@ -24,7 +24,7 @@ from conftest import TEST_TENANT_ALIAS, add_dealer
 from core.organizations.models import Organization, OrganizationStatus
 from products.dms.numbering import FY_ZONE, financial_year_label
 from products.dms.sales import services as sales
-from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
+from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog, quote_today
 from products.dms.site_services import services
 from products.dms.site_services.models import (
     AssetStatus,
@@ -40,6 +40,10 @@ pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 ME = uuid.uuid4()
 COLLEAGUE = uuid.uuid4()
 FY = financial_year_label(timezone.now().astimezone(FY_ZONE).date())
+# Dates relative to today: the dates may not be in the past (2026-12-03).
+TODAY = quote_today()
+IN_FIVE_DAYS = TODAY + datetime.timedelta(days=5)
+IN_A_WEEK = TODAY + datetime.timedelta(days=7)
 
 
 @pytest.fixture(autouse=True)
@@ -151,8 +155,8 @@ class TestNewRequest:
             request_type="INSTALLATION",
             priority="HIGH",
             raised_via="WHATSAPP",
-            due_date=datetime.date(2026, 12, 10),
-            preferred_date=datetime.date(2026, 12, 8),
+            due_date=IN_A_WEEK,
+            preferred_date=IN_FIVE_DAYS,
             preferred_time="MORNING",
         )
         made.refresh_from_db()
@@ -162,8 +166,8 @@ class TestNewRequest:
             "WHATSAPP",
         )
         assert (made.due_date, made.preferred_date, made.preferred_time) == (
-            datetime.date(2026, 12, 10),
-            datetime.date(2026, 12, 8),
+            IN_A_WEEK,
+            IN_FIVE_DAYS,
             "MORNING",
         )
 
@@ -336,3 +340,33 @@ class TestWhoSeesIt:
         with territory_scope(frozenset({world["here"].id})), people_scope(frozenset({ME})):
             with pytest.raises(NotFoundError):
                 services.delete_request(request_id=made.id)
+
+
+class TestDates:
+    """The due and preferred dates (the owner, 2026-12-03)."""
+
+    def test_the_preferred_date_is_on_or_before_the_due_date(self, world):
+        with pytest.raises(InvalidInputError):
+            _request(world, due_date=IN_FIVE_DAYS, preferred_date=IN_A_WEEK)
+        same_day = _request(world, due_date=IN_A_WEEK, preferred_date=IN_A_WEEK)
+        assert same_day.preferred_date == same_day.due_date
+
+    def test_a_new_one_cannot_be_dated_in_the_past(self, world):
+        yesterday = TODAY - datetime.timedelta(days=1)
+        with pytest.raises(InvalidInputError):
+            _request(world, due_date=yesterday)
+        with pytest.raises(InvalidInputError):
+            _request(world, preferred_date=yesterday)
+
+    def test_an_edit_keeps_a_date_that_has_passed_but_cannot_set_one(self, world):
+        made = _request(world, due_date=IN_A_WEEK)
+        ServiceRequest.all_territories.filter(pk=made.pk).update(
+            due_date=TODAY - datetime.timedelta(days=3)
+        )
+        services.update_request(request_id=made.id, actor_user_id=ME, summary="Still leaking")
+        with pytest.raises(InvalidInputError):
+            services.update_request(
+                request_id=made.id,
+                actor_user_id=ME,
+                due_date=TODAY - datetime.timedelta(days=1),
+            )

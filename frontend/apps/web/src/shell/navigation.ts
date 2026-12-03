@@ -251,9 +251,11 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "gauge",
         items: [
           // Requests first, Zoho's order (`permissions/0033`): the day's work.
+          // Assets, Requests, Work Orders (the owner, 2026-12-03): the machine,
+          // what is asked about it, then the job.
+          { label: "Assets", path: "services/assets", icon: "gauge", section: "asset", search: "assets" },
           { label: "Requests", path: "services/requests", icon: "alert-circle", section: "request", search: "requests" },
           { label: "Work Orders", path: "services/work-orders", icon: "wrench", section: "work_order", search: "work orders" },
-          { label: "Assets", path: "services/assets", icon: "gauge", section: "asset", search: "assets" },
         ],
       },
       {

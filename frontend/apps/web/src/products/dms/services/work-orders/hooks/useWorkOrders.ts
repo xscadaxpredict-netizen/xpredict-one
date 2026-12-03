@@ -43,8 +43,15 @@ function useChoices<T>(kind: string, search: string, fetch: (org: string, s: str
   });
 }
 
-export const useWorkOrderAssetChoices = (search: string) =>
-  useChoices("asset", search, fetchWorkOrderAssetChoices);
+/** The picked customer's machines only (2026-12-03); off until a customer is picked. */
+export function useWorkOrderAssetChoices(search: string, customerId: string | null) {
+  return useOrgQuery({
+    key: [...workOrderKeys.choices("asset", search.trim()), customerId] as const,
+    queryFn: (orgSlug) => fetchWorkOrderAssetChoices(orgSlug, search.trim(), customerId),
+    placeholderData: keepPreviousData,
+    enabled: customerId !== null,
+  });
+}
 export const useWorkOrderCustomerChoices = (search: string) =>
   useChoices("customer", search, fetchWorkOrderCustomerChoices);
 export const useWorkOrderContactChoices = (search: string) =>

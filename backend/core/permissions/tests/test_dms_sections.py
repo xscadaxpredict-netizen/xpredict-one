@@ -147,9 +147,10 @@ class TestTheTree:
             ("sub_module", "techno_commercial", "Techno-Commercial", "sales"),
             ("sub_module", "commission", "Commissions", "sales"),
             ("module", "services", "Services", None),
+            # Assets, Requests, Work Orders (`permissions/0036`, 2026-12-03).
+            ("sub_module", "asset", "Assets", "services"),
             ("sub_module", "request", "Requests", "services"),
             ("sub_module", "work_order", "Work Orders", "services"),
-            ("sub_module", "asset", "Assets", "services"),
             ("module", "users_and_roles", "Users & Roles", None),
             ("sub_module", "user", "Users", "users_and_roles"),
             ("sub_module", "role", "Roles", "users_and_roles"),

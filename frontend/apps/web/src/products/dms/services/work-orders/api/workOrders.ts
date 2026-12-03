@@ -132,13 +132,22 @@ export function convertRequest(orgSlug: string, requestId: string): Promise<Work
   );
 }
 
-function choices<T>(orgSlug: string, kind: string, search: string): Promise<T[]> {
-  const query = new URLSearchParams({ search });
+function choices<T>(
+  orgSlug: string,
+  kind: string,
+  search: string,
+  customerId: string | null = null,
+): Promise<T[]> {
+  const query = new URLSearchParams({ search, ...(customerId ? { customer_id: customerId } : {}) });
   return request<T[]>(`${base(orgSlug)}/choices/${kind}/?${query.toString()}`);
 }
 
-export const fetchWorkOrderAssetChoices = (orgSlug: string, search: string) =>
-  choices<RequestAssetChoice>(orgSlug, "asset", search);
+/** CUSTOMER FIRST (2026-12-03): only that customer's machines. */
+export const fetchWorkOrderAssetChoices = (
+  orgSlug: string,
+  search: string,
+  customerId: string | null = null,
+) => choices<RequestAssetChoice>(orgSlug, "asset", search, customerId);
 export const fetchWorkOrderCustomerChoices = (orgSlug: string, search: string) =>
   choices<CustomerChoice>(orgSlug, "customer", search);
 export const fetchWorkOrderContactChoices = (orgSlug: string, search: string) =>

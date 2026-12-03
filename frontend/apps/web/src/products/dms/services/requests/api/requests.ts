@@ -149,8 +149,10 @@ export function setRequestStatus(
 export function fetchRequestAssetChoices(
   orgSlug: string,
   search: string,
+  customerId: string | null = null,
 ): Promise<RequestAssetChoice[]> {
-  const query = new URLSearchParams({ search });
+  // CUSTOMER FIRST (2026-12-03): only that customer's machines.
+  const query = new URLSearchParams({ search, ...(customerId ? { customer_id: customerId } : {}) });
   return request<RequestAssetChoice[]>(`${base(orgSlug)}/choices/asset/?${query.toString()}`);
 }
 

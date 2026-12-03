@@ -41,11 +41,13 @@ export function useAssetRequests(assetId: string, enabled: boolean) {
   });
 }
 
-export function useRequestAssetChoices(search: string) {
+/** The picked customer's machines only (2026-12-03); off until a customer is picked. */
+export function useRequestAssetChoices(search: string, customerId: string | null) {
   return useOrgQuery({
-    key: requestKeys.choices("asset", search.trim()),
-    queryFn: (orgSlug) => fetchRequestAssetChoices(orgSlug, search.trim()),
+    key: [...requestKeys.choices("asset", search.trim()), customerId] as const,
+    queryFn: (orgSlug) => fetchRequestAssetChoices(orgSlug, search.trim(), customerId),
     placeholderData: keepPreviousData,
+    enabled: customerId !== null,
   });
 }
 

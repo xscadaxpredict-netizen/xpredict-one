@@ -593,7 +593,12 @@ class AssetChoicesView(TenantAPIView):
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer = self.PICKERS[kind]
-        rows = choose(search=request.query_params.get("search", "").strip())
+        narrowed = (
+            {"customer_id": request.query_params.get("customer_id") or None}
+            if choose is selectors.request_asset_choices
+            else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
 
@@ -715,7 +720,12 @@ class RequestChoicesView(TenantAPIView):
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer = self.PICKERS[kind]
-        rows = choose(search=request.query_params.get("search", "").strip())
+        narrowed = (
+            {"customer_id": request.query_params.get("customer_id") or None}
+            if choose is selectors.request_asset_choices
+            else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
 
@@ -859,5 +869,10 @@ class WorkOrderChoicesView(TenantAPIView):
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer = self.PICKERS[kind]
-        rows = choose(search=request.query_params.get("search", "").strip())
+        narrowed = (
+            {"customer_id": request.query_params.get("customer_id") or None}
+            if choose is selectors.request_asset_choices
+            else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)

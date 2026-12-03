@@ -210,15 +210,15 @@ async function openMenu(label: string) {
 }
 
 describe("Work Orders in the sidebar", () => {
-  it("sits under Services between Requests and Assets", async () => {
+  it("comes last under Services: Assets, Requests, Work Orders (2026-12-03)", async () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
+    const assets = screen.getByRole("link", { name: "Assets" });
     const requests = screen.getByRole("link", { name: "Requests" });
     const workOrders = screen.getByRole("link", { name: "Work Orders" });
-    const assets = screen.getByRole("link", { name: "Assets" });
+    expect(assets.compareDocumentPosition(requests) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(requests.compareDocumentPosition(workOrders) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(workOrders.compareDocumentPosition(assets) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
@@ -260,15 +260,19 @@ describe("the Work Orders list", () => {
 });
 
 describe("New Work Order", () => {
-  it("is made directly: the machine fills the customer, with optional services & parts", async () => {
+  it("is made directly: customer first, then their machine, with optional services & parts", async () => {
     const { router } = renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Work Order" });
 
     fireEvent.change(screen.getByLabelText(/^Summary/), { target: { value: "Quarterly service" } });
     const asset = screen.getByRole("combobox", { name: "Assets" });
+    expect(asset).toBeDisabled();
+    fireEvent.focus(screen.getByRole("combobox", { name: /^Customer/ }));
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang Plastics/ }));
+    await waitFor(() => expect(asset).toBeEnabled());
     fireEvent.focus(asset);
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang RO – Peenya/ }));
-    await waitFor(() => expect(screen.getByLabelText("Company")).toHaveValue("Narang Plastics"));
+    expect(screen.getByLabelText("City")).toHaveValue("Peenya");
 
     // The quote's line table; a custom line needs its description.
     fireEvent.click(screen.getByRole("button", { name: "+ Add Item" }));
