@@ -945,20 +945,51 @@ def set_work_order_status(
     )
 
 
-def _assert_appointments_finished(work_order: WorkOrder, *, completing: bool) -> None:
-    """
-    THE OWNER'S RULE (2026-12-03): a work order is completed or cancelled BY
-    HAND, but not while one of its appointments is still Scheduled or In
-    Progress -- and it is completed only when every service on it was done on a
-    completed appointment. A work order with no services is not held back.
-    """
-    still_open = (
+def _open_appointment(work_order: WorkOrder) -> ServiceAppointment | None:
+    """The work order's first appointment still Scheduled or In Progress, if any."""
+    return (
         ServiceAppointment.all_territories.filter(
             work_order=work_order, status__in=_OPEN_APPOINTMENT
         )
         .order_by("scheduled_date", "start_time")
         .first()
     )
+
+
+def _services_not_done(work_order: WorkOrder) -> list[str]:
+    """The work order's SERVICE lines not done on a completed appointment, by name."""
+    return [
+        line.item_name
+        for line in WorkOrderItem.all_territories.filter(
+            work_order=work_order, line_type=WorkOrderLineType.SERVICE
+        ).exclude(appointment_lines__appointment__status=AppointmentStatus.COMPLETED)
+    ]
+
+
+def _all_services_done(work_order: WorkOrder) -> bool:
+    """
+    THE JOB IS DONE (the owner, 2026-12-03): it has services, none of its
+    appointments is open, and every service was done on a completed appointment.
+    """
+    has_services = WorkOrderItem.all_territories.filter(
+        work_order=work_order, line_type=WorkOrderLineType.SERVICE
+    ).exists()
+    return (
+        has_services
+        and _open_appointment(work_order) is None
+        and not _services_not_done(work_order)
+    )
+
+
+def _assert_appointments_finished(work_order: WorkOrder, *, completing: bool) -> None:
+    """
+    By hand, a work order is completed or cancelled only when no appointment
+    of it is still Scheduled or In Progress -- and completed only when every
+    service on it was done on a completed appointment. A work order with no
+    services is not held back. (It also COMPLETES BY ITSELF when its last
+    appointment does: `set_appointment_status()`, the owner, 2026-12-03.)
+    """
+    still_open = _open_appointment(work_order)
     if still_open is not None:
         raise ConflictError(
             code="appointment_open",
@@ -967,12 +998,7 @@ def _assert_appointments_finished(work_order: WorkOrder, *, completing: bool) ->
         )
     if not completing:
         return
-    not_done = [
-        line.item_name
-        for line in WorkOrderItem.all_territories.filter(
-            work_order=work_order, line_type=WorkOrderLineType.SERVICE
-        ).exclude(appointment_lines__appointment__status=AppointmentStatus.COMPLETED)
-    ]
+    not_done = _services_not_done(work_order)
     if not_done:
         raise ConflictError(
             code="services_not_done",
@@ -1316,8 +1342,13 @@ def set_appointment_status(
     """
     Move an appointment along `APPOINTMENT_MOVES`, only while its work order is
     open. Cancelling needs a reason and frees its services; taking a cancelled
-    one back needs them still free. STARTING ONE moves a New work order to In
-    Progress (and its request with it).
+    one back needs them still free. THE WORK ORDER FOLLOWS (its request with it):
+
+    - STARTING one moves a New work order to In Progress;
+    - COMPLETING the last one -- every service done on a completed appointment,
+      none still open -- COMPLETES the work order (the owner, 2026-12-03);
+    - TAKING a completed one BACK reopens a completed work order (the job is
+      not done after all) -- the one move allowed on a closed work order.
     """
     appointment = _get_appointment(appointment_id)
     current = appointment.status
@@ -1334,7 +1365,13 @@ def set_appointment_status(
     if status == AppointmentStatus.CANCELLED and not reason:
         raise InvalidInputError(message="Say why the appointment is cancelled.")
     work_order = _lock_work_order(appointment.work_order_id)
-    _assert_work_order_open(work_order)
+    reopening_the_job = (
+        current == AppointmentStatus.COMPLETED
+        and status == AppointmentStatus.IN_PROGRESS
+        and work_order.status == WorkOrderStatus.COMPLETED
+    )
+    if not reopening_the_job:
+        _assert_work_order_open(work_order)
     if current == AppointmentStatus.CANCELLED:
         for link in ServiceAppointmentLine.all_territories.filter(
             appointment=appointment
@@ -1367,6 +1404,24 @@ def set_appointment_status(
             WorkOrderStatus.IN_PROGRESS,
             actor_user_id=actor_user_id,
             reason=f"Appointment {appointment.sa_no} started.",
+        )
+    elif (
+        status == AppointmentStatus.COMPLETED
+        and work_order.status == WorkOrderStatus.IN_PROGRESS
+        and _all_services_done(work_order)
+    ):
+        _apply_work_order_move(
+            work_order,
+            WorkOrderStatus.COMPLETED,
+            actor_user_id=actor_user_id,
+            reason=f"All services done; appointment {appointment.sa_no} completed.",
+        )
+    elif reopening_the_job:
+        _apply_work_order_move(
+            work_order,
+            WorkOrderStatus.IN_PROGRESS,
+            actor_user_id=actor_user_id,
+            reason=f"Appointment {appointment.sa_no} reopened.",
         )
     return appointment
 

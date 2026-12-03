@@ -395,8 +395,9 @@ class TestTheWorkOrderWaitsForItsAppointments:
         second = _book(job, lines=("filter",))
         _move(second, AppointmentStatus.IN_PROGRESS)
         _move(second, AppointmentStatus.COMPLETED)
-        # Every service done; the part needs no appointment.
-        assert self._work_order_to(job, WorkOrderStatus.COMPLETED).status == "COMPLETED"
+        # Every service done (the part needs no appointment): it completed BY ITSELF.
+        job["work_order"].refresh_from_db()
+        assert job["work_order"].status == WorkOrderStatus.COMPLETED
 
     def test_not_cancelled_while_one_is_open(self, job):
         _book(job)
@@ -408,3 +409,81 @@ class TestTheWorkOrderWaitsForItsAppointments:
         _move(appointment, AppointmentStatus.CANCELLED, reason="Duplicate")
         with pytest.raises(ConflictError, match="has appointments"):
             services.delete_work_order(work_order_id=job["work_order"].id, actor_user_id=ME)
+
+
+class TestTheWorkOrderCompletesByItself:
+    """The owner, 2026-12-03: the last appointment completing completes the job."""
+
+    def _status(self, job):
+        job["work_order"].refresh_from_db()
+        return job["work_order"].status
+
+    def _done(self, appointment):
+        _move(appointment, AppointmentStatus.IN_PROGRESS)
+        return _move(appointment, AppointmentStatus.COMPLETED)
+
+    def test_when_one_appointment_does_every_service(self, job):
+        appointment = self._done(_book(job, lines=("cleaning", "filter")))
+        assert self._status(job) == WorkOrderStatus.COMPLETED
+        assert job["work_order"].history[-1]["reason"] == (
+            f"All services done; appointment {appointment.sa_no} completed."
+        )
+        assert job["work_order"].completed_at is not None
+
+    def test_not_while_a_service_is_unbooked_or_another_appointment_is_open(self, job):
+        self._done(_book(job, lines=("cleaning",)))
+        # The filter service is on no appointment yet.
+        assert self._status(job) == WorkOrderStatus.IN_PROGRESS
+
+        second = _book(job, lines=("filter",))
+        _move(second, AppointmentStatus.IN_PROGRESS)
+        assert self._status(job) == WorkOrderStatus.IN_PROGRESS
+        _move(second, AppointmentStatus.COMPLETED)
+        assert self._status(job) == WorkOrderStatus.COMPLETED
+
+    def test_a_request_follows_it(self, job):
+        service_request = services.create_request(
+            territory_id=job["here"].id,
+            actor_user_id=ME,
+            summary="RO leaking",
+            customer_id=job["narang"].id,
+        )
+        converted = services.convert_request_to_work_order(
+            request_id=service_request.id, actor_user_id=ME
+        )
+        cleaning, _filter, _part = job["items"]
+        services.update_work_order(
+            work_order_id=converted.id,
+            actor_user_id=ME,
+            items=[{"product_id": cleaning.id, "quantity": 1}],
+        )
+        appointment = _book(
+            job, work_order_id=converted.id, line_ids=[converted.items.get().id]
+        )
+        self._done(appointment)
+        converted.refresh_from_db()
+        service_request.refresh_from_db()
+        assert converted.status == WorkOrderStatus.COMPLETED
+        assert service_request.status == "COMPLETED"
+
+    def test_taking_the_appointment_back_reopens_it(self, job):
+        appointment = self._done(_book(job, lines=("cleaning", "filter")))
+        assert self._status(job) == WorkOrderStatus.COMPLETED
+
+        _move(appointment, AppointmentStatus.IN_PROGRESS)
+        assert self._status(job) == WorkOrderStatus.IN_PROGRESS
+        assert job["work_order"].completed_at is None
+        assert job["work_order"].history[-1]["reason"] == (
+            f"Appointment {appointment.sa_no} reopened."
+        )
+
+    def test_a_cancelled_work_orders_appointments_stay_closed(self, job):
+        appointment = self._done(_book(job, lines=("cleaning",)))
+        services.set_work_order_status(
+            work_order_id=job["work_order"].id,
+            actor_user_id=ME,
+            status=WorkOrderStatus.CANCELLED,
+            reason="Customer moved",
+        )
+        with pytest.raises(ConflictError, match="open work orders"):
+            _move(appointment, AppointmentStatus.IN_PROGRESS)
