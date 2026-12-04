@@ -247,7 +247,7 @@ export function AmcPlansScreen() {
               {shown.length === 0 && (
                 <p className={listStyles.empty}>
                   {plans && plans.length === 0
-                    ? "No AMC plans yet. Make one for a customer's machines."
+                    ? "No AMC plans yet. Make one for a customer's assets."
                     : query.trim()
                       ? `No ${FILTER_WORD[filter]} match “${query.trim()}”.`
                       : `No ${FILTER_WORD[filter]}.`}
@@ -285,7 +285,7 @@ export function AmcPlansScreen() {
         title="Delete AMC plan?"
         message={
           deleting
-            ? `${deleting.amc_no} for ${deleting.customer.name} will be deleted with its planned visits, and its machines are no longer under AMC. This cannot be undone.`
+            ? `${deleting.amc_no} for ${deleting.customer.name} will be deleted with its planned visits, and its assets are no longer under AMC. This cannot be undone.`
             : ""
         }
         confirmLabel={remove.isPending ? "Deleting…" : "Delete"}
@@ -376,7 +376,7 @@ function PlanRow({
   );
 }
 
-/** Case-insensitive, across number, customer, machines and their serial numbers. */
+/** Case-insensitive, across number, customer, assets and their serial numbers. */
 function matches(plan: AmcPlan, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;

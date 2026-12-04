@@ -1,6 +1,6 @@
 /**
  * CANCEL AN AMC PLAN (the owner, 2026-12-04), a small white dialog: the reason
- * is required -- it is what people read later in its history. Its machines are
+ * is required -- it is what people read later in its history. Its assets are
  * then free for another plan; a cancelled plan can be restored from its ⋮ while
  * no other plan covers them.
  */
@@ -63,7 +63,7 @@ export function CancelAmcPlanDialog({ target, onClose }: CancelAmcPlanDialogProp
       <form className={styles.form} onSubmit={submit} noValidate>
         <div className={styles.body}>
           <p className={styles.description}>
-            The plan stays on record as Cancelled, and its machines are no longer under AMC.
+            The plan stays on record as Cancelled, and its assets are no longer under AMC.
           </p>
           <div className={styles.field}>
             <label className={styles.label} htmlFor="cancel-amc-reason">

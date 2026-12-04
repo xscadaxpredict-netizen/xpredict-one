@@ -5,7 +5,7 @@
  *
  *   Details    the contract: status, type, period, how often, next visit, the
  *              services each visit does, notes
- *   Assets     the machines it covers
+ *   Assets     the assets it covers
  *   Visits     every planned visit: number, due date, Planned / Done / Skipped
  *   History    made, cancelled, taken back: when, who, why
  */
@@ -163,7 +163,7 @@ function DetailsTab({ plan }: { plan: AmcPlan }) {
 function AssetsTab({ plan }: { plan: AmcPlan }) {
   return (
     <table className={styles.lines}>
-      <caption className={styles.visuallyHidden}>Machines this AMC covers</caption>
+      <caption className={styles.visuallyHidden}>Assets this AMC covers</caption>
       <thead>
         <tr>
           <th scope="col">Asset</th>

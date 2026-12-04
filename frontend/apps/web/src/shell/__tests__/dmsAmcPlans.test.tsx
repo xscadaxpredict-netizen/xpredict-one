@@ -233,7 +233,7 @@ describe("the AMC Plans list", () => {
     expect(rows()).toEqual([expect.stringContaining("AMC/DLA/25-26/0007")]);
   });
 
-  it("opens one beside the list with its machines, visits and history", async () => {
+  it("opens one beside the list with its assets, visits and history", async () => {
     renderRoute({ path: `${BASE}/m1`, children: screens });
 
     const panel = await screen.findByRole("complementary", { name: "AMC/DLA/26-27/0001" });
@@ -287,7 +287,7 @@ describe("New / Edit AMC Plan", () => {
     return within(document.getElementById(input.getAttribute("aria-controls")!)!);
   }
 
-  it("picks the customer, then several machines, shows the visits and saves", async () => {
+  it("picks the customer, then several assets, shows the visits and saves", async () => {
     const { router } = renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New AMC Plan" });
 
@@ -337,13 +337,13 @@ describe("New / Edit AMC Plan", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/m9`));
   });
 
-  it("needs the customer, a machine and a whole period", async () => {
+  it("needs the customer, an asset and a whole period", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New AMC Plan" });
 
     fireEvent.click(screen.getByRole("button", { name: "Save AMC Plan" }));
     expect(await screen.findByText("Choose the customer the AMC is with.")).toBeInTheDocument();
-    expect(screen.getByText("Pick the machines the AMC covers (at least one).")).toBeInTheDocument();
+    expect(screen.getByText("Pick the assets the AMC covers (at least one).")).toBeInTheDocument();
     expect(screen.getByText("Give the AMC's start and end dates.")).toBeInTheDocument();
     expect(createAmcPlan).not.toHaveBeenCalled();
   });

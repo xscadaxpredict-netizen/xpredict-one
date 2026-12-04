@@ -40,7 +40,7 @@ export function useAmcCustomerChoices(search: string) {
   });
 }
 
-/** The picked customer's machines; off until a customer is picked. */
+/** The picked customer's assets; off until a customer is picked. */
 export function useAmcAssetChoices(customerId: string | null) {
   return useOrgQuery({
     key: amcPlanKeys.choices("asset", customerId),

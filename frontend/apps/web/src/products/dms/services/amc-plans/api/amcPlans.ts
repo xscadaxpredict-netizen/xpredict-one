@@ -1,7 +1,7 @@
 /**
  * SERVICES -> AMC PLANS (Zoho FSM's Scheduled Maintenance; the owner,
  * 2026-12-04): one maintenance contract -- a customer, one or more of its
- * machines, the type, the period, how often, the services each visit does, and
+ * assets, the type, the period, how often, the services each visit does, and
  * its planned visits.
  *
  *   GET    site-services/amc-plans/                  the list (amc_plan.view)
@@ -141,7 +141,7 @@ export function fetchAmcCustomerChoices(
   return request<CustomerChoice[]>(`${base(orgSlug)}/choices/customer/?${query.toString()}`);
 }
 
-/** The customer's active machines. */
+/** The customer's active assets. */
 export function fetchAmcAssetChoices(
   orgSlug: string,
   customerId: string,

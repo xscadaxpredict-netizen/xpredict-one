@@ -1,8 +1,8 @@
 /**
  * NEW / EDIT AMC PLAN (the owner, 2026-12-04), its own page:
  *
- *   Customer and machines   the customer (fixed once the plan is made), then one
- *                           or more of THEIR active machines, picked Zoho's way
+ *   Customer and assets   the customer (fixed once the plan is made), then one
+ *                           or more of THEIR active assets, picked Zoho's way
  *                           (`MultiPicker`: chips in the box, the list under it)
  *   Contract                type, start and end, service interval, notes
  *   Each visit does         the services and parts a visit does (quantity 1 each;
@@ -10,7 +10,7 @@
  *   Planned visits          shown as you type, worked out the server's way: the
  *                           first on the start date, then one every N months
  *
- * The server checks all of it again -- above all NO DOUBLE COVER: a machine in
+ * The server checks all of it again -- above all NO DOUBLE COVER: a asset in
  * another live plan for part of the period is refused, with that plan named
  * when the person may see it.
  */
@@ -135,9 +135,9 @@ function AmcPlanForm({
   const update = useUpdateAmcPlan();
   const saving = create.isPending || update.isPending;
 
-  // The plan's own machines and items stay pickable on Edit even if the lists
-  // no longer offer them (a machine made inactive, an item no longer sold).
-  const machines = useMemo(() => {
+  // The plan's own assets and items stay pickable on Edit even if the lists
+  // no longer offer them (a asset made inactive, an item no longer sold).
+  const assets = useMemo(() => {
     const offered = assetChoices ?? [];
     const kept = (existing?.assets ?? []).filter((a) => !offered.some((o) => o.id === a.id));
     return [...offered, ...kept];
@@ -165,7 +165,7 @@ function AmcPlanForm({
   const pickCustomer = (picked: CustomerChoice) => {
     setCustomer(picked);
     setCustomerTyped(picked.name);
-    // Another customer's machines do not go with this one.
+    // Another customer's assets do not go with this one.
     setAssetIds([]);
     setErrors((current) => ({ ...current, customer: undefined }));
   };
@@ -174,7 +174,7 @@ function AmcPlanForm({
     event.preventDefault();
     const found: Errors = {};
     if (!customer) found.customer = "Choose the customer the AMC is with.";
-    if (assetIds.length === 0) found.assets = "Pick the machines the AMC covers (at least one).";
+    if (assetIds.length === 0) found.assets = "Pick the assets the AMC covers (at least one).";
     if (!fields.start_date || !fields.end_date) {
       found.period = "Give the AMC's start and end dates.";
     } else if (fields.end_date < fields.start_date) {
@@ -226,7 +226,7 @@ function AmcPlanForm({
               {existing ? `Edit ${existing.amc_no}` : "New AMC Plan"}
             </h1>
             <p className={page.subtitle}>
-              A maintenance contract: which machines, for how long, and how often they are
+              A maintenance contract: which assets, for how long, and how often they are
               serviced.
             </p>
           </div>
@@ -247,10 +247,10 @@ function AmcPlanForm({
           </p>
         )}
 
-        {/* ---- Whose machines ---- */}
+        {/* ---- Whose assets ---- */}
         <section className={page.card} aria-labelledby="amc-card-customer">
           <h2 id="amc-card-customer" className={page.cardTitle}>
-            Customer and machines
+            Customer and assets
           </h2>
           <div className={page.pair}>
             <div className={`${page.field} ${page.fieldWide}`}>
@@ -283,17 +283,17 @@ function AmcPlanForm({
             </div>
             <div className={`${page.field} ${page.fieldWide}`}>
               <label className={page.label} htmlFor="amc-assets">
-                Machines covered<span className={page.required}>*</span>
+                Assets<span className={page.required}>*</span>
               </label>
               <MultiPicker
-                items={machines}
+                items={assets}
                 selectedIds={assetIds}
                 onChange={(ids) => {
                   setAssetIds(ids);
                   setErrors((current) => ({ ...current, assets: undefined }));
                 }}
                 meta={(asset) => [asset.serial_number, asset.item_name].filter(Boolean).join(" · ")}
-                noun={{ one: "machine", many: "machines" }}
+                noun={{ one: "asset", many: "assets" }}
                 inputId="amc-assets"
                 disabled={!customer}
                 invalid={Boolean(errors.assets)}
@@ -301,9 +301,9 @@ function AmcPlanForm({
                 emptyHint={
                   !customer
                     ? "Pick the customer first."
-                    : machines.length === 0
-                      ? `${customer.name} has no active machines. Add the asset first.`
-                      : "The customer's machines this AMC covers."
+                    : assets.length === 0
+                      ? `${customer.name} has no active assets. Add the asset first.`
+                      : "The customer's assets this AMC covers."
                 }
               />
               {fieldError("assets")}
