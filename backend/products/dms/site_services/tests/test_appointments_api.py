@@ -259,3 +259,18 @@ class TestPickers:
         assert hidden.status_code == 404
         assert self._choices(world, "nonsense").status_code == 404
         assert self._choices(world, "service", work_order_id="not-an-id").status_code == 404
+
+    def test_one_work_order_by_its_id_for_schedule_appointment(self, world):
+        mine = str(world["work_order"].id)
+        another = _as(world["coord_a"]).post(
+            f"{world['wo']}/",
+            {"summary": "Another job", "customer_id": str(world["work_order"].customer_id)},
+            format="json",
+        )
+        assert another.status_code == status.HTTP_201_CREATED
+        assert len(self._choices(world, "work_order").json()) == 2
+        rows = self._choices(world, "work_order", id=mine).json()
+        assert [row["id"] for row in rows] == [mine]
+        # Another dealer's, or no id at all: nothing, never an error.
+        assert self._choices(world, "work_order", user=world["coord_b"], id=mine).json() == []
+        assert self._choices(world, "work_order", id="not-an-id").json() == []

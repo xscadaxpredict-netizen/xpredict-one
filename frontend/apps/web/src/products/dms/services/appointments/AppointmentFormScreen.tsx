@@ -33,6 +33,7 @@ import type {
 import {
   useAppointmentServices,
   useAppointmentTechnicians,
+  useAppointmentWorkOrder,
   useAppointmentWorkOrders,
   useAppointments,
   useCreateAppointment,
@@ -129,6 +130,8 @@ function AppointmentForm({
   );
   const [workOrderTyped, setWorkOrderTyped] = useState(existing?.work_order.wo_no ?? "");
   const { data: workOrderChoices } = useAppointmentWorkOrders(workOrder ? "" : workOrderTyped);
+  // Asked for by id: the plain list stops at 50, and the preset may be older.
+  const { data: presetChoices } = useAppointmentWorkOrder(workOrder ? null : presetWorkOrderId);
   const target = { workOrderId: workOrder?.id ?? null, appointmentId: existing?.id ?? null };
   const { data: technicians } = useAppointmentTechnicians(target);
   const { data: serviceChoices } = useAppointmentServices(target);
@@ -163,10 +166,10 @@ function AppointmentForm({
   // "Schedule appointment" on a work order: it comes picked.
   useEffect(() => {
     if (!presetWorkOrderId || workOrder) return;
-    const found = workOrderChoices?.find((choice) => choice.id === presetWorkOrderId);
+    const found = presetChoices?.find((choice) => choice.id === presetWorkOrderId);
     if (found) pickWorkOrder(found);
-    // Once, when the choices arrive (`pickWorkOrder` is new every render).
-  }, [presetWorkOrderId, workOrderChoices]);
+    // Once, when it arrives (`pickWorkOrder` is new every render).
+  }, [presetWorkOrderId, presetChoices]);
 
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     setFields((current) => ({ ...current, [key]: value }));

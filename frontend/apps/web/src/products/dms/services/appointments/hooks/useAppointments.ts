@@ -14,6 +14,7 @@ import {
   deleteAppointment,
   fetchAppointmentServices,
   fetchAppointmentTechnicians,
+  fetchAppointmentWorkOrder,
   fetchAppointmentWorkOrders,
   fetchAppointments,
   setAppointmentStatus,
@@ -36,10 +37,12 @@ const AFTER_A_WRITE = [
   requestKeys.list(),
 ];
 
-export function useAppointments() {
+/** `enabled: false` for somebody who may not see appointments (a work order's panel). */
+export function useAppointments({ enabled = true }: { enabled?: boolean } = {}) {
   return useOrgQuery({
     key: appointmentKeys.list(),
     queryFn: (orgSlug) => fetchAppointments(orgSlug),
+    enabled,
   });
 }
 
@@ -48,6 +51,15 @@ export function useAppointmentWorkOrders(search: string) {
     key: appointmentKeys.choices("work_order", search.trim()),
     queryFn: (orgSlug) => fetchAppointmentWorkOrders(orgSlug, search.trim()),
     placeholderData: keepPreviousData,
+  });
+}
+
+/** The work order "Schedule appointment" came with (off without one). */
+export function useAppointmentWorkOrder(workOrderId: string | null) {
+  return useOrgQuery({
+    key: appointmentKeys.choices("work_order_id", workOrderId),
+    queryFn: (orgSlug) => fetchAppointmentWorkOrder(orgSlug, workOrderId ?? ""),
+    enabled: Boolean(workOrderId),
   });
 }
 

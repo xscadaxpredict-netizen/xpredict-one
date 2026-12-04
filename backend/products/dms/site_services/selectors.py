@@ -256,13 +256,26 @@ def get_appointment(*, appointment_id: uuid.UUID | str) -> ServiceAppointment | 
     return list_appointments().filter(id=appointment_id).first()
 
 
-def appointment_work_order_choices(*, search: str = "") -> QuerySet[WorkOrder]:
-    """The appointment form's work orders: OPEN ones the person may see, newest first."""
+def appointment_work_order_choices(
+    *, search: str = "", work_order_id: uuid.UUID | str | None = None
+) -> QuerySet[WorkOrder]:
+    """
+    The appointment form's work orders: OPEN ones the person may see, newest
+    first. `work_order_id` asks for that one alone -- a work order panel's
+    "Schedule appointment" pre-picks it however many open ones there are (the
+    plain list stops at `PICKER_LIMIT`). An id that is no id at all is nothing.
+    """
     qs = (
         WorkOrder.objects.filter(status__in=(WorkOrderStatus.NEW, WorkOrderStatus.IN_PROGRESS))
         .select_related("customer")
         .order_by("-created_at")
     )
+    if work_order_id:
+        try:
+            work_order_id = uuid.UUID(str(work_order_id))
+        except ValueError:
+            return qs.none()
+        qs = qs.filter(id=work_order_id)
     if search:
         qs = qs.filter(
             Q(wo_no__icontains=search)

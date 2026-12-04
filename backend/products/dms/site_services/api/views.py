@@ -1004,7 +1004,8 @@ class AppointmentChoicesView(TenantAPIView):
     """
     The appointment form's pickers, on `dms.service_appointment.view`:
 
-    - `work_order`: open work orders the person may see (`search`);
+    - `work_order`: open work orders the person may see (`search`; `id` for
+      one, the work order panel's "Schedule appointment");
     - `technician`: who may go for the work order named -- DMS people at its
       territory or under it (`work_order_id`, or `appointment_id` when editing);
     - `service`: that work order's SERVICE lines, each with the appointment that
@@ -1019,7 +1020,8 @@ class AppointmentChoicesView(TenantAPIView):
         params = request.query_params
         if kind == "work_order":
             rows = selectors.appointment_work_order_choices(
-                search=params.get("search", "").strip()
+                search=params.get("search", "").strip(),
+                work_order_id=params.get("id") or None,
             )
             return Response(AppointmentWorkOrderChoiceSerializer(rows, many=True).data)
         if kind not in ("technician", "service"):

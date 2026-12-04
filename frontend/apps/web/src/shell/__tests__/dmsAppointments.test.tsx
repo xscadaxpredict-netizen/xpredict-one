@@ -18,6 +18,7 @@ import type * as appointmentsApi from "../../products/dms/services/appointments/
 import {
   createAppointment,
   fetchAppointmentServices,
+  fetchAppointmentWorkOrder,
   setAppointmentStatus,
   updateAppointment,
   type Appointment,
@@ -101,22 +102,22 @@ const APPOINTMENTS: Appointment[] = [
   sa({ id: "s3", sa_no: "SA/DLA/26-27/0003", status: "COMPLETED", history: [] }),
 ];
 
+const QUARTERLY = {
+  id: "w1",
+  wo_no: "WO/DLA/26-27/0001",
+  summary: "Quarterly service",
+  status: "NEW" as const,
+  customer: { id: "c1", name: "Narang Plastics" },
+};
+
 vi.mock(
   "../../products/dms/services/appointments/api/appointments",
   async (importOriginal) => ({
     ...(await importOriginal<typeof appointmentsApi>()),
     fetchAppointments: vi.fn(() => Promise.resolve(APPOINTMENTS)),
-    fetchAppointmentWorkOrders: vi.fn(() =>
-      Promise.resolve([
-        {
-          id: "w1",
-          wo_no: "WO/DLA/26-27/0001",
-          summary: "Quarterly service",
-          status: "NEW",
-          customer: { id: "c1", name: "Narang Plastics" },
-        },
-      ]),
-    ),
+    fetchAppointmentWorkOrders: vi.fn(() => Promise.resolve([QUARTERLY])),
+    // Not in the first 50 any more: the preset is asked for by its id.
+    fetchAppointmentWorkOrder: vi.fn(() => Promise.resolve([QUARTERLY])),
     fetchAppointmentTechnicians: vi.fn(() =>
       Promise.resolve([
         { user_id: "u6", name: "Ravi", email: "ravi@example.com" },
@@ -343,6 +344,7 @@ describe("New / Edit Appointment", () => {
     await waitFor(() =>
       expect(document.getElementById("sa-work-order")).toHaveValue("WO/DLA/26-27/0001"),
     );
+    expect(fetchAppointmentWorkOrder).toHaveBeenCalledWith("acme-motors", "w1");
     await waitFor(() => expect(document.getElementById("sa-services")).toBeEnabled());
     const list = await servicesList();
     expect(await list.findByRole("option", { name: /Filter replacement/ })).not.toHaveAttribute(

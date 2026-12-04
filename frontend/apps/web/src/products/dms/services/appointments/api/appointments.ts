@@ -9,7 +9,7 @@
  *   PATCH  site-services/appointments/<id>/              Edit (service_appointment.update), open ones only
  *   DELETE site-services/appointments/<id>/              Delete (service_appointment.delete), Scheduled only
  *   POST   site-services/appointments/<id>/status/       move it along: Cancel is .cancel, every other move .update
- *   GET    site-services/appointments/choices/work_order/   open work orders (`search`)
+ *   GET    site-services/appointments/choices/work_order/   open work orders (`search`; `id` for one)
  *   GET    site-services/appointments/choices/technician/   who may go (`work_order_id` | `appointment_id`)
  *   GET    site-services/appointments/choices/service/      the work order's services, with what holds each
  */
@@ -158,6 +158,17 @@ export function fetchAppointmentWorkOrders(
   search: string,
 ): Promise<AppointmentWorkOrderChoice[]> {
   const query = new URLSearchParams({ search });
+  return request<AppointmentWorkOrderChoice[]>(
+    `${base(orgSlug)}/choices/work_order/?${query.toString()}`,
+  );
+}
+
+/** One open work order by its id (empty if closed or not the person's to see). */
+export function fetchAppointmentWorkOrder(
+  orgSlug: string,
+  workOrderId: string,
+): Promise<AppointmentWorkOrderChoice[]> {
+  const query = new URLSearchParams({ id: workOrderId });
   return request<AppointmentWorkOrderChoice[]>(
     `${base(orgSlug)}/choices/work_order/?${query.toString()}`,
   );

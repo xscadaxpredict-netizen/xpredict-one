@@ -4,7 +4,9 @@
  * (Open by default), the panel with Details, Services & parts and History, the
  * status moves on the ⋮ (Cancel asks for a reason), New / Edit Work Order on
  * their own page with the quote's line table -- and, on Requests, "Convert to
- * work order", after which the request follows its work order.
+ * work order", after which the request follows its work order. The panel's
+ * Appointments tab (2026-12-04): what is not scheduled yet, the visits, and
+ * "Schedule appointment".
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +28,13 @@ import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { createCustomer } from "../../products/dms/sales/api/customers";
 import type * as customersApi from "../../products/dms/sales/api/customers";
+import type * as appointmentsApi from "../../products/dms/services/appointments/api/appointments";
+import {
+  fetchAppointments,
+  fetchAppointmentServices,
+  type Appointment,
+} from "../../products/dms/services/appointments/api/appointments";
+import type { Membership } from "../api/auth";
 import { renderRoute } from "./harness";
 import { me, ownerMembership } from "./factories";
 
@@ -184,6 +193,57 @@ vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
   createCustomer: vi.fn(),
 }));
 
+function sa(overrides: Partial<Appointment>): Appointment {
+  return {
+    id: "s1",
+    sa_no: "SA/HO/26-27/0001",
+    work_order: { id: "w1", wo_no: "WO/HO/26-27/0001", summary: "RO", status: "IN_PROGRESS" },
+    customer: { id: "c1", name: "Narang Plastics" },
+    assets: [],
+    address: NO_ADDRESS,
+    scheduled_date: "2026-12-10",
+    start_time: "09:00",
+    end_time: "11:00",
+    technician: { id: "u6", name: "Ravi" },
+    notes: "",
+    services: [{ id: "l1", item_name: "Membrane cleaning", description: "", quantity: 1, unit: "nos" }],
+    status: "SCHEDULED",
+    is_overdue: false,
+    started_at: null,
+    completed_at: null,
+    cancelled_at: null,
+    cancel_reason: "",
+    history: [],
+    territory_id: "t1",
+    created_by_name: "Meena",
+    created_at: "2026-12-04T10:00:00Z",
+    updated_at: "2026-12-04T10:00:00Z",
+    ...overrides,
+  };
+}
+
+vi.mock(
+  "../../products/dms/services/appointments/api/appointments",
+  async (importOriginal) => ({
+    ...(await importOriginal<typeof appointmentsApi>()),
+    fetchAppointments: vi.fn(() =>
+      Promise.resolve([
+        sa({}),
+        // Another work order's: not on w1's tab.
+        sa({
+          id: "s9",
+          sa_no: "SA/HO/26-27/0009",
+          work_order: { id: "w2", wo_no: "WO/HO/26-27/0002", summary: "Q", status: "IN_PROGRESS" },
+        }),
+      ]),
+    ),
+    fetchAppointmentServices: vi.fn(() => Promise.resolve([])),
+    fetchAppointmentWorkOrders: vi.fn(() => Promise.resolve([])),
+    fetchAppointmentWorkOrder: vi.fn(() => Promise.resolve([])),
+    fetchAppointmentTechnicians: vi.fn(() => Promise.resolve([])),
+  }),
+);
+
 vi.mock("../hooks/useNotifications", () => ({
   useNotifications: () => ({
     notifications: [],
@@ -293,6 +353,134 @@ describe("the Work Orders list", () => {
       "aria-disabled",
       "true",
     );
+  });
+});
+
+describe("the panel's Appointments tab (2026-12-04)", () => {
+  const SERVICE_LINE = { ...WORK_ORDERS[0]!.items[0]!, line_type: "SERVICE" as const };
+  const withServices = wo({
+    status: "IN_PROGRESS",
+    items: [
+      { ...SERVICE_LINE, id: "l1", item_name: "Membrane cleaning" },
+      { ...SERVICE_LINE, id: "l2", item_name: "Filter replacement" },
+    ],
+  });
+
+  it("shows what is not scheduled, its visits, and schedules one with the work order picked", async () => {
+    vi.mocked(fetchWorkOrders).mockResolvedValueOnce([withServices]);
+    vi.mocked(fetchAppointmentServices).mockResolvedValue([
+      {
+        id: "l1",
+        item_name: "Membrane cleaning",
+        description: "",
+        quantity: 1,
+        unit: "nos",
+        booked_on: { id: "s1", sa_no: "SA/HO/26-27/0001", status: "SCHEDULED" },
+      },
+      { id: "l2", item_name: "Filter replacement", description: "", quantity: 1, unit: "nos", booked_on: null },
+    ]);
+    const { router } = renderRoute({ path: `${BASE}/w1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0001" });
+    fireEvent.click(await within(panel).findByRole("tab", { name: "Appointments (1)" }));
+
+    const notScheduled = await within(panel).findByRole("list", {
+      name: "Services not scheduled yet",
+    });
+    expect(within(notScheduled).getByText("Filter replacement")).toBeInTheDocument();
+    expect(within(notScheduled).queryByText("Membrane cleaning")).not.toBeInTheDocument();
+    expect(vi.mocked(fetchAppointmentServices).mock.calls[0]![1]).toEqual({
+      workOrderId: "w1",
+      appointmentId: null,
+    });
+
+    const visits = within(panel).getByRole("table", { name: "Appointments for WO/HO/26-27/0001" });
+    expect(within(visits).getByRole("link", { name: "SA/HO/26-27/0001" })).toHaveAttribute(
+      "href",
+      "/acme-motors/dms/services/appointments/s1",
+    );
+    expect(within(visits).queryByText("SA/HO/26-27/0009")).not.toBeInTheDocument();
+    expect(within(visits).getByText("Ravi")).toBeInTheDocument();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Schedule appointment" }));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/acme-motors/dms/services/appointments/new"),
+    );
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get("work_order")).toBe("w1");
+    expect(params.get("back")).toBe(`${BASE}/w1`);
+  });
+
+  it("is greyed with the reason when every service is booked", async () => {
+    vi.mocked(fetchWorkOrders).mockResolvedValueOnce([withServices]);
+    vi.mocked(fetchAppointmentServices).mockResolvedValue(
+      ["l1", "l2"].map((id) => ({
+        id,
+        item_name: id,
+        description: "",
+        quantity: 1,
+        unit: "nos",
+        booked_on: { id: "s1", sa_no: "SA/HO/26-27/0001", status: "SCHEDULED" as const },
+      })),
+    );
+    const { router } = renderRoute({ path: `${BASE}/w1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0001" });
+    fireEvent.click(await within(panel).findByRole("tab", { name: "Appointments (1)" }));
+    expect(await within(panel).findByText("Every service is on an appointment.")).toBeInTheDocument();
+    const button = within(panel).getByRole("button", { name: "Schedule appointment" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("title", "Every service is already on an appointment.");
+    fireEvent.click(button);
+    expect(router.state.location.pathname).toBe(`${BASE}/w1`);
+  });
+
+  it("has nothing to book on a parts-only work order", async () => {
+    // w1 as listed: one part, no services.
+    renderRoute({ path: `${BASE}/w1`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0001" });
+    fireEvent.click(await within(panel).findByRole("tab", { name: "Appointments (1)" }));
+    expect(within(panel).getByText("No services on this work order.")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Schedule appointment" })).toHaveAttribute(
+      "title",
+      "This work order has no services: parts need no visit.",
+    );
+    expect(fetchAppointmentServices).not.toHaveBeenCalled();
+  });
+
+  it("has nothing to book on a finished work order", async () => {
+    renderRoute({ path: `${BASE}/w3`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0003" });
+    fireEvent.click(await within(panel).findByRole("tab", { name: "Appointments (0)" }));
+    expect(within(panel).getByText("No appointments yet.")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Schedule appointment" })).toHaveAttribute(
+      "title",
+      "Only an open work order gets appointments; this one is completed.",
+    );
+  });
+
+  it("is not there for somebody who may not see appointments", async () => {
+    const owner = ownerMembership();
+    const noAppointments: Membership = {
+      ...owner,
+      apps: owner.apps.map((app) =>
+        app.key === "dms"
+          ? {
+              ...app,
+              permissions: app.permissions.filter(
+                (code) => !code.startsWith("dms.service_appointment."),
+              ),
+            }
+          : app,
+      ),
+    };
+    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [noAppointments] }));
+    renderRoute({ path: `${BASE}/w1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0001" });
+    expect(within(panel).getByRole("tab", { name: /History/ })).toBeInTheDocument();
+    expect(within(panel).queryByRole("tab", { name: /Appointments/ })).not.toBeInTheDocument();
+    expect(fetchAppointments).not.toHaveBeenCalled();
   });
 });
 
