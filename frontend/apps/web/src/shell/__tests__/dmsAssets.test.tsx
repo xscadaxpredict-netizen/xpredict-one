@@ -318,7 +318,7 @@ describe("the Assets list", () => {
 });
 
 describe("New Asset, on its own page", () => {
-  it("saves the item, the customer with its shipping address, and the dates", async () => {
+  it("saves the item, the customer with its shipping address, and the installation date", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Asset" });
 
@@ -333,9 +333,6 @@ describe("New Asset, on its own page", () => {
     fireEvent.change(screen.getByLabelText("City"), { target: { value: "Hosur" } });
     fireEvent.change(screen.getByLabelText("Serial number"), { target: { value: "RO1K-0043" } });
     fireEvent.change(screen.getByLabelText("Installed on"), { target: { value: "2026-12-01" } });
-    fireEvent.change(screen.getByLabelText("Warranty until"), {
-      target: { value: "2027-11-30" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "Save Asset" }));
 
     await waitFor(() => expect(createAsset).toHaveBeenCalled());
@@ -348,9 +345,9 @@ describe("New Asset, on its own page", () => {
       street1: "Plot 4",
       city: "Hosur",
       installed_on: "2026-12-01",
-      warranty_expires_on: "2027-11-30",
       status: "ACTIVE",
     });
+    expect(vi.mocked(createAsset).mock.calls[0]![1]).not.toHaveProperty("warranty_expires_on");
   });
 
   it("a contact attached to a customer brings the customer", async () => {
@@ -374,23 +371,13 @@ describe("New Asset, on its own page", () => {
     expect(createAsset).not.toHaveBeenCalled();
   });
 
-  it("refuses a warranty ending before installation", async () => {
+  it("has no warranty field (the owner, 2026-12-04)", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Asset" });
 
-    fireEvent.change(screen.getByLabelText(/Asset name/), { target: { value: "X" } });
-    await pick("asset-item", /RO Plant 1000 LPH/);
-    await pick("asset-contact", /Walk-in Ravi/);
-    fireEvent.change(screen.getByLabelText("Installed on"), { target: { value: "2026-12-01" } });
-    fireEvent.change(screen.getByLabelText("Warranty until"), {
-      target: { value: "2026-11-01" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save Asset" }));
-
-    expect(
-      await screen.findByText("The warranty cannot end before the asset was installed."),
-    ).toBeInTheDocument();
-    expect(createAsset).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Installed on")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Warranty until")).not.toBeInTheDocument();
+    expect(screen.queryByText(/warranty/i)).not.toBeInTheDocument();
   });
 
   it("shows a taken serial number under its field", async () => {
@@ -433,6 +420,8 @@ describe("Edit Asset", () => {
     const [, assetId, input] = vi.mocked(updateAsset).mock.calls[0]!;
     expect(assetId).toBe("a1");
     expect(input).toMatchObject({ status: "INACTIVE", item_id: "i1", customer_id: "c1" });
+    // Not sent at all, so the asset keeps its warranty date (2027-01-11).
+    expect(input).not.toHaveProperty("warranty_expires_on");
   });
 });
 

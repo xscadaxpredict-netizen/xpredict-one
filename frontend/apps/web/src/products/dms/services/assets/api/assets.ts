@@ -55,7 +55,8 @@ export interface AssetInput extends Address {
   customer_id: string | null;
   contact_id: string | null;
   installed_on: string | null;
-  warranty_expires_on: string | null;
+  /** Not on the form (2026-12-04): left out, an edit keeps the asset's own. */
+  warranty_expires_on?: string | null;
   status: AssetStatus;
   notes: string;
 }
