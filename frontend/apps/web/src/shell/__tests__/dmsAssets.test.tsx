@@ -52,6 +52,15 @@ function asset(overrides: Partial<Asset>): Asset {
     installed_on: "2026-01-12",
     warranty_expires_on: "2027-01-11",
     in_warranty: true,
+    amc: {
+      plan: { id: "m1", amc_no: "AMC/HO/26-27/0001" },
+      state: "ACTIVE",
+      amc_type: "COMPREHENSIVE",
+      start_date: "2026-04-01",
+      end_date: "2027-03-31",
+      frequency: "QUARTERLY",
+      next_visit: "2027-01-01",
+    },
     status: "ACTIVE",
     notes: "Roof-top",
     territory_id: "t1",
@@ -75,6 +84,7 @@ const ASSETS: Asset[] = [
     installed_on: "2022-02-01",
     warranty_expires_on: "2023-02-01",
     in_warranty: false,
+    amc: null,
     status: "INACTIVE",
     notes: "",
   }),
@@ -217,17 +227,32 @@ describe("the Assets list", () => {
       "Company / Contact",
       "Installed",
       "Warranty",
+      "AMC",
       "Status",
       "Actions",
     ]);
     const narang = within(table).getByRole("rowheader", { name: /Narang RO/ }).closest("tr")!;
     expect(within(narang).getByText("RO1K-0042")).toBeInTheDocument();
     expect(within(narang).getByText("Under warranty")).toBeInTheDocument();
+    // Under AMC, of which type, till when and how often (2026-12-04).
+    expect(within(narang).getByText("Comprehensive")).toBeInTheDocument();
+    expect(within(narang).getByText("Till 31 Mar 2027 · Quarterly")).toBeInTheDocument();
     const vrk = within(table).getByRole("rowheader", { name: /VRK RO/ }).closest("tr")!;
     expect(within(vrk).getByText("No serial number")).toBeInTheDocument();
     expect(within(vrk).getByText("Walk-in Ravi")).toBeInTheDocument();
     expect(within(vrk).getByText("Warranty ended")).toBeInTheDocument();
     expect(within(vrk).getByText("Inactive")).toBeInTheDocument();
+    expect(within(vrk).getByText("No AMC")).toBeInTheDocument();
+  });
+
+  it("filters by AMC cover (2026-12-04)", async () => {
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "under_amc" } });
+    expect(rows()).toEqual([expect.stringContaining("Narang RO")]);
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "no_amc" } });
+    expect(rows()).toEqual([expect.stringContaining("VRK RO")]);
   });
 
   it("filters by status and warranty, and is searched from the topbar", async () => {
@@ -251,6 +276,30 @@ describe("the Assets list", () => {
     expect(within(panel).getByText("RO Plant 1000 LPH (RO-1000)")).toBeInTheDocument();
     expect(within(panel).getByText("Plot 4, Bengaluru 560058")).toBeInTheDocument();
     expect(within(panel).getByText("Roof-top")).toBeInTheDocument();
+  });
+
+  it("answers whether it is under AMC, which type, the period and how often", async () => {
+    renderRoute({ path: `${BASE}/a1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "Narang RO – Peenya" });
+    const amc = within(panel).getByRole("heading", { name: "AMC" }).closest("section")!;
+    const fact = (label: string) =>
+      within(amc).getByText(label).closest("div")!.querySelector("dd")!.textContent;
+    expect(fact("Under AMC")).toBe("Yes");
+    expect(fact("AMC type")).toBe("Comprehensive");
+    expect(fact("Period")).toBe("01 Apr 2026 – 31 Mar 2027");
+    expect(fact("Service interval")).toBe("Quarterly");
+    expect(fact("Next visit")).toBe("01 Jan 2027");
+    expect(within(amc).getByRole("link", { name: "AMC/HO/26-27/0001" })).toHaveAttribute(
+      "href",
+      "/acme-motors/dms/services/amc-plans/m1",
+    );
+  });
+
+  it("says when a machine is not under AMC", async () => {
+    renderRoute({ path: `${BASE}/a2`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "VRK RO" });
+    expect(within(panel).getByText("Not under AMC.")).toBeInTheDocument();
   });
 
   it("shows the machine's requests in its own tab", async () => {

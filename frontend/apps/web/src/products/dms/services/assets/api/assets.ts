@@ -26,6 +26,26 @@ export interface Named {
   name: string;
 }
 
+/**
+ * IS IT UNDER AMC (2026-12-04): the live plan covering it today, else the next
+ * one to start; `plan` only when the person may open that plan.
+ */
+export interface AssetAmc {
+  plan: { id: string; amc_no: string } | null;
+  state: "ACTIVE" | "UPCOMING";
+  amc_type: "COMPREHENSIVE" | "NON_COMPREHENSIVE";
+  start_date: string;
+  end_date: string;
+  frequency:
+    | "MONTHLY"
+    | "EVERY_2_MONTHS"
+    | "QUARTERLY"
+    | "EVERY_4_MONTHS"
+    | "HALF_YEARLY"
+    | "YEARLY";
+  next_visit: string | null;
+}
+
 export interface Asset {
   id: string;
   name: string;
@@ -40,6 +60,8 @@ export interface Asset {
   warranty_expires_on: string | null;
   /** Worked out by the server on India's date; null when no expiry is recorded. */
   in_warranty: boolean | null;
+  /** Null: not under AMC (no plan, or only expired / cancelled ones). */
+  amc: AssetAmc | null;
   status: AssetStatus;
   notes: string;
   territory_id: string;

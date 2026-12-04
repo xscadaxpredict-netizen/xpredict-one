@@ -27,6 +27,11 @@ import { REQUEST_STATUS_LABEL } from "../requests/requestWords";
 import { requestsPath } from "../requests/requestFormPath";
 import type { Asset } from "./api/assets";
 import { ASSET_STATUS_LABEL, warrantyWord } from "./assetWords";
+import {
+  AMC_FREQUENCY_LABEL,
+  AMC_TYPE_LABEL,
+  amcPlansPath,
+} from "../amc-plans/amcPlanWords";
 import styles from "./Assets.module.css";
 
 type Tab = "details" | "requests";
@@ -138,6 +143,8 @@ export function AssetPanel({ asset, menu, onClose }: AssetPanelProps) {
                 </Fact>
               </dl>
 
+              <AmcSection asset={asset} />
+
               <section
                 aria-labelledby="asset-owner-heading"
                 className={styles.panelSection}
@@ -229,6 +236,46 @@ function RequestsTab({
         ))}
       </tbody>
     </table>
+  );
+}
+
+
+/**
+ * THE OWNER'S THREE QUESTIONS (2026-12-04): is it under AMC, of which type, for
+ * what period and how often it is serviced -- with the next visit, and the plan
+ * when the person may open it.
+ */
+function AmcSection({ asset }: { asset: Asset }) {
+  const { membership } = useShellContext();
+  const amc = asset.amc;
+  return (
+    <section aria-labelledby="asset-amc-heading" className={styles.panelSection}>
+      <h3 id="asset-amc-heading" className={styles.panelHeading}>
+        AMC
+      </h3>
+      {amc ? (
+        <dl className={styles.details}>
+          <Fact label="Under AMC">
+            {amc.state === "ACTIVE" ? "Yes" : `From ${formatDate(amc.start_date)}`}
+          </Fact>
+          <Fact label="AMC type">{AMC_TYPE_LABEL[amc.amc_type]}</Fact>
+          <Fact label="Period">
+            {`${formatDate(amc.start_date)} – ${formatDate(amc.end_date)}`}
+          </Fact>
+          <Fact label="Service interval">{AMC_FREQUENCY_LABEL[amc.frequency]}</Fact>
+          <Fact label="Next visit">{amc.next_visit ? formatDate(amc.next_visit) : null}</Fact>
+          {amc.plan && (
+            <Fact label="AMC plan">
+              <Link to={`${amcPlansPath(membership.org_slug)}/${amc.plan.id}`}>
+                {amc.plan.amc_no}
+              </Link>
+            </Fact>
+          )}
+        </dl>
+      ) : (
+        <p className={styles.nothing}>Not under AMC.</p>
+      )}
+    </section>
   );
 }
 
