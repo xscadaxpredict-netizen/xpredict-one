@@ -214,6 +214,74 @@ class TestConvert:
             )
 
 
+class TestConvertThroughTheForm:
+    """
+    The owner, 2026-12-04: Convert opens New Work Order filled in from the
+    request; what the form sends overrides the copy; the customer is locked.
+    """
+
+    def _convert(self, service_request, **fields):
+        return services.convert_request_to_work_order(
+            request_id=service_request.id, actor_user_id=ME, **fields
+        )
+
+    def test_what_the_form_sends_wins_and_lines_are_added(self, world):  # noqa: F811
+        service_request = _request(
+            world, asset_ids=[world["peenya_ro"].id], contact_id=world["priya"].id
+        )
+        cleaning = ProductCatalog.all_territories.create(
+            name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
+        )
+        work_order = self._convert(
+            service_request,
+            customer_id=world["narang"].id,  # the request's own: fine
+            contact_id=None,
+            asset_ids=[],
+            summary="Clean the membrane",
+            priority="CRITICAL",
+            city="Yeshwanthpur",
+            due_date=IN_A_WEEK,
+            items=[{"product_id": cleaning.id, "quantity": 2}],
+        )
+
+        assert (work_order.summary, work_order.priority) == ("Clean the membrane", "CRITICAL")
+        assert work_order.contact_id is None
+        assert work_order.city == "Yeshwanthpur"
+        assert not work_order.work_order_assets.exists()
+        assert [(i.item_name, i.quantity, i.line_type) for i in work_order.items.all()] == [
+            ("Membrane cleaning", 2, "SERVICE")
+        ]
+        service_request.refresh_from_db()
+        assert service_request.status == RequestStatus.IN_PROGRESS
+        assert work_order.request_id == service_request.id
+
+    def test_the_customer_is_locked_and_nothing_is_made(self, world):  # noqa: F811
+        service_request = _request(world)
+        with pytest.raises(ConflictError) as refused:
+            self._convert(service_request, customer_id=world["walk_in"].id)
+        assert refused.value.code == "customer_locked"
+        assert not WorkOrder.all_territories.filter(request=service_request).exists()
+        service_request.refresh_from_db()
+        assert service_request.status == RequestStatus.NEW
+
+    def test_assets_and_contact_stay_the_customers(self, world):  # noqa: F811
+        service_request = _request(world)
+        with pytest.raises(InvalidInputError):
+            self._convert(service_request, asset_ids=[world["ravis_ro"].id])
+        with pytest.raises(InvalidInputError):
+            self._convert(service_request, contact_id=world["ravi"].id)
+        assert not WorkOrder.all_territories.filter(request=service_request).exists()
+
+    def test_a_date_changed_here_is_checked(self, world):  # noqa: F811
+        service_request = _request(world, due_date=IN_A_WEEK)
+        with pytest.raises(InvalidInputError, match="past"):
+            self._convert(
+                service_request, due_date=datetime.date.today() - datetime.timedelta(days=3)
+            )
+        # The request's own date, sent back unchanged, is fine.
+        assert self._convert(service_request, due_date=IN_A_WEEK).due_date == IN_A_WEEK
+
+
 class TestTheRequestFollows:
     def test_through_completion_and_back(self, world):  # noqa: F811
         service_request = _request(world)

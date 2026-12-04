@@ -543,15 +543,62 @@ describe("New Work Order", () => {
 describe("Convert to work order, on Requests", () => {
   const REQUESTS = "/acme-motors/dms/services/requests";
 
-  it("makes the work order and opens it", async () => {
+  it("opens New Work Order filled in from the request; Save makes it", async () => {
+    // The owner, 2026-12-04: nothing is made until Save; the customer is locked.
     const { router } = renderRoute({ path: REQUESTS, children: screens });
     await screen.findByRole("table");
 
     const menu = await openMenu("REQ/HO/26-27/0005");
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Convert to work order" }));
+    await screen.findByRole("heading", { level: 1, name: "New Work Order" });
+    expect(router.state.location.pathname).toBe(`${BASE}/new`);
+    expect(new URLSearchParams(router.state.location.search).get("request")).toBe("r5");
+    expect(convertRequest).not.toHaveBeenCalled();
+
+    expect(screen.getByText(/Converting request/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "REQ/HO/26-27/0005" })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Summary/)).toHaveValue("Low pressure");
+    const customer = screen.getByRole("combobox", { name: /^Customer/ });
+    expect(customer).toHaveValue("Narang Plastics");
+    expect(customer).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/^Summary/), {
+      target: { value: "Low pressure at the tap" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Item" }));
+    fireEvent.focus(screen.getByRole("combobox", { name: "Item on line 1" }));
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Membrane cleaning/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Work Order" }));
+
     await waitFor(() => expect(convertRequest).toHaveBeenCalled());
-    expect(vi.mocked(convertRequest).mock.calls[0]![1]).toBe("r5");
+    const [, requestId, input] = vi.mocked(convertRequest).mock.calls[0]!;
+    expect(requestId).toBe("r5");
+    expect(input).toMatchObject({
+      summary: "Low pressure at the tap",
+      customer_id: "c1",
+      items: [expect.objectContaining({ product_id: "i2", quantity: 1 })],
+    });
+    expect(createWorkOrder).not.toHaveBeenCalled();
     await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/w8`));
+  });
+
+  it("Cancel goes back to the request and makes nothing", async () => {
+    const { router } = renderRoute({
+      path: `${BASE}/new?request=r5&back=${encodeURIComponent(REQUESTS)}`,
+      children: screens,
+    });
+    await screen.findByRole("heading", { level: 1, name: "New Work Order" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(REQUESTS));
+    expect(convertRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not open for a request that already has a work order", async () => {
+    renderRoute({ path: `${BASE}/new?request=r6`, children: screens });
+    expect(
+      await screen.findByText(/REQ\/HO\/26-27\/0006 already has work order WO\/HO\/26-27\/0001/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save Work Order" })).not.toBeInTheDocument();
   });
 
   it("a request with a live work order follows it: no moving it by hand", async () => {

@@ -93,7 +93,8 @@ export function useSetWorkOrderStatus() {
 
 export function useConvertRequest() {
   return useOrgMutation({
-    mutationFn: (orgSlug, requestId: string) => convertRequest(orgSlug, requestId),
+    mutationFn: (orgSlug, variables: { requestId: string; input: WorkOrderInput }) =>
+      convertRequest(orgSlug, variables.requestId, variables.input),
     invalidates: AFTER_A_WRITE,
   });
 }

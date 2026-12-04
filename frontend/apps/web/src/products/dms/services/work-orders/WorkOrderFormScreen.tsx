@@ -14,7 +14,12 @@
  * NO TECHNICIAN here: the person goes on the service appointment. The
  * server's rules are the real ones; this page checks the common mistakes first.
  *
+ * CONVERT TO WORK ORDER (the owner, 2026-12-04) is this page too: New Work
+ * Order filled in from the request -- everything editable but the customer,
+ * nothing made until Save (which converts), Cancel makes nothing.
+ *
  *   services/work-orders/new?back=…
+ *   services/work-orders/new?request=<requestId>&back=…
  *   services/work-orders/<workOrderId>/edit?back=…
  */
 
@@ -39,8 +44,12 @@ import type {
   RequestPriority,
   RequestType,
 } from "../requests/api/requests";
+import type { ServiceRequest } from "../requests/api/requests";
+import { useRequests } from "../requests/hooks/useRequests";
+import { requestsPath } from "../requests/requestFormPath";
 import type { WorkOrder, WorkOrderInput } from "./api/workOrders";
 import {
+  useConvertRequest,
   useCreateWorkOrder,
   useUpdateWorkOrder,
   useWorkOrderAssetChoices,
@@ -83,7 +92,20 @@ interface Fields extends Address {
   preferred_time: PreferredTime;
 }
 
-function fieldsOf(req: WorkOrder | undefined): Fields {
+function fieldsOf(req: WorkOrder | undefined, source?: ServiceRequest): Fields {
+  if (!req && source) {
+    // Converting: the request's own words, type and dates.
+    return {
+      ...source.address,
+      summary: source.summary,
+      description: source.description,
+      work_type: source.request_type,
+      priority: source.priority,
+      due_date: source.due_date ?? "",
+      preferred_date: source.preferred_date ?? "",
+      preferred_time: source.preferred_time,
+    };
+  }
   if (!req) {
     return {
       ...NO_ADDRESS,
@@ -134,9 +156,30 @@ export function WorkOrderFormScreen() {
   const list = workOrdersPath(membership.org_slug);
   const { data: workOrders, isPending } = useWorkOrders();
   const existing = workOrderId ? workOrders?.find((wo) => wo.id === workOrderId) : undefined;
+  // CONVERT TO WORK ORDER: the request it is made from (a new one only).
+  const requestId = workOrderId ? null : search.get("request");
+  const { data: requests, isPending: requestsPending } = useRequests();
+  const source = requestId ? requests?.find((r) => r.id === requestId) : undefined;
 
   if (workOrderId && isPending) {
     return <p className={listStyles.missing}>Loading the work order…</p>;
+  }
+  if (requestId && requestsPending) {
+    return <p className={listStyles.missing}>Loading the request…</p>;
+  }
+  if (requestId && (!source || source.work_order || !["NEW", "IN_PROGRESS"].includes(source.status))) {
+    return (
+      <p className={listStyles.missing} role="status">
+        {!source
+          ? "That request does not exist."
+          : source.work_order
+            ? `${source.request_no} already has work order ${source.work_order.wo_no}.`
+            : `${source.request_no} is finished, so it is not converted.`}{" "}
+        <Link to={back} className={listStyles.linkButton}>
+          Go back
+        </Link>
+      </p>
+    );
   }
   if (workOrderId && !existing) {
     return (
@@ -151,8 +194,9 @@ export function WorkOrderFormScreen() {
 
   return (
     <WorkOrderForm
-      key={workOrderId ?? "new"}
+      key={workOrderId ?? requestId ?? "new"}
       existing={existing}
+      source={source}
       onCancel={() => void navigate(back)}
       // A new work order opens beside the list; an edit goes back where it came from.
       onSaved={(saved) => void navigate(existing ? back : `${list}/${saved.id}`)}
@@ -162,14 +206,18 @@ export function WorkOrderFormScreen() {
 
 function WorkOrderForm({
   existing,
+  source,
   onCancel,
   onSaved,
 }: {
   existing: WorkOrder | undefined;
+  /** Converting this request (a new work order filled in from it). */
+  source?: ServiceRequest;
   onCancel: () => void;
   onSaved: (saved: WorkOrder) => void;
 }) {
   const access = useAccess();
+  const { membership } = useShellContext();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
   // a quote; the saved customer is picked here.
   const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
@@ -177,22 +225,27 @@ function WorkOrderForm({
   const closed = existing ? !isOpenWorkOrder(existing.status) : false;
   const allowed =
     access.can(existing ? "dms.work_order.update" : "dms.work_order.create") && !closed;
-  // Made from a request: its customer is the request's (the server refuses a change).
-  const fromRequest = existing?.request ?? null;
-  const [fields, setFields] = useState<Fields>(() => fieldsOf(existing));
+  // Made from a request, or being converted from one: its customer is the
+  // request's (the server refuses a change).
+  const fromRequest =
+    existing?.request ?? (source ? { id: source.id, request_no: source.request_no } : null);
+  const [fields, setFields] = useState<Fields>(() => fieldsOf(existing, source));
+  // The dates it opened with: one left as it was is not re-checked.
+  const startDates = existing ?? source;
   const today = todayIso();
   const [errors, setErrors] = useState<Errors>({});
   const bannerRef = useRef<HTMLParagraphElement>(null);
 
-  const [assets, setAssets] = useState<PickedAsset[]>(existing?.assets ?? []);
+  const start = existing ?? source;
+  const [assets, setAssets] = useState<PickedAsset[]>(start?.assets ?? []);
   const [assetTyped, setAssetTyped] = useState("");
-  const [customer, setCustomer] = useState<Named | null>(existing?.customer ?? null);
-  const [customerTyped, setCustomerTyped] = useState(existing?.customer?.name ?? "");
-  const [contact, setContact] = useState<Named | null>(existing?.contact ?? null);
-  const [contactTyped, setContactTyped] = useState(existing?.contact?.name ?? "");
+  const [customer, setCustomer] = useState<Named | null>(start?.customer ?? null);
+  const [customerTyped, setCustomerTyped] = useState(start?.customer?.name ?? "");
+  const [contact, setContact] = useState<Named | null>(start?.contact ?? null);
+  const [contactTyped, setContactTyped] = useState(start?.contact?.name ?? "");
   const { data: assetChoices } = useWorkOrderAssetChoices(assetTyped, customer?.id ?? null);
   // An address typed by hand is never overwritten by a pick (2026-12-03).
-  const [addressTyped, setAddressTyped] = useState(Boolean(existing));
+  const [addressTyped, setAddressTyped] = useState(Boolean(start));
   const { data: customers } = useWorkOrderCustomerChoices(customer ? "" : customerTyped);
   const { data: contacts } = useWorkOrderContactChoices(contact ? "" : contactTyped);
   // SERVICES & PARTS (2026-12-02): the quote's line table; none to start with.
@@ -203,7 +256,8 @@ function WorkOrderForm({
 
   const create = useCreateWorkOrder();
   const update = useUpdateWorkOrder();
-  const saving = create.isPending || update.isPending;
+  const convert = useConvertRequest();
+  const saving = create.isPending || update.isPending || convert.isPending;
 
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     setFields((current) => ({ ...current, [key]: value }));
@@ -284,7 +338,7 @@ function WorkOrderForm({
     // THE DATES (2026-12-03): preferred on or before due; a date set or changed
     // now is not in the past (one left as it was is kept). The server checks too.
     const changed = (name: "due_date" | "preferred_date") =>
-      fields[name] && fields[name] !== (existing?.[name] ?? "");
+      fields[name] && fields[name] !== (startDates?.[name] ?? "");
     if ((changed("due_date") && fields.due_date < today) ||
         (changed("preferred_date") && fields.preferred_date < today)) {
       found.dates = "A due or preferred date cannot be in the past.";
@@ -322,6 +376,8 @@ function WorkOrderForm({
     };
     if (existing) {
       update.mutate({ workOrderId: existing.id, input }, { onSuccess: onSaved, onError });
+    } else if (source) {
+      convert.mutate({ requestId: source.id, input }, { onSuccess: onSaved, onError });
     } else {
       create.mutate(input, { onSuccess: onSaved, onError });
     }
@@ -346,7 +402,15 @@ function WorkOrderForm({
               {existing ? `Edit ${existing.wo_no}` : "New Work Order"}
             </h1>
             <p className={page.subtitle}>
-              {fromRequest
+              {source ? (
+                <>
+                  Converting request{" "}
+                  <Link to={`${requestsPath(membership.org_slug)}/${source.id}`}>
+                    {source.request_no}
+                  </Link>
+                  . Nothing is made until you save.
+                </>
+              ) : fromRequest
                 ? `Made from request ${fromRequest.request_no}.`
                 : "The job to be done. Pick the customer, then their machine."}
             </p>

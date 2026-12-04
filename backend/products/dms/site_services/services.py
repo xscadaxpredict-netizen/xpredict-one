@@ -814,13 +814,23 @@ def create_work_order(
 
 
 @tenant_atomic
-def convert_request_to_work_order(*, request_id: uuid.UUID, actor_user_id: uuid.UUID) -> WorkOrder:
+def convert_request_to_work_order(
+    *, request_id: uuid.UUID, actor_user_id: uuid.UUID, items=(), **fields
+) -> WorkOrder:
     """
     CONVERT TO WORK ORDER (the owner, 2026-12-02): a New work order copying the
     request -- summary, description, type, priority, customer, contact, assets,
     address and dates -- living where the request lives. Refused for a
     completed or cancelled request, and while the request already has a live
     work order (one at a time). The request becomes In Progress.
+
+    THROUGH THE NEW WORK ORDER FORM (the owner, 2026-12-04): the form opens
+    filled in from the request and sends what it holds, so `fields` (the New
+    Work Order fields) and `items` (its services & parts) override the copy --
+    a key not sent keeps the request's value. THE CUSTOMER IS LOCKED: a
+    `customer_id` other than the request's is refused (409 `customer_locked`);
+    the contact person and assets may change within that customer. The
+    request's own dates are not re-checked; a date changed here is.
     """
     service_request = (
         ServiceRequest.objects.select_for_update().filter(id=request_id).first()
@@ -855,6 +865,28 @@ def convert_request_to_work_order(*, request_id: uuid.UUID, actor_user_id: uuid.
         created_by_user_id=actor_user_id,
         **{part: getattr(service_request, part) for part in ASSET_ADDRESS_PARTS},
     )
+    if "customer_id" in fields and str(fields.pop("customer_id")) != str(
+        service_request.customer_id
+    ):
+        raise ConflictError(
+            code="customer_locked",
+            message=f"A work order made from {service_request.request_no} is for its customer, "
+            f"{service_request.customer.name}.",
+        )
+    assets = [link.asset for link in service_request.request_assets.select_related("asset")]
+    if {"contact_id", "asset_ids"} & fields.keys():
+        if "asset_ids" in fields:
+            assets = _request_assets(fields.pop("asset_ids"))
+        customer, contact = _asset_party(
+            service_request.customer_id,
+            fields.pop("contact_id", service_request.contact_id),
+            missing="Choose the customer the work order is for.",
+        )
+        _assert_assets_belong(assets, customer, contact)
+        work_order.contact = contact
+    dates_before = _dates_of(work_order)
+    _set_work_order_fields(work_order, fields)
+    _assert_dates(work_order, before=dates_before)
     work_order.wo_no = next_number(WorkOrder, "wo_no", "WO", service_request.territory_id)
     work_order.history = [
         _history_entry(
@@ -864,11 +896,8 @@ def convert_request_to_work_order(*, request_id: uuid.UUID, actor_user_id: uuid.
         )
     ]
     work_order.save()
-    _link_work_order_assets(
-        work_order,
-        [link.asset for link in service_request.request_assets.select_related("asset")],
-        actor_user_id,
-    )
+    _link_work_order_assets(work_order, assets, actor_user_id)
+    _write_work_order_items(work_order, items, actor_user_id)
     _move_request(
         service_request,
         RequestStatus.IN_PROGRESS,

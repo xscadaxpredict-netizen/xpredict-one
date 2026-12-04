@@ -46,14 +46,18 @@ export function workOrdersPath(orgSlug: string): string {
 export function workOrderFormPath({
   orgSlug,
   workOrderId,
+  requestId,
   back,
 }: {
   orgSlug: string;
   workOrderId?: string;
+  /** CONVERT TO WORK ORDER (2026-12-04): New Work Order filled in from this request. */
+  requestId?: string;
   back: string;
 }): string {
   const base = workOrdersPath(orgSlug);
   const params = new URLSearchParams({ back });
+  if (!workOrderId && requestId) params.set("request", requestId);
   return `${workOrderId ? `${base}/${workOrderId}/edit` : `${base}/new`}?${params.toString()}`;
 }
 

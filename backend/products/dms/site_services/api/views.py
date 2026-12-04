@@ -843,7 +843,9 @@ class RequestConvertView(TenantAPIView):
     """
     POST: CONVERT a request TO A WORK ORDER (2026-12-02). Seeing the request
     (`dms.request.view`) and creating work orders (`dms.work_order.create`).
-    Answers with the new work order, which the screen opens.
+    The body is New Work Order's form, filled in from the request (2026-12-04):
+    every key optional, one not sent keeps the request's value; the customer is
+    the request's. Answers with the new work order, which the screen opens.
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.request.view", "dms.work_order.create"]
@@ -851,7 +853,11 @@ class RequestConvertView(TenantAPIView):
     def post(self, request: Request, org_slug: str, pk) -> Response:
         if not selectors.get_request(request_id=pk):
             raise NotFound("Request not found.")
-        made = services.convert_request_to_work_order(request_id=pk, actor_user_id=request.user.id)
+        payload = WorkOrderWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        made = services.convert_request_to_work_order(
+            request_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
         record = selectors.get_work_order(work_order_id=made.id)
         return Response(WorkOrderRecordSerializer(record).data, status=status.HTTP_201_CREATED)
 

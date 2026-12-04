@@ -10,7 +10,8 @@
  *   POST   site-services/work-orders/<id>/status/       move it along: Cancel is dms.work_order.cancel,
  *                                                        every other move dms.work_order.update
  *   GET    site-services/work-orders/choices/<kind>/    the form's pickers: asset | customer | contact | item
- *   POST   site-services/requests/<id>/convert/         Convert to work order (request view + work_order.create)
+ *   POST   site-services/requests/<id>/convert/         Convert to work order (request view + work_order.create);
+ *                                                        the body is New Work Order's form, filled in from the request
  */
 
 import { request } from "../../../shared/api/request";
@@ -126,11 +127,18 @@ export function setWorkOrderStatus(
   });
 }
 
-/** CONVERT TO WORK ORDER: answers with the new work order. */
-export function convertRequest(orgSlug: string, requestId: string): Promise<WorkOrder> {
+/**
+ * CONVERT TO WORK ORDER, from New Work Order's form filled in from the request
+ * (2026-12-04): answers with the new work order. The customer is the request's.
+ */
+export function convertRequest(
+  orgSlug: string,
+  requestId: string,
+  input: WorkOrderInput,
+): Promise<WorkOrder> {
   return request<WorkOrder>(
     `/api/v1/orgs/${orgSlug}/dms/site-services/requests/${requestId}/convert/`,
-    { method: "POST" },
+    { method: "POST", body: JSON.stringify(input) },
   );
 }
 

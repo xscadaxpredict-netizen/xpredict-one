@@ -19,6 +19,8 @@ history); a request shows its live work order.
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from rest_framework import status
 
@@ -165,6 +167,47 @@ class TestMakingOne:
         assert request_now["work_order"]["wo_no"] == body["wo_no"]
         again = _as(world["coord_a"]).post(f"{world['requests']}/{raised['id']}/convert/")
         assert again.status_code == status.HTTP_409_CONFLICT
+
+    def test_converting_sends_the_filled_in_form(self, world):
+        # The owner, 2026-12-04: New Work Order filled in from the request.
+        raised = _as(world["coord_a"]).post(
+            f"{world['requests']}/",
+            {"summary": "RO leaking", "asset_ids": [str(world["machine"].id)]},
+            format="json",
+        ).json()
+        url = f"{world['requests']}/{raised['id']}/convert/"
+
+        response = _as(world["coord_a"]).post(
+            url,
+            {
+                "summary": "Replace the membrane",
+                "customer_id": raised["customer"]["id"],
+                "asset_ids": [str(world["machine"].id)],
+                "items": [{"product_id": str(world["labour"].id), "quantity": 1}],
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.json()
+        body = response.json()
+        assert body["summary"] == "Replace the membrane"
+        assert [line["item_name"] for line in body["items"]] == ["Labour"]
+        assert body["request"]["id"] == raised["id"]
+
+    def test_converting_for_another_customer_is_409(self, world):
+        raised = _as(world["coord_a"]).post(
+            f"{world['requests']}/",
+            {"summary": "RO leaking", "asset_ids": [str(world["machine"].id)]},
+            format="json",
+        ).json()
+        # Any customer but the request's is refused, before it is even looked up.
+        response = _as(world["coord_a"]).post(
+            f"{world['requests']}/{raised['id']}/convert/",
+            {"summary": "x", "customer_id": str(uuid.uuid4())},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_409_CONFLICT
+        assert response.json()["code"] == "customer_locked"
 
     def test_a_line_with_no_item_is_422(self, world):
         # Every line is an item (2026-12-03), even one with a description.
