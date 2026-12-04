@@ -255,15 +255,17 @@ describe("the Requests list", () => {
 });
 
 describe("moving a request along", () => {
-  it("starts work from the ⋮", async () => {
+  it("is never started by hand; a New one is completed straight from the ⋮", async () => {
+    // The owner, 2026-12-04: converting it to a work order starts it.
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
     const menu = await openMenu("REQ/HO/26-27/0001");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Start work" }));
+    expect(within(menu).queryByRole("menuitem", { name: "Start work" })).not.toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Mark completed" }));
 
     await waitFor(() => expect(setRequestStatus).toHaveBeenCalled());
-    expect(vi.mocked(setRequestStatus).mock.calls[0]!.slice(1, 3)).toEqual(["r1", "IN_PROGRESS"]);
+    expect(vi.mocked(setRequestStatus).mock.calls[0]!.slice(1, 3)).toEqual(["r1", "COMPLETED"]);
   });
 
   it("asks for a reason before cancelling", async () => {

@@ -280,13 +280,17 @@ REQUEST_CHOICE_FIELDS = {
     "preferred_time": PreferredTime,
 }
 
-#: THE ALLOWED MOVES (the owner, 2026-12-01). A finished request can be taken
-#: back: Completed -> In Progress (it was not fixed after all), Cancelled ->
-#: New (the customer asked again).
+#: THE MOVES A PERSON MAKES (the owner, 2026-12-01; amended 2026-12-04). They
+#: are only for a request with NO live work order (one that has it follows it).
+#: NOBODY STARTS A REQUEST BY HAND (2026-12-04): it becomes In Progress when it
+#: is converted to a work order. By hand it is Completed (solved without a visit,
+#: e.g. on the phone) or Cancelled, straight from New. Taking one back: Completed
+#: -> New (it was not fixed after all), Cancelled -> New (the customer asked
+#: again). In Progress keeps its moves for a request already there without one.
 REQUEST_MOVES: dict[str, frozenset[str]] = {
-    RequestStatus.NEW: frozenset({RequestStatus.IN_PROGRESS, RequestStatus.CANCELLED}),
+    RequestStatus.NEW: frozenset({RequestStatus.COMPLETED, RequestStatus.CANCELLED}),
     RequestStatus.IN_PROGRESS: frozenset({RequestStatus.COMPLETED, RequestStatus.CANCELLED}),
-    RequestStatus.COMPLETED: frozenset({RequestStatus.IN_PROGRESS}),
+    RequestStatus.COMPLETED: frozenset({RequestStatus.NEW}),
     RequestStatus.CANCELLED: frozenset({RequestStatus.NEW}),
 }
 
@@ -503,6 +507,11 @@ def set_request_status(
             code="request_has_work_order",
             message=f"{service_request.request_no} follows its work order {work_order.wo_no}. "
             "Move the work order instead.",
+        )
+    if status == RequestStatus.IN_PROGRESS:
+        raise ConflictError(
+            code="starts_with_work_order",
+            message=f"{service_request.request_no} starts when it is converted to a work order.",
         )
     if status not in REQUEST_MOVES.get(current, frozenset()):
         wanted = RequestStatus(status).label if status in RequestStatus.values else status

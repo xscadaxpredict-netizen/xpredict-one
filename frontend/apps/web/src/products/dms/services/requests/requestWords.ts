@@ -47,17 +47,22 @@ export const PREFERRED_TIME_LABEL: Record<PreferredTime, string> = {
   EVENING: "Evening",
 };
 
-/** The moves the server allows (`REQUEST_MOVES`), as the menu offers them. */
+/**
+ * The moves a person makes (`REQUEST_MOVES`), as the menu offers them -- for a
+ * request with no work order. NO "Start work" (the owner, 2026-12-04): a request
+ * starts when it is converted to a work order. "Mark completed" straight from
+ * New is for one solved without a visit; Reopen takes it back to New.
+ */
 export const REQUEST_MOVES: Record<RequestStatus, { to: RequestStatus; label: string }[]> = {
   NEW: [
-    { to: "IN_PROGRESS", label: "Start work" },
+    { to: "COMPLETED", label: "Mark completed" },
     { to: "CANCELLED", label: "Cancel request" },
   ],
   IN_PROGRESS: [
     { to: "COMPLETED", label: "Mark completed" },
     { to: "CANCELLED", label: "Cancel request" },
   ],
-  COMPLETED: [{ to: "IN_PROGRESS", label: "Reopen" }],
+  COMPLETED: [{ to: "NEW", label: "Reopen" }],
   CANCELLED: [{ to: "NEW", label: "Restore" }],
 };
 

@@ -257,25 +257,32 @@ class TestEditRequest:
 
 
 class TestTheStatus:
-    def test_new_to_in_progress_to_completed_and_back(self, world):
+    def test_completed_by_hand_straight_from_new_and_reopened_to_new(self, world):
+        # Solved without a visit (on the phone): no work order, no start.
         made = _request(world)
-        _move(made, RequestStatus.IN_PROGRESS)
         done = _move(made, RequestStatus.COMPLETED)
         assert done.completed_at is not None
 
-        reopened = _move(made, RequestStatus.IN_PROGRESS)
+        reopened = _move(made, RequestStatus.NEW)
         assert reopened.completed_at is None
-        assert [entry["to"] for entry in reopened.history] == [
-            "NEW",
-            "IN_PROGRESS",
-            "COMPLETED",
-            "IN_PROGRESS",
-        ]
+        assert [entry["to"] for entry in reopened.history] == ["NEW", "COMPLETED", "NEW"]
 
-    def test_new_cannot_jump_to_completed(self, world):
+    def test_nobody_starts_one_by_hand(self, world):
+        # The owner, 2026-12-04: converting it to a work order does that.
         made = _request(world)
         with pytest.raises(ConflictError) as refused:
-            _move(made, RequestStatus.COMPLETED)
+            _move(made, RequestStatus.IN_PROGRESS)
+        assert refused.value.code == "starts_with_work_order"
+        _move(made, RequestStatus.COMPLETED)
+        with pytest.raises(ConflictError) as refused:
+            _move(made, RequestStatus.IN_PROGRESS)
+        assert refused.value.code == "starts_with_work_order"
+
+    def test_a_completed_one_cannot_be_cancelled(self, world):
+        made = _request(world)
+        _move(made, RequestStatus.COMPLETED)
+        with pytest.raises(ConflictError) as refused:
+            _move(made, RequestStatus.CANCELLED, "Changed mind")
         assert refused.value.code == "invalid_status_move"
 
     def test_cancelling_needs_a_reason_and_keeps_it(self, world):
@@ -299,9 +306,9 @@ class TestDelete:
         assert not ServiceRequest.all_territories.filter(id=made.id).exists()
         assert not RequestAsset.all_territories.filter(request_id=made.id).exists()
 
-    def test_once_started_it_is_cancelled_instead(self, world):
+    def test_once_finished_it_is_not_deleted(self, world):
         made = _request(world)
-        _move(made, RequestStatus.IN_PROGRESS)
+        _move(made, RequestStatus.COMPLETED)
         with pytest.raises(ConflictError) as refused:
             services.delete_request(request_id=made.id)
         assert refused.value.code == "request_not_new"
