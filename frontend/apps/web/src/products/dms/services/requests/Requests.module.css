@@ -194,3 +194,11 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* A side panel tab's own buttons, at the right above its content (a work order's Schedule appointment). */
+.tabToolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}

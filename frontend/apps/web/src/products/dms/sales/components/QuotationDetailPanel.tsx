@@ -20,7 +20,11 @@
 
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
+import {
+  DetailPanel,
+  listPageStyles as listStyles,
+  recordPanelStyles as panel,
+} from "@xpredict/ui";
 
 import type { Enquiry, Quotation } from "../api/types";
 import { formatDate } from "../../shared/format/date";
@@ -248,7 +252,7 @@ function AgentTab({ quote, onRecordPayout }: { quote: Quotation; onRecordPayout:
   return (
     <>
       <div className={styles.tabToolbar}>
-        <button type="button" className={styles.secondaryButton} onClick={onRecordPayout}>
+        <button type="button" className={listStyles.primaryButton} onClick={onRecordPayout}>
           {settled ? "View proofs & history" : "Record payout"}
         </button>
       </div>

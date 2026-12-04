@@ -1,15 +1,16 @@
 /**
  * A work order, opened beside Services -> Work Orders (the owner, 2026-12-02).
  * The shared side panel: header with the number, summary and the row's own ⋮,
- * fixed tabs, the tab scrolling.
+ * fixed tabs (those that do not fit go into a ⋮, `OverflowTabs`), the tab
+ * scrolling.
  *
  *   Details            the job (type, priority, when, its request), whose it
  *                      is (customer, assets, address), the description
  *   Services & parts   the lines and their total
  *   Appointments       (with `dms.service_appointment.view`, 2026-12-04) the
- *                      services NOT SCHEDULED yet, the work order's visits,
- *                      and "Schedule appointment" -- New Appointment with this
- *                      work order already picked
+ *                      work order's visits, and "Schedule appointment" at the
+ *                      right -- New Appointment with this work order already
+ *                      picked
  *   History            every status move: when, who, from what, why
  */
 
@@ -25,7 +26,6 @@ import { formatDate, formatDateTime } from "../../shared/format/date";
 import { formatAddress, money } from "../../sales/components/salesWords";
 import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { useAppointmentServices, useAppointments } from "../appointments/hooks/useAppointments";
 import {
   APPOINTMENT_STATUS_LABEL,
@@ -33,6 +33,7 @@ import {
   appointmentsPath,
   timeRange,
 } from "../appointments/appointmentWords";
+import { OverflowTabs, type TabSpec } from "../../sales/components/OverflowTabs";
 import { requestsPath } from "../requests/requestFormPath";
 import type { WorkOrder } from "./api/workOrders";
 import type { Appointment } from "../appointments/api/appointments";
@@ -59,7 +60,7 @@ export function WorkOrderPanel({ workOrder: req, menu, onClose }: WorkOrderPanel
   // The appointments list the Appointments screen keeps (one cache), this job's only.
   const { data: allAppointments } = useAppointments({ enabled: seesAppointments });
   const appointments = (allAppointments ?? []).filter((a) => a.work_order.id === req.id);
-  const tabs: { id: Tab; label: string }[] = [
+  const tabs: TabSpec<Tab>[] = [
     { id: "details", label: "Details" },
     { id: "lines", label: `Services & parts (${String(req.items.length)})` },
     ...(seesAppointments
@@ -89,22 +90,13 @@ export function WorkOrderPanel({ workOrder: req, menu, onClose }: WorkOrderPanel
         </>
       }
     >
-      <div className={panel.tabs} role="tablist" aria-label={`${req.wo_no} details`}>
-        {tabs.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            id={`wo-tab-${t.id}`}
-            aria-selected={tab === t.id}
-            aria-controls={`wo-panel-${t.id}`}
-            className={panel.tab}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <OverflowTabs
+        tabs={tabs}
+        current={tab}
+        onSelect={setTab}
+        label={`${req.wo_no} details`}
+        idPrefix="wo"
+      />
 
       <div
         role="tabpanel"
@@ -271,6 +263,7 @@ function AppointmentsTab({
     workOrderId: hasServices ? req.id : null,
     appointmentId: null,
   });
+  // Only to say why the button is greyed; the free services are New Appointment's to show.
   const unscheduled = (services.data ?? []).filter((service) => service.booked_on === null);
 
   const open = isOpenWorkOrder(req.status);
@@ -299,7 +292,8 @@ function AppointmentsTab({
 
   return (
     <>
-      <p>
+      {/* At the right, as a quotation's Record payout (2026-12-04). Greyed, it says why on hover. */}
+      <div className={styles.tabToolbar}>
         <button
           type="button"
           className={listStyles.primaryButton}
@@ -311,48 +305,9 @@ function AppointmentsTab({
         >
           Schedule appointment
         </button>
-      </p>
-      {why && <p className={styles.historyMeta}>{why}</p>}
+      </div>
 
-      <section aria-labelledby="wo-unscheduled-heading" className={styles.panelSection}>
-        <h3 id="wo-unscheduled-heading" className={styles.panelHeading}>
-          Not scheduled
-        </h3>
-        {!hasServices ? (
-          <p className={styles.historyMeta}>No services on this work order.</p>
-        ) : services.isError ? (
-          <p role="alert" className={styles.historyMeta}>
-            {apiErrorMessage(services.error, "The services could not be loaded.")}{" "}
-            <button
-              type="button"
-              className={styles.linkButton}
-              onClick={() => void services.refetch()}
-            >
-              Try again
-            </button>
-          </p>
-        ) : !services.data ? (
-          <p className={styles.historyMeta}>Loading…</p>
-        ) : unscheduled.length === 0 ? (
-          <p className={styles.historyMeta}>Every service is on an appointment.</p>
-        ) : (
-          <ul className={styles.history} aria-label="Services not scheduled yet">
-            {unscheduled.map((service) => (
-              <li key={service.id}>
-                {service.item_name || service.description}
-                <span className={styles.historyMeta}>
-                  {service.quantity} {service.unit}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section aria-labelledby="wo-appointments-heading" className={styles.panelSection}>
-        <h3 id="wo-appointments-heading" className={styles.panelHeading}>
-          Appointments
-        </h3>
+      <section aria-label="Appointments">
         {sorted.length === 0 ? (
           <p className={styles.historyMeta}>No appointments yet.</p>
         ) : (

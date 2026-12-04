@@ -5,8 +5,7 @@
  * status moves on the ⋮ (Cancel asks for a reason), New / Edit Work Order on
  * their own page with the quote's line table -- and, on Requests, "Convert to
  * work order", after which the request follows its work order. The panel's
- * Appointments tab (2026-12-04): what is not scheduled yet, the visits, and
- * "Schedule appointment".
+ * Appointments tab (2026-12-04): the visits and "Schedule appointment".
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -366,7 +365,7 @@ describe("the panel's Appointments tab (2026-12-04)", () => {
     ],
   });
 
-  it("shows what is not scheduled, its visits, and schedules one with the work order picked", async () => {
+  it("shows its visits and schedules one with the work order picked", async () => {
     vi.mocked(fetchWorkOrders).mockResolvedValueOnce([withServices]);
     vi.mocked(fetchAppointmentServices).mockResolvedValue([
       {
@@ -384,17 +383,13 @@ describe("the panel's Appointments tab (2026-12-04)", () => {
     const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0001" });
     fireEvent.click(await within(panel).findByRole("tab", { name: "Appointments (1)" }));
 
-    const notScheduled = await within(panel).findByRole("list", {
-      name: "Services not scheduled yet",
-    });
-    expect(within(notScheduled).getByText("Filter replacement")).toBeInTheDocument();
-    expect(within(notScheduled).queryByText("Membrane cleaning")).not.toBeInTheDocument();
-    expect(vi.mocked(fetchAppointmentServices).mock.calls[0]![1]).toEqual({
-      workOrderId: "w1",
-      appointmentId: null,
-    });
+    // No "Not scheduled" list (the owner, 2026-12-04): New Appointment shows the free services.
+    expect(within(panel).queryByText("Not scheduled")).not.toBeInTheDocument();
+    expect(within(panel).queryByText("Filter replacement")).not.toBeInTheDocument();
 
-    const visits = within(panel).getByRole("table", { name: "Appointments for WO/HO/26-27/0001" });
+    const visits = await within(panel).findByRole("table", {
+      name: "Appointments for WO/HO/26-27/0001",
+    });
     expect(within(visits).getByRole("link", { name: "SA/HO/26-27/0001" })).toHaveAttribute(
       "href",
       "/acme-motors/dms/services/appointments/s1",
@@ -402,7 +397,9 @@ describe("the panel's Appointments tab (2026-12-04)", () => {
     expect(within(visits).queryByText("SA/HO/26-27/0009")).not.toBeInTheDocument();
     expect(within(visits).getByText("Ravi")).toBeInTheDocument();
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Schedule appointment" }));
+    const schedule = within(panel).getByRole("button", { name: "Schedule appointment" });
+    await waitFor(() => expect(schedule).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(schedule);
     await waitFor(() =>
       expect(router.state.location.pathname).toBe("/acme-motors/dms/services/appointments/new"),
     );
@@ -427,10 +424,11 @@ describe("the panel's Appointments tab (2026-12-04)", () => {
 
     const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0001" });
     fireEvent.click(await within(panel).findByRole("tab", { name: "Appointments (1)" }));
-    expect(await within(panel).findByText("Every service is on an appointment.")).toBeInTheDocument();
     const button = within(panel).getByRole("button", { name: "Schedule appointment" });
+    await waitFor(() =>
+      expect(button).toHaveAttribute("title", "Every service is already on an appointment."),
+    );
     expect(button).toHaveAttribute("aria-disabled", "true");
-    expect(button).toHaveAttribute("title", "Every service is already on an appointment.");
     fireEvent.click(button);
     expect(router.state.location.pathname).toBe(`${BASE}/w1`);
   });
@@ -440,7 +438,6 @@ describe("the panel's Appointments tab (2026-12-04)", () => {
     renderRoute({ path: `${BASE}/w1`, children: screens });
     const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0001" });
     fireEvent.click(await within(panel).findByRole("tab", { name: "Appointments (1)" }));
-    expect(within(panel).getByText("No services on this work order.")).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Schedule appointment" })).toHaveAttribute(
       "title",
       "This work order has no services: parts need no visit.",
