@@ -115,8 +115,15 @@ WHOLE_DMS = [
         sub("commission"),
     ),
     # Assets, Requests, Work Orders (`permissions/0036`, 2026-12-03).
-    # Service Appointments fourth (`permissions/0037`, 2026-12-03).
-    module("services", sub("asset"), sub("request"), sub("work_order"), sub("service_appointment")),
+    # Service Appointments fourth (`permissions/0037`, 2026-12-03); AMC Plans fifth (`0038`).
+    module(
+        "services",
+        sub("asset"),
+        sub("request"),
+        sub("work_order"),
+        sub("service_appointment"),
+        sub("amc_plan"),
+    ),
     module("users_and_roles", sub("user"), sub("role")),
     module(
         "security_and_controls",
@@ -283,7 +290,8 @@ class TestTheOwner:
         # 99: Sales -> Contacts' four folded into customers (`permissions/0034`).
         # 104: Services -> Work Orders' five (`permissions/0035`, 2026-12-02).
         # 109: Services -> Service Appointments' five (`permissions/0037`, 2026-12-03).
-        assert len(dms.permissions) == 109
+        # 114: Services -> AMC Plans' five (`permissions/0038`, 2026-12-04).
+        assert len(dms.permissions) == 114
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """

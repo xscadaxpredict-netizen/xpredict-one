@@ -16,6 +16,8 @@ from shared.base_models import people_scope, territory_scope
 
 from .. import selectors, services
 from ..models import (
+    AmcPlan,
+    AmcPlanStatus,
     AppointmentStatus,
     Asset,
     RequestStatus,
@@ -25,6 +27,9 @@ from ..models import (
     WorkOrderStatus,
 )
 from .serializers import (
+    AmcPlanRecordSerializer,
+    AmcPlanStatusSerializer,
+    AmcPlanWriteSerializer,
     AppointmentCreateSerializer,
     AppointmentRecordSerializer,
     AppointmentStatusSerializer,
@@ -885,6 +890,130 @@ class WorkOrderChoicesView(TenantAPIView):
         narrowed = (
             {"customer_id": request.query_params.get("customer_id") or None}
             if choose is selectors.request_asset_choices
+            else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
+        return Response(serializer(rows, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# AMC plans (Services -> AMC Plans, 2026-12-04)
+# ---------------------------------------------------------------------------
+
+
+class AmcPlanListView(TenantAPIView):
+    """
+    Services -> AMC Plans. GET: the list (`search`, `customer_id`, `asset_id`).
+    POST: a new plan, filed where the person files (`home_for`).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.amc_plan.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_amc_plans(
+            search=params.get("search", "").strip(),
+            customer_id=params.get("customer_id") or None,
+            asset_id=params.get("asset_id") or None,
+        )
+        return Response(AmcPlanRecordSerializer(rows, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = AmcPlanWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_amc_plan(
+            territory_id=self.home_for(AmcPlan),
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_amc_plan(plan_id=made.id)
+        return Response(AmcPlanRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class AmcPlanDetailView(TenantAPIView):
+    """One plan: GET, PATCH (only what is sent; live ones only), DELETE (no visit done)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.amc_plan.update"],
+        "DELETE": ["dms.amc_plan.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_amc_plan(plan_id=pk)
+        if not record:
+            raise NotFound("AMC plan not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(AmcPlanRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = AmcPlanWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_amc_plan(
+            plan_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(AmcPlanRecordSerializer(self._record(pk)).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_amc_plan(plan_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AmcPlanStatusView(TenantAPIView):
+    """
+    POST {status, reason}: CANCELLED cancels (`dms.amc_plan.cancel`, a reason
+    required); ACTIVE takes a cancelled plan back (`dms.amc_plan.update`) --
+    which one depends on what is sent, so it is checked here, beside the
+    page's `view`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_amc_plan(plan_id=pk):
+            raise NotFound("AMC plan not found.")
+        payload = AmcPlanStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        wanted = payload.validated_data["status"]
+        if wanted == AmcPlanStatus.CANCELLED:
+            self.require_permissions("dms.amc_plan.cancel")
+            services.cancel_amc_plan(
+                plan_id=pk, actor_user_id=request.user.id, reason=payload.validated_data["reason"]
+            )
+        else:
+            self.require_permissions("dms.amc_plan.update")
+            services.restore_amc_plan(plan_id=pk, actor_user_id=request.user.id)
+        return Response(AmcPlanRecordSerializer(selectors.get_amc_plan(plan_id=pk)).data)
+
+
+class AmcPlanChoicesView(TenantAPIView):
+    """
+    The AMC plan form's pickers, on `dms.amc_plan.view` (whoever makes plans may
+    not hold the asset or customer permissions): `customer`; `asset` -- the
+    picked customer's active machines (`customer_id`); `item` -- the services
+    and parts a visit does. `search` narrows each.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
+
+    PICKERS: ClassVar[dict] = {
+        "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer),
+        "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
+        "item": (selectors.work_order_item_choices, ProductPresetReadSerializer),
+    }
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind not in self.PICKERS:
+            raise NotFound("No such picker.")
+        choose, serializer = self.PICKERS[kind]
+        narrowed = (
+            {"customer_id": request.query_params.get("customer_id") or None}
+            if kind == "asset"
             else {}
         )
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)

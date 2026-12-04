@@ -201,6 +201,24 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "Service Appointments",
         "Cancel a service appointment",
     ),
+    # Services -> AMC Plans (`permissions/0038`, 2026-12-04): owner only at first.
+    ("dms.amc_plan.view", "dms", "services", "AMC Plans", "See AMC plans"),
+    ("dms.amc_plan.create", "dms", "services", "AMC Plans", "Make an AMC plan"),
+    (
+        "dms.amc_plan.update",
+        "dms",
+        "services",
+        "AMC Plans",
+        "Edit an AMC plan and take a cancelled one back",
+    ),
+    (
+        "dms.amc_plan.delete",
+        "dms",
+        "services",
+        "AMC Plans",
+        "Delete an AMC plan with no visit done",
+    ),
+    ("dms.amc_plan.cancel", "dms", "services", "AMC Plans", "Cancel an AMC plan"),
     # --- DMS on the section tree (`permissions/0029`, 2026-11-28): what the
     # Sales screens do and nothing checked separately before.
     ("dms.dashboard.view", "dms", "home", "Dashboard", "See the dashboard"),
@@ -448,6 +466,11 @@ _OWNER_ONLY = [
     "dms.service_appointment.update",
     "dms.service_appointment.delete",
     "dms.service_appointment.cancel",
+    "dms.amc_plan.view",
+    "dms.amc_plan.create",
+    "dms.amc_plan.update",
+    "dms.amc_plan.delete",
+    "dms.amc_plan.cancel",
 ]
 
 _DMS_READS = [

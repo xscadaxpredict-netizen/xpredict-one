@@ -28,6 +28,12 @@ from products.dms.sales.models import (
 
 from .exceptions import not_found
 from .models import (
+    AmcPlan,
+    AmcPlanAsset,
+    AmcPlanItem,
+    AmcPlanStatus,
+    AmcPlanVisit,
+    AmcVisitStatus,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -67,7 +73,29 @@ def list_assets(
     `status` ACTIVE / INACTIVE narrows it ("" = all); `search` matches the name,
     serial number, item, customer or contact.
     """
-    qs = Asset.objects.select_related("item", "customer", "contact").order_by("name")
+    qs = (
+        Asset.objects.select_related("item", "customer", "contact")
+        # ITS AMC (2026-12-04): the live plans covering it, with their planned
+        # visits, read once for the whole list (`asset_amc()`).
+        .prefetch_related(
+            Prefetch(
+                "amc_plan_links",
+                queryset=AmcPlanAsset.all_territories.filter(plan__status=AmcPlanStatus.ACTIVE)
+                .select_related("plan")
+                .prefetch_related(
+                    Prefetch(
+                        "plan__visits",
+                        queryset=AmcPlanVisit.all_territories.filter(
+                            status=AmcVisitStatus.PLANNED
+                        ).order_by("due_date"),
+                        to_attr="planned_visits",
+                    )
+                ),
+                to_attr="live_amc_links",
+            )
+        )
+        .order_by("name")
+    )
     if status in AssetStatus.values:
         qs = qs.filter(status=status)
     if item_id:
@@ -90,6 +118,94 @@ def list_assets(
 
 def get_asset(*, asset_id: uuid.UUID | str) -> Asset | None:
     return list_assets().filter(id=asset_id).first()
+
+
+# ---------------------------------------------------------------------------
+# AMC plans (Services -> AMC Plans, 2026-12-04)
+# ---------------------------------------------------------------------------
+
+
+def list_amc_plans(
+    *,
+    search: str = "",
+    customer_id: uuid.UUID | str | None = None,
+    asset_id: uuid.UUID | str | None = None,
+) -> QuerySet[AmcPlan]:
+    """
+    Services -> AMC Plans: every plan the person may see (both walls are the
+    manager's), latest start first, with its customer, assets, services and
+    visits. `search` matches the number, the customer, or an asset's name or
+    serial number. Upcoming / Active / Expired is the screen's filter, worked
+    out on each record (`state`).
+    """
+    qs = (
+        AmcPlan.objects.select_related("customer")
+        .prefetch_related(
+            Prefetch(
+                "plan_assets",
+                queryset=AmcPlanAsset.all_territories.select_related("asset__item"),
+            ),
+            Prefetch("items", queryset=AmcPlanItem.all_territories.order_by("created_at")),
+            Prefetch("visits", queryset=AmcPlanVisit.all_territories.order_by("visit_no")),
+        )
+        .order_by("-start_date", "-created_at")
+    )
+    if customer_id:
+        qs = qs.filter(customer_id=customer_id)
+    if asset_id:
+        qs = qs.filter(plan_assets__asset_id=asset_id)
+    if search:
+        qs = qs.filter(
+            Q(amc_no__icontains=search)
+            | Q(customer__name__icontains=search)
+            | Q(plan_assets__asset__name__icontains=search)
+            | Q(plan_assets__asset__serial_number__icontains=search)
+        ).distinct()
+    return qs
+
+
+def get_amc_plan(*, plan_id: uuid.UUID | str) -> AmcPlan | None:
+    return list_amc_plans().filter(id=plan_id).first()
+
+
+def asset_amc(asset: Asset, today=None) -> dict | None:
+    """
+    IS THIS ASSET UNDER AMC (the owner, 2026-12-04): the live plan covering it
+    today, else the next one to start; None when neither (no plan, or only
+    expired / cancelled ones). Its type, period, frequency and next planned
+    visit; `plan_id` / `amc_no` are the plan's -- the serializer hides them for
+    a plan the person may not see. Reads `list_assets()`'s prefetch when there.
+    """
+    today = today or quote_today()
+    links = getattr(asset, "live_amc_links", None)
+    if links is None:
+        links = list(
+            AmcPlanAsset.all_territories.filter(
+                asset=asset, plan__status=AmcPlanStatus.ACTIVE
+            ).select_related("plan")
+        )
+    plans = [link.plan for link in links if link.plan.end_date >= today]
+    if not plans:
+        return None
+    current = [plan for plan in plans if plan.start_date <= today]
+    plan = current[0] if current else min(plans, key=lambda p: p.start_date)
+    visits = getattr(plan, "planned_visits", None)
+    if visits is None:
+        visits = list(
+            plan.visits.filter(status=AmcVisitStatus.PLANNED).order_by("due_date")
+        )
+    upcoming = [visit.due_date for visit in visits if visit.due_date >= today]
+    return {
+        "plan_id": str(plan.id),
+        "amc_no": plan.amc_no,
+        "state": "ACTIVE" if current else "UPCOMING",
+        "amc_type": plan.amc_type,
+        "start_date": plan.start_date,
+        "end_date": plan.end_date,
+        "frequency": plan.frequency,
+        "next_visit": upcoming[0] if upcoming else None,
+    }
+
 
 
 def list_requests(

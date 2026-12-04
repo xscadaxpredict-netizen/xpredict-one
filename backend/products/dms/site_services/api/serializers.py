@@ -9,6 +9,10 @@ from products.dms.sales.models import ConfirmedSite, quote_today
 
 from ..models import (
     ASSET_ADDRESS_PARTS,
+    AmcFrequency,
+    AmcPlan,
+    AmcPlanStatus,
+    AmcType,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -343,6 +347,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
     party_name = serializers.CharField(read_only=True)
     address = serializers.SerializerMethodField()
     in_warranty = serializers.SerializerMethodField()
+    amc = serializers.SerializerMethodField()
 
     class Meta:
         model = Asset
@@ -358,6 +363,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
             "installed_on",
             "warranty_expires_on",
             "in_warranty",
+            "amc",
             "status",
             "notes",
             "territory_id",
@@ -365,6 +371,31 @@ class AssetRecordSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_amc(self, obj: Asset) -> dict | None:
+        """
+        ITS AMC (2026-12-04): `asset_amc()`, the plan's number and id only when
+        the person may see the plan -- the machine's cover is a fact about the
+        machine; the contract is somebody's record.
+        """
+        from .. import selectors
+
+        amc = selectors.asset_amc(obj)
+        if amc is None:
+            return None
+        seen = _visible_amc_plans(self, [amc["plan_id"]])
+        plan = (
+            {"id": amc["plan_id"], "amc_no": amc["amc_no"]} if amc["plan_id"] in seen else None
+        )
+        return {
+            "plan": plan,
+            "state": amc["state"],
+            "amc_type": amc["amc_type"],
+            "start_date": amc["start_date"].isoformat(),
+            "end_date": amc["end_date"].isoformat(),
+            "frequency": amc["frequency"],
+            "next_visit": amc["next_visit"].isoformat() if amc["next_visit"] else None,
+        }
 
     def get_item(self, obj: Asset) -> dict:
         item = obj.item
@@ -473,6 +504,168 @@ def _user_names(serializer, user_ids) -> dict[str, str]:
         for user in User.objects.using("default").filter(id__in=wanted):
             cache[str(user.id)] = f"{user.first_name} {user.last_name}".strip() or user.email
     return cache
+
+
+def _visible_amc_plans(serializer, plan_ids) -> set[str]:
+    """Which of these plans the person may see, looked up once per plan per response."""
+    cache = serializer.root.__dict__.setdefault("_visible_amc_plans", {})
+    wanted = {str(pid) for pid in plan_ids if pid and str(pid) not in cache}
+    if wanted:
+        rows = AmcPlan.objects.filter(id__in=wanted).values_list("id", flat=True)
+        seen = {str(pk) for pk in rows}
+        for pid in wanted:
+            cache[pid] = pid in seen
+    return {pid for pid, ok in cache.items() if ok}
+
+
+# ---------------------------------------------------------------------------
+# AMC plans (Services -> AMC Plans, 2026-12-04)
+# ---------------------------------------------------------------------------
+
+
+class AmcPlanLineSerializer(serializers.Serializer):
+    """A service or part each visit does: an item, a quantity, an optional note."""
+
+    product_id = serializers.UUIDField(required=False, allow_null=True)
+    description = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    quantity = serializers.IntegerField(required=False, default=1)
+
+
+class AmcPlanWriteSerializer(serializers.Serializer):
+    """
+    New AMC Plan / Edit. Shape only: "the assets are the customer's", "no double
+    cover", "the customer is fixed" and the period rules are the services'.
+    `asset_ids` and `items` replace their lists.
+    """
+
+    customer_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    amc_type = serializers.ChoiceField(choices=AmcType.choices, required=False)
+    start_date = serializers.DateField(required=False, allow_null=True)
+    end_date = serializers.DateField(required=False, allow_null=True)
+    frequency = serializers.ChoiceField(choices=AmcFrequency.choices, required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+    items = AmcPlanLineSerializer(many=True, required=False)
+
+
+class AmcPlanStatusSerializer(serializers.Serializer):
+    """Cancel a plan (with a reason) or take a cancelled one back."""
+
+    status = serializers.ChoiceField(choices=AmcPlanStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AmcPlanRecordSerializer(serializers.ModelSerializer):
+    """
+    An AMC plan on Services -> AMC Plans: the contract, whose it is, the
+    machines it covers, what each visit does and its visits. `state` (Upcoming /
+    Active / Expired / Cancelled) and `next_visit` are worked out on every read,
+    on India's date.
+    """
+
+    customer = serializers.SerializerMethodField()
+    party_name = serializers.CharField(read_only=True)
+    assets = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
+    visits = serializers.SerializerMethodField()
+    state = serializers.SerializerMethodField()
+    next_visit = serializers.SerializerMethodField()
+    visits_done = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AmcPlan
+        fields = [
+            "id",
+            "amc_no",
+            "customer",
+            "party_name",
+            "assets",
+            "amc_type",
+            "start_date",
+            "end_date",
+            "frequency",
+            "notes",
+            "items",
+            "visits",
+            "status",
+            "state",
+            "next_visit",
+            "visits_done",
+            "cancelled_at",
+            "cancel_reason",
+            "history",
+            "territory_id",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_customer(self, obj: AmcPlan) -> dict:
+        return {"id": str(obj.customer.id), "name": obj.customer.name}
+
+    def get_assets(self, obj: AmcPlan) -> list[dict]:
+        return [
+            {
+                "id": str(link.asset.id),
+                "name": link.asset.name,
+                "serial_number": link.asset.serial_number or "",
+                "item_name": link.asset.item.name,
+            }
+            for link in obj.plan_assets.all()
+        ]
+
+    def get_items(self, obj: AmcPlan) -> list[dict]:
+        return [
+            {
+                "id": str(line.id),
+                "product_id": str(line.product_id) if line.product_id else None,
+                "item_name": line.item_name,
+                "description": line.description,
+                "quantity": line.quantity,
+            }
+            for line in obj.items.all()
+        ]
+
+    def get_visits(self, obj: AmcPlan) -> list[dict]:
+        return [
+            {
+                "id": str(visit.id),
+                "visit_no": visit.visit_no,
+                "due_date": visit.due_date.isoformat(),
+                "status": visit.status,
+            }
+            for visit in obj.visits.all()
+        ]
+
+    def get_state(self, obj: AmcPlan) -> str:
+        from ..services import amc_plan_state
+
+        return amc_plan_state(obj)
+
+    def get_next_visit(self, obj: AmcPlan) -> str | None:
+        if obj.status == AmcPlanStatus.CANCELLED:
+            return None
+        today = quote_today()
+        due = [
+            visit.due_date
+            for visit in obj.visits.all()
+            if visit.status == "PLANNED" and visit.due_date >= today
+        ]
+        return min(due).isoformat() if due else None
+
+    def get_visits_done(self, obj: AmcPlan) -> int:
+        return sum(1 for visit in obj.visits.all() if visit.status == "DONE")
+
+    def get_history(self, obj: AmcPlan) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj: AmcPlan) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
 
 class RequestRecordSerializer(serializers.ModelSerializer):
