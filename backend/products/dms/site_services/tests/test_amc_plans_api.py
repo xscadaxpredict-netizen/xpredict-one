@@ -116,7 +116,7 @@ def _make(world, user=None, **body):
         "asset_ids": [str(world["peenya"].id), str(world["hosur"].id)],
         "amc_type": "COMPREHENSIVE",
         "start_date": _iso(TODAY),
-        "end_date": _iso(TODAY + datetime.timedelta(days=364)),
+        "tenure_months": 12,
         "frequency": "QUARTERLY",
         "items": [{"product_id": str(world["quarterly"].id), "quantity": 1}],
     }
@@ -157,7 +157,8 @@ class TestMakingOne:
     def test_the_services_refusals_reach_the_client(self, world):
         assert _make(world, asset_ids=[]).status_code == 422
         assert _make(world, asset_ids=[str(world["ravis"].id)]).status_code == 422
-        assert _make(world, end_date=_iso(TODAY - datetime.timedelta(days=1))).status_code == 422
+        assert _make(world, tenure_months=7).status_code == 422
+        assert _make(world, start_date=None).status_code == 422
         assert _make(world, frequency="FORTNIGHTLY").status_code == 422
         assert _make(world).status_code == status.HTTP_201_CREATED
         clash = _make(world, asset_ids=[str(world["hosur"].id)])
@@ -166,10 +167,9 @@ class TestMakingOne:
 
     def test_an_upcoming_plan_says_so(self, world):
         start = TODAY + datetime.timedelta(days=10)
-        body = _make(
-            world, start_date=_iso(start), end_date=_iso(start + datetime.timedelta(days=90))
-        ).json()
+        body = _make(world, start_date=_iso(start), tenure_months=3).json()
         assert (body["state"], body["next_visit"]) == ("UPCOMING", _iso(start))
+        assert body["tenure_months"] == 3
 
 
 class TestEditing:

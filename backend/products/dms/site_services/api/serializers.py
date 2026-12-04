@@ -12,6 +12,7 @@ from ..models import (
     AmcFrequency,
     AmcPlan,
     AmcPlanStatus,
+    AmcTenure,
     AmcType,
     AppointmentStatus,
     Asset,
@@ -542,7 +543,8 @@ class AmcPlanWriteSerializer(serializers.Serializer):
     asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     amc_type = serializers.ChoiceField(choices=AmcType.choices, required=False)
     start_date = serializers.DateField(required=False, allow_null=True)
-    end_date = serializers.DateField(required=False, allow_null=True)
+    # How long it runs; the END DATE is worked out, never sent (2026-12-04).
+    tenure_months = serializers.ChoiceField(choices=AmcTenure.choices, required=False)
     frequency = serializers.ChoiceField(choices=AmcFrequency.choices, required=False)
     notes = serializers.CharField(required=False, allow_blank=True)
     items = AmcPlanLineSerializer(many=True, required=False)
@@ -584,6 +586,7 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
             "assets",
             "amc_type",
             "start_date",
+            "tenure_months",
             "end_date",
             "frequency",
             "notes",

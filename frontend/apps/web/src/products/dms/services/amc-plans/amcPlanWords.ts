@@ -8,12 +8,33 @@
 
 import { formatDate } from "../../shared/format/date";
 import type { AssetAmc } from "../assets/api/assets";
-import type { AmcFrequency, AmcPlanState, AmcType, AmcVisitStatus } from "./api/amcPlans";
+import type {
+  AmcFrequency,
+  AmcPlanState,
+  AmcTenure,
+  AmcType,
+  AmcVisitStatus,
+} from "./api/amcPlans";
 
 export const AMC_TYPE_LABEL: Record<AmcType, string> = {
   COMPREHENSIVE: "Comprehensive",
   NON_COMPREHENSIVE: "Non-Comprehensive",
 };
+
+/** The tenures on offer (the owner, 2026-12-04), in the order the form lists them. */
+export const AMC_TENURES: { months: AmcTenure; label: string }[] = [
+  { months: 3, label: "3 months" },
+  { months: 6, label: "6 months" },
+  { months: 9, label: "9 months" },
+  { months: 12, label: "1 year" },
+  { months: 24, label: "2 years" },
+  { months: 36, label: "3 years" },
+  { months: 48, label: "4 years" },
+  { months: 60, label: "5 years" },
+];
+
+export const tenureLabel = (months: number) =>
+  AMC_TENURES.find((t) => t.months === months)?.label ?? `${String(months)} months`;
 
 export const AMC_FREQUENCY_LABEL: Record<AmcFrequency, string> = {
   MONTHLY: "Monthly",
@@ -56,6 +77,22 @@ export function addMonths(iso: string, months: number): string {
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${String(year)}-${pad(month)}-${pad(Math.min(d, last))}`;
+}
+
+/**
+ * THE END DATE, as the server works it out (`amc_end_date`): the day before the
+ * same date `months` later -- 04 Dec 2026 for 1 year ends 03 Dec 2027. When that
+ * date does not exist (31 Jan + 3 months), it runs to that shorter month's end.
+ */
+export function tenureEnd(start: string, months: number): string {
+  if (!start) return "";
+  const [y, m, d] = start.split("-").map(Number) as [number, number, number];
+  const index = m - 1 + months;
+  const year = y + Math.floor(index / 12);
+  const month = (index % 12) + 1;
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const end = d > last ? new Date(Date.UTC(year, month - 1, last)) : new Date(Date.UTC(year, month - 1, d - 1));
+  return end.toISOString().slice(0, 10);
 }
 
 /**

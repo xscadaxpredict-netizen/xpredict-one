@@ -21,6 +21,7 @@ import {
   AMC_STATE_LABEL,
   AMC_TYPE_LABEL,
   AMC_VISIT_LABEL,
+  tenureLabel,
 } from "./amcPlanWords";
 import styles from "../requests/Requests.module.css";
 
@@ -96,6 +97,7 @@ function DetailsTab({ plan }: { plan: AmcPlan }) {
           </span>
         </Fact>
         <Fact label="AMC type">{AMC_TYPE_LABEL[plan.amc_type]}</Fact>
+        <Fact label="Tenure">{tenureLabel(plan.tenure_months)}</Fact>
         <Fact label="Period">
           {`${formatDate(plan.start_date)} – ${formatDate(plan.end_date)}`}
         </Fact>

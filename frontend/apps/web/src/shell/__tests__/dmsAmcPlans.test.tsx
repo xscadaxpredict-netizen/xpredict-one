@@ -21,7 +21,7 @@ import {
   updateAmcPlan,
   type AmcPlan,
 } from "../../products/dms/services/amc-plans/api/amcPlans";
-import { visitDates } from "../../products/dms/services/amc-plans/amcPlanWords";
+import { tenureEnd, visitDates } from "../../products/dms/services/amc-plans/amcPlanWords";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
@@ -55,6 +55,7 @@ function plan(overrides: Partial<AmcPlan>): AmcPlan {
     ],
     amc_type: "COMPREHENSIVE",
     start_date: "2026-04-01",
+    tenure_months: 12,
     end_date: "2027-03-31",
     frequency: "QUARTERLY",
     notes: "Gate code 4411",
@@ -184,6 +185,18 @@ async function openMenu(label: string) {
   return screen.findByRole("menu");
 }
 
+describe("the end date, worked out from the start and the tenure (2026-12-04)", () => {
+  it("is the day before the same date that many months later", () => {
+    expect(tenureEnd("2026-12-04", 12)).toBe("2027-12-03");
+    expect(tenureEnd("2026-04-01", 3)).toBe("2026-06-30");
+    expect(tenureEnd("2026-04-01", 60)).toBe("2031-03-31");
+    // A date the short month lacks runs to that month's end.
+    expect(tenureEnd("2026-01-31", 3)).toBe("2026-04-30");
+    expect(tenureEnd("2028-02-29", 12)).toBe("2029-02-28");
+    expect(tenureEnd("", 12)).toBe("");
+  });
+});
+
 describe("the planned visits, worked out as the server does", () => {
   it("starts on the start date and counts each one from the start", () => {
     expect(visitDates("2026-04-01", "2027-03-31", "QUARTERLY")).toEqual([
@@ -307,8 +320,15 @@ describe("New / Edit AMC Plan", () => {
     fireEvent.change(screen.getByLabelText("AMC type"), {
       target: { value: "NON_COMPREHENSIVE" },
     });
+    // The end date is shown, never typed: start + tenure (1 year unless changed).
+    const end = screen.getByLabelText("End date");
+    expect(end).toHaveAttribute("readonly");
+    expect(screen.getByLabelText("AMC tenure")).toHaveValue("12");
     fireEvent.change(screen.getByLabelText(/^Start date/), { target: { value: "2027-04-01" } });
-    fireEvent.change(screen.getByLabelText(/^End date/), { target: { value: "2028-03-31" } });
+    expect(end).toHaveValue("31 Mar 2028");
+    fireEvent.change(screen.getByLabelText("AMC tenure"), { target: { value: "6" } });
+    expect(end).toHaveValue("30 Sep 2027");
+    fireEvent.change(screen.getByLabelText("AMC tenure"), { target: { value: "12" } });
     fireEvent.change(screen.getByLabelText("Service interval"), {
       target: { value: "HALF_YEARLY" },
     });
@@ -329,7 +349,7 @@ describe("New / Edit AMC Plan", () => {
       asset_ids: ["a1", "a2"],
       amc_type: "NON_COMPREHENSIVE",
       start_date: "2027-04-01",
-      end_date: "2028-03-31",
+      tenure_months: 12,
       frequency: "HALF_YEARLY",
       notes: "",
       items: [{ product_id: "i1", quantity: 1 }],
@@ -344,7 +364,7 @@ describe("New / Edit AMC Plan", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save AMC Plan" }));
     expect(await screen.findByText("Choose the customer the AMC is with.")).toBeInTheDocument();
     expect(screen.getByText("Pick the assets the AMC covers (at least one).")).toBeInTheDocument();
-    expect(screen.getByText("Give the AMC's start and end dates.")).toBeInTheDocument();
+    expect(screen.getByText("Give the AMC's start date.")).toBeInTheDocument();
     expect(createAmcPlan).not.toHaveBeenCalled();
   });
 

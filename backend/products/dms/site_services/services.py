@@ -38,6 +38,7 @@ from .models import (
     AmcPlanItem,
     AmcPlanStatus,
     AmcPlanVisit,
+    AmcTenure,
     AmcType,
     AmcVisitStatus,
     AppointmentStatus,
@@ -1516,6 +1517,21 @@ def add_months(day: datetime.date, months: int) -> datetime.date:
     return day.replace(year=year, month=month, day=min(day.day, last))
 
 
+def amc_end_date(start: datetime.date, tenure_months: int) -> datetime.date:
+    """
+    THE LAST DAY OF THE AMC (the owner, 2026-12-04): the day before the same
+    date `tenure_months` later -- 4 Dec 2026 for 1 year ends 3 Dec 2027. When
+    that date does not exist (31 Jan + 3 months), the contract runs to the end
+    of the shorter month (30 Apr).
+    """
+    index = start.month - 1 + tenure_months
+    year, month = start.year + index // 12, index % 12 + 1
+    last = calendar.monthrange(year, month)[1]
+    if start.day > last:
+        return datetime.date(year, month, last)
+    return datetime.date(year, month, start.day) - datetime.timedelta(days=1)
+
+
 def amc_visit_dates(
     start: datetime.date, end: datetime.date, frequency: str
 ) -> list[datetime.date]:
@@ -1612,21 +1628,27 @@ def _assert_no_double_cover(
 
 
 def _set_amc_fields(plan: AmcPlan, fields: dict) -> None:
-    """Type, period, frequency and notes, as given; the period must be whole."""
-    for key, choices in (("amc_type", AmcType), ("frequency", AmcFrequency)):
+    """
+    Type, start, tenure, frequency and notes, as given. THE END DATE IS NEVER
+    TAKEN FROM THE CALLER (the owner, 2026-12-04): it is worked out from the
+    start and the tenure (`amc_end_date()`); an `end_date` sent is ignored.
+    """
+    for key, choices in (
+        ("amc_type", AmcType),
+        ("frequency", AmcFrequency),
+        ("tenure_months", AmcTenure),
+    ):
         if key in fields:
             if fields[key] not in choices.values:
                 raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {fields[key]}.")
             setattr(plan, key, fields[key])
-    for key in ("start_date", "end_date"):
-        if key in fields:
-            setattr(plan, key, fields[key] or None)
+    if "start_date" in fields:
+        plan.start_date = fields["start_date"] or None
     if "notes" in fields:
         plan.notes = (fields["notes"] or "").strip()
-    if not plan.start_date or not plan.end_date:
-        raise InvalidInputError(message="Give the AMC's start and end dates.")
-    if plan.end_date < plan.start_date:
-        raise InvalidInputError(message="The AMC cannot end before it starts.")
+    if not plan.start_date:
+        raise InvalidInputError(message="Give the AMC's start date.")
+    plan.end_date = amc_end_date(plan.start_date, plan.tenure_months)
 
 
 def _write_amc_items(plan: AmcPlan, items, actor_user_id) -> None:
@@ -1693,8 +1715,9 @@ def create_amc_plan(
 ) -> AmcPlan:
     """
     NEW AMC PLAN (the owner, 2026-12-04): a customer, one or more of its active
-    assets, the type, the period, the frequency, the services per visit. The
-    period may start in the past (a contract signed before it is entered). Its
+    assets, the type, the period (a start date and a tenure; the end worked
+    out), the frequency, the services per visit. The period may start in the
+    past (a contract signed before it is entered). Its
     visits are worked out at once. Refused while any of the assets is under
     another live plan for part of the period.
     """
@@ -1721,7 +1744,7 @@ def update_amc_plan(
     Edit a live plan; a cancelled one is read only until restored. Only the keys
     given change. THE CUSTOMER IS FIXED once the plan is made (409
     `customer_locked`). A new period, frequency or asset list re-checks double
-    cover; a new period or frequency redraws the Planned visits.
+    cover; a new start, tenure or frequency redraws the Planned visits.
     """
     plan = _get_amc_plan(plan_id)
     if plan.status == AmcPlanStatus.CANCELLED:

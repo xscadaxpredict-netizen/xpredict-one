@@ -27,6 +27,8 @@ export type AmcFrequency =
   | "EVERY_4_MONTHS"
   | "HALF_YEARLY"
   | "YEARLY";
+/** How long it runs, in months (2026-12-04): 3, 6, 9 months or 1-5 years. */
+export type AmcTenure = 3 | 6 | 9 | 12 | 24 | 36 | 48 | 60;
 /** Stored. */
 export type AmcPlanStatus = "ACTIVE" | "CANCELLED";
 /** Worked out by the server on India's date, never stored. */
@@ -66,6 +68,8 @@ export interface AmcPlan {
   assets: RequestAssetSummary[];
   amc_type: AmcType;
   start_date: string;
+  tenure_months: AmcTenure;
+  /** Worked out by the server from the start and the tenure; never sent. */
   end_date: string;
   frequency: AmcFrequency;
   notes: string;
@@ -90,7 +94,7 @@ export interface AmcPlanInput {
   asset_ids: string[];
   amc_type: AmcType;
   start_date: string | null;
-  end_date: string | null;
+  tenure_months: AmcTenure;
   frequency: AmcFrequency;
   notes: string;
   items: { product_id: string; quantity: number; description?: string }[];

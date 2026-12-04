@@ -3,7 +3,8 @@ AMC plans, step 1 (Zoho FSM's Scheduled Maintenance; the owner, 2026-12-04):
 the record and its rules. Services only.
 
 Pinned here: the AMC/<code>/<FY>/<NNNN> number; a customer and ONE OR MORE of
-its active assets; the type, a whole period and a fixed frequency; the planned
+its active assets; the type, a start date and a TENURE (the end date worked
+out, never typed -- 2026-12-04) and a fixed frequency; the planned
 visits -- the first on the start date, then one every N months counted from
 the start, inside the period; NO DOUBLE COVER of an asset (a cancelled plan
 does not count; a renewal starting after the old end is fine; a plan the
@@ -27,7 +28,12 @@ from products.dms.site_services.models import (
     AmcPlanStatus,
     AmcVisitStatus,
 )
-from products.dms.site_services.services import add_months, amc_plan_state, amc_visit_dates
+from products.dms.site_services.services import (
+    add_months,
+    amc_end_date,
+    amc_plan_state,
+    amc_visit_dates,
+)
 from products.dms.site_services.tests.test_requests import (  # noqa: F401 -- fixtures
     COLLEAGUE,
     FY,
@@ -68,7 +74,7 @@ def _plan(amc, **overrides) -> AmcPlan:
         "asset_ids": [amc["peenya_ro"].id, amc["hosur_ro"].id],
         "amc_type": "COMPREHENSIVE",
         "start_date": D(2026, 4, 1),
-        "end_date": D(2027, 3, 31),
+        "tenure_months": 12,  # ends 31 Mar 2027
         "frequency": "QUARTERLY",
     }
     data.update(overrides)
@@ -105,6 +111,39 @@ class TestVisitDates:
         assert amc_visit_dates(D(2026, 5, 5), D(2026, 5, 5), "YEARLY") == [D(2026, 5, 5)]
 
 
+class TestTheEndDate:
+    """The owner, 2026-12-04: a tenure from the start date; the end is worked out."""
+
+    def test_the_day_before_the_same_date_that_many_months_later(self):
+        assert amc_end_date(D(2026, 12, 4), 12) == D(2027, 12, 3)
+        assert amc_end_date(D(2026, 4, 1), 3) == D(2026, 6, 30)
+        assert amc_end_date(D(2026, 4, 1), 60) == D(2031, 3, 31)
+        assert amc_end_date(D(2026, 1, 1), 9) == D(2026, 9, 30)
+
+    def test_a_date_a_short_month_lacks_runs_to_that_months_end(self):
+        assert amc_end_date(D(2026, 1, 31), 3) == D(2026, 4, 30)
+        assert amc_end_date(D(2026, 8, 31), 6) == D(2027, 2, 28)
+        assert amc_end_date(D(2028, 2, 29), 12) == D(2029, 2, 28)
+        assert amc_end_date(D(2027, 2, 28), 12) == D(2028, 2, 27)
+
+    def test_it_is_never_typed_and_follows_the_tenure(self, amc):
+        plan = _plan(amc, tenure_months=6, end_date=D(2030, 1, 1))
+        assert (plan.tenure_months, plan.end_date) == (6, D(2026, 9, 30))
+        assert [v.due_date for v in plan.visits.order_by("visit_no")] == [
+            D(2026, 4, 1),
+            D(2026, 7, 1),
+        ]
+
+        services.update_amc_plan(plan_id=plan.id, actor_user_id=ME, tenure_months=24)
+        plan.refresh_from_db()
+        assert plan.end_date == D(2028, 3, 31)
+        assert plan.visits.count() == 8  # quarterly over two years
+
+    def test_only_the_tenures_on_offer(self, amc):
+        with pytest.raises(InvalidInputError, match="tenure"):
+            _plan(amc, tenure_months=7)
+
+
 class TestNewPlan:
     def test_numbered_with_its_assets_services_and_visits(self, amc):
         plan = _plan(amc, items=[{"product_id": amc["quarterly"].id, "quantity": 1}])
@@ -133,10 +172,8 @@ class TestNewPlan:
         assert not AmcPlan.all_territories.exists()
 
     def test_needs_a_whole_period_and_known_choices(self, amc):
-        with pytest.raises(InvalidInputError, match="start and end"):
-            _plan(amc, end_date=None)
-        with pytest.raises(InvalidInputError, match="cannot end before it starts"):
-            _plan(amc, start_date=D(2026, 4, 1), end_date=D(2026, 3, 31))
+        with pytest.raises(InvalidInputError, match="start date"):
+            _plan(amc, start_date=None)
         with pytest.raises(InvalidInputError, match="frequency"):
             _plan(amc, frequency="FORTNIGHTLY")
         with pytest.raises(InvalidInputError, match="amc type"):
@@ -155,19 +192,18 @@ class TestNoDoubleCover:
             _plan(
                 amc,
                 asset_ids=[amc["hosur_ro"].id],
-                start_date=D(2027, 3, 31),
-                end_date=D(2028, 3, 30),
+                start_date=D(2027, 3, 31),  # the first plan's last day
             )
         assert refused.value.code == "asset_already_under_amc"
         assert first.amc_no in str(refused.value)
 
     def test_a_renewal_after_the_end_and_a_cancelled_plan_are_fine(self, amc):
         first = _plan(amc)
-        renewal = _plan(amc, start_date=D(2027, 4, 1), end_date=D(2028, 3, 31))
+        renewal = _plan(amc, start_date=D(2027, 4, 1))
         assert renewal.amc_no != first.amc_no
 
         services.cancel_amc_plan(plan_id=first.id, actor_user_id=ME, reason="Wrong period")
-        again = _plan(amc, start_date=D(2026, 6, 1), end_date=D(2027, 3, 31))
+        again = _plan(amc, start_date=D(2026, 6, 1), tenure_months=9)
         # Restoring the first now would cover the same machines twice.
         with pytest.raises(ConflictError) as refused:
             services.restore_amc_plan(plan_id=first.id, actor_user_id=ME)

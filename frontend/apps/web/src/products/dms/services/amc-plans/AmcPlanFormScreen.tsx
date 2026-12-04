@@ -4,7 +4,9 @@
  *   Customer and assets   the customer (fixed once the plan is made), then one
  *                           or more of THEIR active assets, picked Zoho's way
  *                           (`MultiPicker`: chips in the box, the list under it)
- *   Contract                type, start and end, service interval, notes
+ *   Contract                type, service interval, TENURE and start date --
+ *                           the END DATE is worked out and only shown (the owner,
+ *                           2026-12-04) -- and notes
  *   Each visit does         the services and parts a visit does (quantity 1 each;
  *                           a quantity set before is kept)
  *   Planned visits          shown as you type, worked out the server's way: the
@@ -27,7 +29,7 @@ import { formatDate } from "../../shared/format/date";
 import { MultiPicker } from "../../sales/components/MultiPicker";
 import { SearchPicker } from "../../sales/components/SearchPicker";
 import type { CustomerChoice, Named } from "../assets/api/assets";
-import type { AmcFrequency, AmcPlan, AmcPlanInput, AmcType } from "./api/amcPlans";
+import type { AmcFrequency, AmcPlan, AmcPlanInput, AmcTenure, AmcType } from "./api/amcPlans";
 import {
   useAmcAssetChoices,
   useAmcCustomerChoices,
@@ -38,9 +40,11 @@ import {
 } from "./hooks/useAmcPlans";
 import {
   AMC_FREQUENCY_LABEL,
+  AMC_TENURES,
   AMC_TYPE_LABEL,
   amcPlanBack,
   amcPlansPath,
+  tenureEnd,
   visitDates,
 } from "./amcPlanWords";
 import styles from "../requests/Requests.module.css";
@@ -50,7 +54,7 @@ type Errors = Partial<Record<"customer" | "assets" | "period" | "form", string>>
 interface Fields {
   amc_type: AmcType;
   start_date: string;
-  end_date: string;
+  tenure_months: AmcTenure;
   frequency: AmcFrequency;
   notes: string;
 }
@@ -126,7 +130,7 @@ function AmcPlanForm({
   const [fields, setFields] = useState<Fields>({
     amc_type: existing?.amc_type ?? "COMPREHENSIVE",
     start_date: existing?.start_date ?? "",
-    end_date: existing?.end_date ?? "",
+    tenure_months: existing?.tenure_months ?? 12,
     frequency: existing?.frequency ?? "QUARTERLY",
     notes: existing?.notes ?? "",
   });
@@ -154,7 +158,9 @@ function AmcPlanForm({
     return [...offered, ...kept];
   }, [itemChoices, existing]);
 
-  const planned = visitDates(fields.start_date, fields.end_date, fields.frequency);
+  // Worked out, never typed (the owner, 2026-12-04); the server does the same sum.
+  const endDate = tenureEnd(fields.start_date, fields.tenure_months);
+  const planned = visitDates(fields.start_date, endDate, fields.frequency);
   const visitsDone = existing?.visits.filter((v) => v.status !== "PLANNED") ?? [];
 
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) => {
@@ -175,11 +181,7 @@ function AmcPlanForm({
     const found: Errors = {};
     if (!customer) found.customer = "Choose the customer the AMC is with.";
     if (assetIds.length === 0) found.assets = "Pick the assets the AMC covers (at least one).";
-    if (!fields.start_date || !fields.end_date) {
-      found.period = "Give the AMC's start and end dates.";
-    } else if (fields.end_date < fields.start_date) {
-      found.period = "The AMC cannot end before it starts.";
-    }
+    if (!fields.start_date) found.period = "Give the AMC's start date.";
     setErrors(found);
     if (Object.keys(found).length > 0 || !customer) return;
 
@@ -191,7 +193,7 @@ function AmcPlanForm({
       asset_ids: assetIds,
       amc_type: fields.amc_type,
       start_date: fields.start_date,
-      end_date: fields.end_date,
+      tenure_months: fields.tenure_months,
       frequency: fields.frequency,
       notes: fields.notes.trim(),
       items: itemIds.map((id) => ({ product_id: id, quantity: quantities.get(id) ?? 1 })),
@@ -344,6 +346,25 @@ function AmcPlanForm({
               </select>
             </div>
             <div className={page.field}>
+              <label className={page.label} htmlFor="amc-tenure">
+                AMC tenure
+              </label>
+              <select
+                id="amc-tenure"
+                className={page.select}
+                value={fields.tenure_months}
+                onChange={(event) =>
+                  set("tenure_months", Number(event.target.value) as AmcTenure)
+                }
+              >
+                {AMC_TENURES.map((tenure) => (
+                  <option key={tenure.months} value={tenure.months}>
+                    {tenure.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className={page.field}>
               <label className={page.label} htmlFor="amc-start">
                 Start date<span className={page.required}>*</span>
               </label>
@@ -357,16 +378,19 @@ function AmcPlanForm({
             </div>
             <div className={page.field}>
               <label className={page.label} htmlFor="amc-end">
-                End date<span className={page.required}>*</span>
+                End date
               </label>
               <input
                 id="amc-end"
-                type="date"
                 className={page.input}
-                min={fields.start_date || undefined}
-                value={fields.end_date}
-                onChange={(event) => set("end_date", event.target.value)}
+                readOnly
+                value={endDate ? formatDate(endDate) : ""}
+                placeholder="Worked out from the start date"
+                aria-describedby="amc-end-hint"
               />
+              <p id="amc-end-hint" className={page.hint}>
+                The start date plus the tenure; it cannot be typed.
+              </p>
             </div>
             {errors.period && <div className={page.fieldWide}>{fieldError("period")}</div>}
             <div className={`${page.field} ${page.fieldWide}`}>
@@ -412,7 +436,7 @@ function AmcPlanForm({
             Planned visits
           </h2>
           {planned.length === 0 ? (
-            <p className={page.hint}>Give the start and end dates to see the visits.</p>
+            <p className={page.hint}>Give the start date to see the visits.</p>
           ) : (
             <>
               <p className={page.hint}>

@@ -648,6 +648,23 @@ AMC_FREQUENCY_MONTHS: dict[str, int] = {
 }
 
 
+class AmcTenure(models.IntegerChoices):
+    """
+    HOW LONG THE CONTRACT RUNS (the owner, 2026-12-04), in months: 3, 6 or 9
+    months, or 1 to 5 years. The person gives the start date; the END DATE IS
+    WORKED OUT from it (`amc_end_date()`), never typed.
+    """
+
+    THREE_MONTHS = 3, "3 months"
+    SIX_MONTHS = 6, "6 months"
+    NINE_MONTHS = 9, "9 months"
+    ONE_YEAR = 12, "1 year"
+    TWO_YEARS = 24, "2 years"
+    THREE_YEARS = 36, "3 years"
+    FOUR_YEARS = 48, "4 years"
+    FIVE_YEARS = 60, "5 years"
+
+
 class AmcPlanStatus(models.TextChoices):
     """
     STORED: Active or Cancelled (with a reason). What lists show -- Upcoming /
@@ -669,7 +686,9 @@ class AmcPlan(TerritoryScopedModel):
     - the CUSTOMER (required, fixed once made) and ONE OR MORE OF ITS ACTIVE
       ASSETS (`AmcPlanAsset`; the owner: several assets per plan);
     - the AMC TYPE (Comprehensive / Non-Comprehensive);
-    - the PERIOD (start and end, both days included) and the FREQUENCY;
+    - the PERIOD: a start date and a TENURE (`AmcTenure`, the owner,
+      2026-12-04); the end date (both days included) is WORKED OUT from them;
+    - the FREQUENCY;
     - the SERVICES PER VISIT (`AmcPlanItem`, optional): what each visit's work
       order will carry (step 4);
     - the PLANNED VISITS (`AmcPlanVisit`), worked out from period and frequency;
@@ -694,6 +713,11 @@ class AmcPlan(TerritoryScopedModel):
         max_length=20, choices=AmcType.choices, default=AmcType.COMPREHENSIVE
     )
     start_date = models.DateField()
+    tenure_months = models.PositiveSmallIntegerField(
+        choices=AmcTenure.choices, default=AmcTenure.ONE_YEAR
+    )
+    # Worked out from the start and the tenure (`amc_end_date()`); stored so
+    # lists, filters and the double-cover check can ask for it.
     end_date = models.DateField()
     frequency = models.CharField(
         max_length=20, choices=AmcFrequency.choices, default=AmcFrequency.QUARTERLY
@@ -722,6 +746,10 @@ class AmcPlan(TerritoryScopedModel):
             models.CheckConstraint(
                 condition=models.Q(end_date__gte=models.F("start_date")),
                 name="amc_plan_ends_after_it_starts",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(tenure_months__in=[3, 6, 9, 12, 24, 36, 48, 60]),
+                name="amc_plan_tenure_is_a_choice",
             ),
         ]
 
