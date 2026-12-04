@@ -154,6 +154,8 @@ class TestEveryRecordTypeDeclaresItsHome:
             # A service appointment is filed at its technician's place, at or
             # under its work order's territory (2026-12-03), so they can see it.
             "ServiceAppointment",
+            # An AMC plan, filed like a work order (2026-12-04).
+            "AmcPlan",
             "CallRequest",
             "TechnoCommercialDocument",
             "AgentPayout",

@@ -5,6 +5,8 @@ Write logic for Site Services.
 from __future__ import annotations
 
 import base64
+import calendar
+import datetime
 import random
 import uuid
 from decimal import Decimal
@@ -28,7 +30,16 @@ from shared.exceptions import AuthorizationError, ConflictError, FieldError, Inv
 
 from .exceptions import AssetSerialTakenError, not_found
 from .models import (
+    AMC_FREQUENCY_MONTHS,
     ASSET_ADDRESS_PARTS,
+    AmcFrequency,
+    AmcPlan,
+    AmcPlanAsset,
+    AmcPlanItem,
+    AmcPlanStatus,
+    AmcPlanVisit,
+    AmcType,
+    AmcVisitStatus,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -261,6 +272,12 @@ def delete_asset(*, asset_id: uuid.UUID) -> None:
         raise ConflictError(
             code="asset_on_work_orders",
             message=f"A work order names {asset.name}, so the asset cannot be deleted. "
+            "Mark it inactive instead.",
+        )
+    if asset.amc_plan_links(manager="all_territories").exists():
+        raise ConflictError(
+            code="asset_on_amc_plans",
+            message=f"An AMC plan covers {asset.name}, so the asset cannot be deleted. "
             "Mark it inactive instead.",
         )
     asset.delete()
@@ -1485,6 +1502,328 @@ def delete_appointment(*, appointment_id: uuid.UUID | str, actor_user_id: uuid.U
             "Cancel it instead of deleting it.",
         )
     appointment.delete()
+
+# ============================================================================
+# AMC plans (Zoho FSM's Scheduled Maintenance; the owner, 2026-12-04)
+# ============================================================================
+
+
+def add_months(day: datetime.date, months: int) -> datetime.date:
+    """`day` moved on by whole months, clamped to the month's end (31 Jan + 1 = 28/29 Feb)."""
+    index = day.month - 1 + months
+    year, month = day.year + index // 12, index % 12 + 1
+    last = calendar.monthrange(year, month)[1]
+    return day.replace(year=year, month=month, day=min(day.day, last))
+
+
+def amc_visit_dates(
+    start: datetime.date, end: datetime.date, frequency: str
+) -> list[datetime.date]:
+    """
+    THE PLANNED VISITS (the owner, 2026-12-04): the first on the start date, then
+    one every `frequency` months while still inside the period (both ends
+    included). Each date is counted FROM THE START, so a day clamped in a short
+    month does not drift (31 Jan, 28 Feb, 31 Mar -- not 28 Mar).
+    """
+    step = AMC_FREQUENCY_MONTHS[frequency]
+    dates = []
+    while (due := add_months(start, step * len(dates))) <= end:
+        dates.append(due)
+    return dates
+
+
+def amc_plan_state(plan: AmcPlan, today: datetime.date | None = None) -> str:
+    """
+    What lists show (2026-12-04), worked out, never stored: CANCELLED; else
+    UPCOMING before its start, EXPIRED after its end, ACTIVE in between -- on
+    India's date, as a quote's validity is.
+    """
+    if plan.status == AmcPlanStatus.CANCELLED:
+        return "CANCELLED"
+    today = today or quote_today()
+    if today < plan.start_date:
+        return "UPCOMING"
+    if today > plan.end_date:
+        return "EXPIRED"
+    return "ACTIVE"
+
+
+def _get_amc_plan(plan_id: uuid.UUID | str) -> AmcPlan:
+    """A plan the person may see; another territory's or a colleague's is not found."""
+    plan = AmcPlan.objects.filter(id=plan_id).first()
+    if plan is None:
+        raise not_found("AMC plan")
+    return plan
+
+
+def _amc_assets(customer: Customer, asset_ids) -> list[Asset]:
+    """
+    ONE OR MORE OF THE CUSTOMER'S ACTIVE ASSETS (the owner: several per plan).
+    Their rows are locked first, so two plans saved at once for one machine
+    queue up and the second sees the first (`_assert_no_double_cover`).
+    """
+    ids = [str(a) for a in asset_ids or ()]
+    if not ids:
+        raise InvalidInputError(message="Pick the assets the AMC covers (at least one).")
+    list(Asset.all_territories.select_for_update().filter(id__in=ids).values_list("id", flat=True))
+    assets = _request_assets(ids)
+    _assert_assets_belong(assets, customer, None)
+    return assets
+
+
+def _assert_no_double_cover(
+    assets: list[Asset],
+    start: datetime.date,
+    end: datetime.date,
+    *,
+    exclude_plan_id: uuid.UUID | None = None,
+) -> None:
+    """
+    NO DOUBLE COVER (the owner, 2026-12-04): an asset is in at most one live
+    (not cancelled) plan on any day. Checked across EVERY plan
+    (`all_territories`), seen or not -- but a plan the person may not see is
+    not named.
+    """
+    clash = (
+        AmcPlanAsset.all_territories.filter(
+            asset__in=assets,
+            plan__status=AmcPlanStatus.ACTIVE,
+            plan__start_date__lte=end,
+            plan__end_date__gte=start,
+        )
+        .exclude(plan_id=exclude_plan_id)
+        .select_related("plan", "asset")
+        .first()
+    )
+    if clash is None:
+        return
+    seen = AmcPlan.objects.filter(id=clash.plan_id).exists()
+    which = (
+        f"AMC plan {clash.plan.amc_no} "
+        f"({clash.plan.start_date:%d %b %Y} to {clash.plan.end_date:%d %b %Y})"
+        if seen
+        else "another AMC plan"
+    )
+    raise ConflictError(
+        code="asset_already_under_amc",
+        message=f"{clash.asset.name} is already under {which} for part of that period. "
+        "A renewal starts after the old plan ends.",
+    )
+
+
+def _set_amc_fields(plan: AmcPlan, fields: dict) -> None:
+    """Type, period, frequency and notes, as given; the period must be whole."""
+    for key, choices in (("amc_type", AmcType), ("frequency", AmcFrequency)):
+        if key in fields:
+            if fields[key] not in choices.values:
+                raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {fields[key]}.")
+            setattr(plan, key, fields[key])
+    for key in ("start_date", "end_date"):
+        if key in fields:
+            setattr(plan, key, fields[key] or None)
+    if "notes" in fields:
+        plan.notes = (fields["notes"] or "").strip()
+    if not plan.start_date or not plan.end_date:
+        raise InvalidInputError(message="Give the AMC's start and end dates.")
+    if plan.end_date < plan.start_date:
+        raise InvalidInputError(message="The AMC cannot end before it starts.")
+
+
+def _write_amc_items(plan: AmcPlan, items, actor_user_id) -> None:
+    """
+    THE SERVICES AND PARTS EACH VISIT DOES become exactly `items`: every line an
+    item (as a work order's), its name the item's, the description an optional
+    note, a quantity of at least 1. No prices.
+    """
+    plan.items.all().delete()
+    for index, item in enumerate(items or ()):
+        product = (
+            ProductCatalog.objects.filter(id=item.get("product_id"), is_active=True).first()
+            if item.get("product_id")
+            else None
+        )
+        if product is None:
+            raise InvalidInputError(message=f"Line {index + 1}: pick an item.")
+        quantity = int(item.get("quantity") or 0)
+        if quantity < 1:
+            raise InvalidInputError(message=f"Line {index + 1}: the quantity is at least 1.")
+        AmcPlanItem.objects.create(
+            plan=plan,
+            product=product,
+            item_name=product.name[:255],
+            description=(item.get("description") or "").strip()[:500],
+            quantity=quantity,
+            created_by_user_id=actor_user_id,
+        )
+
+
+def _redraw_visits(plan: AmcPlan, actor_user_id) -> None:
+    """
+    THE PLANNED VISITS, worked out again from the period and frequency. Only
+    PLANNED ones are redrawn; a Done or Skipped visit stays as it was (a date
+    already kept is not planned twice). Every visit is then numbered 1, 2, ...
+    by date.
+    """
+    plan.visits.filter(status=AmcVisitStatus.PLANNED).delete()
+    kept = list(plan.visits.all())
+    kept_dates = {visit.due_date for visit in kept}
+    # Out of the way of the numbering below (`visit_no` is unique per plan).
+    for offset, visit in enumerate(kept):
+        visit.visit_no = 100_000 + offset
+        visit.save(update_fields=["visit_no"])
+    new = [
+        AmcPlanVisit(plan=plan, due_date=due, created_by_user_id=actor_user_id)
+        for due in amc_visit_dates(plan.start_date, plan.end_date, plan.frequency)
+        if due not in kept_dates
+    ]
+    for number, visit in enumerate(sorted(kept + new, key=lambda v: v.due_date), start=1):
+        visit.visit_no = number
+        visit.save()
+
+
+@tenant_atomic
+def create_amc_plan(
+    *,
+    territory_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    customer_id: uuid.UUID | str | None = None,
+    asset_ids=(),
+    items=(),
+    **fields,
+) -> AmcPlan:
+    """
+    NEW AMC PLAN (the owner, 2026-12-04): a customer, one or more of its active
+    assets, the type, the period, the frequency, the services per visit. The
+    period may start in the past (a contract signed before it is entered). Its
+    visits are worked out at once. Refused while any of the assets is under
+    another live plan for part of the period.
+    """
+    customer, _ = _asset_party(customer_id, None, missing="Choose the customer the AMC is with.")
+    assets = _amc_assets(customer, asset_ids)
+    plan = AmcPlan(territory_id=territory_id, customer=customer, created_by_user_id=actor_user_id)
+    _set_amc_fields(plan, fields)
+    _assert_no_double_cover(assets, plan.start_date, plan.end_date)
+    plan.amc_no = next_number(AmcPlan, "amc_no", "AMC", territory_id)
+    plan.history = [_history_entry(actor_user_id=actor_user_id, to=AmcPlanStatus.ACTIVE)]
+    plan.save()
+    for asset in assets:
+        AmcPlanAsset.objects.create(plan=plan, asset=asset, created_by_user_id=actor_user_id)
+    _write_amc_items(plan, items, actor_user_id)
+    _redraw_visits(plan, actor_user_id)
+    return plan
+
+
+@tenant_atomic
+def update_amc_plan(
+    *, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, items=None, **fields
+) -> AmcPlan:
+    """
+    Edit a live plan; a cancelled one is read only until restored. Only the keys
+    given change. THE CUSTOMER IS FIXED once the plan is made (409
+    `customer_locked`). A new period, frequency or asset list re-checks double
+    cover; a new period or frequency redraws the Planned visits.
+    """
+    plan = _get_amc_plan(plan_id)
+    if plan.status == AmcPlanStatus.CANCELLED:
+        raise ConflictError(
+            code="amc_plan_cancelled",
+            message=f"{plan.amc_no} is cancelled. Restore it to change it.",
+        )
+    if "customer_id" in fields and str(fields.pop("customer_id")) != str(plan.customer_id):
+        raise ConflictError(
+            code="customer_locked",
+            message=f"{plan.amc_no} is with {plan.customer.name}; its customer cannot change.",
+        )
+    before = (plan.start_date, plan.end_date, plan.frequency)
+    _set_amc_fields(plan, fields)
+    if "asset_ids" in fields:
+        assets = _amc_assets(plan.customer, fields["asset_ids"])
+    else:
+        assets = [link.asset for link in plan.plan_assets.select_related("asset")]
+    _assert_no_double_cover(assets, plan.start_date, plan.end_date, exclude_plan_id=plan.id)
+    plan.updated_by_user_id = actor_user_id
+    plan.save()
+    if "asset_ids" in fields:
+        keep = {asset.id for asset in assets}
+        plan.plan_assets.exclude(asset_id__in=keep).delete()
+        have = set(plan.plan_assets.values_list("asset_id", flat=True))
+        for asset in assets:
+            if asset.id not in have:
+                AmcPlanAsset.objects.create(
+                    plan=plan, asset=asset, created_by_user_id=actor_user_id
+                )
+    if items is not None:
+        _write_amc_items(plan, items, actor_user_id)
+    if (plan.start_date, plan.end_date, plan.frequency) != before:
+        _redraw_visits(plan, actor_user_id)
+    return plan
+
+
+@tenant_atomic
+def cancel_amc_plan(
+    *, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, reason: str = ""
+) -> AmcPlan:
+    """Cancel a live plan, with a reason. Its assets are then free for another plan."""
+    plan = _get_amc_plan(plan_id)
+    if plan.status == AmcPlanStatus.CANCELLED:
+        raise ConflictError(
+            code="amc_plan_cancelled", message=f"{plan.amc_no} is already cancelled."
+        )
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the AMC plan is cancelled.")
+    plan.status = AmcPlanStatus.CANCELLED
+    plan.cancelled_at = timezone.now()
+    plan.cancel_reason = reason
+    plan.history = [
+        *plan.history,
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=AmcPlanStatus.CANCELLED,
+            from_=AmcPlanStatus.ACTIVE,
+            reason=reason,
+        ),
+    ]
+    plan.updated_by_user_id = actor_user_id
+    plan.save()
+    return plan
+
+
+@tenant_atomic
+def restore_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> AmcPlan:
+    """Take a cancelled plan back -- refused if another plan now covers one of its assets."""
+    plan = _get_amc_plan(plan_id)
+    if plan.status != AmcPlanStatus.CANCELLED:
+        raise ConflictError(code="amc_plan_not_cancelled", message=f"{plan.amc_no} is live.")
+    assets = list(
+        Asset.all_territories.select_for_update().filter(amc_plan_links__plan=plan)
+    )
+    _assert_no_double_cover(assets, plan.start_date, plan.end_date, exclude_plan_id=plan.id)
+    plan.status = AmcPlanStatus.ACTIVE
+    plan.cancelled_at = None
+    plan.cancel_reason = ""
+    plan.history = [
+        *plan.history,
+        _history_entry(
+            actor_user_id=actor_user_id, to=AmcPlanStatus.ACTIVE, from_=AmcPlanStatus.CANCELLED
+        ),
+    ]
+    plan.updated_by_user_id = actor_user_id
+    plan.save()
+    return plan
+
+
+@tenant_atomic
+def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
+    """Delete a plan made by mistake -- refused once a visit is done (cancel it instead)."""
+    plan = _get_amc_plan(plan_id)
+    if plan.visits.filter(status=AmcVisitStatus.DONE).exists():
+        raise ConflictError(
+            code="amc_plan_has_visits_done",
+            message=f"A visit of {plan.amc_no} is done, so it cannot be deleted. "
+            "Cancel it instead.",
+        )
+    plan.delete()
 
 
 @tenant_atomic

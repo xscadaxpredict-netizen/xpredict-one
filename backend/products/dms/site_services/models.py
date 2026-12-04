@@ -1,6 +1,6 @@
 """
-Site Services models: Asset, ServiceRequest, WorkOrder, ServiceSchedule, ServiceReport,
-ReportAttachment, WaterReport, Complaint.
+Site Services models: Asset, ServiceRequest, WorkOrder, ServiceAppointment, AmcPlan,
+ServiceSchedule, ServiceReport, ReportAttachment, WaterReport, Complaint.
 
 `Asset` is the new base for Services (the owner, 2026-12-01, after Zoho FSM):
 one installed machine. The older models still hang off `ConfirmedSite`; each is
@@ -609,6 +609,212 @@ class ServiceAppointmentLine(TerritoryScopedModel):
 
     def __str__(self) -> str:
         return f"{self.appointment_id} -> {self.work_order_item_id}"
+
+
+# ============================================================================
+# AMC plans (Zoho FSM's Scheduled Maintenance; the owner, 2026-12-04)
+# ============================================================================
+
+
+class AmcType(models.TextChoices):
+    """The same two kinds as an AMC sales order (`dms_sales.AmcType`)."""
+
+    COMPREHENSIVE = "COMPREHENSIVE", "Comprehensive"
+    NON_COMPREHENSIVE = "NON_COMPREHENSIVE", "Non-Comprehensive"
+
+
+class AmcFrequency(models.TextChoices):
+    """
+    HOW OFTEN A VISIT IS DUE (the owner, 2026-12-04): a fixed choice, not free
+    text, so the visits can be worked out. `AMC_FREQUENCY_MONTHS` says how many
+    months apart.
+    """
+
+    MONTHLY = "MONTHLY", "Monthly"
+    EVERY_2_MONTHS = "EVERY_2_MONTHS", "Every 2 months"
+    QUARTERLY = "QUARTERLY", "Quarterly"
+    EVERY_4_MONTHS = "EVERY_4_MONTHS", "Every 4 months"
+    HALF_YEARLY = "HALF_YEARLY", "Half-yearly"
+    YEARLY = "YEARLY", "Yearly"
+
+
+AMC_FREQUENCY_MONTHS: dict[str, int] = {
+    AmcFrequency.MONTHLY: 1,
+    AmcFrequency.EVERY_2_MONTHS: 2,
+    AmcFrequency.QUARTERLY: 3,
+    AmcFrequency.EVERY_4_MONTHS: 4,
+    AmcFrequency.HALF_YEARLY: 6,
+    AmcFrequency.YEARLY: 12,
+}
+
+
+class AmcPlanStatus(models.TextChoices):
+    """
+    STORED: Active or Cancelled (with a reason). What lists show -- Upcoming /
+    Active / Expired / Cancelled -- is worked out from the period on India's
+    date (`amc_plan_state()`), never stored, as a quote's Expired is.
+    """
+
+    ACTIVE = "ACTIVE", "Active"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class AmcPlan(TerritoryScopedModel):
+    """
+    AN AMC PLAN (Zoho FSM's Scheduled Maintenance; the owner, 2026-12-04): one
+    maintenance contract with a customer, so an ASSET can say whether it is under
+    AMC, of which kind, for what period and how often it is serviced.
+
+    - `amc_no` AMC/<code>/<FY>/<NNNN>, given at creation, never changed;
+    - the CUSTOMER (required, fixed once made) and ONE OR MORE OF ITS ACTIVE
+      ASSETS (`AmcPlanAsset`; the owner: several assets per plan);
+    - the AMC TYPE (Comprehensive / Non-Comprehensive);
+    - the PERIOD (start and end, both days included) and the FREQUENCY;
+    - the SERVICES PER VISIT (`AmcPlanItem`, optional): what each visit's work
+      order will carry (step 4);
+    - the PLANNED VISITS (`AmcPlanVisit`), worked out from period and frequency;
+    - status Active / Cancelled with a reason, and a history.
+
+    NO DOUBLE COVER: an asset is in at most one live (not cancelled) plan for
+    any day -- a renewal is a new plan starting after the old one ends.
+
+    Filed and seen like a work order: at the creator's place, the creator's
+    record, inside the territory wall.
+    """
+
+    home_kinds = DEALERSHIP_RECORD
+
+    amc_no = models.CharField(max_length=50, unique=True)
+    customer = models.ForeignKey(
+        "dms_sales.Customer",
+        on_delete=models.PROTECT,
+        related_name="amc_plans",
+    )
+    amc_type = models.CharField(
+        max_length=20, choices=AmcType.choices, default=AmcType.COMPREHENSIVE
+    )
+    start_date = models.DateField()
+    end_date = models.DateField()
+    frequency = models.CharField(
+        max_length=20, choices=AmcFrequency.choices, default=AmcFrequency.QUARTERLY
+    )
+    notes = models.TextField(blank=True, default="")
+
+    status = models.CharField(
+        max_length=10, choices=AmcPlanStatus.choices, default=AmcPlanStatus.ACTIVE
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.TextField(blank=True, default="")
+    # WHAT HAPPENED TO IT, oldest first, as on a work order. Written only by services.
+    history = models.JSONField(default=list, blank=True)
+
+    people_fields = ("created_by_user_id",)
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "end_date"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(end_date__gte=models.F("start_date")),
+                name="amc_plan_ends_after_it_starts",
+            ),
+        ]
+
+    @property
+    def party_name(self) -> str:
+        return self.customer.name
+
+    def __str__(self) -> str:
+        return f"{self.amc_no} {self.customer_id}"
+
+
+class AmcPlanAsset(TerritoryScopedModel):
+    """One asset a plan covers. PROTECT: `delete_asset()` refuses first, by name."""
+
+    home_follows = ("plan",)
+
+    plan = models.ForeignKey(AmcPlan, on_delete=models.CASCADE, related_name="plan_assets")
+    asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="amc_plan_links")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["plan", "asset"], name="uq_amc_plan_asset"),
+        ]
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.plan_id} -> {self.asset_id}"
+
+
+class AmcPlanItem(TerritoryScopedModel):
+    """
+    A SERVICE OR PART EACH VISIT DOES (2026-12-04): an item and a quantity, the
+    item's name kept on the line. No price -- the AMC is sold on its sales
+    order; the visit's work order (step 4) copies these lines.
+    """
+
+    home_follows = ("plan",)
+
+    plan = models.ForeignKey(AmcPlan, on_delete=models.CASCADE, related_name="items")
+    product = models.ForeignKey(
+        "dms_sales.ProductCatalog",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="amc_plan_items",
+    )
+    item_name = models.CharField(max_length=255, blank=True, default="")
+    description = models.CharField(max_length=500, blank=True, default="")
+    quantity = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return self.item_name or self.description
+
+
+class AmcVisitStatus(models.TextChoices):
+    """
+    PLANNED until its work order is made (step 4); DONE when that work order
+    completes; SKIPPED by hand. Only Planned visits are redrawn when the plan's
+    period or frequency changes.
+    """
+
+    PLANNED = "PLANNED", "Planned"
+    DONE = "DONE", "Done"
+    SKIPPED = "SKIPPED", "Skipped"
+
+
+class AmcPlanVisit(TerritoryScopedModel):
+    """
+    ONE PLANNED VISIT of a plan (2026-12-04): its number in the plan (1, 2, ...,
+    by date) and the day it is due. The first is due on the start date, then one
+    every `frequency` months, while still inside the period.
+    """
+
+    home_follows = ("plan",)
+
+    plan = models.ForeignKey(AmcPlan, on_delete=models.CASCADE, related_name="visits")
+    visit_no = models.PositiveIntegerField()
+    due_date = models.DateField()
+    status = models.CharField(
+        max_length=10, choices=AmcVisitStatus.choices, default=AmcVisitStatus.PLANNED
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["plan", "visit_no"], name="uq_amc_visit_no"),
+        ]
+        ordering = ["due_date", "visit_no"]
+
+    def __str__(self) -> str:
+        return f"{self.plan_id} visit {self.visit_no} on {self.due_date}"
 
 
 # ============================================================================
