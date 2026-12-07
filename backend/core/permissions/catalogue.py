@@ -418,6 +418,17 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.bank_account.create", "dms", "masters", "Bank Accounts", "Add a bank account"),
     ("dms.bank_account.update", "dms", "masters", "Bank Accounts", "Edit a bank account"),
     ("dms.bank_account.delete", "dms", "masters", "Bank Accounts", "Delete a bank account"),
+    # Masters -> AMC Types (`permissions/0040`, 2026-12-07): owner only at first.
+    ("dms.amc_type.view", "dms", "masters", "AMC Types", "See the AMC types"),
+    ("dms.amc_type.create", "dms", "masters", "AMC Types", "Make an AMC type"),
+    (
+        "dms.amc_type.update",
+        "dms",
+        "masters",
+        "AMC Types",
+        "Edit an AMC type, its clauses and documents",
+    ),
+    ("dms.amc_type.delete", "dms", "masters", "AMC Types", "Delete an AMC type no plan is on"),
     # --- CRM ----------------------------------------------------------------
     #
     # ONE PERMISSION, deliberately. CRM is built after DMS ships, and designing
@@ -483,6 +494,10 @@ _OWNER_ONLY = [
     "dms.bank_account.create",
     "dms.bank_account.update",
     "dms.bank_account.delete",
+    "dms.amc_type.view",
+    "dms.amc_type.create",
+    "dms.amc_type.update",
+    "dms.amc_type.delete",
     "dms.asset.view",
     "dms.asset.create",
     "dms.asset.update",

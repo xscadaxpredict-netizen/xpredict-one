@@ -78,7 +78,13 @@ export const DMS_TREE: AppModule[] = [
       { code: "position_and_sharing", tabs: ["position", "sharing"] },
     ],
   },
-  { code: "masters", sub_modules: [{ code: "bank_account", tabs: [] }] },
+  {
+    code: "masters",
+    sub_modules: [
+      { code: "bank_account", tabs: [] },
+      { code: "amc_type", tabs: [] },
+    ],
+  },
   ...modulesOf("ecommerce", "service", "tech-support", "tools"),
 ];
 
@@ -178,6 +184,10 @@ export const DMS_TREE_PERMISSIONS: string[] = [
   "dms.bank_account.create",
   "dms.bank_account.update",
   "dms.bank_account.delete",
+  "dms.amc_type.view",
+  "dms.amc_type.create",
+  "dms.amc_type.update",
+  "dms.amc_type.delete",
 ];
 
 /**

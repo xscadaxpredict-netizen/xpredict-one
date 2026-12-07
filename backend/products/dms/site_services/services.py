@@ -35,9 +35,12 @@ from .models import (
     AmcFrequency,
     AmcPlan,
     AmcPlanAsset,
+    AmcPlanClause,
     AmcPlanStatus,
+    AmcPlanType,
+    AmcPlanTypeClause,
+    AmcPlanTypeDocument,
     AmcTenure,
-    AmcType,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -1657,15 +1660,15 @@ def _assert_no_double_cover(
 
 def _set_amc_fields(plan: AmcPlan, fields: dict) -> None:
     """
-    Type, start, tenure and notes, as given. THE END DATE IS NEVER
+    Start, tenure and notes, as given. THE END DATE IS NEVER
     TAKEN FROM THE CALLER (the owner, 2026-12-04): it is worked out from the
     start and the tenure (`amc_end_date()`); an `end_date` sent is ignored.
+    The type is `_set_amc_type()`'s.
     """
-    for key, choices in (("amc_type", AmcType), ("tenure_months", AmcTenure)):
-        if key in fields:
-            if fields[key] not in choices.values:
-                raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {fields[key]}.")
-            setattr(plan, key, fields[key])
+    if "tenure_months" in fields:
+        if fields["tenure_months"] not in AmcTenure.values:
+            raise InvalidInputError(message=f"Unknown tenure months: {fields['tenure_months']}.")
+        plan.tenure_months = fields["tenure_months"]
     if "start_date" in fields:
         plan.start_date = fields["start_date"] or None
     if "notes" in fields:
@@ -1675,6 +1678,43 @@ def _set_amc_fields(plan: AmcPlan, fields: dict) -> None:
     plan.end_date = amc_end_date(plan.start_date, plan.tenure_months)
 
 
+def _clean_clauses(clauses) -> list[str]:
+    """Clauses as sent: each stripped, empty ones dropped, in the order given."""
+    return [text for text in ((c or "").strip() for c in clauses or ()) if text]
+
+
+def _write_plan_clauses(plan: AmcPlan, clauses: list[str], actor_user_id) -> None:
+    """The plan's clauses become exactly these, in this order."""
+    AmcPlanClause.all_territories.filter(plan=plan).delete()
+    for position, text in enumerate(clauses, start=1):
+        AmcPlanClause.objects.create(
+            plan=plan, text=text, position=position, created_by_user_id=actor_user_id
+        )
+
+
+def _set_amc_type(plan: AmcPlan, plan_type_id) -> bool:
+    """
+    THE PLAN'S TYPE (the organisation's own, 2026-12-07): an ACTIVE type when
+    picked; a plan may keep an inactive one it already has. Says whether it
+    changed (a new type brings its clauses unless clauses are sent).
+    """
+    if not plan_type_id:
+        raise InvalidInputError(message="Choose the AMC type.")
+    if plan.plan_type_id and str(plan.plan_type_id) == str(plan_type_id):
+        return False
+    plan_type = AmcPlanType.objects.filter(id=plan_type_id).first()
+    if plan_type is None:
+        raise InvalidInputError(message="That AMC type no longer exists. Pick it again.")
+    if not plan_type.is_active:
+        raise InvalidInputError(message=f"The AMC type {plan_type.name} is inactive.")
+    plan.plan_type = plan_type
+    return True
+
+
+def _type_clauses(plan_type: AmcPlanType) -> list[str]:
+    return list(plan_type.clauses.order_by("position", "created_at").values_list("text", flat=True))
+
+
 @tenant_atomic
 def create_amc_plan(
     *,
@@ -1682,6 +1722,8 @@ def create_amc_plan(
     actor_user_id: uuid.UUID,
     customer_id: uuid.UUID | str | None = None,
     asset_ids=(),
+    plan_type_id: uuid.UUID | str | None = None,
+    clauses=None,
     **fields,
 ) -> AmcPlan:
     """
@@ -1695,6 +1737,7 @@ def create_amc_plan(
     customer, _ = _asset_party(customer_id, None, missing="Choose the customer the AMC is with.")
     assets = _amc_assets(customer, asset_ids)
     plan = AmcPlan(territory_id=territory_id, customer=customer, created_by_user_id=actor_user_id)
+    _set_amc_type(plan, plan_type_id)
     _set_amc_fields(plan, fields)
     _assert_no_double_cover(assets, plan.start_date, plan.end_date)
     plan.amc_no = next_number(AmcPlan, "amc_no", "AMC", territory_id)
@@ -1702,6 +1745,13 @@ def create_amc_plan(
     plan.save()
     for asset in assets:
         AmcPlanAsset.objects.create(plan=plan, asset=asset, created_by_user_id=actor_user_id)
+    # THE TYPE'S CLAUSES ARE COPIED ONTO THE PLAN (2026-12-07), unless the form
+    # sent its own (edited from them).
+    _write_plan_clauses(
+        plan,
+        _clean_clauses(clauses) if clauses is not None else _type_clauses(plan.plan_type),
+        actor_user_id,
+    )
     return plan
 
 
@@ -1751,6 +1801,9 @@ def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fie
             code="customer_locked",
             message=f"{plan.amc_no} is with {plan.customer.name}; its customer cannot change.",
         )
+    type_changed = (
+        _set_amc_type(plan, fields["plan_type_id"]) if "plan_type_id" in fields else False
+    )
     _set_amc_fields(plan, fields)
     if "asset_ids" in fields:
         assets = _amc_assets(plan.customer, fields["asset_ids"])
@@ -1769,6 +1822,11 @@ def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fie
                 AmcPlanAsset.objects.create(
                     plan=plan, asset=asset, created_by_user_id=actor_user_id
                 )
+    # Clauses sent replace the plan's; a NEW TYPE with none sent brings its own.
+    if fields.get("clauses") is not None:
+        _write_plan_clauses(plan, _clean_clauses(fields["clauses"]), actor_user_id)
+    elif type_changed:
+        _write_plan_clauses(plan, _type_clauses(plan.plan_type), actor_user_id)
     return plan
 
 
@@ -1841,6 +1899,125 @@ def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
             "deleting it.",
         )
     plan.delete()
+
+
+# ============================================================================
+# AMC types -- the organisation's own (DMS settings -> Masters, 2026-12-07)
+# ============================================================================
+
+
+def _get_amc_type(type_id: uuid.UUID | str) -> AmcPlanType:
+    plan_type = AmcPlanType.objects.filter(id=type_id).first()
+    if plan_type is None:
+        raise not_found("AMC type")
+    return plan_type
+
+
+def _set_amc_type_fields(plan_type: AmcPlanType, fields: dict) -> None:
+    """Name (required, unique in the organisation), description, covers parts."""
+    if "name" in fields:
+        plan_type.name = (fields["name"] or "").strip()[:100]
+    if "description" in fields:
+        plan_type.description = (fields["description"] or "").strip()[:255]
+    if "covers_parts" in fields:
+        plan_type.covers_parts = bool(fields["covers_parts"])
+    if not plan_type.name:
+        raise InvalidInputError(message="Give the AMC type a name.")
+    taken = AmcPlanType.objects.filter(name__iexact=plan_type.name).exclude(id=plan_type.id)
+    if taken.exists():
+        raise ConflictError(
+            code="amc_type_name_taken",
+            message=f"There is already an AMC type called {plan_type.name}.",
+        )
+
+
+def _write_type_clauses(plan_type: AmcPlanType, clauses: list[str], actor_user_id) -> None:
+    """The type's clauses become exactly these, in this order. Plans keep their own copies."""
+    AmcPlanTypeClause.objects.filter(plan_type=plan_type).delete()
+    for position, text in enumerate(clauses, start=1):
+        AmcPlanTypeClause.objects.create(
+            plan_type=plan_type, text=text, position=position, created_by_user_id=actor_user_id
+        )
+
+
+@tenant_atomic
+def create_amc_type(*, actor_user_id: uuid.UUID, clauses=(), **fields) -> AmcPlanType:
+    """
+    NEW AMC TYPE (the owner, 2026-12-07): a name, a description, whether it
+    covers parts, and its clauses in order. Documents are added to it after.
+    """
+    plan_type = AmcPlanType(created_by_user_id=actor_user_id)
+    _set_amc_type_fields(plan_type, fields)
+    plan_type.save()
+    _write_type_clauses(plan_type, _clean_clauses(clauses), actor_user_id)
+    return plan_type
+
+
+@tenant_atomic
+def update_amc_type(
+    *, type_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+) -> AmcPlanType:
+    """
+    Edit a type; only the keys given change. `clauses` replaces its list --
+    PLANS ALREADY MADE KEEP THE CLAUSES THEY WERE MADE WITH. `is_active` makes
+    it offered (or not) on new plans; plans already on it keep it.
+    """
+    plan_type = _get_amc_type(type_id)
+    _set_amc_type_fields(plan_type, fields)
+    if "is_active" in fields:
+        plan_type.is_active = bool(fields["is_active"])
+    plan_type.updated_by_user_id = actor_user_id
+    plan_type.save()
+    if fields.get("clauses") is not None:
+        _write_type_clauses(plan_type, _clean_clauses(fields["clauses"]), actor_user_id)
+    return plan_type
+
+
+@tenant_atomic
+def delete_amc_type(*, type_id: uuid.UUID | str) -> None:
+    """
+    Delete a type made by mistake -- refused while ANY plan is on it (every
+    territory's, seen or not): make it inactive instead.
+    """
+    plan_type = _get_amc_type(type_id)
+    in_use = AmcPlan.all_territories.filter(plan_type=plan_type).count()
+    if in_use:
+        raise ConflictError(
+            code="amc_type_in_use",
+            message=f"{in_use} AMC plan{'s are' if in_use != 1 else ' is'} on {plan_type.name}, "
+            "so it cannot be deleted. Make it inactive instead.",
+        )
+    for document in plan_type.documents.all():
+        document.file.delete(save=False)
+    plan_type.delete()
+
+
+@tenant_atomic
+def add_amc_type_document(
+    *, type_id: uuid.UUID | str, actor_user_id: uuid.UUID, file, title: str = ""
+) -> AmcPlanTypeDocument:
+    """
+    A document for a type: the file and a title (the file's name unless given).
+    NOTE (Q48, open): anybody with an uploaded file's address can open it today.
+    """
+    plan_type = _get_amc_type(type_id)
+    if not file:
+        raise InvalidInputError(message="Choose the file to upload.")
+    title = (title or "").strip() or getattr(file, "name", "") or "Document"
+    return AmcPlanTypeDocument.objects.create(
+        plan_type=plan_type, title=title[:255], file=file, created_by_user_id=actor_user_id
+    )
+
+
+@tenant_atomic
+def delete_amc_type_document(*, type_id: uuid.UUID | str, document_id: uuid.UUID | str) -> None:
+    """Take a document off a type, and its file with it."""
+    plan_type = _get_amc_type(type_id)
+    document = plan_type.documents.filter(id=document_id).first()
+    if document is None:
+        raise not_found("Document")
+    document.file.delete(save=False)
+    document.delete()
 
 
 # ============================================================================

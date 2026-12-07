@@ -27,7 +27,7 @@ import type { Asset } from "./api/assets";
 import { useAssets, useDeleteAsset } from "./hooks/useAssets";
 import { AssetPanel } from "./AssetPanel";
 import { ASSET_STATUS_LABEL, warrantyWord } from "./assetWords";
-import { AMC_TYPE_LABEL, amcCoverLine } from "../amc-plans/amcPlanWords";
+import { amcCoverLine } from "../amc-plans/amcPlanWords";
 import { assetFormPath, assetsPath } from "./assetFormPath";
 import styles from "./Assets.module.css";
 
@@ -319,7 +319,7 @@ function AssetRow({
       <td>
         {asset.amc ? (
           <div className={listStyles.stack}>
-            <span>{AMC_TYPE_LABEL[asset.amc.amc_type]}</span>
+            <span>{asset.amc.plan_type.name}</span>
             <span className={`${listStyles.sub} ${styles.nowrap}`}>{amcCoverLine(asset.amc)}</span>
           </div>
         ) : (

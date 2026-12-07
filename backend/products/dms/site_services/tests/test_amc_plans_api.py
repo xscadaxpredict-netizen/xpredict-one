@@ -27,6 +27,7 @@ from core.organizations.services import add_position
 from core.permissions.models import AppCode, Role
 from products.dms.sales.models import Customer, ItemType, ProductCatalog, quote_today
 from products.dms.site_services import services
+from products.dms.site_services.tests.test_amc_plans import amc_type
 from products.dms.site_services.tests.test_requests_api import (
     _as,
     _org,
@@ -96,6 +97,8 @@ def world():
             "peenya": machine("Narang RO - Peenya", narang),
             "hosur": machine("Narang RO - Hosur", narang),
             "ravis": machine("Ravi's RO", walk_in),
+            "comprehensive": amc_type("Comprehensive"),
+            "labour_only": amc_type("Non-Comprehensive"),
         }
 
     base = f"/api/v1/orgs/{org.slug}/dms/site-services"
@@ -111,7 +114,7 @@ def _make(world, user=None, **body):
     data = {
         "customer_id": str(world["narang"].id),
         "asset_ids": [str(world["peenya"].id), str(world["hosur"].id)],
-        "amc_type": "COMPREHENSIVE",
+        "plan_type_id": str(world["comprehensive"].id),
         "start_date": _iso(TODAY),
         "tenure_months": 12,
     }
@@ -134,8 +137,8 @@ class TestMakingOne:
         assert body["amc_no"].startswith("AMC/DLA/")
         assert body["customer"]["name"] == "Narang Plastics"
         assert [a["name"] for a in body["assets"]] == ["Narang RO - Peenya", "Narang RO - Hosur"]
-        assert (body["amc_type"], body["tenure_months"], body["state"]) == (
-            "COMPREHENSIVE",
+        assert (body["plan_type"]["name"], body["tenure_months"], body["state"]) == (
+            "Comprehensive",
             12,
             "ACTIVE",
         )
@@ -235,13 +238,17 @@ class TestTheAssetSaysItsAmc:
         return _as(user).get(f"{world['assets']}/{world[name].id}/").json()
 
     def test_type_and_period(self, world):
-        made = _make(world, amc_type="NON_COMPREHENSIVE").json()
+        made = _make(world, plan_type_id=str(world["labour_only"].id)).json()
 
         amc = self._asset(world, world["planner_a"], "peenya")["amc"]
         assert amc == {
             "plan": {"id": made["id"], "amc_no": made["amc_no"]},
             "state": "ACTIVE",
-            "amc_type": "NON_COMPREHENSIVE",
+            "plan_type": {
+                "id": str(world["labour_only"].id),
+                "name": "Non-Comprehensive",
+                "covers_parts": False,
+            },
             "start_date": made["start_date"],
             "end_date": made["end_date"],
         }

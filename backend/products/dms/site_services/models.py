@@ -20,7 +20,7 @@ from decimal import Decimal
 from django.db import models
 
 from products.dms.homes import DEALERSHIP_RECORD
-from shared.base_models import PeopleScopedManager, TerritoryScopedModel
+from shared.base_models import BaseModel, PeopleScopedManager, TerritoryScopedModel
 
 # ============================================================================
 # Asset -- one installed machine (Services, 2026-12-01)
@@ -647,11 +647,75 @@ class ServiceAppointmentLine(TerritoryScopedModel):
 # ============================================================================
 
 
-class AmcType(models.TextChoices):
-    """The same two kinds as an AMC sales order (`dms_sales.AmcType`)."""
+class AmcPlanType(BaseModel):
+    """
+    AN AMC TYPE -- THE ORGANISATION'S OWN (the owner, 2026-12-07: "what if users
+    want a new type with defined clauses and documents?"), managed in DMS
+    settings -> Masters -> AMC Types. One copy per organisation, read by every
+    territory (a `BaseModel`, like the other masters).
 
-    COMPREHENSIVE = "COMPREHENSIVE", "Comprehensive"
-    NON_COMPREHENSIVE = "NON_COMPREHENSIVE", "Non-Comprehensive"
+    - a name (unique) and a short description;
+    - COVERS PARTS: what "Comprehensive" really means -- whether a visit's
+      parts are part of the contract (later billing reads it);
+    - CLAUSES (`AmcPlanTypeClause`, in order): COPIED onto each plan when it is
+      made, so a signed plan never changes when the type is edited later;
+    - DOCUMENTS (`AmcPlanTypeDocument`): the terms PDF, a brochure, a rate
+      card -- read from the type, not copied;
+    - Active / Inactive: an inactive type is not offered on new plans; plans
+      already on it keep it. A type in use is never deleted.
+
+    Every organisation starts with Comprehensive (covers parts) and
+    Non-Comprehensive (does not) -- the two fixed choices this replaces.
+    """
+
+    name = models.CharField(max_length=100)
+    description = models.CharField(max_length=255, blank=True, default="")
+    covers_parts = models.BooleanField(default=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["name"], name="uq_amc_plan_type_name"),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class AmcPlanTypeClause(BaseModel):
+    """One clause of an AMC type, in order (`position`)."""
+
+    plan_type = models.ForeignKey(
+        AmcPlanType, on_delete=models.CASCADE, related_name="clauses"
+    )
+    text = models.TextField()
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.plan_type_id} #{self.position}"
+
+
+class AmcPlanTypeDocument(BaseModel):
+    """
+    A document of an AMC type: a title and the file. NOTE (Q48, open): an
+    uploaded file can be opened by anybody who has its address today.
+    """
+
+    plan_type = models.ForeignKey(
+        AmcPlanType, on_delete=models.CASCADE, related_name="documents"
+    )
+    title = models.CharField(max_length=255)
+    file = models.FileField(upload_to="site_services/amc_types/%Y/%m/")
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return self.title
 
 
 class AmcFrequency(models.TextChoices):
@@ -718,7 +782,8 @@ class AmcPlan(TerritoryScopedModel):
     - `amc_no` AMC/<code>/<FY>/<NNNN>, given at creation, never changed;
     - the CUSTOMER (required, fixed once made) and ONE OR MORE OF ITS ACTIVE
       ASSETS (`AmcPlanAsset`; the owner: several assets per plan);
-    - the AMC TYPE (Comprehensive / Non-Comprehensive);
+    - its AMC TYPE (`AmcPlanType`, the organisation's own; its clauses copied
+      onto the plan, `AmcPlanClause`);
     - the PERIOD: a start date and a TENURE (`AmcTenure`, the owner,
       2026-12-04); the end date (both days included) is WORKED OUT from them;
     - notes; status Active / Cancelled with a reason, and a history.
@@ -738,9 +803,10 @@ class AmcPlan(TerritoryScopedModel):
         on_delete=models.PROTECT,
         related_name="amc_plans",
     )
-    amc_type = models.CharField(
-        max_length=20, choices=AmcType.choices, default=AmcType.COMPREHENSIVE
-    )
+    # THE ORGANISATION'S OWN TYPE (2026-12-07; was a fixed Comprehensive /
+    # Non-Comprehensive). PROTECT: a type in use is not deleted --
+    # `delete_amc_type()` refuses first, by name.
+    plan_type = models.ForeignKey(AmcPlanType, on_delete=models.PROTECT, related_name="plans")
     start_date = models.DateField()
     tenure_months = models.PositiveSmallIntegerField(
         choices=AmcTenure.choices, default=AmcTenure.ONE_YEAR
@@ -785,6 +851,26 @@ class AmcPlan(TerritoryScopedModel):
 
     def __str__(self) -> str:
         return f"{self.amc_no} {self.customer_id}"
+
+
+class AmcPlanClause(TerritoryScopedModel):
+    """
+    One clause of a plan, in order: COPIED from its type when the plan is made
+    (or its type changes), then the plan's own -- editing the type later never
+    changes a signed plan.
+    """
+
+    home_follows = ("plan",)
+
+    plan = models.ForeignKey(AmcPlan, on_delete=models.CASCADE, related_name="clauses")
+    text = models.TextField()
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.plan_id} #{self.position}"
 
 
 class AmcPlanAsset(TerritoryScopedModel):

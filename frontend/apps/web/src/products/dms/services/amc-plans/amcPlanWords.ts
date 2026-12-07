@@ -8,12 +8,11 @@
 
 import { formatDate } from "../../shared/format/date";
 import type { AssetAmc } from "../assets/api/assets";
-import type { AmcFrequency, AmcPlanState, AmcTenure, AmcType } from "./api/amcPlans";
+import type { AmcFrequency, AmcPlanState, AmcTenure } from "./api/amcPlans";
 
-export const AMC_TYPE_LABEL: Record<AmcType, string> = {
-  COMPREHENSIVE: "Comprehensive",
-  NON_COMPREHENSIVE: "Non-Comprehensive",
-};
+/** What an AMC type covers, in a few words (the type's `covers_parts`). */
+export const coversWord = (coversParts: boolean) =>
+  coversParts ? "Labour and parts" : "Labour only";
 
 /** The tenures on offer (the owner, 2026-12-04), in the order the form lists them. */
 export const AMC_TENURES: { months: AmcTenure; label: string }[] = [

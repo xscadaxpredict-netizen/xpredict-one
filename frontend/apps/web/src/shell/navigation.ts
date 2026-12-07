@@ -359,6 +359,8 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "database",
         items: [
           { label: "Bank Accounts", path: "bank-accounts", icon: "card", module: null, search: "bank accounts" },
+          // The organisation's own AMC types, with clauses and documents (2026-12-07).
+          { label: "AMC Types", path: "amc-types", icon: "shield-check", module: null, search: "AMC types" },
           { label: "User Manuals", path: "user-manuals", icon: "book-open", module: null, search: "manuals" },
           { label: "Machine Videos", path: "machine-videos", icon: "video", module: null, search: "videos" },
           { label: "Marketing Kit", path: "marketing-kit", icon: "tag", module: null, search: "materials" },

@@ -131,7 +131,8 @@ WHOLE_DMS = [
         sub("territory"),
         sub("position_and_sharing", "position", "sharing"),
     ),
-    module("masters", sub("bank_account")),
+    # AMC Types second (`permissions/0040`, 2026-12-07).
+    module("masters", sub("bank_account"), sub("amc_type")),
     module("ecommerce"),
     module("service"),
     module("tech-support"),
@@ -293,7 +294,8 @@ class TestTheOwner:
         # 109: Services -> Service Appointments' five (`permissions/0037`, 2026-12-03).
         # 114: Services -> AMC Plans' five (`permissions/0038`, 2026-12-04).
         # 119: Services -> Scheduled Maintenance's five (`permissions/0039`, 2026-12-07).
-        assert len(dms.permissions) == 119
+        # 123: Masters -> AMC Types' four (`permissions/0040`, 2026-12-07).
+        assert len(dms.permissions) == 123
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """

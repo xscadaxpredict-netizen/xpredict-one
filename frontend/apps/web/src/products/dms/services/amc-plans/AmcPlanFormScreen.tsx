@@ -5,8 +5,12 @@
  *   Customer and assets   the customer (fixed once the plan is made), then one
  *                         or more of THEIR active assets, picked Zoho's way
  *                         (`MultiPicker`: chips in the box, the list under it)
- *   Contract              type, TENURE and start date -- the END DATE is worked
- *                         out and only shown -- and notes
+ *   Contract              the AMC TYPE (the organisation's own, 2026-12-07),
+ *                         TENURE and start date -- the END DATE is worked out
+ *                         and only shown -- and notes
+ *   Clauses               the type's clauses, filled in when the type is picked
+ *                         and changed here for this customer; the plan keeps
+ *                         its own copy
  *
  * How often each asset is serviced, its visits and what they do are SCHEDULED
  * MAINTENANCE's. The server checks all of it again -- above all NO DOUBLE
@@ -26,37 +30,31 @@ import { formatDate } from "../../shared/format/date";
 import { MultiPicker } from "../../sales/components/MultiPicker";
 import { SearchPicker } from "../../sales/components/SearchPicker";
 import type { CustomerChoice, Named } from "../assets/api/assets";
-import type { AmcPlan, AmcPlanInput, AmcTenure, AmcType } from "./api/amcPlans";
+import type { AmcPlan, AmcPlanInput, AmcTenure } from "./api/amcPlans";
+import { ClausesEditor } from "./ClausesEditor";
 import {
   useAmcAssetChoices,
   useAmcCustomerChoices,
   useAmcPlans,
+  useAmcTypeChoices,
   useCreateAmcPlan,
   useUpdateAmcPlan,
 } from "./hooks/useAmcPlans";
 import {
   AMC_TENURES,
-  AMC_TYPE_LABEL,
+  coversWord,
   amcPlanBack,
   amcPlansPath,
   tenureEnd,
 } from "./amcPlanWords";
 
-type Errors = Partial<Record<"customer" | "assets" | "period" | "form", string>>;
+type Errors = Partial<Record<"customer" | "assets" | "type" | "period" | "form", string>>;
 
 interface Fields {
-  amc_type: AmcType;
   start_date: string;
   tenure_months: AmcTenure;
   notes: string;
 }
-
-const options = <T extends string>(labels: Record<T, string>) =>
-  (Object.keys(labels) as T[]).map((value) => (
-    <option key={value} value={value}>
-      {labels[value]}
-    </option>
-  ));
 
 export function AmcPlanFormScreen() {
   const { membership } = useShellContext();
@@ -115,8 +113,30 @@ function AmcPlanForm({
   const { data: assetChoices } = useAmcAssetChoices(customer?.id ?? null);
 
   const [assetIds, setAssetIds] = useState<string[]>(existing?.assets.map((a) => a.id) ?? []);
+  // THE ORGANISATION'S OWN TYPES (2026-12-07): the active ones, plus the plan's
+  // own if it has since been made inactive (a plan may keep it).
+  const { data: typeChoices } = useAmcTypeChoices();
+  const types = useMemo(() => {
+    const offered = typeChoices ?? [];
+    const own = existing?.plan_type;
+    return own && !offered.some((t) => t.id === own.id)
+      ? [...offered, { ...own, description: "", clauses: [] }]
+      : offered;
+  }, [typeChoices, existing]);
+  const [planTypeId, setPlanTypeId] = useState(existing?.plan_type.id ?? "");
+  const pickedType = types.find((t) => t.id === planTypeId);
+  const [clauses, setClauses] = useState<string[]>(
+    existing?.clauses.map((clause) => clause.text) ?? [],
+  );
+
+  /** A newly picked type brings its clauses (the copy is then the plan's own). */
+  const pickType = (id: string) => {
+    setPlanTypeId(id);
+    setClauses(types.find((t) => t.id === id)?.clauses.map((clause) => clause.text) ?? []);
+    setErrors((current) => ({ ...current, type: undefined }));
+  };
+
   const [fields, setFields] = useState<Fields>({
-    amc_type: existing?.amc_type ?? "COMPREHENSIVE",
     start_date: existing?.start_date ?? "",
     tenure_months: existing?.tenure_months ?? 12,
     notes: existing?.notes ?? "",
@@ -155,6 +175,7 @@ function AmcPlanForm({
     const found: Errors = {};
     if (!customer) found.customer = "Choose the customer the AMC is with.";
     if (assetIds.length === 0) found.assets = "Pick the assets the AMC covers (at least one).";
+    if (!planTypeId) found.type = "Choose the AMC type.";
     if (!fields.start_date) found.period = "Give the AMC's start date.";
     setErrors(found);
     if (Object.keys(found).length > 0 || !customer) return;
@@ -162,7 +183,8 @@ function AmcPlanForm({
     // The customer is fixed once made: only a new plan sends it.
     const input: Omit<AmcPlanInput, "customer_id"> = {
       asset_ids: assetIds,
-      amc_type: fields.amc_type,
+      plan_type_id: planTypeId,
+      clauses: clauses.map((clause) => clause.trim()).filter(Boolean),
       start_date: fields.start_date,
       tenure_months: fields.tenure_months,
       notes: fields.notes.trim(),
@@ -289,16 +311,32 @@ function AmcPlanForm({
           <div className={page.pair}>
             <div className={page.field}>
               <label className={page.label} htmlFor="amc-type">
-                AMC type
+                AMC type<span className={page.required}>*</span>
               </label>
               <select
                 id="amc-type"
                 className={page.select}
-                value={fields.amc_type}
-                onChange={(event) => set("amc_type", event.target.value as AmcType)}
+                value={planTypeId}
+                aria-invalid={errors.type ? true : undefined}
+                aria-describedby="amc-type-hint"
+                onChange={(event) => pickType(event.target.value)}
               >
-                {options(AMC_TYPE_LABEL)}
+                <option value="" disabled>
+                  Choose a type
+                </option>
+                {types.map((type) => (
+                  <option key={type.id} value={type.id}>
+                    {type.is_active ? type.name : `${type.name} (inactive)`}
+                  </option>
+                ))}
               </select>
+              {fieldError("type") ?? (
+                <p id="amc-type-hint" className={page.hint}>
+                  {pickedType
+                    ? `${coversWord(pickedType.covers_parts)}.${pickedType.description ? ` ${pickedType.description}` : ""}`
+                    : "Types are managed in DMS settings → Masters → AMC Types."}
+                </p>
+              )}
             </div>
             <div className={page.field}>
               <label className={page.label} htmlFor="amc-tenure">
@@ -364,6 +402,22 @@ function AmcPlanForm({
           </div>
         </section>
 
+        {/* ---- Clauses: the type's, as changed for this customer ---- */}
+        <section className={page.card} aria-labelledby="amc-card-clauses">
+          <h2 id="amc-card-clauses" className={page.cardTitle}>
+            Clauses
+          </h2>
+          <p className={page.hint}>
+            Filled in from the AMC type when it is picked -- picking another type replaces
+            them. Changes here are this plan's only; the type is not touched.
+          </p>
+          <ClausesEditor
+            clauses={clauses}
+            onChange={setClauses}
+            idPrefix="amc-clause"
+            emptyHint={planTypeId ? "This type has no clauses. Add any for this plan." : "Pick the AMC type first."}
+          />
+        </section>
       </form>
 
       <footer className={page.footer}>

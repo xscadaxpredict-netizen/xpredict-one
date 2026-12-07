@@ -35,7 +35,8 @@ export interface Named {
 export interface AssetAmc {
   plan: { id: string; amc_no: string } | null;
   state: "ACTIVE" | "UPCOMING";
-  amc_type: "COMPREHENSIVE" | "NON_COMPREHENSIVE";
+  /** The organisation's own AMC type (2026-12-07). */
+  plan_type: { id: string; name: string; covers_parts: boolean };
   start_date: string;
   end_date: string;
 }

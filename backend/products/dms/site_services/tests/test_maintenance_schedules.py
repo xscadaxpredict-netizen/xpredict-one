@@ -43,6 +43,7 @@ from products.dms.site_services.services import (
     maintenance_dates,
     next_maintenance_date,
 )
+from products.dms.site_services.tests.test_amc_plans import amc_type
 from products.dms.site_services.tests.test_requests import (  # noqa: F401 -- fixtures
     COLLEAGUE,
     FY,
@@ -86,6 +87,7 @@ def _plan(w, asset_ids, **overrides) -> AmcPlan:
         "actor_user_id": ME,
         "customer_id": w["narang"].id,
         "asset_ids": asset_ids,
+        "plan_type_id": amc_type().id,
         "start_date": START,
         "tenure_months": 12,
     }

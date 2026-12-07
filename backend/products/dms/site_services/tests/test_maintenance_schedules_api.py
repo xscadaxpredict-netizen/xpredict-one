@@ -30,6 +30,7 @@ from core.permissions.models import AppCode, Role
 from products.dms.sales.models import Customer, ItemType, ProductCatalog, quote_today
 from products.dms.site_services import services
 from products.dms.site_services.models import WorkOrder
+from products.dms.site_services.tests.test_amc_plans import amc_type
 from products.dms.site_services.tests.test_requests_api import (
     _as,
     _org,
@@ -111,6 +112,7 @@ def world():
             return services.create_amc_plan(
                 territory_id=dealer_a.id, actor_user_id=by, customer_id=customer.id,
                 asset_ids=[a.id for a in assets], start_date=start, tenure_months=12,
+                plan_type_id=amc_type().id,
             )
 
         return {

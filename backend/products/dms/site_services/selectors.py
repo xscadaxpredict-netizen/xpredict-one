@@ -30,7 +30,9 @@ from .exceptions import not_found
 from .models import (
     AmcPlan,
     AmcPlanAsset,
+    AmcPlanClause,
     AmcPlanStatus,
+    AmcPlanType,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -82,7 +84,7 @@ def list_assets(
                 "amc_plan_links",
                 queryset=AmcPlanAsset.all_territories.filter(
                     plan__status=AmcPlanStatus.ACTIVE
-                ).select_related("plan"),
+                ).select_related("plan__plan_type"),
                 to_attr="live_amc_links",
             )
         )
@@ -131,8 +133,10 @@ def list_amc_plans(
     record (`state`).
     """
     qs = (
-        AmcPlan.objects.select_related("customer")
+        AmcPlan.objects.select_related("customer", "plan_type")
         .prefetch_related(
+            Prefetch("clauses", queryset=AmcPlanClause.all_territories.all()),
+            "plan_type__documents",
             Prefetch(
                 "plan_assets",
                 queryset=AmcPlanAsset.all_territories.select_related("asset__item"),
@@ -173,7 +177,7 @@ def asset_amc(asset: Asset, today=None) -> dict | None:
         links = list(
             AmcPlanAsset.all_territories.filter(
                 asset=asset, plan__status=AmcPlanStatus.ACTIVE
-            ).select_related("plan")
+            ).select_related("plan__plan_type")
         )
     plans = [link.plan for link in links if link.plan.end_date >= today]
     if not plans:
@@ -184,10 +188,39 @@ def asset_amc(asset: Asset, today=None) -> dict | None:
         "plan_id": str(plan.id),
         "amc_no": plan.amc_no,
         "state": "ACTIVE" if current else "UPCOMING",
-        "amc_type": plan.amc_type,
+        "plan_type": {
+            "id": str(plan.plan_type_id),
+            "name": plan.plan_type.name,
+            "covers_parts": plan.plan_type.covers_parts,
+        },
         "start_date": plan.start_date,
         "end_date": plan.end_date,
     }
+
+
+# ---------------------------------------------------------------------------
+# AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+def list_amc_types(*, active_only: bool = False) -> QuerySet[AmcPlanType]:
+    """
+    The organisation's AMC types, by name, with their clauses and documents and
+    how many plans are on each (`plan_count`, every territory's -- a count, not
+    the plans). `active_only` is the plan form's picker.
+    """
+    from django.db.models import Count
+
+    qs = AmcPlanType.objects.prefetch_related("clauses", "documents").annotate(
+        plan_count=Count("plans", distinct=True)
+    )
+    if active_only:
+        qs = qs.filter(is_active=True)
+    return qs.order_by("name")
+
+
+def get_amc_type(*, type_id: uuid.UUID | str) -> AmcPlanType | None:
+    return list_amc_types().filter(id=type_id).first()
 
 
 # ---------------------------------------------------------------------------

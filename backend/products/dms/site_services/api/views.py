@@ -31,6 +31,9 @@ from .serializers import (
     AmcPlanRecordSerializer,
     AmcPlanStatusSerializer,
     AmcPlanWriteSerializer,
+    AmcTypeDocumentWriteSerializer,
+    AmcTypeRecordSerializer,
+    AmcTypeWriteSerializer,
     AppointmentCreateSerializer,
     AppointmentRecordSerializer,
     AppointmentStatusSerializer,
@@ -906,6 +909,15 @@ class WorkOrderChoicesView(TenantAPIView):
 # ---------------------------------------------------------------------------
 
 
+def _plan_out(request: Request, record):
+    """A plan record; the request makes its type's document addresses whole."""
+    return AmcPlanRecordSerializer(record, context={"request": request}).data
+
+
+def _type_out(request: Request, record, many: bool = False):
+    return AmcTypeRecordSerializer(record, many=many, context={"request": request}).data
+
+
 class AmcPlanListView(TenantAPIView):
     """
     Services -> AMC Plans. GET: the list (`search`, `customer_id`, `asset_id`).
@@ -922,7 +934,9 @@ class AmcPlanListView(TenantAPIView):
             customer_id=params.get("customer_id") or None,
             asset_id=params.get("asset_id") or None,
         )
-        return Response(AmcPlanRecordSerializer(rows, many=True).data)
+        return Response(
+            AmcPlanRecordSerializer(rows, many=True, context={"request": request}).data
+        )
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = AmcPlanWriteSerializer(data=request.data)
@@ -933,7 +947,7 @@ class AmcPlanListView(TenantAPIView):
             **payload.validated_data,
         )
         record = selectors.get_amc_plan(plan_id=made.id)
-        return Response(AmcPlanRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+        return Response(_plan_out(request, record), status=status.HTTP_201_CREATED)
 
 
 class AmcPlanDetailView(TenantAPIView):
@@ -952,7 +966,7 @@ class AmcPlanDetailView(TenantAPIView):
         return record
 
     def get(self, request: Request, org_slug: str, pk) -> Response:
-        return Response(AmcPlanRecordSerializer(self._record(pk)).data)
+        return Response(_plan_out(request, self._record(pk)))
 
     def patch(self, request: Request, org_slug: str, pk) -> Response:
         self._record(pk)
@@ -961,7 +975,7 @@ class AmcPlanDetailView(TenantAPIView):
         services.update_amc_plan(
             plan_id=pk, actor_user_id=request.user.id, **payload.validated_data
         )
-        return Response(AmcPlanRecordSerializer(self._record(pk)).data)
+        return Response(_plan_out(request, self._record(pk)))
 
     def delete(self, request: Request, org_slug: str, pk) -> Response:
         self._record(pk)
@@ -993,14 +1007,16 @@ class AmcPlanStatusView(TenantAPIView):
         else:
             self.require_permissions("dms.amc_plan.update")
             services.restore_amc_plan(plan_id=pk, actor_user_id=request.user.id)
-        return Response(AmcPlanRecordSerializer(selectors.get_amc_plan(plan_id=pk)).data)
+        return Response(_plan_out(request, selectors.get_amc_plan(plan_id=pk)))
 
 
 class AmcPlanChoicesView(TenantAPIView):
     """
     The AMC plan form's pickers, on `dms.amc_plan.view` (whoever makes plans may
     not hold the asset or customer permissions): `customer`; `asset` -- the
-    picked customer's active assets (`customer_id`). `search` narrows each.
+    picked customer's active assets (`customer_id`); `type` -- the ACTIVE AMC
+    types with their clauses, which a new plan copies (2026-12-07). `search`
+    narrows the first two.
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
@@ -1011,6 +1027,11 @@ class AmcPlanChoicesView(TenantAPIView):
     }
 
     def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind == "type":
+            rows = selectors.list_amc_types(active_only=True)
+            return Response(
+                _type_out(request, rows, many=True)
+            )
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer = self.PICKERS[kind]
@@ -1021,6 +1042,104 @@ class AmcPlanChoicesView(TenantAPIView):
         )
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+class AmcTypeListView(TenantAPIView):
+    """Masters -> AMC Types. GET: every type, active or not. POST: a new one."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.amc_type.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        rows = selectors.list_amc_types()
+        return Response(_type_out(request, rows, many=True))
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = AmcTypeWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_amc_type(actor_user_id=request.user.id, **payload.validated_data)
+        record = selectors.get_amc_type(type_id=made.id)
+        return Response(
+            _type_out(request, record),
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AmcTypeDetailView(TenantAPIView):
+    """
+    One type: GET; PATCH (name, description, covers parts, active, clauses --
+    what is sent); DELETE (refused while a plan is on it).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.amc_type.update"],
+        "DELETE": ["dms.amc_type.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_amc_type(type_id=pk)
+        if not record:
+            raise NotFound("AMC type not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(_type_out(request, self._record(pk)))
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = AmcTypeWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_amc_type(
+            type_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(_type_out(request, self._record(pk)))
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_amc_type(type_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AmcTypeDocumentListView(TenantAPIView):
+    """
+    POST (multipart: `file`, optional `title`): add a document to a type --
+    changing the type, so `dms.amc_type.update` beside the page's `view` (C81).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.view", "dms.amc_type.update"]
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_amc_type(type_id=pk):
+            raise NotFound("AMC type not found.")
+        payload = AmcTypeDocumentWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.add_amc_type_document(
+            type_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        record = selectors.get_amc_type(type_id=pk)
+        return Response(
+            _type_out(request, record),
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AmcTypeDocumentDetailView(TenantAPIView):
+    """DELETE: take a document (and its file) off a type -- `update`, beside `view`."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.view", "dms.amc_type.update"]
+
+    def delete(self, request: Request, org_slug: str, pk, document_id) -> Response:
+        if not selectors.get_amc_type(type_id=pk):
+            raise NotFound("AMC type not found.")
+        services.delete_amc_type_document(type_id=pk, document_id=document_id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 # ---------------------------------------------------------------------------

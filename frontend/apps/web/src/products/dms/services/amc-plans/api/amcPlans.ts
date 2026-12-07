@@ -11,14 +11,19 @@
  *   DELETE site-services/amc-plans/<id>/             Delete (amc_plan.delete)
  *   POST   site-services/amc-plans/<id>/status/      CANCELLED (amc_plan.cancel, a reason) or
  *                                                    ACTIVE = take back (amc_plan.update)
- *   GET    site-services/amc-plans/choices/<customer|asset>/   the form's pickers
+ *   GET    site-services/amc-plans/choices/<customer|asset|type>/   the form's pickers
+ *                                                    (`type`: ACTIVE AMC types, with clauses)
  */
 
 import { request } from "../../../shared/api/request";
+import type {
+  AmcClause,
+  AmcTypeDocument,
+  AmcTypeRecord,
+} from "../../../settings/amc-types/amcTypes";
 import type { CustomerChoice, Named } from "../../assets/api/assets";
 import type { RequestAssetChoice, RequestAssetSummary } from "../../requests/api/requests";
 
-export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
 /**
  * How often a visit is due -- not on the plan any more (the split, 2026-12-07);
  * kept for Scheduled Maintenance, which owns the interval.
@@ -52,7 +57,12 @@ export interface AmcPlan {
   customer: Named;
   party_name: string;
   assets: RequestAssetSummary[];
-  amc_type: AmcType;
+  /** The organisation's own AMC type (2026-12-07). */
+  plan_type: { id: string; name: string; covers_parts: boolean; is_active: boolean };
+  /** The plan's OWN clauses, copied from its type when made. */
+  clauses: AmcClause[];
+  /** The TYPE's documents (read from it). */
+  documents: AmcTypeDocument[];
   start_date: string;
   tenure_months: AmcTenure;
   /** Worked out by the server from the start and the tenure; never sent. */
@@ -73,7 +83,9 @@ export interface AmcPlan {
 export interface AmcPlanInput {
   customer_id: string | null;
   asset_ids: string[];
-  amc_type: AmcType;
+  plan_type_id: string | null;
+  /** The plan's clauses: the type's, as edited on the form. */
+  clauses: string[];
   start_date: string | null;
   tenure_months: AmcTenure;
   notes: string;
@@ -122,6 +134,11 @@ export function fetchAmcCustomerChoices(
 ): Promise<CustomerChoice[]> {
   const query = new URLSearchParams({ search });
   return request<CustomerChoice[]>(`${base(orgSlug)}/choices/customer/?${query.toString()}`);
+}
+
+/** The ACTIVE AMC types, with their clauses (a new plan copies them). */
+export function fetchAmcTypeChoices(orgSlug: string): Promise<AmcTypeRecord[]> {
+  return request<AmcTypeRecord[]>(`${base(orgSlug)}/choices/type/`);
 }
 
 /** The customer's active assets. */

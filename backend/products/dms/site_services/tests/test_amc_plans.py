@@ -17,12 +17,13 @@ Maintenance, and stay pinned here until it moves them.
 from __future__ import annotations
 
 import datetime
+import uuid
 
 import pytest
 
 from conftest import TEST_TENANT_ALIAS
 from products.dms.site_services import services
-from products.dms.site_services.models import AmcPlan, AmcPlanStatus
+from products.dms.site_services.models import AmcPlan, AmcPlanStatus, AmcPlanType
 from products.dms.site_services.services import (
     add_months,
     amc_end_date,
@@ -42,6 +43,17 @@ from shared.exceptions import ConflictError, InvalidInputError
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 D = datetime.date
+
+
+def amc_type(name: str = "Comprehensive", **fields) -> AmcPlanType:
+    """
+    One of the organisation's AMC types (2026-12-07), made if missing. Every
+    organisation starts with Comprehensive and Non-Comprehensive (`0030`).
+    """
+    plan_type, _ = AmcPlanType.objects.get_or_create(
+        name=name, defaults={"covers_parts": name == "Comprehensive", **fields}
+    )
+    return plan_type
 
 
 @pytest.fixture
@@ -64,7 +76,7 @@ def _plan(amc, **overrides) -> AmcPlan:
         "actor_user_id": ME,
         "customer_id": amc["narang"].id,
         "asset_ids": [amc["peenya_ro"].id, amc["hosur_ro"].id],
-        "amc_type": "COMPREHENSIVE",
+        "plan_type_id": amc_type().id,
         "start_date": D(2026, 4, 1),
         "tenure_months": 12,  # ends 31 Mar 2027
     }
@@ -158,8 +170,10 @@ class TestNewPlan:
     def test_needs_a_whole_period_and_known_choices(self, amc):
         with pytest.raises(InvalidInputError, match="start date"):
             _plan(amc, start_date=None)
-        with pytest.raises(InvalidInputError, match="amc type"):
-            _plan(amc, amc_type="GOLD")
+        with pytest.raises(InvalidInputError, match="AMC type"):
+            _plan(amc, plan_type_id=None)
+        with pytest.raises(InvalidInputError, match="no longer exists"):
+            _plan(amc, plan_type_id=uuid.uuid4())
 
     def test_an_inactive_asset_is_not_covered(self, amc):
         services.update_asset(asset_id=amc["hosur_ro"].id, actor_user_id=ME, status="INACTIVE")
@@ -230,12 +244,12 @@ class TestEdit:
             plan_id=plan.id,
             actor_user_id=ME,
             asset_ids=[amc["hosur_ro"].id],
-            amc_type="NON_COMPREHENSIVE",
+            plan_type_id=amc_type("Non-Comprehensive").id,
             start_date=D(2026, 5, 1),
         )
         plan.refresh_from_db()
         assert [link.asset_id for link in plan.plan_assets.all()] == [amc["hosur_ro"].id]
-        assert (plan.amc_type, plan.end_date) == ("NON_COMPREHENSIVE", D(2027, 4, 30))
+        assert (plan.plan_type.name, plan.end_date) == ("Non-Comprehensive", D(2027, 4, 30))
 
     def test_a_cancelled_plan_is_read_only(self, amc):
         plan = _plan(amc)

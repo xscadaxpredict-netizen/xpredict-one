@@ -114,6 +114,11 @@ LINKED = {
     "dms.bank_account.create": ("bank_account", "create"),
     "dms.bank_account.update": ("bank_account", "update"),
     "dms.bank_account.delete": ("bank_account", "delete"),
+    # Masters -> AMC Types (`permissions/0040`, 2026-12-07).
+    "dms.amc_type.view": ("amc_type", "view"),
+    "dms.amc_type.create": ("amc_type", "create"),
+    "dms.amc_type.update": ("amc_type", "update"),
+    "dms.amc_type.delete": ("amc_type", "delete"),
 }
 
 # The gear's: held by no role, the owner alone (by rule).
@@ -121,7 +126,8 @@ OWNER_ONLY = {
     code
     for code, (section, _action) in LINKED.items()
     if section
-    in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "asset",
+    in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "amc_type",
+        "asset",
         "request", "work_order", "service_appointment", "amc_plan",
         "maintenance_schedule"}
 }
@@ -191,6 +197,8 @@ class TestTheTree:
             ("tab", "sharing", "Sharing", "position_and_sharing"),
             ("module", "masters", "Masters", None),
             ("sub_module", "bank_account", "Bank Accounts", "masters"),
+            # AMC Types, second (`permissions/0040`, 2026-12-07).
+            ("sub_module", "amc_type", "AMC Types", "masters"),
         ]
 
     def test_the_held_modules_have_no_sections(self):

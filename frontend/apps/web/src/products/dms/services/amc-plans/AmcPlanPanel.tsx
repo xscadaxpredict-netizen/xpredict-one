@@ -4,8 +4,11 @@
  * number, the customer and the row's own ⋮, fixed tabs (those that do not fit
  * go into a ⋮), the tab scrolling.
  *
- *   Details    the contract: status, type, tenure, period, notes
+ *   Details    the contract: status, type (and what it covers), tenure,
+ *              period, notes
  *   Assets     the assets it covers
+ *   Clauses    the plan's OWN clauses, copied from its type when it was made
+ *   Documents  its type's documents (terms, brochure) -- 2026-12-07
  *   Schedules  the scheduled maintenance under it: which asset, how often,
  *              the next visit (only for somebody who may see Scheduled
  *              Maintenance -- 2026-12-07)
@@ -21,10 +24,11 @@ import { formatDate, formatDateTime } from "../../shared/format/date";
 import { OverflowTabs, type TabSpec } from "../../sales/components/OverflowTabs";
 import { ScheduleSummaryList, useMaySeeMaintenance } from "../maintenance/ScheduleSummaryList";
 import type { AmcPlan } from "./api/amcPlans";
-import { AMC_STATE_LABEL, AMC_TYPE_LABEL, tenureLabel } from "./amcPlanWords";
+import { AMC_STATE_LABEL, coversWord, tenureLabel } from "./amcPlanWords";
+import clauseStyles from "./Clauses.module.css";
 import styles from "../requests/Requests.module.css";
 
-type Tab = "details" | "assets" | "schedules" | "history";
+type Tab = "details" | "assets" | "clauses" | "documents" | "schedules" | "history";
 
 interface AmcPlanPanelProps {
   plan: AmcPlan;
@@ -39,6 +43,8 @@ export function AmcPlanPanel({ plan, menu, onClose }: AmcPlanPanelProps) {
   const tabs: TabSpec<Tab>[] = [
     { id: "details", label: "Details" },
     { id: "assets", label: `Assets (${String(plan.assets.length)})` },
+    { id: "clauses", label: `Clauses (${String(plan.clauses.length)})` },
+    { id: "documents", label: `Documents (${String(plan.documents.length)})` },
     ...(maySeeSchedules ? [{ id: "schedules" as const, label: "Schedules" }] : []),
     { id: "history", label: `History (${String(plan.history.length)})` },
   ];
@@ -76,6 +82,30 @@ export function AmcPlanPanel({ plan, menu, onClose }: AmcPlanPanelProps) {
             <DetailsTab plan={plan} />
           ) : tab === "assets" ? (
             <AssetsTab plan={plan} />
+          ) : tab === "clauses" ? (
+            plan.clauses.length === 0 ? (
+              <p className={styles.historyMeta}>No clauses on this plan.</p>
+            ) : (
+              <ol className={clauseStyles.readList} aria-label="Clauses">
+                {plan.clauses.map((clause) => (
+                  <li key={clause.id}>{clause.text}</li>
+                ))}
+              </ol>
+            )
+          ) : tab === "documents" ? (
+            plan.documents.length === 0 ? (
+              <p className={styles.historyMeta}>{plan.plan_type.name} has no documents.</p>
+            ) : (
+              <ul className={clauseStyles.readList} aria-label="Documents">
+                {plan.documents.map((doc) => (
+                  <li key={doc.id}>
+                    <a href={doc.url} target="_blank" rel="noreferrer">
+                      {doc.title}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )
           ) : tab === "schedules" ? (
             <ScheduleSummaryList
               planId={plan.id}
@@ -99,7 +129,8 @@ function DetailsTab({ plan }: { plan: AmcPlan }) {
             {AMC_STATE_LABEL[plan.state]}
           </span>
         </Fact>
-        <Fact label="AMC type">{AMC_TYPE_LABEL[plan.amc_type]}</Fact>
+        <Fact label="AMC type">{plan.plan_type.name}</Fact>
+        <Fact label="Covers">{coversWord(plan.plan_type.covers_parts)}</Fact>
         <Fact label="Tenure">{tenureLabel(plan.tenure_months)}</Fact>
         <Fact label="Period">
           {`${formatDate(plan.start_date)} – ${formatDate(plan.end_date)}`}

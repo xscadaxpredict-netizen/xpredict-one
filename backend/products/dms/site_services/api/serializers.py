@@ -12,8 +12,8 @@ from ..models import (
     AmcFrequency,
     AmcPlan,
     AmcPlanStatus,
+    AmcPlanType,
     AmcTenure,
-    AmcType,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -393,7 +393,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
         return {
             "plan": plan,
             "state": amc["state"],
-            "amc_type": amc["amc_type"],
+            "plan_type": amc["plan_type"],
             "start_date": amc["start_date"].isoformat(),
             "end_date": amc["end_date"].isoformat(),
         }
@@ -520,6 +520,75 @@ def _visible_amc_plans(serializer, plan_ids) -> set[str]:
 
 
 # ---------------------------------------------------------------------------
+# AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+def amc_type_documents(serializer, plan_type: AmcPlanType) -> list[dict]:
+    """A type's documents with their addresses (Q48: public to whoever has one)."""
+    request = serializer.context.get("request")
+    return [
+        {
+            "id": str(doc.id),
+            "title": doc.title,
+            "url": request.build_absolute_uri(doc.file.url) if request else doc.file.url,
+            "created_at": doc.created_at,
+        }
+        for doc in plan_type.documents.all()
+    ]
+
+
+class AmcTypeWriteSerializer(serializers.Serializer):
+    """New / Edit AMC Type. Name unique and required: the services' rules."""
+
+    name = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    description = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    covers_parts = serializers.BooleanField(required=False)
+    is_active = serializers.BooleanField(required=False)
+    clauses = serializers.ListField(
+        child=serializers.CharField(allow_blank=True), required=False, allow_null=True
+    )
+
+
+class AmcTypeDocumentWriteSerializer(serializers.Serializer):
+    title = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    file = serializers.FileField()
+
+
+class AmcTypeRecordSerializer(serializers.ModelSerializer):
+    """
+    An AMC type on Masters -> AMC Types: its clauses in order, its documents,
+    and how many plans are on it (a type in use is made inactive, not deleted).
+    """
+
+    clauses = serializers.SerializerMethodField()
+    documents = serializers.SerializerMethodField()
+    plan_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = AmcPlanType
+        fields = [
+            "id",
+            "name",
+            "description",
+            "covers_parts",
+            "is_active",
+            "clauses",
+            "documents",
+            "plan_count",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_clauses(self, obj: AmcPlanType) -> list[dict]:
+        return [{"id": str(c.id), "text": c.text} for c in obj.clauses.all()]
+
+    def get_documents(self, obj: AmcPlanType) -> list[dict]:
+        return amc_type_documents(self, obj)
+
+
+# ---------------------------------------------------------------------------
 # AMC plans (Services -> AMC Plans, 2026-12-04)
 # ---------------------------------------------------------------------------
 
@@ -533,7 +602,12 @@ class AmcPlanWriteSerializer(serializers.Serializer):
 
     customer_id = serializers.UUIDField(required=False, allow_null=True)
     asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
-    amc_type = serializers.ChoiceField(choices=AmcType.choices, required=False)
+    # The organisation's own type (2026-12-07); its clauses come with it unless
+    # `clauses` is sent (the form's edited copy). Clauses sent replace the plan's.
+    plan_type_id = serializers.UUIDField(required=False, allow_null=True)
+    clauses = serializers.ListField(
+        child=serializers.CharField(allow_blank=True), required=False, allow_null=True
+    )
     start_date = serializers.DateField(required=False, allow_null=True)
     # How long it runs; the END DATE is worked out, never sent (2026-12-04).
     tenure_months = serializers.ChoiceField(choices=AmcTenure.choices, required=False)
@@ -557,6 +631,9 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
     customer = serializers.SerializerMethodField()
     party_name = serializers.CharField(read_only=True)
     assets = serializers.SerializerMethodField()
+    plan_type = serializers.SerializerMethodField()
+    clauses = serializers.SerializerMethodField()
+    documents = serializers.SerializerMethodField()
     state = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
@@ -569,7 +646,9 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
             "customer",
             "party_name",
             "assets",
-            "amc_type",
+            "plan_type",
+            "clauses",
+            "documents",
             "start_date",
             "tenure_months",
             "end_date",
@@ -599,6 +678,22 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
             }
             for link in obj.plan_assets.all()
         ]
+
+    def get_plan_type(self, obj: AmcPlan) -> dict:
+        return {
+            "id": str(obj.plan_type_id),
+            "name": obj.plan_type.name,
+            "covers_parts": obj.plan_type.covers_parts,
+            "is_active": obj.plan_type.is_active,
+        }
+
+    def get_clauses(self, obj: AmcPlan) -> list[dict]:
+        """The plan's OWN clauses, copied from its type when made."""
+        return [{"id": str(c.id), "text": c.text} for c in obj.clauses.all()]
+
+    def get_documents(self, obj: AmcPlan) -> list[dict]:
+        """The TYPE's documents (read from it, not copied)."""
+        return amc_type_documents(self, obj.plan_type)
 
     def get_state(self, obj: AmcPlan) -> str:
         from ..services import amc_plan_state

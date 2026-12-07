@@ -21,6 +21,8 @@ import { useShellContext } from "../../../shell/context";
 import { canOpenAppSettings } from "../../../shell/navigation";
 import { NotFoundScreen } from "../../../shell/screens/NotFoundScreen";
 import { SettingsPlaceholderScreen } from "../../../shell/screens/SettingsPlaceholderScreen";
+import { AmcTypeFormScreen } from "../settings/amc-types/AmcTypeFormScreen";
+import { AmcTypesPage } from "../settings/amc-types/AmcTypesPage";
 import { BankAccountsPage } from "../settings/BankAccountsPage";
 import { CalculatorConstantsPage } from "../settings/CalculatorConstantsPage";
 import { LibraryPage } from "../settings/LibraryPage";
@@ -45,6 +47,8 @@ const BUILT: Record<string, ReactElement> = {
   // Masters (2026-11-25): Load Master Data's old tabs, one page each, in the
   // shared list format.
   "bank-accounts": <BankAccountsPage />,
+  // The organisation's own AMC types (2026-12-07).
+  "amc-types": <AmcTypesPage />,
   "user-manuals": <LibraryPage kind="manual" />,
   "machine-videos": <LibraryPage kind="video" />,
   "marketing-kit": <MarketingKitPage />,
@@ -85,6 +89,11 @@ export default function DmsSettingsRoutes() {
       <Route path="roles/new" element={<DmsRoleFormScreen mode="new" />} />
       <Route path="roles/:roleCode/edit" element={<DmsRoleFormScreen mode="edit" />} />
       <Route path="roles/:roleCode" element={<DmsRolesScreen />} />
+      {/* AMC Types (2026-12-07): New and Edit are their own page; a type opens
+          beside the list. `new` is a fixed segment, so it wins over `:typeId`. */}
+      <Route path="amc-types/new" element={<AmcTypeFormScreen />} />
+      <Route path="amc-types/:typeId/edit" element={<AmcTypeFormScreen />} />
+      <Route path="amc-types/:typeId" element={<AmcTypesPage />} />
       {/* Product Catalog became DMS -> Items (2026-11-27): old links land there. */}
       <Route path="product-catalog/*" element={<ToItems />} />
       <Route path="position-sharing/sharing" element={<PositionSharingScreen tab="sharing" />} />

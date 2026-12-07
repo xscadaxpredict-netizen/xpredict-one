@@ -12,6 +12,7 @@ import {
   deleteAmcPlan,
   fetchAmcAssetChoices,
   fetchAmcCustomerChoices,
+  fetchAmcTypeChoices,
   fetchAmcPlans,
   setAmcPlanStatus,
   updateAmcPlan,
@@ -45,6 +46,14 @@ export function useAmcAssetChoices(customerId: string | null) {
     key: amcPlanKeys.choices("asset", customerId),
     queryFn: (orgSlug) => fetchAmcAssetChoices(orgSlug, customerId ?? ""),
     enabled: customerId !== null,
+  });
+}
+
+/** The active AMC types for the form's picker, with their clauses. */
+export function useAmcTypeChoices() {
+  return useOrgQuery({
+    key: amcPlanKeys.choices("type"),
+    queryFn: (orgSlug) => fetchAmcTypeChoices(orgSlug),
   });
 }
 

@@ -54,7 +54,12 @@ function plan(overrides: Partial<AmcPlan>): AmcPlan {
       { id: "a1", name: "Narang RO – Peenya", serial_number: "RO1K-0042", item_name: "RO Plant" },
       { id: "a2", name: "Narang RO – Hosur", serial_number: "", item_name: "RO Plant" },
     ],
-    amc_type: "COMPREHENSIVE",
+    plan_type: { id: "t-comp", name: "Comprehensive", covers_parts: true, is_active: true },
+    clauses: [
+      { id: "k1", text: "Two preventive visits a year." },
+      { id: "k2", text: "Response within 48 hours." },
+    ],
+    documents: [{ id: "d1", title: "Terms", url: "/media/terms.pdf", created_at: "2026-04-01T10:00:00Z" }],
     start_date: "2026-04-01",
     tenure_months: 12,
     end_date: "2027-03-31",
@@ -79,7 +84,7 @@ const PLANS: AmcPlan[] = [
     amc_no: "AMC/DLA/26-27/0002",
     customer: { id: "c2", name: "Walk-in Ravi" },
     assets: [{ id: "a3", name: "Ravi's RO", serial_number: "", item_name: "RO Plant" }],
-    amc_type: "NON_COMPREHENSIVE",
+    plan_type: { id: "t-labour", name: "Non-Comprehensive", covers_parts: false, is_active: true },
     start_date: dayFromToday(10),
     end_date: dayFromToday(375),
     state: "UPCOMING",
@@ -118,6 +123,37 @@ vi.mock("../../products/dms/services/amc-plans/api/amcPlans", async (importOrigi
         customer: { id: "c1", name: "Narang Plastics" },
         contact: null,
         address: NO_ADDRESS,
+      },
+    ]),
+  ),
+  fetchAmcTypeChoices: vi.fn(() =>
+    Promise.resolve([
+      {
+        id: "t-comp",
+        name: "Comprehensive",
+        description: "",
+        covers_parts: true,
+        is_active: true,
+        clauses: [{ id: "c1", text: "Parts included." }],
+        documents: [],
+        plan_count: 1,
+        created_at: "",
+        updated_at: "",
+      },
+      {
+        id: "t-labour",
+        name: "Non-Comprehensive",
+        description: "Labour only",
+        covers_parts: false,
+        is_active: true,
+        clauses: [
+          { id: "c2", text: "Two visits a year." },
+          { id: "c3", text: "Parts are charged." },
+        ],
+        documents: [],
+        plan_count: 0,
+        created_at: "",
+        updated_at: "",
       },
     ]),
   ),
@@ -233,12 +269,21 @@ describe("the AMC Plans list", () => {
     const panel = await screen.findByRole("complementary", { name: "AMC/DLA/26-27/0001" });
     expect(within(panel).getByText("Comprehensive")).toBeInTheDocument();
     expect(within(panel).getByText("1 year")).toBeInTheDocument();
+    expect(within(panel).getByText("Labour and parts")).toBeInTheDocument();
     expect(within(panel).getByText("01 Apr 2026 – 31 Mar 2027")).toBeInTheDocument();
     // The split (2026-12-07): how often and the visits are Scheduled Maintenance's.
     expect(within(panel).queryByText("Service interval")).not.toBeInTheDocument();
     expect(within(panel).queryByRole("tab", { name: /Visits/ })).not.toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("tab", { name: "Assets (2)" }));
     expect(within(panel).getByText("Narang RO – Hosur")).toBeInTheDocument();
+    // Its own clauses and its type's documents (2026-12-07).
+    fireEvent.click(within(panel).getByRole("tab", { name: "Clauses (2)" }));
+    expect(within(panel).getByText("Response within 48 hours.")).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("tab", { name: "Documents (1)" }));
+    expect(within(panel).getByRole("link", { name: "Terms" })).toHaveAttribute(
+      "href",
+      "/media/terms.pdf",
+    );
     fireEvent.click(within(panel).getByRole("tab", { name: "History (1)" }));
     expect(within(panel).getByText("Made")).toBeInTheDocument();
   });
@@ -295,8 +340,18 @@ describe("New / Edit AMC Plan", () => {
     expect(screen.getByRole("button", { name: "Remove Narang RO – Peenya" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove Narang RO – Hosur" })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("AMC type"), {
-      target: { value: "NON_COMPREHENSIVE" },
+    // The organisation's own types (2026-12-07): picking one brings its clauses.
+    const typeBox = screen.getByLabelText(/^AMC type/);
+    await waitFor(() =>
+      expect(within(typeBox).getByRole("option", { name: "Non-Comprehensive" })).toBeInTheDocument(),
+    );
+    fireEvent.change(typeBox, { target: { value: "t-labour" } });
+    expect(screen.getByText("Labour only. Labour only")).toBeInTheDocument();
+    expect(screen.getByLabelText("Clause 1")).toHaveValue("Two visits a year.");
+    expect(screen.getByLabelText("Clause 2")).toHaveValue("Parts are charged.");
+    // Changed for this customer only.
+    fireEvent.change(screen.getByLabelText("Clause 2"), {
+      target: { value: "Parts at 10% off." },
     });
     // The end date is shown, never typed: start + tenure (1 year unless changed).
     const end = screen.getByLabelText("End date");
@@ -317,7 +372,8 @@ describe("New / Edit AMC Plan", () => {
     expect(vi.mocked(createAmcPlan).mock.calls[0]![1]).toEqual({
       customer_id: "c1",
       asset_ids: ["a1", "a2"],
-      amc_type: "NON_COMPREHENSIVE",
+      plan_type_id: "t-labour",
+      clauses: ["Two visits a year.", "Parts at 10% off."],
       start_date: "2027-04-01",
       tenure_months: 12,
       notes: "",
@@ -333,6 +389,7 @@ describe("New / Edit AMC Plan", () => {
     expect(await screen.findByText("Choose the customer the AMC is with.")).toBeInTheDocument();
     expect(screen.getByText("Pick the assets the AMC covers (at least one).")).toBeInTheDocument();
     expect(screen.getByText("Give the AMC's start date.")).toBeInTheDocument();
+    expect(screen.getByText("Choose the AMC type.")).toBeInTheDocument();
     expect(createAmcPlan).not.toHaveBeenCalled();
   });
 
@@ -350,7 +407,9 @@ describe("New / Edit AMC Plan", () => {
     expect(input).not.toHaveProperty("customer_id");
     expect(input).toEqual({
       asset_ids: ["a1", "a2"],
-      amc_type: "COMPREHENSIVE",
+      // Its type and its own clauses, unchanged.
+      plan_type_id: "t-comp",
+      clauses: ["Two preventive visits a year.", "Response within 48 hours."],
       start_date: "2026-04-01",
       tenure_months: 24,
       notes: "Gate code 4411",

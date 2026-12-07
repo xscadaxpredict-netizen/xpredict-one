@@ -55,7 +55,7 @@ function asset(overrides: Partial<Asset>): Asset {
     amc: {
       plan: { id: "m1", amc_no: "AMC/HO/26-27/0001" },
       state: "ACTIVE",
-      amc_type: "COMPREHENSIVE",
+      plan_type: { id: "t-comp", name: "Comprehensive", covers_parts: true },
       start_date: "2026-04-01",
       end_date: "2027-03-31",
     },
@@ -285,7 +285,7 @@ describe("the Assets list", () => {
     const fact = (label: string) =>
       within(amc).getByText(label).closest("div")!.querySelector("dd")!.textContent;
     expect(fact("Under AMC")).toBe("Yes");
-    expect(fact("AMC type")).toBe("Comprehensive");
+    expect(fact("AMC type")).toBe("Comprehensive (labour and parts)");
     expect(fact("Period")).toBe("01 Apr 2026 – 31 Mar 2027");
     expect(within(amc).queryByText("Service interval")).not.toBeInTheDocument();
     expect(within(amc).getByRole("link", { name: "AMC/HO/26-27/0001" })).toHaveAttribute(

@@ -5,6 +5,10 @@ from .views import (
     AmcPlanDetailView,
     AmcPlanListView,
     AmcPlanStatusView,
+    AmcTypeDetailView,
+    AmcTypeDocumentDetailView,
+    AmcTypeDocumentListView,
+    AmcTypeListView,
     AppointmentChoicesView,
     AppointmentDetailView,
     AppointmentListView,
@@ -82,6 +86,19 @@ urlpatterns = [
         "amc-plans/<uuid:pk>/status/",
         AmcPlanStatusView.as_view(),
         name="amc-plan-status",
+    ),
+    # AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
+    path("amc-types/", AmcTypeListView.as_view(), name="amc-type-list"),
+    path("amc-types/<uuid:pk>/", AmcTypeDetailView.as_view(), name="amc-type-detail"),
+    path(
+        "amc-types/<uuid:pk>/documents/",
+        AmcTypeDocumentListView.as_view(),
+        name="amc-type-documents",
+    ),
+    path(
+        "amc-types/<uuid:pk>/documents/<uuid:document_id>/",
+        AmcTypeDocumentDetailView.as_view(),
+        name="amc-type-document-detail",
     ),
     # Scheduled Maintenance (Services -> Scheduled Maintenance, 2026-12-07)
     path(

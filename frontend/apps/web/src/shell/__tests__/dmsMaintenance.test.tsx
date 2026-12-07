@@ -186,7 +186,9 @@ const PLAN: AmcPlan = {
   assets: [
     { id: "a1", name: "Narang RO – Peenya", serial_number: "RO1K-0042", item_name: "RO Plant" },
   ],
-  amc_type: "COMPREHENSIVE",
+  plan_type: { id: "t-comp", name: "Comprehensive", covers_parts: true, is_active: true },
+  clauses: [],
+  documents: [],
   start_date: "2026-04-01",
   tenure_months: 12,
   end_date: "2027-03-31",

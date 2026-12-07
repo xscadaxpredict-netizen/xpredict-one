@@ -1,0 +1,104 @@
+/**
+ * DMS SETTINGS -> MASTERS -> AMC TYPES (the owner, 2026-12-07): the
+ * organisation's own AMC types -- a name, whether it covers parts, its CLAUSES
+ * (copied onto each plan when it is made) and its DOCUMENTS (terms, brochure).
+ *
+ *   GET    site-services/amc-types/                          every type (amc_type.view)
+ *   POST   site-services/amc-types/                          a new one (amc_type.create)
+ *   PATCH  site-services/amc-types/<id>/                     Edit / active (amc_type.update)
+ *   DELETE site-services/amc-types/<id>/                     Delete, no plan on it (amc_type.delete)
+ *   POST   site-services/amc-types/<id>/documents/           upload (amc_type.update)
+ *   DELETE site-services/amc-types/<id>/documents/<doc>/     remove (amc_type.update)
+ *
+ * NOTE (Q48, open): an uploaded document can be opened by anybody who has its
+ * address.
+ */
+
+import { request } from "../../shared/api/request";
+
+export interface AmcClause {
+  id: string;
+  text: string;
+}
+
+export interface AmcTypeDocument {
+  id: string;
+  title: string;
+  url: string;
+  created_at: string;
+}
+
+export interface AmcTypeRecord {
+  id: string;
+  name: string;
+  description: string;
+  covers_parts: boolean;
+  is_active: boolean;
+  clauses: AmcClause[];
+  documents: AmcTypeDocument[];
+  /** How many AMC plans are on it (every territory's): in use = not deleted. */
+  plan_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AmcTypeInput {
+  name: string;
+  description: string;
+  covers_parts: boolean;
+  is_active?: boolean;
+  clauses: string[];
+}
+
+const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/amc-types`;
+
+export function fetchAmcTypes(orgSlug: string): Promise<AmcTypeRecord[]> {
+  return request<AmcTypeRecord[]>(`${base(orgSlug)}/`);
+}
+
+export function createAmcType(orgSlug: string, input: AmcTypeInput): Promise<AmcTypeRecord> {
+  return request<AmcTypeRecord>(`${base(orgSlug)}/`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAmcType(
+  orgSlug: string,
+  typeId: string,
+  input: Partial<AmcTypeInput>,
+): Promise<AmcTypeRecord> {
+  return request<AmcTypeRecord>(`${base(orgSlug)}/${typeId}/`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteAmcType(orgSlug: string, typeId: string): Promise<void> {
+  return request<void>(`${base(orgSlug)}/${typeId}/`, { method: "DELETE" });
+}
+
+export function uploadAmcTypeDocument(
+  orgSlug: string,
+  typeId: string,
+  file: File,
+  title: string,
+): Promise<AmcTypeRecord> {
+  const form = new FormData();
+  form.append("file", file);
+  if (title.trim()) form.append("title", title.trim());
+  return request<AmcTypeRecord>(`${base(orgSlug)}/${typeId}/documents/`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function deleteAmcTypeDocument(
+  orgSlug: string,
+  typeId: string,
+  documentId: string,
+): Promise<void> {
+  return request<void>(`${base(orgSlug)}/${typeId}/documents/${documentId}/`, {
+    method: "DELETE",
+  });
+}

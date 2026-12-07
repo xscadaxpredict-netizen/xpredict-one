@@ -27,7 +27,7 @@ import { REQUEST_STATUS_LABEL } from "../requests/requestWords";
 import { requestsPath } from "../requests/requestFormPath";
 import type { Asset } from "./api/assets";
 import { ASSET_STATUS_LABEL, warrantyWord } from "./assetWords";
-import { AMC_TYPE_LABEL, amcPlansPath } from "../amc-plans/amcPlanWords";
+import { amcPlansPath, coversWord } from "../amc-plans/amcPlanWords";
 import { ScheduleSummaryList } from "../maintenance/ScheduleSummaryList";
 import styles from "./Assets.module.css";
 
@@ -256,7 +256,9 @@ function AmcSection({ asset }: { asset: Asset }) {
           <Fact label="Under AMC">
             {amc.state === "ACTIVE" ? "Yes" : `From ${formatDate(amc.start_date)}`}
           </Fact>
-          <Fact label="AMC type">{AMC_TYPE_LABEL[amc.amc_type]}</Fact>
+          <Fact label="AMC type">
+            {`${amc.plan_type.name} (${coversWord(amc.plan_type.covers_parts).toLowerCase()})`}
+          </Fact>
           <Fact label="Period">
             {`${formatDate(amc.start_date)} – ${formatDate(amc.end_date)}`}
           </Fact>

@@ -33,7 +33,6 @@ import { AmcPlanPanel } from "./AmcPlanPanel";
 import { CancelAmcPlanDialog } from "./CancelAmcPlanDialog";
 import {
   AMC_STATE_LABEL,
-  AMC_TYPE_LABEL,
   tenureLabel,
   amcPlanFormPath,
   amcPlansPath,
@@ -352,7 +351,7 @@ function PlanRow({
           "—"
         )}
       </td>
-      <td>{AMC_TYPE_LABEL[plan.amc_type]}</td>
+      <td>{plan.plan_type.name}</td>
       <td>
         <div className={listStyles.stack}>
           <span className={styles.nowrap}>
