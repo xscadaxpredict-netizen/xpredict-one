@@ -524,10 +524,13 @@ class ServiceAppointment(TerritoryScopedModel):
     - the work order (PROTECT: `delete_work_order()` refuses first, by name) --
       its customer, assets and address are the appointment's, read from it;
     - the TECHNICIAN: one person placed at the work order's territory or
-      anywhere under it, with DMS (required);
+      anywhere under it, with DMS -- OR NOBODY YET (the owner, 2026-12-07, as
+      Zoho FSM): an UNASSIGNED appointment is filled in later and cannot be
+      started until it is;
     - the date, start and end time; notes for the technician;
     - status, with history, as a work order's.
 
+    UNASSIGNED, IT IS FILED AT ITS WORK ORDER'S TERRITORY (2026-12-07).
     FILED AT THE TECHNICIAN'S PLACE (the owner, 2026-12-03): the place they
     hold at the work order's territory or under it (`dms_place_within()`), so
     a branch technician sees a visit for their dealer's work order, and
@@ -545,7 +548,8 @@ class ServiceAppointment(TerritoryScopedModel):
     scheduled_date = models.DateField()
     start_time = models.TimeField()
     end_time = models.TimeField()
-    technician_user_id = models.UUIDField()
+    # None: UNASSIGNED (2026-12-07) -- somebody is assigned later.
+    technician_user_id = models.UUIDField(null=True, blank=True)
     notes = models.TextField(blank=True, default="")
 
     status = models.CharField(

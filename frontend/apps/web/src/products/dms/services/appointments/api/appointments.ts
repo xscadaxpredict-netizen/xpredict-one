@@ -52,7 +52,8 @@ export interface Appointment {
   /** `HH:MM`. */
   start_time: string;
   end_time: string;
-  technician: Named;
+  /** Null: UNASSIGNED (the owner, 2026-12-07) -- somebody is assigned later. */
+  technician: Named | null;
   notes: string;
   services: AppointmentService[];
   status: AppointmentStatus;
@@ -70,6 +71,7 @@ export interface Appointment {
 
 /** What New / Edit Appointment sends. `line_ids` replaces its services. */
 export interface AppointmentInput {
+  /** Null leaves it unassigned (or unassigns a Scheduled one). */
   technician_user_id: string | null;
   line_ids: string[];
   scheduled_date: string;

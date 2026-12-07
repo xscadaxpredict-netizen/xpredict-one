@@ -102,7 +102,9 @@ function DetailsTab({ a }: { a: Appointment }) {
         </Fact>
         <Fact label="Date">{formatDate(a.scheduled_date)}</Fact>
         <Fact label="Time">{timeRange(a)}</Fact>
-        <Fact label="Technician">{a.technician.name}</Fact>
+        <Fact label="Technician">
+          {a.technician ? a.technician.name : <span className={styles.overdue}>Unassigned</span>}
+        </Fact>
         <Fact label="Work order">
           <Link to={`${workOrdersPath(membership.org_slug)}/${a.work_order.id}`}>
             {a.work_order.wo_no}

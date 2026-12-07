@@ -18,6 +18,7 @@ import type * as appointmentsApi from "../../products/dms/services/appointments/
 import {
   createAppointment,
   fetchAppointmentServices,
+  fetchAppointments,
   fetchAppointmentWorkOrder,
   setAppointmentStatus,
   updateAppointment,
@@ -236,6 +237,34 @@ describe("the Service Appointments list", () => {
     expect(within(panel).getByText("Scheduled")).toBeInTheDocument();
   });
 
+  it("says Unassigned, has its own filter, and an unassigned one is not started", async () => {
+    vi.mocked(fetchAppointments).mockResolvedValueOnce([
+      ...APPOINTMENTS,
+      sa({
+        id: "s4",
+        sa_no: "SA/DLA/26-27/0004",
+        technician: null,
+        scheduled_date: dayFromToday(2),
+        history: [],
+      }),
+    ]);
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    const row = within(screen.getByRole("table"))
+      .getByRole("rowheader", { name: /0004/ })
+      .closest("tr")!;
+    expect(within(row).getByText("Unassigned")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "unassigned" } });
+    expect(rows()).toEqual([expect.stringContaining("0004")]);
+
+    const menu = await openMenu("SA/DLA/26-27/0004");
+    expect(within(menu).getByRole("menuitem", { name: "Start visit" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
   it("starts a visit from the ⋮; cancelling asks why", async () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
@@ -326,15 +355,37 @@ describe("New / Edit Appointment", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/s9`));
   });
 
-  it("needs the work order, the technician and at least one service", async () => {
+  it("needs the work order and at least one service -- not the technician", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Appointment" });
 
     fireEvent.click(screen.getByRole("button", { name: "Save Appointment" }));
     expect(await screen.findByText("Choose the work order this visit is for.")).toBeInTheDocument();
-    expect(screen.getByText("Choose the technician.")).toBeInTheDocument();
     expect(screen.getByText("Pick at least one of the work order's services.")).toBeInTheDocument();
+    expect(screen.queryByText("Choose the technician.")).not.toBeInTheDocument();
     expect(createAppointment).not.toHaveBeenCalled();
+  });
+
+  it("saves one unassigned, to assign later (2026-12-07)", async () => {
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Appointment" });
+    await pickWorkOrder();
+    await waitFor(() => expect(screen.getByLabelText(/^Technician/)).toBeEnabled());
+    expect(screen.getByLabelText(/^Technician/)).toHaveValue("");
+    expect(screen.getByRole("option", { name: "Unassigned (assign later)" })).toBeInTheDocument();
+
+    const list = await servicesList();
+    fireEvent.mouseDown(await list.findByRole("option", { name: /Filter replacement/ }));
+    fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: dayFromToday(1) } });
+    fireEvent.change(screen.getByLabelText(/^Start time/), { target: { value: "10:00" } });
+    fireEvent.change(screen.getByLabelText(/^End time/), { target: { value: "12:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Appointment" }));
+
+    await waitFor(() => expect(createAppointment).toHaveBeenCalled());
+    expect(vi.mocked(createAppointment).mock.calls[0]![1]).toMatchObject({
+      technician_user_id: null,
+      line_ids: ["l2"],
+    });
   });
 
   it("comes with the work order picked from its panel's Schedule appointment", async () => {

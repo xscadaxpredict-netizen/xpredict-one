@@ -1222,6 +1222,18 @@ def _technician_home(*, organization, work_order: WorkOrder, technician_user_id)
     return home
 
 
+def _appointment_home(*, organization, work_order: WorkOrder, technician_user_id) -> uuid.UUID:
+    """
+    WHERE AN APPOINTMENT IS FILED: at its technician's place (`_technician_home`),
+    or -- UNASSIGNED (the owner, 2026-12-07) -- at its work order's territory.
+    """
+    if not technician_user_id:
+        return work_order.territory_id
+    return _technician_home(
+        organization=organization, work_order=work_order, technician_user_id=technician_user_id
+    )
+
+
 def _set_when(appointment: ServiceAppointment, fields: dict, *, before) -> str:
     """
     THE DATE AND TIMES: all three needed; it ends after it starts; a date set
@@ -1315,19 +1327,21 @@ def create_appointment(
 ) -> ServiceAppointment:
     """
     New appointment for an OPEN work order the person may see: one technician
-    (placed at the work order's territory or under it), a date, a start and an
-    end time, and some of the work order's free service lines. Filed at the
-    technician's place; numbered SA/<code>/<FY>/<NNNN> there.
+    (placed at the work order's territory or under it) OR NONE YET (the owner,
+    2026-12-07: assigned later), a date, a start and an end time, and some of
+    the work order's free service lines. Filed at the technician's place, or
+    at the work order's territory while unassigned; numbered
+    SA/<code>/<FY>/<NNNN> there.
     """
     work_order = _lock_work_order(_get_work_order(work_order_id).id)
     _assert_work_order_open(work_order)
-    home = _technician_home(
+    home = _appointment_home(
         organization=organization, work_order=work_order, technician_user_id=technician_user_id
     )
     appointment = ServiceAppointment(
         work_order=work_order,
         territory_id=home,
-        technician_user_id=technician_user_id,
+        technician_user_id=technician_user_id or None,
         notes=(notes or "").strip(),
         created_by_user_id=actor_user_id,
     )
@@ -1348,8 +1362,9 @@ def update_appointment(
     """
     Edit an open appointment (Scheduled or In Progress) of an open work order:
     date and times (a change is written to its history as a reschedule), the
-    technician (who moves it to their place), notes, and its services
-    (`line_ids`). Only the keys given change.
+    technician (who moves it to their place; None UNASSIGNS a Scheduled one,
+    back to the work order's territory -- one in progress keeps somebody),
+    notes, and its services (`line_ids`). Only the keys given change.
     """
     appointment = _get_appointment(appointment_id)
     if appointment.status not in _OPEN_APPOINTMENT:
@@ -1360,15 +1375,21 @@ def update_appointment(
         )
     work_order = _lock_work_order(appointment.work_order_id)
     _assert_work_order_open(work_order)
-    if "technician_user_id" in fields and str(fields["technician_user_id"]) != str(
+    if "technician_user_id" in fields and str(fields["technician_user_id"] or None) != str(
         appointment.technician_user_id
     ):
-        appointment.territory_id = _technician_home(
+        if not fields["technician_user_id"] and appointment.status != AppointmentStatus.SCHEDULED:
+            raise ConflictError(
+                code="appointment_needs_technician",
+                message=f"{appointment.sa_no} is {appointment.get_status_display()}; "
+                "it keeps a technician.",
+            )
+        appointment.territory_id = _appointment_home(
             organization=organization,
             work_order=work_order,
             technician_user_id=fields["technician_user_id"],
         )
-        appointment.technician_user_id = fields["technician_user_id"]
+        appointment.technician_user_id = fields["technician_user_id"] or None
     rescheduled_from = _set_when(
         appointment,
         fields,
@@ -1430,6 +1451,12 @@ def set_appointment_status(
     reason = (reason or "").strip()
     if status == AppointmentStatus.CANCELLED and not reason:
         raise InvalidInputError(message="Say why the appointment is cancelled.")
+    # UNASSIGNED (2026-12-07): nobody can start a visit nobody is going on.
+    if status == AppointmentStatus.IN_PROGRESS and not appointment.technician_user_id:
+        raise ConflictError(
+            code="appointment_unassigned",
+            message=f"{appointment.sa_no} has no technician yet. Assign one to start it.",
+        )
     work_order = _lock_work_order(appointment.work_order_id)
     reopening_the_job = (
         current == AppointmentStatus.COMPLETED

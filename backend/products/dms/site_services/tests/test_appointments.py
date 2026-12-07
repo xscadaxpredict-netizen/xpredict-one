@@ -182,9 +182,59 @@ class TestTheTechnician:
         with pytest.raises(InvalidInputError):
             _book(job, technician=who)
 
-    def test_is_required(self, job):
-        with pytest.raises(InvalidInputError):
-            _book(job, technician_user_id=None)
+    def test_may_be_left_for_later_and_is_filed_at_the_work_orders_territory(self, job):
+        # The owner, 2026-12-07 (as Zoho FSM): assigned later.
+        appointment = _book(job, technician_user_id=None)
+        assert appointment.technician_user_id is None
+        assert appointment.territory_id == job["work_order"].territory_id
+        assert appointment.sa_no.startswith("SA/PNY/")
+
+    def test_an_unassigned_one_cannot_be_started_until_somebody_is_assigned(self, job):
+        appointment = _book(job, technician_user_id=None, lines=("cleaning",))
+        with pytest.raises(ConflictError) as refused:
+            _move(appointment, AppointmentStatus.IN_PROGRESS)
+        assert refused.value.code == "appointment_unassigned"
+        job["work_order"].refresh_from_db()
+        assert job["work_order"].status == WorkOrderStatus.NEW
+
+        services.update_appointment(
+            organization=job["org"],
+            appointment_id=appointment.id,
+            actor_user_id=ME,
+            technician_user_id=job["tech_branch"].id,
+        )
+        appointment.refresh_from_db()
+        # Assigned: it moves to the technician's place, and can start.
+        assert appointment.territory_id == job["branch"].id
+        assert _move(appointment, AppointmentStatus.IN_PROGRESS).status == "IN_PROGRESS"
+
+    def test_unassigning_takes_it_back_to_the_work_order_only_while_scheduled(self, job):
+        appointment = _book(job, technician="tech_branch")
+        services.update_appointment(
+            organization=job["org"],
+            appointment_id=appointment.id,
+            actor_user_id=ME,
+            technician_user_id=None,
+        )
+        appointment.refresh_from_db()
+        assert (appointment.technician_user_id, appointment.territory_id) == (
+            None,
+            job["work_order"].territory_id,
+        )
+        assert {link.territory_id for link in appointment.lines.all()} == {
+            job["work_order"].territory_id
+        }
+
+        started = _book(job, technician="tech_here", lines=("filter",))
+        _move(started, AppointmentStatus.IN_PROGRESS)
+        with pytest.raises(ConflictError) as refused:
+            services.update_appointment(
+                organization=job["org"],
+                appointment_id=started.id,
+                actor_user_id=ME,
+                technician_user_id=None,
+            )
+        assert refused.value.code == "appointment_needs_technician"
 
     def test_the_appointment_is_filed_at_their_place_and_numbered_there(self, job):
         at_dealer = _book(job, technician="tech_here")

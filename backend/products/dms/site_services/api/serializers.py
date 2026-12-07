@@ -971,7 +971,8 @@ class AppointmentWriteSerializer(serializers.Serializer):
     services' rules. `line_ids` replaces its services.
     """
 
-    technician_user_id = serializers.UUIDField(required=False)
+    # Null: UNASSIGNED (2026-12-07), filled in later.
+    technician_user_id = serializers.UUIDField(required=False, allow_null=True)
     line_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     scheduled_date = serializers.DateField(required=False)
     start_time = serializers.TimeField(required=False)
@@ -1052,7 +1053,10 @@ class AppointmentRecordSerializer(serializers.Serializer):
     def get_address(self, obj: ServiceAppointment) -> dict:
         return {part: getattr(obj.work_order, part) for part in ASSET_ADDRESS_PARTS}
 
-    def get_technician(self, obj: ServiceAppointment) -> dict:
+    def get_technician(self, obj: ServiceAppointment) -> dict | None:
+        """Who goes; None while UNASSIGNED (2026-12-07)."""
+        if not obj.technician_user_id:
+            return None
         uid = str(obj.technician_user_id)
         return {"id": uid, "name": _user_names(self, [uid]).get(uid, "")}
 

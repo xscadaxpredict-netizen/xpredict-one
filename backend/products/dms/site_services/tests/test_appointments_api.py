@@ -161,6 +161,25 @@ class TestMakingOne:
         assert [h["to"] for h in body["history"]] == ["SCHEDULED"]
         assert body["created_by_name"] == "Meena"
 
+    def test_unassigned_then_assigned(self, world):
+        # The owner, 2026-12-07 (as Zoho FSM): the technician is filled in later.
+        made = _make(world, technician_user_id=None)
+        assert made.status_code == status.HTTP_201_CREATED, made.json()
+        body = made.json()
+        assert body["technician"] is None
+        assert body["sa_no"].startswith("SA/DLA/")  # the work order's territory
+        refused = _move(world, world["coord_a"], body["id"], "IN_PROGRESS")
+        assert refused.status_code == status.HTTP_409_CONFLICT
+        assert refused.json()["code"] == "appointment_unassigned"
+
+        assigned = _as(world["coord_a"]).patch(
+            f"{world['sa']}/{body['id']}/",
+            {"technician_user_id": str(world["tech_a"].id)},
+            format="json",
+        )
+        assert assigned.json()["technician"] == {"id": str(world["tech_a"].id), "name": "Ravi"}
+        assert _move(world, world["coord_a"], body["id"], "IN_PROGRESS").status_code == 200
+
     def test_the_services_refusals_reach_the_client(self, world):
         past = (quote_today() - datetime.timedelta(days=1)).isoformat()
         assert _make(world, scheduled_date=past).status_code == 422

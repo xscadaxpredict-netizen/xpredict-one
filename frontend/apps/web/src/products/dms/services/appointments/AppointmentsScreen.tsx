@@ -47,6 +47,7 @@ type Filter =
   | "upcoming"
   | "today"
   | "overdue"
+  | "unassigned"
   | "all"
   | "SCHEDULED"
   | "IN_PROGRESS"
@@ -57,6 +58,7 @@ const FILTERS = [
   { value: "upcoming", label: "Today and upcoming" },
   { value: "today", label: "Today" },
   { value: "overdue", label: "Overdue" },
+  { value: "unassigned", label: "Unassigned" },
   { value: "SCHEDULED", label: "Scheduled" },
   { value: "IN_PROGRESS", label: "In Progress" },
   { value: "COMPLETED", label: "Completed" },
@@ -68,6 +70,7 @@ const FILTER_WORD: Record<Filter, string> = {
   upcoming: "appointments today or later",
   today: "appointments today",
   overdue: "overdue appointments",
+  unassigned: "open appointments with no technician",
   all: "appointments",
   SCHEDULED: "scheduled appointments",
   IN_PROGRESS: "appointments in progress",
@@ -86,6 +89,8 @@ function keeps(a: Appointment, filter: Filter, today: string): boolean {
   if (filter === "upcoming") return isOpenAppointment(a.status) && a.scheduled_date >= today;
   if (filter === "today") return a.scheduled_date === today;
   if (filter === "overdue") return a.is_overdue;
+  // Still to be given to somebody (2026-12-07).
+  if (filter === "unassigned") return isOpenAppointment(a.status) && a.technician === null;
   if (filter === "all") return true;
   return a.status === filter;
 }
@@ -159,7 +164,11 @@ export function AppointmentsScreen() {
         },
         ...APPOINTMENT_MOVES[a.status].map((step) => ({
           label: step.label,
-          disabled: step.to === "CANCELLED" ? !canCancel : !canUpdate,
+          disabled:
+            step.to === "CANCELLED"
+              ? !canCancel
+              : // Nobody starts a visit nobody is going on (2026-12-07).
+                !canUpdate || (step.to === "IN_PROGRESS" && a.technician === null),
           onSelect: () => moveTo(a, step.to),
         })),
         {
@@ -368,7 +377,9 @@ function AppointmentRow({
           </span>
         </div>
       </td>
-      <td>{a.technician.name || "—"}</td>
+      <td>
+        {a.technician ? a.technician.name : <span className={styles.overdue}>Unassigned</span>}
+      </td>
       <td>
         {first ? (
           <div className={listStyles.stack}>
@@ -402,7 +413,7 @@ function matches(a: Appointment, query: string): boolean {
     a.work_order.wo_no,
     a.work_order.summary,
     a.customer.name,
-    a.technician.name,
+    a.technician?.name ?? "unassigned",
     a.address.city,
     ...a.services.map((s) => s.item_name),
   ]

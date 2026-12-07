@@ -4,7 +4,8 @@
  *   Work order   which job (open ones you may see); fixed once made. Its
  *                customer and address are the visit's, shown, not typed.
  *   Visit        the technician (people at the work order's territory or under
- *                it), the date, start and end time, notes for the technician
+ *                it) -- OR NOBODY YET, assigned later (the owner, 2026-12-07,
+ *                as Zoho FSM) -- the date, start and end time, notes
  *   Services     the work order's services, picked Zoho's way (`MultiPicker`:
  *                chips in the box, the list under it): at least one; one already
  *                on another appointment is shown greyed and cannot be picked.
@@ -43,7 +44,7 @@ import { appointmentBack, appointmentsPath, isOpenAppointment } from "./appointm
 import styles from "../requests/Requests.module.css";
 
 type Errors = Partial<
-  Record<"work_order" | "technician" | "when" | "services" | "form", string>
+  Record<"work_order" | "when" | "services" | "form", string>
 >;
 
 /** The picked work order: enough to show and send. */
@@ -136,7 +137,9 @@ function AppointmentForm({
   const { data: technicians } = useAppointmentTechnicians(target);
   const { data: serviceChoices } = useAppointmentServices(target);
 
-  const [technicianId, setTechnicianId] = useState(existing?.technician.id ?? "");
+  const [technicianId, setTechnicianId] = useState(existing?.technician?.id ?? "");
+  // One already started keeps somebody (the server refuses unassigning it).
+  const mustKeepTechnician = Boolean(existing && existing.status !== "SCHEDULED");
   const [lineIds, setLineIds] = useState<string[]>(existing?.services.map((s) => s.id) ?? []);
   const [fields, setFields] = useState<Fields>({
     scheduled_date: existing?.scheduled_date ?? "",
@@ -180,7 +183,6 @@ function AppointmentForm({
     event.preventDefault();
     const found: Errors = {};
     if (!workOrder) found.work_order = "Choose the work order this visit is for.";
-    if (!technicianId) found.technician = "Choose the technician.";
     const dateChanged = !existing || existing.scheduled_date !== fields.scheduled_date;
     if (!fields.scheduled_date || !fields.start_time || !fields.end_time) {
       found.when = "Choose the date, the start time and the end time.";
@@ -194,7 +196,7 @@ function AppointmentForm({
     if (Object.keys(found).length > 0 || !workOrder) return;
 
     const input: AppointmentInput = {
-      technician_user_id: technicianId,
+      technician_user_id: technicianId || null,
       line_ids: lineIds,
       scheduled_date: fields.scheduled_date,
       start_time: fields.start_time,
@@ -302,20 +304,18 @@ function AppointmentForm({
           <div className={page.pair}>
             <div className={`${page.field} ${page.fieldWide}`}>
               <label className={page.label} htmlFor="sa-technician">
-                Technician<span className={page.required}>*</span>
+                Technician
               </label>
               <select
                 id="sa-technician"
                 className={page.select}
                 value={technicianId}
                 disabled={!workOrder}
-                aria-invalid={errors.technician ? true : undefined}
-                onChange={(event) => {
-                  setTechnicianId(event.target.value);
-                  setErrors((current) => ({ ...current, technician: undefined }));
-                }}
+                onChange={(event) => setTechnicianId(event.target.value)}
               >
-                <option value="">{workOrder ? "Choose…" : "Pick the work order first"}</option>
+                <option value="" disabled={mustKeepTechnician}>
+                  {workOrder ? "Unassigned (assign later)" : "Pick the work order first"}
+                </option>
                 {technicians?.map((person) => (
                   <option key={person.user_id} value={person.user_id}>
                     {person.name}
@@ -323,9 +323,9 @@ function AppointmentForm({
                 ))}
               </select>
               <p className={page.hint}>
-                People placed at the work order's territory or anywhere under it.
+                People placed at the work order's territory or anywhere under it. Leave it
+                unassigned to choose later; it cannot be started until somebody is assigned.
               </p>
-              {fieldError("technician")}
             </div>
             <div className={page.field}>
               <label className={page.label} htmlFor="sa-date">

@@ -338,7 +338,7 @@ function AppointmentsTab({
                       {a.is_overdue ? `Overdue · ${timeRange(a)}` : timeRange(a)}
                     </span>
                   </td>
-                  <td>{a.technician.name || "—"}</td>
+                  <td>{a.technician ? a.technician.name : "Unassigned"}</td>
                   <td>
                     <span className={styles.status} data-status={a.status}>
                       {APPOINTMENT_STATUS_LABEL[a.status]}
