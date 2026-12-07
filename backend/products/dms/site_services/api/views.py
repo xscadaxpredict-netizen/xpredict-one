@@ -20,6 +20,7 @@ from ..models import (
     AmcPlanStatus,
     AppointmentStatus,
     Asset,
+    MaintenanceScheduleStatus,
     RequestStatus,
     ServiceReport,
     ServiceRequest,
@@ -42,6 +43,10 @@ from .serializers import (
     AssetWriteSerializer,
     ComplaintReadSerializer,
     ComplaintStatusSerializer,
+    MaintenancePlanChoiceSerializer,
+    MaintenanceScheduleRecordSerializer,
+    MaintenanceScheduleStatusSerializer,
+    MaintenanceScheduleWriteSerializer,
     RequestAssetChoiceSerializer,
     RequestRecordSerializer,
     RequestStatusSerializer,
@@ -1013,6 +1018,140 @@ class AmcPlanChoicesView(TenantAPIView):
             {"customer_id": request.query_params.get("customer_id") or None}
             if kind == "asset"
             else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
+        return Response(serializer(rows, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# Scheduled Maintenance (Services -> Scheduled Maintenance, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+class MaintenanceScheduleListView(TenantAPIView):
+    """
+    Services -> Scheduled Maintenance. GET: the list (`search`, `status`,
+    `customer_id`, `plan_id`, `asset_id` -- the plan's and the asset's panels
+    ask for theirs). POST: a new schedule. It LIVES WHERE ITS PLAN LIVES (the
+    owner, 2026-12-07), so the service files it, not `home_for`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["dms.maintenance_schedule.create"]
+    }
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_maintenance_schedules(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            customer_id=params.get("customer_id") or None,
+            plan_id=params.get("plan_id") or None,
+            asset_id=params.get("asset_id") or None,
+        )
+        return Response(MaintenanceScheduleRecordSerializer(rows, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = MaintenanceScheduleWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_maintenance_schedule(
+            actor_user_id=request.user.id, **payload.validated_data
+        )
+        record = selectors.get_maintenance_schedule(schedule_id=made.id)
+        return Response(
+            MaintenanceScheduleRecordSerializer(record).data, status=status.HTTP_201_CREATED
+        )
+
+
+class MaintenanceScheduleDetailView(TenantAPIView):
+    """One schedule: GET, PATCH (what is sent; Active ones only), DELETE (no work order made)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.maintenance_schedule.update"],
+        "DELETE": ["dms.maintenance_schedule.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_maintenance_schedule(schedule_id=pk)
+        if not record:
+            raise NotFound("Scheduled maintenance not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(MaintenanceScheduleRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = MaintenanceScheduleWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_maintenance_schedule(
+            schedule_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(MaintenanceScheduleRecordSerializer(self._record(pk)).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_maintenance_schedule(schedule_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MaintenanceScheduleStatusView(TenantAPIView):
+    """
+    POST {status, reason}: CANCELLED cancels (`dms.maintenance_schedule.cancel`,
+    a reason required); ACTIVE takes a cancelled schedule back
+    (`dms.maintenance_schedule.update`) -- which one depends on what is sent,
+    so it is checked here, beside the page's `view`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_maintenance_schedule(schedule_id=pk):
+            raise NotFound("Scheduled maintenance not found.")
+        payload = MaintenanceScheduleStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        if payload.validated_data["status"] == MaintenanceScheduleStatus.CANCELLED:
+            self.require_permissions("dms.maintenance_schedule.cancel")
+            services.cancel_maintenance_schedule(
+                schedule_id=pk,
+                actor_user_id=request.user.id,
+                reason=payload.validated_data["reason"],
+            )
+        else:
+            self.require_permissions("dms.maintenance_schedule.update")
+            services.restore_maintenance_schedule(schedule_id=pk, actor_user_id=request.user.id)
+        record = selectors.get_maintenance_schedule(schedule_id=pk)
+        return Response(MaintenanceScheduleRecordSerializer(record).data)
+
+
+class MaintenanceScheduleChoicesView(TenantAPIView):
+    """
+    The schedule form's pickers, on `dms.maintenance_schedule.view` (whoever
+    makes schedules may not hold the plan, asset or item permissions), in the
+    form's order: `customer`; `plan` -- that customer's LIVE plans
+    (`customer_id`); `asset` -- the picked plan's assets (`plan_id`); `item`
+    -- the template's lines. `search` narrows each.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
+
+    PICKERS: ClassVar[dict] = {
+        "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer, None),
+        "plan": (
+            selectors.maintenance_plan_choices, MaintenancePlanChoiceSerializer, "customer_id"
+        ),
+        "asset": (selectors.maintenance_asset_choices, RequestAssetChoiceSerializer, "plan_id"),
+        "item": (selectors.work_order_item_choices, ProductPresetReadSerializer, None),
+    }
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind not in self.PICKERS:
+            raise NotFound("No such picker.")
+        choose, serializer, narrowed_by = self.PICKERS[kind]
+        narrowed = (
+            {narrowed_by: request.query_params.get(narrowed_by) or None} if narrowed_by else {}
         )
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)

@@ -123,6 +123,7 @@ WHOLE_DMS = [
         sub("work_order"),
         sub("service_appointment"),
         sub("amc_plan"),
+        sub("maintenance_schedule"),
     ),
     module("users_and_roles", sub("user"), sub("role")),
     module(
@@ -291,7 +292,8 @@ class TestTheOwner:
         # 104: Services -> Work Orders' five (`permissions/0035`, 2026-12-02).
         # 109: Services -> Service Appointments' five (`permissions/0037`, 2026-12-03).
         # 114: Services -> AMC Plans' five (`permissions/0038`, 2026-12-04).
-        assert len(dms.permissions) == 114
+        # 119: Services -> Scheduled Maintenance's five (`permissions/0039`, 2026-12-07).
+        assert len(dms.permissions) == 119
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """

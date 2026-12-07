@@ -77,6 +77,12 @@ LINKED = {
     "dms.amc_plan.update": ("amc_plan", "update"),
     "dms.amc_plan.delete": ("amc_plan", "delete"),
     "dms.amc_plan.cancel": ("amc_plan", "cancel"),
+    # Services -> Scheduled Maintenance (`permissions/0039`, 2026-12-07).
+    "dms.maintenance_schedule.view": ("maintenance_schedule", "view"),
+    "dms.maintenance_schedule.create": ("maintenance_schedule", "create"),
+    "dms.maintenance_schedule.update": ("maintenance_schedule", "update"),
+    "dms.maintenance_schedule.delete": ("maintenance_schedule", "delete"),
+    "dms.maintenance_schedule.cancel": ("maintenance_schedule", "cancel"),
     "dms.techno_commercial.view": ("techno_commercial", "view"),
     "dms.techno_commercial.create": ("techno_commercial", "create"),
     "dms.techno_commercial.update": ("techno_commercial", "update"),
@@ -116,7 +122,8 @@ OWNER_ONLY = {
     for code, (section, _action) in LINKED.items()
     if section
     in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "asset",
-        "request", "work_order", "service_appointment", "amc_plan"}
+        "request", "work_order", "service_appointment", "amc_plan",
+        "maintenance_schedule"}
 }
 
 
@@ -167,6 +174,8 @@ class TestTheTree:
             ("sub_module", "service_appointment", "Service Appointments", "services"),
             # AMC Plans, fifth (`permissions/0038`, 2026-12-04).
             ("sub_module", "amc_plan", "AMC Plans", "services"),
+            # Scheduled Maintenance, sixth (`permissions/0039`, 2026-12-07).
+            ("sub_module", "maintenance_schedule", "Scheduled Maintenance", "services"),
             ("module", "users_and_roles", "Users & Roles", None),
             ("sub_module", "user", "Users", "users_and_roles"),
             ("sub_module", "role", "Roles", "users_and_roles"),

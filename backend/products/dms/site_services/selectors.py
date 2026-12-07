@@ -35,6 +35,9 @@ from .models import (
     Asset,
     AssetStatus,
     Complaint,
+    MaintenanceSchedule,
+    MaintenanceScheduleItem,
+    MaintenanceScheduleStatus,
     RequestStatus,
     ServiceAppointment,
     ServiceAppointmentLine,
@@ -185,6 +188,109 @@ def asset_amc(asset: Asset, today=None) -> dict | None:
         "start_date": plan.start_date,
         "end_date": plan.end_date,
     }
+
+
+# ---------------------------------------------------------------------------
+# Scheduled Maintenance (Services -> Scheduled Maintenance, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+def list_maintenance_schedules(
+    *,
+    search: str = "",
+    status: str = "",
+    customer_id: uuid.UUID | str | None = None,
+    plan_id: uuid.UUID | str | None = None,
+    asset_id: uuid.UUID | str | None = None,
+) -> QuerySet[MaintenanceSchedule]:
+    """
+    Services -> Scheduled Maintenance: every schedule the person may see --
+    inside the territory wall AND under a plan they may see (a schedule is seen
+    like its plan, the owner, 2026-12-07) -- newest first, with its plan,
+    customer, asset, template lines and the work orders it has made (all of
+    them, so its visits can be worked out; the serializer names only those the
+    person may see). `status` is Active / Cancelled ("" = all); `search`
+    matches the number, the summary, the plan's number, the customer, or the
+    asset's name or serial number.
+    """
+    qs = (
+        MaintenanceSchedule.objects.filter(plan_id__in=AmcPlan.objects.values("id"))
+        .select_related("plan__customer", "asset__item")
+        .prefetch_related(
+            Prefetch(
+                "items",
+                queryset=MaintenanceScheduleItem.all_territories.select_related("product"),
+            ),
+            Prefetch(
+                "work_orders",
+                queryset=WorkOrder.all_territories.only(
+                    "id", "wo_no", "status", "schedule_id", "scheduled_for"
+                ),
+            ),
+        )
+        .order_by("-created_at")
+    )
+    if status in MaintenanceScheduleStatus.values:
+        qs = qs.filter(status=status)
+    if customer_id:
+        qs = qs.filter(plan__customer_id=customer_id)
+    if plan_id:
+        qs = qs.filter(plan_id=plan_id)
+    if asset_id:
+        qs = qs.filter(asset_id=asset_id)
+    if search:
+        qs = qs.filter(
+            Q(sm_no__icontains=search)
+            | Q(summary__icontains=search)
+            | Q(plan__amc_no__icontains=search)
+            | Q(plan__customer__name__icontains=search)
+            | Q(asset__name__icontains=search)
+            | Q(asset__serial_number__icontains=search)
+        )
+    return qs
+
+
+def get_maintenance_schedule(*, schedule_id: uuid.UUID | str) -> MaintenanceSchedule | None:
+    return list_maintenance_schedules().filter(id=schedule_id).first()
+
+
+def maintenance_plan_choices(
+    *, search: str = "", customer_id: uuid.UUID | str | None = None
+) -> QuerySet[AmcPlan]:
+    """
+    The schedule form's plan picker: LIVE plans (not cancelled, not yet ended,
+    on India's date) the person may see -- the only ones a schedule may be made
+    under. CUSTOMER FIRST, as the other forms: `customer_id` narrows it here.
+    """
+    qs = (
+        AmcPlan.objects.filter(status=AmcPlanStatus.ACTIVE, end_date__gte=quote_today())
+        .select_related("customer")
+        .order_by("-start_date", "-created_at")
+    )
+    if customer_id:
+        qs = qs.filter(customer_id=customer_id)
+    if search:
+        qs = qs.filter(Q(amc_no__icontains=search) | Q(customer__name__icontains=search))
+    return qs[:PICKER_LIMIT]
+
+
+def maintenance_asset_choices(
+    *, search: str = "", plan_id: uuid.UUID | str | None = None
+) -> QuerySet[Asset]:
+    """
+    The schedule form's asset picker: the assets THE PICKED PLAN covers, when
+    the person may see that plan; none until a plan is picked.
+    """
+    if not plan_id or not AmcPlan.objects.filter(id=plan_id).exists():
+        return Asset.objects.none()
+    qs = (
+        Asset.objects.filter(amc_plan_links__plan_id=plan_id)
+        .select_related("item", "customer", "contact")
+        .order_by("name")
+    )
+    if search:
+        qs = qs.filter(Q(name__icontains=search) | Q(serial_number__icontains=search))
+    return qs[:PICKER_LIMIT]
 
 
 

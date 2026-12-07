@@ -219,6 +219,42 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "Delete an AMC plan with no visit done",
     ),
     ("dms.amc_plan.cancel", "dms", "services", "AMC Plans", "Cancel an AMC plan"),
+    # Services -> Scheduled Maintenance (`permissions/0039`, 2026-12-07): owner only at first.
+    (
+        "dms.maintenance_schedule.view",
+        "dms",
+        "services",
+        "Scheduled Maintenance",
+        "See scheduled maintenance",
+    ),
+    (
+        "dms.maintenance_schedule.create",
+        "dms",
+        "services",
+        "Scheduled Maintenance",
+        "Make a scheduled maintenance",
+    ),
+    (
+        "dms.maintenance_schedule.update",
+        "dms",
+        "services",
+        "Scheduled Maintenance",
+        "Edit a scheduled maintenance and take a cancelled one back",
+    ),
+    (
+        "dms.maintenance_schedule.delete",
+        "dms",
+        "services",
+        "Scheduled Maintenance",
+        "Delete a scheduled maintenance that has made no work order",
+    ),
+    (
+        "dms.maintenance_schedule.cancel",
+        "dms",
+        "services",
+        "Scheduled Maintenance",
+        "Cancel a scheduled maintenance",
+    ),
     # --- DMS on the section tree (`permissions/0029`, 2026-11-28): what the
     # Sales screens do and nothing checked separately before.
     ("dms.dashboard.view", "dms", "home", "Dashboard", "See the dashboard"),
@@ -471,6 +507,11 @@ _OWNER_ONLY = [
     "dms.amc_plan.update",
     "dms.amc_plan.delete",
     "dms.amc_plan.cancel",
+    "dms.maintenance_schedule.view",
+    "dms.maintenance_schedule.create",
+    "dms.maintenance_schedule.update",
+    "dms.maintenance_schedule.delete",
+    "dms.maintenance_schedule.cancel",
 ]
 
 _DMS_READS = [

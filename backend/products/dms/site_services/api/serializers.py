@@ -9,6 +9,7 @@ from products.dms.sales.models import ConfirmedSite, quote_today
 
 from ..models import (
     ASSET_ADDRESS_PARTS,
+    AmcFrequency,
     AmcPlan,
     AmcPlanStatus,
     AmcTenure,
@@ -17,6 +18,8 @@ from ..models import (
     Asset,
     AssetStatus,
     Complaint,
+    MaintenanceSchedule,
+    MaintenanceScheduleStatus,
     PreferredTime,
     RaisedVia,
     ReportAttachment,
@@ -609,6 +612,213 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
     def get_created_by_name(self, obj: AmcPlan) -> str:
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
+# ---------------------------------------------------------------------------
+# Scheduled Maintenance (Services -> Scheduled Maintenance, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+class MaintenanceScheduleLineSerializer(serializers.Serializer):
+    """A line of the work order template: an item, a quantity, an optional note."""
+
+    product_id = serializers.UUIDField(required=False, allow_null=True)
+    quantity = serializers.IntegerField(min_value=1, default=1)
+    description = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
+
+
+class MaintenanceScheduleWriteSerializer(serializers.Serializer):
+    """
+    New Scheduled Maintenance / Edit. Shape only: "a live plan", "the plan's
+    asset", "the first visit inside the period", "plan and asset fixed" and
+    "every line an active item" are the services'. `items` replaces the lines.
+    There is no technician field: the appointment template has none.
+    """
+
+    plan_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_id = serializers.UUIDField(required=False, allow_null=True)
+    frequency = serializers.ChoiceField(choices=AmcFrequency.choices, required=False)
+    first_visit_date = serializers.DateField(required=False, allow_null=True)
+    summary = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    description = serializers.CharField(required=False, allow_blank=True)
+    work_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
+    priority = serializers.ChoiceField(choices=RequestPriority.choices, required=False)
+    start_time = serializers.TimeField(required=False, allow_null=True)
+    end_time = serializers.TimeField(required=False, allow_null=True)
+    appointment_notes = serializers.CharField(required=False, allow_blank=True)
+    items = MaintenanceScheduleLineSerializer(many=True, required=False)
+
+
+class MaintenanceScheduleStatusSerializer(serializers.Serializer):
+    """Cancel a schedule (with a reason) or take a cancelled one back."""
+
+    status = serializers.ChoiceField(choices=MaintenanceScheduleStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+def _visible_work_orders(serializer, work_order_ids) -> set[str]:
+    """Which of these work orders the person may see, looked up once per response."""
+    cache = serializer.root.__dict__.setdefault("_visible_work_orders", {})
+    wanted = {str(wid) for wid in work_order_ids if wid and str(wid) not in cache}
+    if wanted:
+        rows = WorkOrder.objects.filter(id__in=wanted).values_list("id", flat=True)
+        seen = {str(pk) for pk in rows}
+        for wid in wanted:
+            cache[wid] = wid in seen
+    return {wid for wid, ok in cache.items() if ok}
+
+
+class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
+    """
+    A schedule on Services -> Scheduled Maintenance: its plan and customer, its
+    asset, how often, both templates, and its VISITS -- worked out on every
+    read, never stored (the owner, 2026-12-07): each date, and the work order
+    made for it if any (named only for somebody who may see that work order;
+    `made` says it exists either way). `makes_visits` is false while it or its
+    plan is cancelled or the plan has expired; `next_visit` is the next date,
+    today or later, with no work order yet.
+    """
+
+    plan = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    asset = serializers.SerializerMethodField()
+    start_time = serializers.TimeField(format="%H:%M", allow_null=True)
+    end_time = serializers.TimeField(format="%H:%M", allow_null=True)
+    items = serializers.SerializerMethodField()
+    makes_visits = serializers.SerializerMethodField()
+    next_visit = serializers.SerializerMethodField()
+    visits = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MaintenanceSchedule
+        fields = [
+            "id",
+            "sm_no",
+            "plan",
+            "customer",
+            "asset",
+            "frequency",
+            "first_visit_date",
+            "summary",
+            "description",
+            "work_type",
+            "priority",
+            "start_time",
+            "end_time",
+            "appointment_notes",
+            "items",
+            "status",
+            "makes_visits",
+            "next_visit",
+            "visits",
+            "cancelled_at",
+            "cancel_reason",
+            "history",
+            "territory_id",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_plan(self, obj: MaintenanceSchedule) -> dict:
+        from ..services import amc_plan_state
+
+        plan = obj.plan
+        return {
+            "id": str(plan.id),
+            "amc_no": plan.amc_no,
+            "state": amc_plan_state(plan),
+            "start_date": plan.start_date,
+            "end_date": plan.end_date,
+        }
+
+    def get_customer(self, obj: MaintenanceSchedule) -> dict:
+        customer = obj.plan.customer
+        return {"id": str(customer.id), "name": customer.name}
+
+    def get_asset(self, obj: MaintenanceSchedule) -> dict:
+        asset = obj.asset
+        return {
+            "id": str(asset.id),
+            "name": asset.name,
+            "serial_number": asset.serial_number or "",
+            "item_name": asset.item.name,
+        }
+
+    def get_items(self, obj: MaintenanceSchedule) -> list[dict]:
+        return [
+            {
+                "id": str(line.id),
+                "product_id": str(line.product_id),
+                "item_name": line.product.name,
+                "item_type": line.product.item_type,
+                "quantity": line.quantity,
+                "description": line.description,
+            }
+            for line in obj.items.all()
+        ]
+
+    def get_makes_visits(self, obj: MaintenanceSchedule) -> bool:
+        from ..services import schedule_makes_visits
+
+        return schedule_makes_visits(obj)
+
+    def get_next_visit(self, obj: MaintenanceSchedule):
+        from ..services import next_maintenance_date
+
+        return next_maintenance_date(obj)
+
+    def get_visits(self, obj: MaintenanceSchedule) -> list[dict]:
+        from ..services import maintenance_dates
+
+        made = {wo.scheduled_for: wo for wo in obj.work_orders.all()}
+        visible = _visible_work_orders(self, [wo.id for wo in made.values()])
+        visits = []
+        for due in maintenance_dates(obj):
+            work_order = made.get(due)
+            shown = work_order is not None and str(work_order.id) in visible
+            visits.append(
+                {
+                    "date": due,
+                    "made": work_order is not None,
+                    "work_order": (
+                        {
+                            "id": str(work_order.id),
+                            "wo_no": work_order.wo_no,
+                            "status": work_order.status,
+                        }
+                        if shown
+                        else None
+                    ),
+                }
+            )
+        return visits
+
+    def get_history(self, obj: MaintenanceSchedule) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj: MaintenanceSchedule) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
+class MaintenancePlanChoiceSerializer(serializers.Serializer):
+    """A live plan the schedule form offers, with its customer and period."""
+
+    id = serializers.UUIDField()
+    amc_no = serializers.CharField()
+    customer = serializers.SerializerMethodField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+    def get_customer(self, obj) -> dict:
+        return {"id": str(obj.customer.id), "name": obj.customer.name}
 
 
 class RequestRecordSerializer(serializers.ModelSerializer):

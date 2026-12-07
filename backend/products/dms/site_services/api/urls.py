@@ -15,6 +15,10 @@ from .views import (
     ComplaintDetailView,
     ComplaintListCreateView,
     ComplaintStatusView,
+    MaintenanceScheduleChoicesView,
+    MaintenanceScheduleDetailView,
+    MaintenanceScheduleListView,
+    MaintenanceScheduleStatusView,
     PublicServiceReportSignView,
     PublicServiceReportView,
     RequestChoicesView,
@@ -78,6 +82,27 @@ urlpatterns = [
         "amc-plans/<uuid:pk>/status/",
         AmcPlanStatusView.as_view(),
         name="amc-plan-status",
+    ),
+    # Scheduled Maintenance (Services -> Scheduled Maintenance, 2026-12-07)
+    path(
+        "maintenance-schedules/",
+        MaintenanceScheduleListView.as_view(),
+        name="maintenance-schedule-list",
+    ),
+    path(
+        "maintenance-schedules/choices/<str:kind>/",
+        MaintenanceScheduleChoicesView.as_view(),
+        name="maintenance-schedule-choices",
+    ),
+    path(
+        "maintenance-schedules/<uuid:pk>/",
+        MaintenanceScheduleDetailView.as_view(),
+        name="maintenance-schedule-detail",
+    ),
+    path(
+        "maintenance-schedules/<uuid:pk>/status/",
+        MaintenanceScheduleStatusView.as_view(),
+        name="maintenance-schedule-status",
     ),
 
     # Service appointments (Services -> Service Appointments, 2026-12-03)
