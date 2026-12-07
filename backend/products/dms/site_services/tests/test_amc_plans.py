@@ -264,7 +264,7 @@ class TestCancelRestoreDelete:
         assert [h["to"] for h in restored.history] == ["ACTIVE", "CANCELLED", "ACTIVE"]
 
     def test_a_plan_made_by_mistake_is_deleted_and_frees_its_assets(self, amc):
-        # Scheduled Maintenance (step B) adds: refused while a schedule hangs off it.
+        # One with a schedule is refused (test_maintenance_schedules.py).
         mistake = _plan(amc)
         services.delete_amc_plan(plan_id=mistake.id)
         assert not AmcPlan.all_territories.filter(id=mistake.id).exists()

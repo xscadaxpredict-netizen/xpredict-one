@@ -32,6 +32,7 @@ from .exceptions import AssetSerialTakenError, not_found
 from .models import (
     AMC_FREQUENCY_MONTHS,
     ASSET_ADDRESS_PARTS,
+    AmcFrequency,
     AmcPlan,
     AmcPlanAsset,
     AmcPlanStatus,
@@ -42,6 +43,9 @@ from .models import (
     AssetStatus,
     Complaint,
     ComplaintStatus,
+    MaintenanceSchedule,
+    MaintenanceScheduleItem,
+    MaintenanceScheduleStatus,
     PreferredTime,
     RaisedVia,
     ReportAttachment,
@@ -1701,6 +1705,34 @@ def create_amc_plan(
     return plan
 
 
+def _assert_schedules_still_fit(plan: AmcPlan, assets: list[Asset]) -> None:
+    """
+    A PLAN'S EDIT MAY NOT PULL THE GROUND FROM UNDER ITS SCHEDULES (Scheduled
+    Maintenance, 2026-12-07):
+    - an asset is not taken off the plan while a schedule (any, cancelled too)
+      is for it -- named;
+    - the period may not move so that an Active schedule's first visit falls
+      outside it -- named. Otherwise its dates are simply worked out again.
+    """
+    keep = {asset.id for asset in assets}
+    schedules = MaintenanceSchedule.all_territories.filter(plan=plan).select_related("asset")
+    for schedule in schedules:
+        if schedule.asset_id not in keep:
+            raise ConflictError(
+                code="asset_on_schedule",
+                message=f"{schedule.sm_no} services {schedule.asset.name}, so it cannot be "
+                f"taken off {plan.amc_no}.",
+            )
+        if schedule.status == MaintenanceScheduleStatus.ACTIVE and not (
+            plan.start_date <= schedule.first_visit_date <= plan.end_date
+        ):
+            raise ConflictError(
+                code="schedule_outside_period",
+                message=f"{schedule.sm_no}'s first visit ({schedule.first_visit_date:%d %b %Y}) "
+                "would fall outside the new period. Change that schedule first.",
+            )
+
+
 @tenant_atomic
 def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields) -> AmcPlan:
     """
@@ -1725,6 +1757,7 @@ def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fie
     else:
         assets = [link.asset for link in plan.plan_assets.select_related("asset")]
     _assert_no_double_cover(assets, plan.start_date, plan.end_date, exclude_plan_id=plan.id)
+    _assert_schedules_still_fit(plan, assets)
     plan.updated_by_user_id = actor_user_id
     plan.save()
     if "asset_ids" in fields:
@@ -1796,11 +1829,326 @@ def restore_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> A
 @tenant_atomic
 def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
     """
-    Delete a plan made by mistake. (Scheduled Maintenance, step B, adds: refused
-    while a schedule hangs off it -- cancel it instead.)
+    Delete a plan made by mistake -- refused while a schedule hangs off it, any
+    schedule, cancelled too (Scheduled Maintenance, 2026-12-07): cancel the
+    plan instead.
     """
     plan = _get_amc_plan(plan_id)
+    if MaintenanceSchedule.all_territories.filter(plan=plan).exists():
+        raise ConflictError(
+            code="amc_plan_has_schedules",
+            message=f"{plan.amc_no} has scheduled maintenance. Cancel the plan instead of "
+            "deleting it.",
+        )
     plan.delete()
+
+
+# ============================================================================
+# Scheduled Maintenance (the owner, 2026-12-07: the AMC split, step B)
+# ============================================================================
+
+#: What New / Edit Scheduled Maintenance may set besides the plan, the asset,
+#: the first visit date and the lines.
+SCHEDULE_TEXT_FIELDS = ("summary", "description", "appointment_notes")
+SCHEDULE_CHOICE_FIELDS = {
+    "frequency": AmcFrequency,
+    "work_type": RequestType,
+    "priority": RequestPriority,
+}
+SCHEDULE_TIME_FIELDS = ("start_time", "end_time")
+
+
+def maintenance_dates(schedule: MaintenanceSchedule) -> list[datetime.date]:
+    """
+    A SCHEDULE'S DATES, WORKED OUT, NEVER STORED (the owner, 2026-12-07): the
+    first visit date, then every N months counted from it, never past its
+    plan's end. A new interval, first date or plan period simply works them out
+    again; the work orders already made for earlier dates stay as they are.
+    """
+    return amc_visit_dates(schedule.first_visit_date, schedule.plan.end_date, schedule.frequency)
+
+
+def schedule_makes_visits(
+    schedule: MaintenanceSchedule, today: datetime.date | None = None
+) -> bool:
+    """An Active schedule whose plan is live (not cancelled, not expired) on India's date."""
+    return schedule.status == MaintenanceScheduleStatus.ACTIVE and amc_plan_state(
+        schedule.plan, today
+    ) in ("UPCOMING", "ACTIVE")
+
+
+def _made_dates(schedule: MaintenanceSchedule) -> set[datetime.date]:
+    """The dates that already have a work order from this schedule -- a cancelled one too."""
+    return set(
+        WorkOrder.all_territories.filter(schedule=schedule).values_list("scheduled_for", flat=True)
+    )
+
+
+def due_maintenance_dates(
+    schedule: MaintenanceSchedule,
+    *,
+    up_to: datetime.date,
+    today: datetime.date | None = None,
+) -> list[datetime.date]:
+    """
+    THE DATES DUE AND NOT YET MADE, up to `up_to` (today plus a lead time; step
+    E decides how much). None while the schedule is cancelled or its plan is
+    cancelled or expired. A date that has a work order -- even a CANCELLED one,
+    which is how a visit is SKIPPED -- is never offered again.
+    """
+    if not schedule_makes_visits(schedule, today):
+        return []
+    made = _made_dates(schedule)
+    return [due for due in maintenance_dates(schedule) if due <= up_to and due not in made]
+
+
+def next_maintenance_date(
+    schedule: MaintenanceSchedule, today: datetime.date | None = None
+) -> datetime.date | None:
+    """The next date, today or later, with no work order yet; None when it makes no more."""
+    today = today or quote_today()
+    if not schedule_makes_visits(schedule, today):
+        return None
+    made = _made_dates(schedule)
+    return next(
+        (due for due in maintenance_dates(schedule) if due >= today and due not in made), None
+    )
+
+
+def _get_schedule(schedule_id: uuid.UUID | str) -> MaintenanceSchedule:
+    """
+    A schedule the person may see: inside the territory wall AND its plan one
+    they may see (it is seen like its plan, the owner, 2026-12-07).
+    """
+    schedule = MaintenanceSchedule.objects.filter(id=schedule_id).select_related("plan").first()
+    if schedule is None or not AmcPlan.objects.filter(id=schedule.plan_id).exists():
+        raise not_found("Scheduled maintenance")
+    return schedule
+
+
+def _assert_plan_makes_visits(plan: AmcPlan) -> None:
+    """A schedule is made only under a live plan: not cancelled, not expired."""
+    state = amc_plan_state(plan)
+    if state == "CANCELLED":
+        raise ConflictError(
+            code="amc_plan_cancelled",
+            message=f"{plan.amc_no} is cancelled, so nothing can be scheduled under it.",
+        )
+    if state == "EXPIRED":
+        raise ConflictError(
+            code="amc_plan_expired",
+            message=f"{plan.amc_no} ended on {plan.end_date:%d %b %Y}, so nothing can be "
+            "scheduled under it.",
+        )
+
+
+def _set_schedule_fields(schedule: MaintenanceSchedule, fields: dict) -> None:
+    """
+    The interval, the first visit date and the two templates, as given; other
+    keys are ignored. THE FIRST VISIT IS INSIDE THE PLAN'S PERIOD and is the
+    plan's start unless told.
+    """
+    for key in SCHEDULE_TEXT_FIELDS:
+        if key in fields:
+            setattr(schedule, key, (fields[key] or "").strip())
+    for key, choices in SCHEDULE_CHOICE_FIELDS.items():
+        if key in fields:
+            if fields[key] not in choices.values:
+                raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {fields[key]}.")
+            setattr(schedule, key, fields[key])
+    for key in SCHEDULE_TIME_FIELDS:
+        if key in fields:
+            setattr(schedule, key, fields[key] or None)
+    if "first_visit_date" in fields:
+        schedule.first_visit_date = fields["first_visit_date"] or None
+    plan = schedule.plan
+    if not schedule.first_visit_date:
+        schedule.first_visit_date = plan.start_date
+    if not schedule.frequency:
+        raise InvalidInputError(message="Choose how often the asset is serviced.")
+    if not schedule.summary:
+        raise InvalidInputError(message="The work order template needs a summary.")
+    if not plan.start_date <= schedule.first_visit_date <= plan.end_date:
+        raise InvalidInputError(
+            message=f"The first visit must fall inside {plan.amc_no}'s period "
+            f"({plan.start_date:%d %b %Y} to {plan.end_date:%d %b %Y}).",
+        )
+    if schedule.start_time and schedule.end_time and schedule.end_time <= schedule.start_time:
+        raise InvalidInputError(message="The appointment ends after it starts.")
+
+
+def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -> None:
+    """
+    The work order template's lines become exactly `items`. EVERY LINE IS AN
+    ITEM, as on a work order: an active item, a quantity of at least 1, an
+    optional note. No price is kept -- each work order is priced when made.
+    """
+    rows = []
+    for index, item in enumerate(items or ()):
+        if not item.get("product_id"):
+            raise InvalidInputError(message=f"Line {index + 1}: pick an item.")
+        product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+        if product is None:
+            raise InvalidInputError(
+                message=f"Line {index + 1}: that item no longer exists. Pick it again."
+            )
+        quantity = int(item.get("quantity") or 0)
+        if quantity < 1:
+            raise InvalidInputError(message=f"Line {index + 1}: the quantity is at least 1.")
+        rows.append((product, quantity, (item.get("description") or "").strip()[:500]))
+    MaintenanceScheduleItem.all_territories.filter(schedule=schedule).delete()
+    for product, quantity, description in rows:
+        MaintenanceScheduleItem.objects.create(
+            schedule=schedule,
+            product=product,
+            quantity=quantity,
+            description=description,
+            created_by_user_id=actor_user_id,
+        )
+
+
+@tenant_atomic
+def create_maintenance_schedule(
+    *,
+    actor_user_id: uuid.UUID,
+    plan_id: uuid.UUID | str | None = None,
+    asset_id: uuid.UUID | str | None = None,
+    items=(),
+    **fields,
+) -> MaintenanceSchedule:
+    """
+    NEW SCHEDULED MAINTENANCE (the owner, 2026-12-07): a LIVE AMC plan the
+    person may see, ONE of its assets, how often, the first visit date, and the
+    work order and appointment templates. It lives where its plan lives.
+    """
+    if not plan_id:
+        raise InvalidInputError(message="Choose the AMC plan.")
+    plan = _get_amc_plan(plan_id)
+    _assert_plan_makes_visits(plan)
+    link = (
+        AmcPlanAsset.all_territories.filter(plan=plan, asset_id=asset_id).select_related("asset")
+        .first()
+        if asset_id
+        else None
+    )
+    if link is None:
+        raise InvalidInputError(message=f"Pick one of the assets {plan.amc_no} covers.")
+    schedule = MaintenanceSchedule(plan=plan, asset=link.asset, created_by_user_id=actor_user_id)
+    _set_schedule_fields(schedule, fields)
+    schedule.sm_no = next_number(MaintenanceSchedule, "sm_no", "SM", plan.territory_id)
+    schedule.history = [
+        _history_entry(actor_user_id=actor_user_id, to=MaintenanceScheduleStatus.ACTIVE)
+    ]
+    schedule.save()
+    _write_schedule_items(schedule, items, actor_user_id)
+    return schedule
+
+
+@tenant_atomic
+def update_maintenance_schedule(
+    *, schedule_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+) -> MaintenanceSchedule:
+    """
+    Edit an Active schedule; a cancelled one is read only until restored. Only
+    the keys given change. THE PLAN AND THE ASSET ARE FIXED once made (409
+    `plan_locked` / `asset_locked`). Its dates are simply worked out again.
+    """
+    schedule = _get_schedule(schedule_id)
+    if schedule.status == MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(
+            code="schedule_cancelled",
+            message=f"{schedule.sm_no} is cancelled. Restore it to change it.",
+        )
+    if "plan_id" in fields and str(fields.pop("plan_id")) != str(schedule.plan_id):
+        raise ConflictError(
+            code="plan_locked",
+            message=f"{schedule.sm_no} is under {schedule.plan.amc_no}; its plan cannot change.",
+        )
+    if "asset_id" in fields and str(fields.pop("asset_id")) != str(schedule.asset_id):
+        raise ConflictError(
+            code="asset_locked",
+            message=f"{schedule.sm_no} is for {schedule.asset.name}; its asset cannot change.",
+        )
+    _set_schedule_fields(schedule, fields)
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save()
+    if "items" in fields:
+        _write_schedule_items(schedule, fields["items"], actor_user_id)
+    return schedule
+
+
+@tenant_atomic
+def cancel_maintenance_schedule(
+    *, schedule_id: uuid.UUID | str, actor_user_id: uuid.UUID, reason: str = ""
+) -> MaintenanceSchedule:
+    """Cancel an Active schedule, with a reason: it makes no more visits; work made stays."""
+    schedule = _get_schedule(schedule_id)
+    if schedule.status == MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(
+            code="schedule_cancelled", message=f"{schedule.sm_no} is already cancelled."
+        )
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the scheduled maintenance is cancelled.")
+    schedule.status = MaintenanceScheduleStatus.CANCELLED
+    schedule.cancelled_at = timezone.now()
+    schedule.cancel_reason = reason
+    schedule.history = [
+        *schedule.history,
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=MaintenanceScheduleStatus.CANCELLED,
+            from_=MaintenanceScheduleStatus.ACTIVE,
+            reason=reason,
+        ),
+    ]
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save()
+    return schedule
+
+
+@tenant_atomic
+def restore_maintenance_schedule(
+    *, schedule_id: uuid.UUID | str, actor_user_id: uuid.UUID
+) -> MaintenanceSchedule:
+    """Take a cancelled schedule back -- refused while its plan is cancelled (restore it first)."""
+    schedule = _get_schedule(schedule_id)
+    if schedule.status != MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(code="schedule_not_cancelled", message=f"{schedule.sm_no} is active.")
+    if schedule.plan.status == AmcPlanStatus.CANCELLED:
+        raise ConflictError(
+            code="amc_plan_cancelled",
+            message=f"{schedule.plan.amc_no} is cancelled. Restore the plan first.",
+        )
+    schedule.status = MaintenanceScheduleStatus.ACTIVE
+    schedule.cancelled_at = None
+    schedule.cancel_reason = ""
+    schedule.history = [
+        *schedule.history,
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=MaintenanceScheduleStatus.ACTIVE,
+            from_=MaintenanceScheduleStatus.CANCELLED,
+        ),
+    ]
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save()
+    return schedule
+
+
+@tenant_atomic
+def delete_maintenance_schedule(*, schedule_id: uuid.UUID | str) -> None:
+    """
+    Delete a schedule made by mistake -- refused once it has made a work order
+    (cancel it instead), so a visit never loses the schedule it came from.
+    """
+    schedule = _get_schedule(schedule_id)
+    if WorkOrder.all_territories.filter(schedule=schedule).exists():
+        raise ConflictError(
+            code="schedule_has_work_orders",
+            message=f"{schedule.sm_no} has made work orders. Cancel it instead of deleting it.",
+        )
+    schedule.delete()
 
 
 @tenant_atomic

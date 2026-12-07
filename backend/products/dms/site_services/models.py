@@ -392,6 +392,23 @@ class WorkOrder(TerritoryScopedModel):
     # WHAT HAPPENED TO IT, oldest first, as on a request. Written only by services.
     history = models.JSONField(default=list, blank=True)
 
+    # MADE BY A SCHEDULE (Scheduled Maintenance, 2026-12-07): which schedule,
+    # for which of its due dates. Both empty on a work order made by hand.
+    # There is NO separate "visit" record (the owner, 2026-12-07): a schedule's
+    # dates are worked out, and the work order made for one IS that visit --
+    # its status says whether it is open, done or skipped (cancelled). One work
+    # order per schedule per date, a cancelled one included, so a skipped date
+    # is never offered again. PROTECT: `delete_maintenance_schedule()` refuses
+    # first, by name.
+    schedule = models.ForeignKey(
+        "MaintenanceSchedule",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="work_orders",
+    )
+    scheduled_for = models.DateField(null=True, blank=True)
+
     people_fields = ("created_by_user_id",)
     objects = PeopleScopedManager()
     # After `objects`, so `objects` stays the default manager (see `Customer`).
@@ -401,6 +418,16 @@ class WorkOrder(TerritoryScopedModel):
         indexes = [
             models.Index(fields=["territory_id", "status"]),
             models.Index(fields=["territory_id", "-created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["schedule", "scheduled_for"], name="uq_work_order_schedule_date"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(schedule__isnull=True, scheduled_for__isnull=True)
+                | models.Q(schedule__isnull=False, scheduled_for__isnull=False),
+                name="work_order_schedule_has_a_date",
+            ),
         ]
 
     @property
@@ -776,6 +803,130 @@ class AmcPlanAsset(TerritoryScopedModel):
 
     def __str__(self) -> str:
         return f"{self.plan_id} -> {self.asset_id}"
+
+
+# ============================================================================
+# Scheduled Maintenance (the owner, 2026-12-07: the AMC split, step B)
+# ============================================================================
+
+
+class MaintenanceScheduleStatus(models.TextChoices):
+    """Stored: Active or Cancelled (with a reason), as an AMC plan."""
+
+    ACTIVE = "ACTIVE", "Active"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class MaintenanceSchedule(TerritoryScopedModel):
+    """
+    A SCHEDULED MAINTENANCE (Zoho FSM's; the owner, 2026-12-07): a STANDING
+    INSTRUCTION -- "service this asset, under this AMC plan, this often, and
+    each visit looks like this". It is not a visit; visits come out of it.
+
+    - `sm_no` SM/<code>/<FY>/<NNNN>, given at creation, never changed;
+    - the AMC PLAN (live when made) and ONE OF ITS ASSETS -- both fixed once
+      made; the customer is the plan's, read through it. An asset may have two
+      schedules under one plan (a quarterly service and a yearly overhaul);
+    - HOW OFTEN (`frequency`, the fixed list) and the FIRST VISIT DATE (the
+      plan's start unless told; inside the plan's period);
+    - A WORK ORDER TEMPLATE: summary (required), type, priority, description
+      and lines (`MaintenanceScheduleItem`, every line an item, as on a work
+      order);
+    - AN APPOINTMENT TEMPLATE: start and end time, notes. NO TECHNICIAN (the
+      owner, 2026-12-07): nobody knows months ahead who will go; a visit's
+      appointment is made unassigned;
+    - status Active / Cancelled with a reason, and a history.
+
+    ITS DATES ARE WORKED OUT, NEVER STORED (the owner, 2026-12-07:
+    `maintenance_dates()`): the first visit date, then every N months counted
+    from it, never past the plan's end. A date becomes real when a work order
+    is made for it (`WorkOrder.schedule` + `scheduled_for`) -- that work order
+    IS the visit. A cancelled schedule, or one whose plan is cancelled or
+    expired, makes no more.
+
+    LIVES WHERE ITS PLAN LIVES and is seen by whoever may see the plan (the
+    owner, 2026-12-07).
+    """
+
+    home_follows = ("plan",)
+
+    sm_no = models.CharField(max_length=50, unique=True)
+    plan = models.ForeignKey(AmcPlan, on_delete=models.PROTECT, related_name="schedules")
+    asset = models.ForeignKey(
+        Asset, on_delete=models.PROTECT, related_name="maintenance_schedules"
+    )
+    frequency = models.CharField(max_length=20, choices=AmcFrequency.choices)
+    first_visit_date = models.DateField()
+
+    # The work order template.
+    summary = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    work_type = models.CharField(
+        max_length=20, choices=RequestType.choices, default=RequestType.GENERAL_SERVICE
+    )
+    priority = models.CharField(
+        max_length=10, choices=RequestPriority.choices, default=RequestPriority.MEDIUM
+    )
+
+    # The appointment template -- no technician.
+    start_time = models.TimeField(null=True, blank=True)
+    end_time = models.TimeField(null=True, blank=True)
+    appointment_notes = models.TextField(blank=True, default="")
+
+    status = models.CharField(
+        max_length=10,
+        choices=MaintenanceScheduleStatus.choices,
+        default=MaintenanceScheduleStatus.ACTIVE,
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.TextField(blank=True, default="")
+    # WHAT HAPPENED TO IT, oldest first, as on a plan. Written only by services.
+    history = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "status"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(start_time__isnull=True)
+                | models.Q(end_time__isnull=True)
+                | models.Q(end_time__gt=models.F("start_time")),
+                name="maintenance_schedule_ends_after_it_starts",
+            ),
+        ]
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.sm_no} {self.summary}"
+
+
+class MaintenanceScheduleItem(TerritoryScopedModel):
+    """
+    A LINE OF THE WORK ORDER TEMPLATE: an item (service or part), a quantity,
+    an optional note. Copied onto each work order the schedule makes, priced
+    then from the catalogue -- the template stores no price. PROTECT on the
+    item: items are deactivated, never deleted.
+    """
+
+    home_follows = ("schedule",)
+
+    schedule = models.ForeignKey(
+        MaintenanceSchedule, on_delete=models.CASCADE, related_name="items"
+    )
+    product = models.ForeignKey(
+        "dms_sales.ProductCatalog",
+        on_delete=models.PROTECT,
+        related_name="maintenance_schedule_items",
+    )
+    quantity = models.PositiveIntegerField(default=1)
+    description = models.CharField(max_length=500, blank=True, default="")
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.schedule_id}: {self.product_id} x{self.quantity}"
 
 
 # ============================================================================
