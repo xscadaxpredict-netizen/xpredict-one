@@ -4,13 +4,14 @@ permissions, and AN ASSET SAYING ITS AMC.
 
 `site-services/amc-plans/` lists and makes one, `amc-plans/<id>/` reads, edits
 and deletes, `amc-plans/<id>/status/` cancels or takes back,
-`amc-plans/choices/<customer|asset|item>/` feeds the form. `dms.amc_plan.*` are
+`amc-plans/choices/<customer|asset>/` feeds the form. `dms.amc_plan.*` are
 held by NO built-in role -- the owner alone at first -- so these tests give
-them through an organisation's own roles.
+them through an organisation's own roles. The plan is THE CONTRACT ONLY (the
+split, 2026-12-07): no interval, visits or services per visit.
 
 Pinned: each method's permission (403) -- cancelling is `dms.amc_plan.cancel`,
 taking back `...update`; another dealer gets 404; the services' refusals as
-422 / 409; the record's shape (visits, state, next visit); the asset record's
+422 / 409; the record's shape (state, tenure, period); the asset record's
 `amc` (its plan named only for somebody who may see the plan); the pickers.
 """
 
@@ -71,9 +72,6 @@ def world():
 
     def rows():
         ro = ProductCatalog.all_territories.create(name="RO Plant", item_type=ItemType.GOODS)
-        quarterly = ProductCatalog.all_territories.create(
-            name="Quarterly service", item_type=ItemType.SERVICE, is_sellable=True
-        )
         mine = people["planner_a"].id
         narang = Customer.all_territories.create(
             territory_id=dealer_a.id, created_by_user_id=mine, name="Narang Plastics"
@@ -93,7 +91,6 @@ def world():
             )
 
         return {
-            "quarterly": quarterly,
             "narang": narang,
             "walk_in": walk_in,
             "peenya": machine("Narang RO - Peenya", narang),
@@ -117,8 +114,6 @@ def _make(world, user=None, **body):
         "amc_type": "COMPREHENSIVE",
         "start_date": _iso(TODAY),
         "tenure_months": 12,
-        "frequency": "QUARTERLY",
-        "items": [{"product_id": str(world["quarterly"].id), "quantity": 1}],
     }
     data.update(body)
     return _as(user or world["planner_a"]).post(f"{world['amc']}/", data, format="json")
@@ -139,17 +134,18 @@ class TestMakingOne:
         assert body["amc_no"].startswith("AMC/DLA/")
         assert body["customer"]["name"] == "Narang Plastics"
         assert [a["name"] for a in body["assets"]] == ["Narang RO - Peenya", "Narang RO - Hosur"]
-        assert (body["amc_type"], body["frequency"]) == ("COMPREHENSIVE", "QUARTERLY")
-        assert [(i["item_name"], i["quantity"]) for i in body["items"]] == [
-            ("Quarterly service", 1)
-        ]
-        assert [v["visit_no"] for v in body["visits"]] == [1, 2, 3, 4]
-        assert body["visits"][0]["due_date"] == _iso(TODAY)
-        assert (body["state"], body["next_visit"], body["visits_done"]) == (
+        assert (body["amc_type"], body["tenure_months"], body["state"]) == (
+            "COMPREHENSIVE",
+            12,
             "ACTIVE",
-            _iso(TODAY),
-            0,
         )
+        assert (body["start_date"], body["end_date"]) == (
+            _iso(TODAY),
+            _iso(services.amc_end_date(TODAY, 12)),
+        )
+        # The contract only (the split, 2026-12-07).
+        for gone in ("frequency", "items", "visits", "next_visit", "visits_done"):
+            assert gone not in body
         assert body["notes"] == "Gate code 4411"
         assert [h["to"] for h in body["history"]] == ["ACTIVE"]
         assert body["created_by_name"] == "Meena"
@@ -159,7 +155,6 @@ class TestMakingOne:
         assert _make(world, asset_ids=[str(world["ravis"].id)]).status_code == 422
         assert _make(world, tenure_months=7).status_code == 422
         assert _make(world, start_date=None).status_code == 422
-        assert _make(world, frequency="FORTNIGHTLY").status_code == 422
         assert _make(world).status_code == status.HTTP_201_CREATED
         clash = _make(world, asset_ids=[str(world["hosur"].id)])
         assert clash.status_code == status.HTTP_409_CONFLICT
@@ -168,18 +163,17 @@ class TestMakingOne:
     def test_an_upcoming_plan_says_so(self, world):
         start = TODAY + datetime.timedelta(days=10)
         body = _make(world, start_date=_iso(start), tenure_months=3).json()
-        assert (body["state"], body["next_visit"]) == ("UPCOMING", _iso(start))
-        assert body["tenure_months"] == 3
+        assert (body["state"], body["tenure_months"]) == ("UPCOMING", 3)
 
 
 class TestEditing:
-    def test_a_new_frequency_redraws_the_visits_and_the_customer_is_fixed(self, world):
+    def test_a_new_tenure_moves_the_end_and_the_customer_is_fixed(self, world):
         made = _make(world).json()
         url = f"{world['amc']}/{made['id']}/"
 
-        body = _as(world["planner_a"]).patch(url, {"frequency": "HALF_YEARLY"}, format="json")
+        body = _as(world["planner_a"]).patch(url, {"tenure_months": 24}, format="json")
         assert body.status_code == 200, body.json()
-        assert [v["visit_no"] for v in body.json()["visits"]] == [1, 2]
+        assert body.json()["end_date"] == _iso(services.amc_end_date(TODAY, 24))
 
         locked = _as(world["planner_a"]).patch(
             url, {"customer_id": str(world["walk_in"].id)}, format="json"
@@ -192,7 +186,6 @@ class TestEditing:
         assert _status(world, world["planner_a"], made["id"], "CANCELLED").status_code == 422
         cancelled = _status(world, world["planner_a"], made["id"], "CANCELLED", "Customer left")
         assert cancelled.json()["state"] == "CANCELLED"
-        assert cancelled.json()["next_visit"] is None
         back = _status(world, world["planner_a"], made["id"], "ACTIVE")
         assert back.json()["state"] == "ACTIVE"
 
@@ -241,7 +234,7 @@ class TestTheAssetSaysItsAmc:
     def _asset(self, world, user, name):
         return _as(user).get(f"{world['assets']}/{world[name].id}/").json()
 
-    def test_type_period_frequency_and_next_visit(self, world):
+    def test_type_and_period(self, world):
         made = _make(world, amc_type="NON_COMPREHENSIVE").json()
 
         amc = self._asset(world, world["planner_a"], "peenya")["amc"]
@@ -251,8 +244,6 @@ class TestTheAssetSaysItsAmc:
             "amc_type": "NON_COMPREHENSIVE",
             "start_date": made["start_date"],
             "end_date": made["end_date"],
-            "frequency": "QUARTERLY",
-            "next_visit": _iso(TODAY),
         }
         # A machine on no plan, and the list says the same as the record.
         assert self._asset(world, world["planner_a"], "ravis")["amc"] is None
@@ -279,11 +270,11 @@ class TestPickers:
     def _choices(self, world, kind, **params):
         return _as(world["planner_a"]).get(f"{world['amc']}/choices/{kind}/", params)
 
-    def test_customers_their_machines_and_items(self, world):
+    def test_customers_and_their_assets(self, world):
         customers = {row["name"] for row in self._choices(world, "customer").json()}
         assert {"Narang Plastics", "Walk-in Ravi"} <= customers
-        machines = self._choices(world, "asset", customer_id=str(world["narang"].id)).json()
-        assert {row["name"] for row in machines} == {"Narang RO - Peenya", "Narang RO - Hosur"}
-        items = {row["name"] for row in self._choices(world, "item").json()}
-        assert "Quarterly service" in items
+        assets = self._choices(world, "asset", customer_id=str(world["narang"].id)).json()
+        assert {row["name"] for row in assets} == {"Narang RO - Peenya", "Narang RO - Hosur"}
+        # No "item" picker any more: what a visit does is Scheduled Maintenance's.
+        assert self._choices(world, "item").status_code == 404
         assert self._choices(world, "nonsense").status_code == 404

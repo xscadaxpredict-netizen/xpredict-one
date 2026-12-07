@@ -12,7 +12,6 @@ import {
   deleteAmcPlan,
   fetchAmcAssetChoices,
   fetchAmcCustomerChoices,
-  fetchAmcItemChoices,
   fetchAmcPlans,
   setAmcPlanStatus,
   updateAmcPlan,
@@ -46,13 +45,6 @@ export function useAmcAssetChoices(customerId: string | null) {
     key: amcPlanKeys.choices("asset", customerId),
     queryFn: (orgSlug) => fetchAmcAssetChoices(orgSlug, customerId ?? ""),
     enabled: customerId !== null,
-  });
-}
-
-export function useAmcItemChoices() {
-  return useOrgQuery({
-    key: amcPlanKeys.choices("item"),
-    queryFn: (orgSlug) => fetchAmcItemChoices(orgSlug),
   });
 }
 

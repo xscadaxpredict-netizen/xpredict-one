@@ -1,11 +1,12 @@
 /**
- * DMS -> Services -> AMC Plans (Zoho FSM's Scheduled Maintenance; the owner,
- * 2026-12-04): one maintenance contract per plan. Fifth under Services, the
- * list format (active and upcoming by default), the panel with Details,
- * Assets, Visits and History, Cancel / Restore on the ⋮ (Cancel asks why), and
- * New / Edit AMC Plan on their own page: the customer, then several of their
- * machines picked Zoho's way, the type, the period, the service interval, what
- * each visit does -- and the planned visits shown before saving.
+ * DMS -> Services -> AMC Plans -- THE CONTRACT ONLY (the owner, 2026-12-04;
+ * split 2026-12-07): one maintenance contract per plan. Fifth under Services,
+ * the list format (active and upcoming by default), the panel with Details,
+ * Assets and History, Cancel / Restore on the ⋮ (Cancel asks why), and New /
+ * Edit AMC Plan on their own page: the customer, then several of their assets
+ * picked Zoho's way, the type, the tenure and start (the end worked out). The
+ * interval, visits and what a visit does are Scheduled Maintenance's -- not
+ * here any more.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,19 +58,9 @@ function plan(overrides: Partial<AmcPlan>): AmcPlan {
     start_date: "2026-04-01",
     tenure_months: 12,
     end_date: "2027-03-31",
-    frequency: "QUARTERLY",
     notes: "Gate code 4411",
-    items: [{ id: "l1", product_id: "i1", item_name: "Quarterly service", description: "", quantity: 1 }],
-    visits: [
-      { id: "v1", visit_no: 1, due_date: "2026-04-01", status: "DONE" },
-      { id: "v2", visit_no: 2, due_date: "2026-07-01", status: "DONE" },
-      { id: "v3", visit_no: 3, due_date: "2026-10-01", status: "SKIPPED" },
-      { id: "v4", visit_no: 4, due_date: "2027-01-01", status: "PLANNED" },
-    ],
     status: "ACTIVE",
     state: "ACTIVE",
-    next_visit: "2027-01-01",
-    visits_done: 2,
     cancelled_at: null,
     cancel_reason: "",
     history: [{ at: "2026-04-01T10:00:00Z", by: "u1", by_name: "Meena", to: "ACTIVE" }],
@@ -92,9 +83,6 @@ const PLANS: AmcPlan[] = [
     start_date: dayFromToday(10),
     end_date: dayFromToday(375),
     state: "UPCOMING",
-    next_visit: dayFromToday(10),
-    visits: [],
-    visits_done: 0,
   }),
   plan({
     id: "m3",
@@ -102,7 +90,6 @@ const PLANS: AmcPlan[] = [
     state: "EXPIRED",
     start_date: "2025-01-01",
     end_date: "2025-12-31",
-    next_visit: null,
   }),
 ];
 
@@ -132,12 +119,6 @@ vi.mock("../../products/dms/services/amc-plans/api/amcPlans", async (importOrigi
         contact: null,
         address: NO_ADDRESS,
       },
-    ]),
-  ),
-  fetchAmcItemChoices: vi.fn(() =>
-    Promise.resolve([
-      { id: "i1", name: "Quarterly service", item_type: "SERVICE", hsn: "" },
-      { id: "i2", name: "Filter cartridge", item_type: "GOODS", hsn: "" },
     ]),
   ),
   createAmcPlan: vi.fn(() => Promise.resolve({ ...PLANS[0]!, id: "m9" })),
@@ -197,7 +178,7 @@ describe("the end date, worked out from the start and the tenure (2026-12-04)", 
   });
 });
 
-describe("the planned visits, worked out as the server does", () => {
+describe("the planned visits, worked out as the server does (kept for Scheduled Maintenance)", () => {
   it("starts on the start date and counts each one from the start", () => {
     expect(visitDates("2026-04-01", "2027-03-31", "QUARTERLY")).toEqual([
       "2026-04-01",
@@ -246,32 +227,29 @@ describe("the AMC Plans list", () => {
     expect(rows()).toEqual([expect.stringContaining("AMC/DLA/25-26/0007")]);
   });
 
-  it("opens one beside the list with its assets, visits and history", async () => {
+  it("opens one beside the list: the contract, its assets and history -- no visits", async () => {
     renderRoute({ path: `${BASE}/m1`, children: screens });
 
     const panel = await screen.findByRole("complementary", { name: "AMC/DLA/26-27/0001" });
     expect(within(panel).getByText("Comprehensive")).toBeInTheDocument();
-    expect(within(panel).getByText("Quarterly")).toBeInTheDocument();
-    expect(within(panel).getByText("2 of 4")).toBeInTheDocument();
-    expect(within(panel).getByText("Quarterly service")).toBeInTheDocument();
+    expect(within(panel).getByText("1 year")).toBeInTheDocument();
+    expect(within(panel).getByText("01 Apr 2026 – 31 Mar 2027")).toBeInTheDocument();
+    // The split (2026-12-07): how often and the visits are Scheduled Maintenance's.
+    expect(within(panel).queryByText("Service interval")).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("tab", { name: /Visits/ })).not.toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("tab", { name: "Assets (2)" }));
     expect(within(panel).getByText("Narang RO – Hosur")).toBeInTheDocument();
-    fireEvent.click(within(panel).getByRole("tab", { name: "Visits (4)" }));
-    expect(within(panel).getAllByText("Done")).toHaveLength(2);
-    expect(within(panel).getByText("Skipped")).toBeInTheDocument();
-    expect(within(panel).getByText("Planned")).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("tab", { name: "History (1)" }));
     expect(within(panel).getByText("Made")).toBeInTheDocument();
   });
 
-  it("cancels from the ⋮ only with a reason; a plan with a visit done is not deleted", async () => {
+  it("cancels from the ⋮ only with a reason", async () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
     const menu = await openMenu("AMC/DLA/26-27/0001");
-    expect(within(menu).getByRole("menuitem", { name: "Delete" })).toHaveAttribute(
+    expect(within(menu).getByRole("menuitem", { name: "Delete" })).not.toHaveAttribute(
       "aria-disabled",
-      "true",
     );
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Cancel plan" }));
     const dialog = await screen.findByRole("dialog", { name: "Cancel AMC/DLA/26-27/0001" });
@@ -300,7 +278,7 @@ describe("New / Edit AMC Plan", () => {
     return within(document.getElementById(input.getAttribute("aria-controls")!)!);
   }
 
-  it("picks the customer, then several assets, shows the visits and saves", async () => {
+  it("picks the customer, then several assets, the tenure and start, and saves", async () => {
     const { router } = renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New AMC Plan" });
 
@@ -329,18 +307,10 @@ describe("New / Edit AMC Plan", () => {
     fireEvent.change(screen.getByLabelText("AMC tenure"), { target: { value: "6" } });
     expect(end).toHaveValue("30 Sep 2027");
     fireEvent.change(screen.getByLabelText("AMC tenure"), { target: { value: "12" } });
-    fireEvent.change(screen.getByLabelText("Service interval"), {
-      target: { value: "HALF_YEARLY" },
-    });
-    // The visits, before saving: the first on the start date, then every six months.
-    const visits = screen.getByRole("list", { name: "Planned visit dates" });
-    expect(within(visits).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "1. 01 Apr 2027",
-      "2. 01 Oct 2027",
-    ]);
-
-    const items = await listOf("amc-items");
-    fireEvent.mouseDown(await items.findByRole("option", { name: /Quarterly service/ }));
+    // The contract only (the split, 2026-12-07): no interval, no items, no visits.
+    expect(screen.queryByLabelText("Service interval")).not.toBeInTheDocument();
+    expect(screen.queryByText("Each visit does")).not.toBeInTheDocument();
+    expect(screen.queryByText("Planned visits")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save AMC Plan" }));
     await waitFor(() => expect(createAmcPlan).toHaveBeenCalled());
@@ -350,9 +320,7 @@ describe("New / Edit AMC Plan", () => {
       amc_type: "NON_COMPREHENSIVE",
       start_date: "2027-04-01",
       tenure_months: 12,
-      frequency: "HALF_YEARLY",
       notes: "",
-      items: [{ product_id: "i1", quantity: 1 }],
     });
     await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/m9`));
   });
@@ -373,18 +341,19 @@ describe("New / Edit AMC Plan", () => {
     await screen.findByRole("heading", { level: 1, name: "Edit AMC/DLA/26-27/0001" });
 
     expect(screen.getByRole("combobox", { name: /^Customer/ })).toBeDisabled();
-    expect(screen.getByText(/Visits already done or skipped stay as they are/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Service interval"), { target: { value: "YEARLY" } });
+    fireEvent.change(screen.getByLabelText("AMC tenure"), { target: { value: "24" } });
     fireEvent.click(screen.getByRole("button", { name: "Save AMC Plan" }));
 
     await waitFor(() => expect(updateAmcPlan).toHaveBeenCalled());
     const [, planId, input] = vi.mocked(updateAmcPlan).mock.calls[0]!;
     expect(planId).toBe("m1");
     expect(input).not.toHaveProperty("customer_id");
-    expect(input).toMatchObject({
+    expect(input).toEqual({
       asset_ids: ["a1", "a2"],
-      frequency: "YEARLY",
-      items: [{ product_id: "i1", quantity: 1 }],
+      amc_type: "COMPREHENSIVE",
+      start_date: "2026-04-01",
+      tenure_months: 24,
+      notes: "Gate code 4411",
     });
   });
 });

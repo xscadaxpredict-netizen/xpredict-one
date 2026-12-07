@@ -1,20 +1,17 @@
 /**
- * NEW / EDIT AMC PLAN (the owner, 2026-12-04), its own page:
+ * NEW / EDIT AMC PLAN -- THE CONTRACT ONLY (the owner, 2026-12-04; split
+ * 2026-12-07), its own page:
  *
  *   Customer and assets   the customer (fixed once the plan is made), then one
- *                           or more of THEIR active assets, picked Zoho's way
- *                           (`MultiPicker`: chips in the box, the list under it)
- *   Contract                type, service interval, TENURE and start date --
- *                           the END DATE is worked out and only shown (the owner,
- *                           2026-12-04) -- and notes
- *   Each visit does         the services and parts a visit does (quantity 1 each;
- *                           a quantity set before is kept)
- *   Planned visits          shown as you type, worked out the server's way: the
- *                           first on the start date, then one every N months
+ *                         or more of THEIR active assets, picked Zoho's way
+ *                         (`MultiPicker`: chips in the box, the list under it)
+ *   Contract              type, TENURE and start date -- the END DATE is worked
+ *                         out and only shown -- and notes
  *
- * The server checks all of it again -- above all NO DOUBLE COVER: a asset in
- * another live plan for part of the period is refused, with that plan named
- * when the person may see it.
+ * How often each asset is serviced, its visits and what they do are SCHEDULED
+ * MAINTENANCE's. The server checks all of it again -- above all NO DOUBLE
+ * COVER: an asset in another live plan for part of the period is refused, with
+ * that plan named when the person may see it.
  */
 
 import { useMemo, useRef, useState, type FormEvent } from "react";
@@ -29,25 +26,21 @@ import { formatDate } from "../../shared/format/date";
 import { MultiPicker } from "../../sales/components/MultiPicker";
 import { SearchPicker } from "../../sales/components/SearchPicker";
 import type { CustomerChoice, Named } from "../assets/api/assets";
-import type { AmcFrequency, AmcPlan, AmcPlanInput, AmcTenure, AmcType } from "./api/amcPlans";
+import type { AmcPlan, AmcPlanInput, AmcTenure, AmcType } from "./api/amcPlans";
 import {
   useAmcAssetChoices,
   useAmcCustomerChoices,
-  useAmcItemChoices,
   useAmcPlans,
   useCreateAmcPlan,
   useUpdateAmcPlan,
 } from "./hooks/useAmcPlans";
 import {
-  AMC_FREQUENCY_LABEL,
   AMC_TENURES,
   AMC_TYPE_LABEL,
   amcPlanBack,
   amcPlansPath,
   tenureEnd,
-  visitDates,
 } from "./amcPlanWords";
-import styles from "../requests/Requests.module.css";
 
 type Errors = Partial<Record<"customer" | "assets" | "period" | "form", string>>;
 
@@ -55,7 +48,6 @@ interface Fields {
   amc_type: AmcType;
   start_date: string;
   tenure_months: AmcTenure;
-  frequency: AmcFrequency;
   notes: string;
 }
 
@@ -121,17 +113,12 @@ function AmcPlanForm({
   const [customerTyped, setCustomerTyped] = useState(existing?.customer.name ?? "");
   const { data: customers } = useAmcCustomerChoices(customer ? "" : customerTyped);
   const { data: assetChoices } = useAmcAssetChoices(customer?.id ?? null);
-  const { data: itemChoices } = useAmcItemChoices();
 
   const [assetIds, setAssetIds] = useState<string[]>(existing?.assets.map((a) => a.id) ?? []);
-  const [itemIds, setItemIds] = useState<string[]>(
-    existing?.items.flatMap((line) => (line.product_id ? [line.product_id] : [])) ?? [],
-  );
   const [fields, setFields] = useState<Fields>({
     amc_type: existing?.amc_type ?? "COMPREHENSIVE",
     start_date: existing?.start_date ?? "",
     tenure_months: existing?.tenure_months ?? 12,
-    frequency: existing?.frequency ?? "QUARTERLY",
     notes: existing?.notes ?? "",
   });
 
@@ -139,29 +126,16 @@ function AmcPlanForm({
   const update = useUpdateAmcPlan();
   const saving = create.isPending || update.isPending;
 
-  // The plan's own assets and items stay pickable on Edit even if the lists
-  // no longer offer them (a asset made inactive, an item no longer sold).
+  // The plan's own assets stay pickable on Edit even if the list no longer
+  // offers them (an asset made inactive).
   const assets = useMemo(() => {
     const offered = assetChoices ?? [];
     const kept = (existing?.assets ?? []).filter((a) => !offered.some((o) => o.id === a.id));
     return [...offered, ...kept];
   }, [assetChoices, existing]);
-  const items = useMemo(() => {
-    const offered = (itemChoices ?? []).map((item) => ({
-      id: item.id,
-      name: item.name,
-      kind: item.item_type === "SERVICE" ? "Service" : "Part",
-    }));
-    const kept = (existing?.items ?? [])
-      .filter((line) => line.product_id && !offered.some((o) => o.id === line.product_id))
-      .map((line) => ({ id: line.product_id ?? "", name: line.item_name, kind: "" }));
-    return [...offered, ...kept];
-  }, [itemChoices, existing]);
 
   // Worked out, never typed (the owner, 2026-12-04); the server does the same sum.
   const endDate = tenureEnd(fields.start_date, fields.tenure_months);
-  const planned = visitDates(fields.start_date, endDate, fields.frequency);
-  const visitsDone = existing?.visits.filter((v) => v.status !== "PLANNED") ?? [];
 
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) => {
     setFields((current) => ({ ...current, [key]: value }));
@@ -185,18 +159,13 @@ function AmcPlanForm({
     setErrors(found);
     if (Object.keys(found).length > 0 || !customer) return;
 
-    const quantities = new Map(
-      (existing?.items ?? []).map((line) => [line.product_id ?? "", line.quantity]),
-    );
     // The customer is fixed once made: only a new plan sends it.
     const input: Omit<AmcPlanInput, "customer_id"> = {
       asset_ids: assetIds,
       amc_type: fields.amc_type,
       start_date: fields.start_date,
       tenure_months: fields.tenure_months,
-      frequency: fields.frequency,
       notes: fields.notes.trim(),
-      items: itemIds.map((id) => ({ product_id: id, quantity: quantities.get(id) ?? 1 })),
     };
     const onError = (err: unknown) => {
       setErrors({ form: apiErrorMessage(err, "The AMC plan was not saved. Please try again.") });
@@ -228,8 +197,7 @@ function AmcPlanForm({
               {existing ? `Edit ${existing.amc_no}` : "New AMC Plan"}
             </h1>
             <p className={page.subtitle}>
-              A maintenance contract: which assets, for how long, and how often they are
-              serviced.
+              A maintenance contract: which assets, and for how long.
             </p>
           </div>
         </div>
@@ -333,19 +301,6 @@ function AmcPlanForm({
               </select>
             </div>
             <div className={page.field}>
-              <label className={page.label} htmlFor="amc-frequency">
-                Service interval
-              </label>
-              <select
-                id="amc-frequency"
-                className={page.select}
-                value={fields.frequency}
-                onChange={(event) => set("frequency", event.target.value as AmcFrequency)}
-              >
-                {options(AMC_FREQUENCY_LABEL)}
-              </select>
-            </div>
-            <div className={page.field}>
               <label className={page.label} htmlFor="amc-tenure">
                 AMC tenure
               </label>
@@ -409,53 +364,6 @@ function AmcPlanForm({
           </div>
         </section>
 
-        {/* ---- What each visit does ---- */}
-        <section className={page.card} aria-labelledby="amc-card-items">
-          <h2 id="amc-card-items" className={page.cardTitle}>
-            Each visit does
-          </h2>
-          <div className={page.field}>
-            <label className={page.label} htmlFor="amc-items">
-              Services and parts
-            </label>
-            <MultiPicker
-              items={items}
-              selectedIds={itemIds}
-              onChange={setItemIds}
-              meta={(item) => item.kind}
-              noun={{ one: "item", many: "items" }}
-              inputId="amc-items"
-              emptyHint="Optional: what each visit's work order will carry, e.g. Quarterly service."
-            />
-          </div>
-        </section>
-
-        {/* ---- The visits, as they will be planned ---- */}
-        <section className={page.card} aria-labelledby="amc-card-visits">
-          <h2 id="amc-card-visits" className={page.cardTitle}>
-            Planned visits
-          </h2>
-          {planned.length === 0 ? (
-            <p className={page.hint}>Give the start date to see the visits.</p>
-          ) : (
-            <>
-              <p className={page.hint}>
-                {planned.length === 1 ? "1 visit" : `${String(planned.length)} visits`}:
-                the first on the start date, then{" "}
-                {AMC_FREQUENCY_LABEL[fields.frequency].toLowerCase()}.
-                {visitsDone.length > 0 &&
-                  " Visits already done or skipped stay as they are; only planned ones move."}
-              </p>
-              <ol className={styles.chips} aria-label="Planned visit dates">
-                {planned.map((due, index) => (
-                  <li key={due} className={styles.chip}>
-                    {`${String(index + 1)}. ${formatDate(due)}`}
-                  </li>
-                ))}
-              </ol>
-            </>
-          )}
-        </section>
       </form>
 
       <footer className={page.footer}>

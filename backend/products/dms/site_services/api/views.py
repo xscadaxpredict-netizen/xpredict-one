@@ -995,8 +995,7 @@ class AmcPlanChoicesView(TenantAPIView):
     """
     The AMC plan form's pickers, on `dms.amc_plan.view` (whoever makes plans may
     not hold the asset or customer permissions): `customer`; `asset` -- the
-    picked customer's active machines (`customer_id`); `item` -- the services
-    and parts a visit does. `search` narrows each.
+    picked customer's active assets (`customer_id`). `search` narrows each.
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
@@ -1004,7 +1003,6 @@ class AmcPlanChoicesView(TenantAPIView):
     PICKERS: ClassVar[dict] = {
         "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer),
         "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
-        "item": (selectors.work_order_item_choices, ProductPresetReadSerializer),
     }
 
     def get(self, request: Request, org_slug: str, kind: str) -> Response:

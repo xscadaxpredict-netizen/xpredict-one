@@ -1,25 +1,28 @@
 /**
- * SERVICES -> AMC PLANS (Zoho FSM's Scheduled Maintenance; the owner,
- * 2026-12-04): one maintenance contract -- a customer, one or more of its
- * assets, the type, the period, how often, the services each visit does, and
- * its planned visits.
+ * SERVICES -> AMC PLANS -- THE CONTRACT ONLY (the owner, 2026-12-04; split
+ * 2026-12-07): a customer, one or more of its assets, the type and the period
+ * (a start date and a tenure; the end worked out). How often each asset is
+ * serviced, its visits and what they do are SCHEDULED MAINTENANCE's.
  *
  *   GET    site-services/amc-plans/                  the list (amc_plan.view)
  *   POST   site-services/amc-plans/                  a new one (amc_plan.create)
  *   GET    site-services/amc-plans/<id>/             one plan
  *   PATCH  site-services/amc-plans/<id>/             Edit (amc_plan.update), live ones only
- *   DELETE site-services/amc-plans/<id>/             Delete (amc_plan.delete), no visit done
+ *   DELETE site-services/amc-plans/<id>/             Delete (amc_plan.delete)
  *   POST   site-services/amc-plans/<id>/status/      CANCELLED (amc_plan.cancel, a reason) or
  *                                                    ACTIVE = take back (amc_plan.update)
- *   GET    site-services/amc-plans/choices/<customer|asset|item>/   the form's pickers
+ *   GET    site-services/amc-plans/choices/<customer|asset>/   the form's pickers
  */
 
 import { request } from "../../../shared/api/request";
-import type { ProductPreset } from "../../../sales/api/types";
 import type { CustomerChoice, Named } from "../../assets/api/assets";
 import type { RequestAssetChoice, RequestAssetSummary } from "../../requests/api/requests";
 
 export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
+/**
+ * How often a visit is due -- not on the plan any more (the split, 2026-12-07);
+ * kept for Scheduled Maintenance, which owns the interval.
+ */
 export type AmcFrequency =
   | "MONTHLY"
   | "EVERY_2_MONTHS"
@@ -33,23 +36,6 @@ export type AmcTenure = 3 | 6 | 9 | 12 | 24 | 36 | 48 | 60;
 export type AmcPlanStatus = "ACTIVE" | "CANCELLED";
 /** Worked out by the server on India's date, never stored. */
 export type AmcPlanState = "UPCOMING" | "ACTIVE" | "EXPIRED" | "CANCELLED";
-export type AmcVisitStatus = "PLANNED" | "DONE" | "SKIPPED";
-
-export interface AmcPlanLine {
-  id: string;
-  product_id: string | null;
-  item_name: string;
-  description: string;
-  quantity: number;
-}
-
-export interface AmcPlanVisit {
-  id: string;
-  visit_no: number;
-  /** `YYYY-MM-DD`. */
-  due_date: string;
-  status: AmcVisitStatus;
-}
 
 export interface AmcPlanHistoryEntry {
   at: string;
@@ -71,14 +57,9 @@ export interface AmcPlan {
   tenure_months: AmcTenure;
   /** Worked out by the server from the start and the tenure; never sent. */
   end_date: string;
-  frequency: AmcFrequency;
   notes: string;
-  items: AmcPlanLine[];
-  visits: AmcPlanVisit[];
   status: AmcPlanStatus;
   state: AmcPlanState;
-  next_visit: string | null;
-  visits_done: number;
   cancelled_at: string | null;
   cancel_reason: string;
   history: AmcPlanHistoryEntry[];
@@ -88,16 +69,14 @@ export interface AmcPlan {
   updated_at: string;
 }
 
-/** What New / Edit AMC Plan sends. `asset_ids` and `items` replace their lists. */
+/** What New / Edit AMC Plan sends. `asset_ids` replaces the list. */
 export interface AmcPlanInput {
   customer_id: string | null;
   asset_ids: string[];
   amc_type: AmcType;
   start_date: string | null;
   tenure_months: AmcTenure;
-  frequency: AmcFrequency;
   notes: string;
-  items: { product_id: string; quantity: number; description?: string }[];
 }
 
 const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/amc-plans`;
@@ -152,9 +131,4 @@ export function fetchAmcAssetChoices(
 ): Promise<RequestAssetChoice[]> {
   const query = new URLSearchParams({ customer_id: customerId });
   return request<RequestAssetChoice[]>(`${base(orgSlug)}/choices/asset/?${query.toString()}`);
-}
-
-/** The services and parts a visit may do. */
-export function fetchAmcItemChoices(orgSlug: string): Promise<ProductPreset[]> {
-  return request<ProductPreset[]>(`${base(orgSlug)}/choices/item/`);
 }

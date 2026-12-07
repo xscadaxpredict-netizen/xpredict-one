@@ -616,7 +616,7 @@ class ServiceAppointmentLine(TerritoryScopedModel):
 
 
 # ============================================================================
-# AMC plans (Zoho FSM's Scheduled Maintenance; the owner, 2026-12-04)
+# AMC plans -- THE CONTRACT ONLY (the owner, 2026-12-04; split 2026-12-07)
 # ============================================================================
 
 
@@ -631,7 +631,8 @@ class AmcFrequency(models.TextChoices):
     """
     HOW OFTEN A VISIT IS DUE (the owner, 2026-12-04): a fixed choice, not free
     text, so the visits can be worked out. `AMC_FREQUENCY_MONTHS` says how many
-    months apart.
+    months apart. Not on the AMC plan any more (the split, 2026-12-07): kept
+    for SCHEDULED MAINTENANCE, which owns the interval and the visits.
     """
 
     MONTHLY = "MONTHLY", "Monthly"
@@ -682,9 +683,10 @@ class AmcPlanStatus(models.TextChoices):
 
 class AmcPlan(TerritoryScopedModel):
     """
-    AN AMC PLAN (Zoho FSM's Scheduled Maintenance; the owner, 2026-12-04): one
-    maintenance contract with a customer, so an ASSET can say whether it is under
-    AMC, of which kind, for what period and how often it is serviced.
+    AN AMC PLAN = THE CONTRACT ONLY (the owner, 2026-12-04; SPLIT 2026-12-07):
+    one maintenance contract with a customer, so an ASSET can say whether it is
+    under AMC, of which kind and for what period. How often each asset is
+    serviced, its visits and what they do belong to SCHEDULED MAINTENANCE.
 
     - `amc_no` AMC/<code>/<FY>/<NNNN>, given at creation, never changed;
     - the CUSTOMER (required, fixed once made) and ONE OR MORE OF ITS ACTIVE
@@ -692,11 +694,7 @@ class AmcPlan(TerritoryScopedModel):
     - the AMC TYPE (Comprehensive / Non-Comprehensive);
     - the PERIOD: a start date and a TENURE (`AmcTenure`, the owner,
       2026-12-04); the end date (both days included) is WORKED OUT from them;
-    - the FREQUENCY;
-    - the SERVICES PER VISIT (`AmcPlanItem`, optional): what each visit's work
-      order will carry (step 4);
-    - the PLANNED VISITS (`AmcPlanVisit`), worked out from period and frequency;
-    - status Active / Cancelled with a reason, and a history.
+    - notes; status Active / Cancelled with a reason, and a history.
 
     NO DOUBLE COVER: an asset is in at most one live (not cancelled) plan for
     any day -- a renewal is a new plan starting after the old one ends.
@@ -723,9 +721,6 @@ class AmcPlan(TerritoryScopedModel):
     # Worked out from the start and the tenure (`amc_end_date()`); stored so
     # lists, filters and the double-cover check can ask for it.
     end_date = models.DateField()
-    frequency = models.CharField(
-        max_length=20, choices=AmcFrequency.choices, default=AmcFrequency.QUARTERLY
-    )
     notes = models.TextField(blank=True, default="")
 
     status = models.CharField(
@@ -781,72 +776,6 @@ class AmcPlanAsset(TerritoryScopedModel):
 
     def __str__(self) -> str:
         return f"{self.plan_id} -> {self.asset_id}"
-
-
-class AmcPlanItem(TerritoryScopedModel):
-    """
-    A SERVICE OR PART EACH VISIT DOES (2026-12-04): an item and a quantity, the
-    item's name kept on the line. No price -- the AMC is sold on its sales
-    order; the visit's work order (step 4) copies these lines.
-    """
-
-    home_follows = ("plan",)
-
-    plan = models.ForeignKey(AmcPlan, on_delete=models.CASCADE, related_name="items")
-    product = models.ForeignKey(
-        "dms_sales.ProductCatalog",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="amc_plan_items",
-    )
-    item_name = models.CharField(max_length=255, blank=True, default="")
-    description = models.CharField(max_length=500, blank=True, default="")
-    quantity = models.PositiveIntegerField(default=1)
-
-    class Meta:
-        ordering = ["created_at"]
-
-    def __str__(self) -> str:
-        return self.item_name or self.description
-
-
-class AmcVisitStatus(models.TextChoices):
-    """
-    PLANNED until its work order is made (step 4); DONE when that work order
-    completes; SKIPPED by hand. Only Planned visits are redrawn when the plan's
-    period or frequency changes.
-    """
-
-    PLANNED = "PLANNED", "Planned"
-    DONE = "DONE", "Done"
-    SKIPPED = "SKIPPED", "Skipped"
-
-
-class AmcPlanVisit(TerritoryScopedModel):
-    """
-    ONE PLANNED VISIT of a plan (2026-12-04): its number in the plan (1, 2, ...,
-    by date) and the day it is due. The first is due on the start date, then one
-    every `frequency` months, while still inside the period.
-    """
-
-    home_follows = ("plan",)
-
-    plan = models.ForeignKey(AmcPlan, on_delete=models.CASCADE, related_name="visits")
-    visit_no = models.PositiveIntegerField()
-    due_date = models.DateField()
-    status = models.CharField(
-        max_length=10, choices=AmcVisitStatus.choices, default=AmcVisitStatus.PLANNED
-    )
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(fields=["plan", "visit_no"], name="uq_amc_visit_no"),
-        ]
-        ordering = ["due_date", "visit_no"]
-
-    def __str__(self) -> str:
-        return f"{self.plan_id} visit {self.visit_no} on {self.due_date}"
 
 
 # ============================================================================

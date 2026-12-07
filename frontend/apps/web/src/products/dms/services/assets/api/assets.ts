@@ -28,7 +28,9 @@ export interface Named {
 
 /**
  * IS IT UNDER AMC (2026-12-04): the live plan covering it today, else the next
- * one to start; `plan` only when the person may open that plan.
+ * one to start; `plan` only when the person may open that plan. The contract
+ * only (the split, 2026-12-07): how often it is serviced and its next visit
+ * come back with Scheduled Maintenance.
  */
 export interface AssetAmc {
   plan: { id: string; amc_no: string } | null;
@@ -36,14 +38,6 @@ export interface AssetAmc {
   amc_type: "COMPREHENSIVE" | "NON_COMPREHENSIVE";
   start_date: string;
   end_date: string;
-  frequency:
-    | "MONTHLY"
-    | "EVERY_2_MONTHS"
-    | "QUARTERLY"
-    | "EVERY_4_MONTHS"
-    | "HALF_YEARLY"
-    | "YEARLY";
-  next_visit: string | null;
 }
 
 export interface Asset {

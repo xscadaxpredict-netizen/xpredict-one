@@ -8,13 +8,7 @@
 
 import { formatDate } from "../../shared/format/date";
 import type { AssetAmc } from "../assets/api/assets";
-import type {
-  AmcFrequency,
-  AmcPlanState,
-  AmcTenure,
-  AmcType,
-  AmcVisitStatus,
-} from "./api/amcPlans";
+import type { AmcFrequency, AmcPlanState, AmcTenure, AmcType } from "./api/amcPlans";
 
 export const AMC_TYPE_LABEL: Record<AmcType, string> = {
   COMPREHENSIVE: "Comprehensive",
@@ -35,6 +29,12 @@ export const AMC_TENURES: { months: AmcTenure; label: string }[] = [
 
 export const tenureLabel = (months: number) =>
   AMC_TENURES.find((t) => t.months === months)?.label ?? `${String(months)} months`;
+
+/*
+ * THE INTERVAL AND THE VISIT SUMS below are not the AMC plan's any more (the
+ * split, 2026-12-07): kept for Scheduled Maintenance, which owns the interval
+ * and its visits, until its own screens take them over.
+ */
 
 export const AMC_FREQUENCY_LABEL: Record<AmcFrequency, string> = {
   MONTHLY: "Monthly",
@@ -60,12 +60,6 @@ export const AMC_STATE_LABEL: Record<AmcPlanState, string> = {
   ACTIVE: "Active",
   EXPIRED: "Expired",
   CANCELLED: "Cancelled",
-};
-
-export const AMC_VISIT_LABEL: Record<AmcVisitStatus, string> = {
-  PLANNED: "Planned",
-  DONE: "Done",
-  SKIPPED: "Skipped",
 };
 
 /** `YYYY-MM-DD` moved on by whole months, clamped to the month's end (31 Jan + 1 = 28 Feb). */
@@ -111,13 +105,14 @@ export function visitDates(start: string, end: string, frequency: AmcFrequency):
 }
 
 /**
- * An asset's cover in one line (2026-12-04): "Till 31 Mar 2027 · Quarterly", or
- * "From 1 Jan 2027 · Quarterly" for a plan not started yet.
+ * An asset's cover in one line (2026-12-04): "Till 31 Mar 2027", or "From 01 Jan
+ * 2027" for a plan not started yet. (How often it is serviced comes back with
+ * Scheduled Maintenance -- the split, 2026-12-07.)
  */
 export function amcCoverLine(amc: AssetAmc): string {
-  const when =
-    amc.state === "UPCOMING" ? `From ${formatDate(amc.start_date)}` : `Till ${formatDate(amc.end_date)}`;
-  return `${when} · ${AMC_FREQUENCY_LABEL[amc.frequency]}`;
+  return amc.state === "UPCOMING"
+    ? `From ${formatDate(amc.start_date)}`
+    : `Till ${formatDate(amc.end_date)}`;
 }
 
 export function amcPlansPath(orgSlug: string): string {

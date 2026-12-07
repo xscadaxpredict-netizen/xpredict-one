@@ -32,9 +32,9 @@ import { useAmcPlans, useDeleteAmcPlan, useSetAmcPlanStatus } from "./hooks/useA
 import { AmcPlanPanel } from "./AmcPlanPanel";
 import { CancelAmcPlanDialog } from "./CancelAmcPlanDialog";
 import {
-  AMC_FREQUENCY_LABEL,
   AMC_STATE_LABEL,
   AMC_TYPE_LABEL,
+  tenureLabel,
   amcPlanFormPath,
   amcPlansPath,
 } from "./amcPlanWords";
@@ -149,7 +149,8 @@ export function AmcPlansScreen() {
             : { label: "Cancel plan", disabled: !canCancel, onSelect: () => setCancelling(plan) },
           {
             label: "Delete",
-            disabled: !canDelete || plan.visits_done > 0,
+            // Scheduled Maintenance (step B) will grey it while a schedule hangs off it.
+            disabled: !canDelete,
             onSelect: () => setDeleting(plan),
           },
         ]}
@@ -197,7 +198,7 @@ export function AmcPlansScreen() {
           {isPending && (
             <TableSkeleton
               label="AMC plans"
-              columns={[220, 220, 150, 200, 130, 110, 56]}
+              columns={[220, 220, 150, 220, 110, 56]}
               rows={6}
             />
           )}
@@ -223,7 +224,6 @@ export function AmcPlansScreen() {
                     <th scope="col">Assets</th>
                     <th scope="col">Type</th>
                     <th scope="col">Period</th>
-                    <th scope="col">Next visit</th>
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -358,12 +358,11 @@ function PlanRow({
             {formatDate(plan.start_date)} – {formatDate(plan.end_date)}
           </span>
           <span className={`${listStyles.sub} ${endingSoon ? styles.overdue : ""}`}>
-            {AMC_FREQUENCY_LABEL[plan.frequency]}
+            {tenureLabel(plan.tenure_months)}
             {endingSoon ? " · ending soon" : ""}
           </span>
         </div>
       </td>
-      <td className={styles.nowrap}>{plan.next_visit ? formatDate(plan.next_visit) : "—"}</td>
       <td>
         <span className={styles.status} data-status={plan.state}>
           {AMC_STATE_LABEL[plan.state]}

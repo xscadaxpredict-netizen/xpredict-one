@@ -32,15 +32,11 @@ from .exceptions import AssetSerialTakenError, not_found
 from .models import (
     AMC_FREQUENCY_MONTHS,
     ASSET_ADDRESS_PARTS,
-    AmcFrequency,
     AmcPlan,
     AmcPlanAsset,
-    AmcPlanItem,
     AmcPlanStatus,
-    AmcPlanVisit,
     AmcTenure,
     AmcType,
-    AmcVisitStatus,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -1532,7 +1528,7 @@ def delete_appointment(*, appointment_id: uuid.UUID | str, actor_user_id: uuid.U
     appointment.delete()
 
 # ============================================================================
-# AMC plans (Zoho FSM's Scheduled Maintenance; the owner, 2026-12-04)
+# AMC plans -- THE CONTRACT ONLY (the owner, 2026-12-04; split 2026-12-07)
 # ============================================================================
 
 
@@ -1563,6 +1559,7 @@ def amc_visit_dates(
     start: datetime.date, end: datetime.date, frequency: str
 ) -> list[datetime.date]:
     """
+    Kept for SCHEDULED MAINTENANCE (the split, 2026-12-07), which owns the visits.
     THE PLANNED VISITS (the owner, 2026-12-04): the first on the start date, then
     one every `frequency` months while still inside the period (both ends
     included). Each date is counted FROM THE START, so a day clamped in a short
@@ -1656,15 +1653,11 @@ def _assert_no_double_cover(
 
 def _set_amc_fields(plan: AmcPlan, fields: dict) -> None:
     """
-    Type, start, tenure, frequency and notes, as given. THE END DATE IS NEVER
+    Type, start, tenure and notes, as given. THE END DATE IS NEVER
     TAKEN FROM THE CALLER (the owner, 2026-12-04): it is worked out from the
     start and the tenure (`amc_end_date()`); an `end_date` sent is ignored.
     """
-    for key, choices in (
-        ("amc_type", AmcType),
-        ("frequency", AmcFrequency),
-        ("tenure_months", AmcTenure),
-    ):
+    for key, choices in (("amc_type", AmcType), ("tenure_months", AmcTenure)):
         if key in fields:
             if fields[key] not in choices.values:
                 raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {fields[key]}.")
@@ -1678,58 +1671,6 @@ def _set_amc_fields(plan: AmcPlan, fields: dict) -> None:
     plan.end_date = amc_end_date(plan.start_date, plan.tenure_months)
 
 
-def _write_amc_items(plan: AmcPlan, items, actor_user_id) -> None:
-    """
-    THE SERVICES AND PARTS EACH VISIT DOES become exactly `items`: every line an
-    item (as a work order's), its name the item's, the description an optional
-    note, a quantity of at least 1. No prices.
-    """
-    plan.items.all().delete()
-    for index, item in enumerate(items or ()):
-        product = (
-            ProductCatalog.objects.filter(id=item.get("product_id"), is_active=True).first()
-            if item.get("product_id")
-            else None
-        )
-        if product is None:
-            raise InvalidInputError(message=f"Line {index + 1}: pick an item.")
-        quantity = int(item.get("quantity") or 0)
-        if quantity < 1:
-            raise InvalidInputError(message=f"Line {index + 1}: the quantity is at least 1.")
-        AmcPlanItem.objects.create(
-            plan=plan,
-            product=product,
-            item_name=product.name[:255],
-            description=(item.get("description") or "").strip()[:500],
-            quantity=quantity,
-            created_by_user_id=actor_user_id,
-        )
-
-
-def _redraw_visits(plan: AmcPlan, actor_user_id) -> None:
-    """
-    THE PLANNED VISITS, worked out again from the period and frequency. Only
-    PLANNED ones are redrawn; a Done or Skipped visit stays as it was (a date
-    already kept is not planned twice). Every visit is then numbered 1, 2, ...
-    by date.
-    """
-    plan.visits.filter(status=AmcVisitStatus.PLANNED).delete()
-    kept = list(plan.visits.all())
-    kept_dates = {visit.due_date for visit in kept}
-    # Out of the way of the numbering below (`visit_no` is unique per plan).
-    for offset, visit in enumerate(kept):
-        visit.visit_no = 100_000 + offset
-        visit.save(update_fields=["visit_no"])
-    new = [
-        AmcPlanVisit(plan=plan, due_date=due, created_by_user_id=actor_user_id)
-        for due in amc_visit_dates(plan.start_date, plan.end_date, plan.frequency)
-        if due not in kept_dates
-    ]
-    for number, visit in enumerate(sorted(kept + new, key=lambda v: v.due_date), start=1):
-        visit.visit_no = number
-        visit.save()
-
-
 @tenant_atomic
 def create_amc_plan(
     *,
@@ -1737,16 +1678,15 @@ def create_amc_plan(
     actor_user_id: uuid.UUID,
     customer_id: uuid.UUID | str | None = None,
     asset_ids=(),
-    items=(),
     **fields,
 ) -> AmcPlan:
     """
-    NEW AMC PLAN (the owner, 2026-12-04): a customer, one or more of its active
-    assets, the type, the period (a start date and a tenure; the end worked
-    out), the frequency, the services per visit. The period may start in the
-    past (a contract signed before it is entered). Its
-    visits are worked out at once. Refused while any of the assets is under
-    another live plan for part of the period.
+    NEW AMC PLAN -- THE CONTRACT (the owner, 2026-12-04; split 2026-12-07): a
+    customer, one or more of its active assets, the type, the period (a start
+    date and a tenure; the end worked out), notes. The period may start in the
+    past (a contract signed before it is entered). Refused while any of the
+    assets is under another live plan for part of the period. How often each
+    asset is serviced is SCHEDULED MAINTENANCE's.
     """
     customer, _ = _asset_party(customer_id, None, missing="Choose the customer the AMC is with.")
     assets = _amc_assets(customer, asset_ids)
@@ -1758,20 +1698,15 @@ def create_amc_plan(
     plan.save()
     for asset in assets:
         AmcPlanAsset.objects.create(plan=plan, asset=asset, created_by_user_id=actor_user_id)
-    _write_amc_items(plan, items, actor_user_id)
-    _redraw_visits(plan, actor_user_id)
     return plan
 
 
 @tenant_atomic
-def update_amc_plan(
-    *, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, items=None, **fields
-) -> AmcPlan:
+def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields) -> AmcPlan:
     """
     Edit a live plan; a cancelled one is read only until restored. Only the keys
     given change. THE CUSTOMER IS FIXED once the plan is made (409
-    `customer_locked`). A new period, frequency or asset list re-checks double
-    cover; a new start, tenure or frequency redraws the Planned visits.
+    `customer_locked`). A new period or asset list re-checks double cover.
     """
     plan = _get_amc_plan(plan_id)
     if plan.status == AmcPlanStatus.CANCELLED:
@@ -1784,7 +1719,6 @@ def update_amc_plan(
             code="customer_locked",
             message=f"{plan.amc_no} is with {plan.customer.name}; its customer cannot change.",
         )
-    before = (plan.start_date, plan.end_date, plan.frequency)
     _set_amc_fields(plan, fields)
     if "asset_ids" in fields:
         assets = _amc_assets(plan.customer, fields["asset_ids"])
@@ -1802,10 +1736,6 @@ def update_amc_plan(
                 AmcPlanAsset.objects.create(
                     plan=plan, asset=asset, created_by_user_id=actor_user_id
                 )
-    if items is not None:
-        _write_amc_items(plan, items, actor_user_id)
-    if (plan.start_date, plan.end_date, plan.frequency) != before:
-        _redraw_visits(plan, actor_user_id)
     return plan
 
 
@@ -1865,14 +1795,11 @@ def restore_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> A
 
 @tenant_atomic
 def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
-    """Delete a plan made by mistake -- refused once a visit is done (cancel it instead)."""
+    """
+    Delete a plan made by mistake. (Scheduled Maintenance, step B, adds: refused
+    while a schedule hangs off it -- cancel it instead.)
+    """
     plan = _get_amc_plan(plan_id)
-    if plan.visits.filter(status=AmcVisitStatus.DONE).exists():
-        raise ConflictError(
-            code="amc_plan_has_visits_done",
-            message=f"A visit of {plan.amc_no} is done, so it cannot be deleted. "
-            "Cancel it instead.",
-        )
     plan.delete()
 
 

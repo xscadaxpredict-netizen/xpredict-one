@@ -30,10 +30,7 @@ from .exceptions import not_found
 from .models import (
     AmcPlan,
     AmcPlanAsset,
-    AmcPlanItem,
     AmcPlanStatus,
-    AmcPlanVisit,
-    AmcVisitStatus,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -75,22 +72,14 @@ def list_assets(
     """
     qs = (
         Asset.objects.select_related("item", "customer", "contact")
-        # ITS AMC (2026-12-04): the live plans covering it, with their planned
-        # visits, read once for the whole list (`asset_amc()`).
+        # ITS AMC (2026-12-04): the live plans covering it, read once for the
+        # whole list (`asset_amc()`).
         .prefetch_related(
             Prefetch(
                 "amc_plan_links",
-                queryset=AmcPlanAsset.all_territories.filter(plan__status=AmcPlanStatus.ACTIVE)
-                .select_related("plan")
-                .prefetch_related(
-                    Prefetch(
-                        "plan__visits",
-                        queryset=AmcPlanVisit.all_territories.filter(
-                            status=AmcVisitStatus.PLANNED
-                        ).order_by("due_date"),
-                        to_attr="planned_visits",
-                    )
-                ),
+                queryset=AmcPlanAsset.all_territories.filter(
+                    plan__status=AmcPlanStatus.ACTIVE
+                ).select_related("plan"),
                 to_attr="live_amc_links",
             )
         )
@@ -133,10 +122,10 @@ def list_amc_plans(
 ) -> QuerySet[AmcPlan]:
     """
     Services -> AMC Plans: every plan the person may see (both walls are the
-    manager's), latest start first, with its customer, assets, services and
-    visits. `search` matches the number, the customer, or an asset's name or
-    serial number. Upcoming / Active / Expired is the screen's filter, worked
-    out on each record (`state`).
+    manager's), latest start first, with its customer and assets. `search`
+    matches the number, the customer, or an asset's name or serial number.
+    Upcoming / Active / Expired is the screen's filter, worked out on each
+    record (`state`).
     """
     qs = (
         AmcPlan.objects.select_related("customer")
@@ -145,8 +134,6 @@ def list_amc_plans(
                 "plan_assets",
                 queryset=AmcPlanAsset.all_territories.select_related("asset__item"),
             ),
-            Prefetch("items", queryset=AmcPlanItem.all_territories.order_by("created_at")),
-            Prefetch("visits", queryset=AmcPlanVisit.all_territories.order_by("visit_no")),
         )
         .order_by("-start_date", "-created_at")
     )
@@ -172,8 +159,9 @@ def asset_amc(asset: Asset, today=None) -> dict | None:
     """
     IS THIS ASSET UNDER AMC (the owner, 2026-12-04): the live plan covering it
     today, else the next one to start; None when neither (no plan, or only
-    expired / cancelled ones). Its type, period, frequency and next planned
-    visit; `plan_id` / `amc_no` are the plan's -- the serializer hides them for
+    expired / cancelled ones). Its type and period (the contract only, the split
+    of 2026-12-07 -- how often and the next visit come back with Scheduled
+    Maintenance); `plan_id` / `amc_no` are the plan's -- the serializer hides them for
     a plan the person may not see. Reads `list_assets()`'s prefetch when there.
     """
     today = today or quote_today()
@@ -189,12 +177,6 @@ def asset_amc(asset: Asset, today=None) -> dict | None:
         return None
     current = [plan for plan in plans if plan.start_date <= today]
     plan = current[0] if current else min(plans, key=lambda p: p.start_date)
-    visits = getattr(plan, "planned_visits", None)
-    if visits is None:
-        visits = list(
-            plan.visits.filter(status=AmcVisitStatus.PLANNED).order_by("due_date")
-        )
-    upcoming = [visit.due_date for visit in visits if visit.due_date >= today]
     return {
         "plan_id": str(plan.id),
         "amc_no": plan.amc_no,
@@ -202,8 +184,6 @@ def asset_amc(asset: Asset, today=None) -> dict | None:
         "amc_type": plan.amc_type,
         "start_date": plan.start_date,
         "end_date": plan.end_date,
-        "frequency": plan.frequency,
-        "next_visit": upcoming[0] if upcoming else None,
     }
 
 

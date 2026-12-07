@@ -58,8 +58,6 @@ function asset(overrides: Partial<Asset>): Asset {
       amc_type: "COMPREHENSIVE",
       start_date: "2026-04-01",
       end_date: "2027-03-31",
-      frequency: "QUARTERLY",
-      next_visit: "2027-01-01",
     },
     status: "ACTIVE",
     notes: "Roof-top",
@@ -236,7 +234,8 @@ describe("the Assets list", () => {
     expect(within(narang).getByText("Under warranty")).toBeInTheDocument();
     // Under AMC, of which type, till when and how often (2026-12-04).
     expect(within(narang).getByText("Comprehensive")).toBeInTheDocument();
-    expect(within(narang).getByText("Till 31 Mar 2027 · Quarterly")).toBeInTheDocument();
+    // The contract only (the split, 2026-12-07): how often comes with Scheduled Maintenance.
+    expect(within(narang).getByText("Till 31 Mar 2027")).toBeInTheDocument();
     const vrk = within(table).getByRole("rowheader", { name: /VRK RO/ }).closest("tr")!;
     expect(within(vrk).getByText("No serial number")).toBeInTheDocument();
     expect(within(vrk).getByText("Walk-in Ravi")).toBeInTheDocument();
@@ -278,7 +277,7 @@ describe("the Assets list", () => {
     expect(within(panel).getByText("Roof-top")).toBeInTheDocument();
   });
 
-  it("answers whether it is under AMC, which type, the period and how often", async () => {
+  it("answers whether it is under AMC, which type and the period", async () => {
     renderRoute({ path: `${BASE}/a1`, children: screens });
 
     const panel = await screen.findByRole("complementary", { name: "Narang RO – Peenya" });
@@ -288,8 +287,7 @@ describe("the Assets list", () => {
     expect(fact("Under AMC")).toBe("Yes");
     expect(fact("AMC type")).toBe("Comprehensive");
     expect(fact("Period")).toBe("01 Apr 2026 – 31 Mar 2027");
-    expect(fact("Service interval")).toBe("Quarterly");
-    expect(fact("Next visit")).toBe("01 Jan 2027");
+    expect(within(amc).queryByText("Service interval")).not.toBeInTheDocument();
     expect(within(amc).getByRole("link", { name: "AMC/HO/26-27/0001" })).toHaveAttribute(
       "href",
       "/acme-motors/dms/services/amc-plans/m1",

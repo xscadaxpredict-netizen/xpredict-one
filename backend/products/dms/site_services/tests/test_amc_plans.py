@@ -1,17 +1,17 @@
 """
-AMC plans, step 1 (Zoho FSM's Scheduled Maintenance; the owner, 2026-12-04):
-the record and its rules. Services only.
+AMC plans -- THE CONTRACT ONLY (the owner, 2026-12-04; split 2026-12-07): the
+record and its rules. Services only.
 
 Pinned here: the AMC/<code>/<FY>/<NNNN> number; a customer and ONE OR MORE of
 its active assets; the type, a start date and a TENURE (the end date worked
-out, never typed -- 2026-12-04) and a fixed frequency; the planned
-visits -- the first on the start date, then one every N months counted from
-the start, inside the period; NO DOUBLE COVER of an asset (a cancelled plan
-does not count; a renewal starting after the old end is fine; a plan the
-person may not see is not named); the customer fixed once made; a new period
-or frequency redraws only the Planned visits; cancel with a reason, restore
-re-checked; delete refused once a visit is done; an asset on a plan is not
-deleted; the state (Upcoming / Active / Expired / Cancelled) worked out.
+out, never typed); NO interval, visits or services per visit any more (they
+are Scheduled Maintenance's -- sent ones are ignored); NO DOUBLE COVER of an
+asset (a cancelled plan does not count; a renewal starting after the old end
+is fine; a plan the person may not see is not named); the customer fixed once
+made; cancel with a reason, restore re-checked; an asset on a plan is not
+deleted; the state (Upcoming / Active / Expired / Cancelled) worked out. The
+visit-date sums (`add_months`, `amc_visit_dates`) stay, for Scheduled
+Maintenance, and stay pinned here until it moves them.
 """
 
 from __future__ import annotations
@@ -21,13 +21,8 @@ import datetime
 import pytest
 
 from conftest import TEST_TENANT_ALIAS
-from products.dms.sales.models import ItemType, ProductCatalog
 from products.dms.site_services import services
-from products.dms.site_services.models import (
-    AmcPlan,
-    AmcPlanStatus,
-    AmcVisitStatus,
-)
+from products.dms.site_services.models import AmcPlan, AmcPlanStatus
 from products.dms.site_services.services import (
     add_months,
     amc_end_date,
@@ -51,7 +46,7 @@ D = datetime.date
 
 @pytest.fixture
 def amc(world):  # noqa: F811
-    """The world, plus a second Narang machine and a quarterly service item."""
+    """The world, plus a second Narang asset."""
     second = services.create_asset(
         territory_id=world["here"].id,
         actor_user_id=ME,
@@ -60,10 +55,7 @@ def amc(world):  # noqa: F811
         name="Narang RO - Hosur",
         city="Hosur",
     )
-    quarterly = ProductCatalog.all_territories.create(
-        name="Quarterly service", item_type=ItemType.SERVICE
-    )
-    return {**world, "hosur_ro": second, "quarterly": quarterly}
+    return {**world, "hosur_ro": second}
 
 
 def _plan(amc, **overrides) -> AmcPlan:
@@ -75,17 +67,14 @@ def _plan(amc, **overrides) -> AmcPlan:
         "amc_type": "COMPREHENSIVE",
         "start_date": D(2026, 4, 1),
         "tenure_months": 12,  # ends 31 Mar 2027
-        "frequency": "QUARTERLY",
     }
     data.update(overrides)
     return services.create_amc_plan(**data)
 
 
-def _dates(plan):
-    return [(v.visit_no, v.due_date) for v in plan.visits.order_by("visit_no")]
-
-
 class TestVisitDates:
+    """Scheduled Maintenance's sums (the split, 2026-12-07); kept and pinned meanwhile."""
+
     def test_quarterly_for_a_year_is_four_visits_from_the_start(self):
         assert amc_visit_dates(D(2026, 4, 1), D(2027, 3, 31), "QUARTERLY") == [
             D(2026, 4, 1),
@@ -129,15 +118,10 @@ class TestTheEndDate:
     def test_it_is_never_typed_and_follows_the_tenure(self, amc):
         plan = _plan(amc, tenure_months=6, end_date=D(2030, 1, 1))
         assert (plan.tenure_months, plan.end_date) == (6, D(2026, 9, 30))
-        assert [v.due_date for v in plan.visits.order_by("visit_no")] == [
-            D(2026, 4, 1),
-            D(2026, 7, 1),
-        ]
 
         services.update_amc_plan(plan_id=plan.id, actor_user_id=ME, tenure_months=24)
         plan.refresh_from_db()
         assert plan.end_date == D(2028, 3, 31)
-        assert plan.visits.count() == 8  # quarterly over two years
 
     def test_only_the_tenures_on_offer(self, amc):
         with pytest.raises(InvalidInputError, match="tenure"):
@@ -145,8 +129,9 @@ class TestTheEndDate:
 
 
 class TestNewPlan:
-    def test_numbered_with_its_assets_services_and_visits(self, amc):
-        plan = _plan(amc, items=[{"product_id": amc["quarterly"].id, "quantity": 1}])
+    def test_numbered_with_its_assets_and_nothing_about_visits(self, amc):
+        # The split (2026-12-07): an interval or items sent are not the plan's.
+        plan = _plan(amc, frequency="QUARTERLY", items=[{"quantity": 1}], notes="Gate 4411")
 
         assert plan.amc_no == f"AMC/PNY/{FY}/0001"
         assert plan.status == AmcPlanStatus.ACTIVE
@@ -154,14 +139,13 @@ class TestNewPlan:
             amc["peenya_ro"].id,
             amc["hosur_ro"].id,
         }
-        assert [(i.item_name, i.quantity) for i in plan.items.all()] == [("Quarterly service", 1)]
-        assert _dates(plan) == [
-            (1, D(2026, 4, 1)),
-            (2, D(2026, 7, 1)),
-            (3, D(2026, 10, 1)),
-            (4, D(2027, 1, 1)),
-        ]
-        assert {v.status for v in plan.visits.all()} == {AmcVisitStatus.PLANNED}
+        assert (plan.start_date, plan.end_date, plan.notes) == (
+            D(2026, 4, 1),
+            D(2027, 3, 31),
+            "Gate 4411",
+        )
+        assert not hasattr(plan, "frequency")
+        assert not hasattr(plan, "visits")
         assert [h["to"] for h in plan.history] == ["ACTIVE"]
 
     def test_needs_an_asset_of_its_customer(self, amc):
@@ -174,8 +158,6 @@ class TestNewPlan:
     def test_needs_a_whole_period_and_known_choices(self, amc):
         with pytest.raises(InvalidInputError, match="start date"):
             _plan(amc, start_date=None)
-        with pytest.raises(InvalidInputError, match="frequency"):
-            _plan(amc, frequency="FORTNIGHTLY")
         with pytest.raises(InvalidInputError, match="amc type"):
             _plan(amc, amc_type="GOLD")
 
@@ -242,34 +224,18 @@ class TestEdit:
             )
         assert refused.value.code == "customer_locked"
 
-    def test_a_new_frequency_redraws_only_planned_visits(self, amc):
-        plan = _plan(amc)
-        done = plan.visits.get(visit_no=1)
-        done.status = AmcVisitStatus.DONE
-        done.save()
-
-        services.update_amc_plan(plan_id=plan.id, actor_user_id=ME, frequency="HALF_YEARLY")
-
-        plan.refresh_from_db()
-        assert [(n, d, v.status) for (n, d), v in zip(
-            _dates(plan), plan.visits.order_by("visit_no"), strict=True
-        )] == [
-            (1, D(2026, 4, 1), AmcVisitStatus.DONE),
-            (2, D(2026, 10, 1), AmcVisitStatus.PLANNED),
-        ]
-
-    def test_assets_and_services_change(self, amc):
+    def test_assets_type_and_period_change(self, amc):
         plan = _plan(amc)
         services.update_amc_plan(
             plan_id=plan.id,
             actor_user_id=ME,
             asset_ids=[amc["hosur_ro"].id],
-            items=[{"product_id": amc["quarterly"].id, "quantity": 2}],
+            amc_type="NON_COMPREHENSIVE",
+            start_date=D(2026, 5, 1),
         )
+        plan.refresh_from_db()
         assert [link.asset_id for link in plan.plan_assets.all()] == [amc["hosur_ro"].id]
-        assert [i.quantity for i in plan.items.all()] == [2]
-        # Nothing about the period changed: the visits stay as they were.
-        assert len(_dates(plan)) == 4
+        assert (plan.amc_type, plan.end_date) == ("NON_COMPREHENSIVE", D(2027, 4, 30))
 
     def test_a_cancelled_plan_is_read_only(self, amc):
         plan = _plan(amc)
@@ -297,18 +263,12 @@ class TestCancelRestoreDelete:
         )
         assert [h["to"] for h in restored.history] == ["ACTIVE", "CANCELLED", "ACTIVE"]
 
-    def test_deleted_only_while_no_visit_is_done(self, amc):
-        mistake = _plan(amc, asset_ids=[amc["peenya_ro"].id])
+    def test_a_plan_made_by_mistake_is_deleted_and_frees_its_assets(self, amc):
+        # Scheduled Maintenance (step B) adds: refused while a schedule hangs off it.
+        mistake = _plan(amc)
         services.delete_amc_plan(plan_id=mistake.id)
         assert not AmcPlan.all_territories.filter(id=mistake.id).exists()
-
-        worked = _plan(amc)
-        visit = worked.visits.first()
-        visit.status = AmcVisitStatus.DONE
-        visit.save()
-        with pytest.raises(ConflictError) as refused:
-            services.delete_amc_plan(plan_id=worked.id)
-        assert refused.value.code == "amc_plan_has_visits_done"
+        assert _plan(amc).status == AmcPlanStatus.ACTIVE
 
     def test_an_asset_on_a_plan_is_not_deleted(self, amc):
         _plan(amc)

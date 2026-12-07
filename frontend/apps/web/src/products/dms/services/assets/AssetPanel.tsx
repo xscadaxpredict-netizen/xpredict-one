@@ -27,11 +27,7 @@ import { REQUEST_STATUS_LABEL } from "../requests/requestWords";
 import { requestsPath } from "../requests/requestFormPath";
 import type { Asset } from "./api/assets";
 import { ASSET_STATUS_LABEL, warrantyWord } from "./assetWords";
-import {
-  AMC_FREQUENCY_LABEL,
-  AMC_TYPE_LABEL,
-  amcPlansPath,
-} from "../amc-plans/amcPlanWords";
+import { AMC_TYPE_LABEL, amcPlansPath } from "../amc-plans/amcPlanWords";
 import styles from "./Assets.module.css";
 
 type Tab = "details" | "requests";
@@ -241,9 +237,10 @@ function RequestsTab({
 
 
 /**
- * THE OWNER'S THREE QUESTIONS (2026-12-04): is it under AMC, of which type, for
- * what period and how often it is serviced -- with the next visit, and the plan
- * when the person may open it.
+ * THE OWNER'S QUESTIONS (2026-12-04): is it under AMC, of which type, for what
+ * period -- and the plan when the person may open it. How often it is serviced
+ * and its next visit come back with Scheduled Maintenance (the split,
+ * 2026-12-07).
  */
 function AmcSection({ asset }: { asset: Asset }) {
   const { membership } = useShellContext();
@@ -262,8 +259,6 @@ function AmcSection({ asset }: { asset: Asset }) {
           <Fact label="Period">
             {`${formatDate(amc.start_date)} – ${formatDate(amc.end_date)}`}
           </Fact>
-          <Fact label="Service interval">{AMC_FREQUENCY_LABEL[amc.frequency]}</Fact>
-          <Fact label="Next visit">{amc.next_visit ? formatDate(amc.next_visit) : null}</Fact>
           {amc.plan && (
             <Fact label="AMC plan">
               <Link to={`${amcPlansPath(membership.org_slug)}/${amc.plan.id}`}>
