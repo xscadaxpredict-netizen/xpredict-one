@@ -903,10 +903,12 @@ class MaintenanceSchedule(TerritoryScopedModel):
 
 class MaintenanceScheduleItem(TerritoryScopedModel):
     """
-    A LINE OF THE WORK ORDER TEMPLATE: an item (service or part), a quantity,
-    an optional note. Copied onto each work order the schedule makes, priced
-    then from the catalogue -- the template stores no price. PROTECT on the
-    item: items are deactivated, never deleted.
+    A LINE OF THE WORK ORDER TEMPLATE -- THE WORK ORDER'S OWN LINE (the owner,
+    2026-12-07: "match them"): an item (service or part), a description, HSN,
+    unit, margin, tax and a quantity, copied onto each work order the schedule
+    makes. The BASE PRICE is not kept: it is the catalogue's, read when shown
+    and locked when each work order is made, as a work order's always is.
+    PROTECT on the item: items are deactivated, never deleted.
     """
 
     home_follows = ("schedule",)
@@ -921,9 +923,32 @@ class MaintenanceScheduleItem(TerritoryScopedModel):
     )
     quantity = models.PositiveIntegerField(default=1)
     description = models.CharField(max_length=500, blank=True, default="")
+    hsn_code = models.CharField(max_length=20, blank=True, default="")
+    unit = models.CharField(max_length=20, blank=True, default="")
+    margin = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)
 
     class Meta:
         ordering = ["created_at"]
+
+    @property
+    def line_type(self) -> str:
+        """Service or Part, as the item is -- a work order line's rule (`_line_type`)."""
+        from products.dms.sales.models import ItemType
+
+        return (
+            WorkOrderLineType.SERVICE
+            if self.product.item_type == ItemType.SERVICE
+            else WorkOrderLineType.PART
+        )
+
+    @property
+    def total_amount(self) -> Decimal:
+        """What the line comes to TODAY: the catalogue's base price, the margin, the tax."""
+        taxable = (
+            self.quantity * self.product.base_price * (1 + self.margin / Decimal(100))
+        ).quantize(Decimal("0.01"))
+        return (taxable * (1 + self.gst_rate / Decimal(100))).quantize(Decimal("0.01"))
 
     def __str__(self) -> str:
         return f"{self.schedule_id}: {self.product_id} x{self.quantity}"

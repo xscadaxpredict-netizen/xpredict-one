@@ -1979,9 +1979,11 @@ def _set_schedule_fields(schedule: MaintenanceSchedule, fields: dict) -> None:
 
 def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -> None:
     """
-    The work order template's lines become exactly `items`. EVERY LINE IS AN
-    ITEM, as on a work order: an active item, a quantity of at least 1, an
-    optional note. No price is kept -- each work order is priced when made.
+    The work order template's lines become exactly `items` -- THE WORK ORDER'S
+    LINE (the owner, 2026-12-07): EVERY LINE AN ITEM (active), a quantity of at
+    least 1, and the description, HSN, unit, margin and tax a work order line
+    takes (HSN and unit default to the item's, tax to 18%). The base price is
+    the catalogue's: not kept here, locked when each work order is made.
     """
     rows = []
     for index, item in enumerate(items or ()):
@@ -1995,16 +1997,24 @@ def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -
         quantity = int(item.get("quantity") or 0)
         if quantity < 1:
             raise InvalidInputError(message=f"Line {index + 1}: the quantity is at least 1.")
-        rows.append((product, quantity, (item.get("description") or "").strip()[:500]))
-    MaintenanceScheduleItem.all_territories.filter(schedule=schedule).delete()
-    for product, quantity, description in rows:
-        MaintenanceScheduleItem.objects.create(
-            schedule=schedule,
-            product=product,
-            quantity=quantity,
-            description=description,
-            created_by_user_id=actor_user_id,
+        rows.append(
+            MaintenanceScheduleItem(
+                schedule=schedule,
+                product=product,
+                quantity=quantity,
+                description=(item.get("description") or "").strip()[:500],
+                hsn_code=(item.get("hsn") or product.hsn_code)[:20],
+                unit=(item.get("unit") or product.unit)[:20],
+                margin=Decimal(str(item.get("margin") or 0)),
+                gst_rate=Decimal(
+                    str(item.get("gst_rate") if item.get("gst_rate") is not None else 18)
+                ),
+                created_by_user_id=actor_user_id,
+            )
         )
+    MaintenanceScheduleItem.all_territories.filter(schedule=schedule).delete()
+    for row in rows:
+        row.save()
 
 
 @tenant_atomic

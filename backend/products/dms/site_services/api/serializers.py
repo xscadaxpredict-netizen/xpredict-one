@@ -614,19 +614,40 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
 
+class WorkOrderLineSerializer(serializers.Serializer):
+    """
+    A service or part sent with a work order: the quote's line shape. "Every
+    line is an item" (2026-12-03), the item's name, its catalogue price and
+    whether it is a service or a part are the services' rules.
+    """
+
+    # A line already on the work order is sent with its id and changed in
+    # place (2026-12-03), so a service booked on an appointment stays booked.
+    id = serializers.UUIDField(required=False)
+    product_id = serializers.UUIDField(required=False, allow_null=True)
+    description = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
+    hsn = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    unit = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    base_price = serializers.DecimalField(max_digits=12, decimal_places=2, default=0)
+    margin = serializers.DecimalField(max_digits=5, decimal_places=2, default=0)
+    gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, default=18)
+    quantity = serializers.IntegerField(min_value=1, default=1)
+
+
 # ---------------------------------------------------------------------------
 # Scheduled Maintenance (Services -> Scheduled Maintenance, 2026-12-07)
 # ---------------------------------------------------------------------------
 
 
-class MaintenanceScheduleLineSerializer(serializers.Serializer):
-    """A line of the work order template: an item, a quantity, an optional note."""
-
-    product_id = serializers.UUIDField(required=False, allow_null=True)
-    quantity = serializers.IntegerField(min_value=1, default=1)
-    description = serializers.CharField(
-        max_length=500, required=False, allow_blank=True, default=""
-    )
+class MaintenanceScheduleLineSerializer(WorkOrderLineSerializer):
+    """
+    A line of the work order template: THE WORK ORDER'S OWN LINE SHAPE (the owner,
+    2026-12-07), so the same table writes both. `id` and `base_price` are read
+    and ignored -- the template's lines are replaced, and the price is the
+    catalogue's.
+    """
 
 
 class MaintenanceScheduleWriteSerializer(serializers.Serializer):
@@ -687,6 +708,7 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
     start_time = serializers.TimeField(format="%H:%M", allow_null=True)
     end_time = serializers.TimeField(format="%H:%M", allow_null=True)
     items = serializers.SerializerMethodField()
+    amount = serializers.SerializerMethodField()
     makes_visits = serializers.SerializerMethodField()
     next_visit = serializers.SerializerMethodField()
     visits = serializers.SerializerMethodField()
@@ -711,6 +733,7 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
             "end_time",
             "appointment_notes",
             "items",
+            "amount",
             "status",
             "makes_visits",
             "next_visit",
@@ -751,17 +774,27 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
         }
 
     def get_items(self, obj: MaintenanceSchedule) -> list[dict]:
+        """A work order line's shape; the base price and the total are TODAY's catalogue's."""
         return [
             {
                 "id": str(line.id),
                 "product_id": str(line.product_id),
                 "item_name": line.product.name,
-                "item_type": line.product.item_type,
-                "quantity": line.quantity,
                 "description": line.description,
+                "hsn": line.hsn_code,
+                "unit": line.unit,
+                "base_price": float(line.product.base_price),
+                "margin": float(line.margin),
+                "gst_rate": float(line.gst_rate),
+                "quantity": line.quantity,
+                "line_type": line.line_type,
+                "total_amount": float(line.total_amount),
             }
             for line in obj.items.all()
         ]
+
+    def get_amount(self, obj: MaintenanceSchedule) -> float:
+        return float(sum((line.total_amount for line in obj.items.all()), 0))
 
     def get_makes_visits(self, obj: MaintenanceSchedule) -> bool:
         from ..services import schedule_makes_visits
@@ -911,28 +944,6 @@ class RequestRecordSerializer(serializers.ModelSerializer):
     def get_created_by_name(self, obj: ServiceRequest) -> str:
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
-
-
-class WorkOrderLineSerializer(serializers.Serializer):
-    """
-    A service or part sent with a work order: the quote's line shape. "Every
-    line is an item" (2026-12-03), the item's name, its catalogue price and
-    whether it is a service or a part are the services' rules.
-    """
-
-    # A line already on the work order is sent with its id and changed in
-    # place (2026-12-03), so a service booked on an appointment stays booked.
-    id = serializers.UUIDField(required=False)
-    product_id = serializers.UUIDField(required=False, allow_null=True)
-    description = serializers.CharField(
-        max_length=500, required=False, allow_blank=True, default=""
-    )
-    hsn = serializers.CharField(max_length=20, required=False, allow_blank=True)
-    unit = serializers.CharField(max_length=20, required=False, allow_blank=True)
-    base_price = serializers.DecimalField(max_digits=12, decimal_places=2, default=0)
-    margin = serializers.DecimalField(max_digits=5, decimal_places=2, default=0)
-    gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, default=18)
-    quantity = serializers.IntegerField(min_value=1, default=1)
 
 
 class WorkOrderWriteSerializer(serializers.Serializer):

@@ -262,6 +262,43 @@ class TestNewSchedule:
             _schedule(sm, start_time=datetime.time(13, 0), end_time=datetime.time(10, 0))
         assert _schedule(sm, start_time=None, end_time=None).start_time is None
 
+    def test_a_line_is_a_work_order_line_priced_from_the_catalogue(self, sm):
+        """THE WORK ORDER'S OWN LINE (the owner, 2026-12-07): HSN and unit from the
+        item unless given, margin and tax kept, the base price never stored."""
+        sm["cleaning"].hsn_code = "998719"
+        sm["cleaning"].unit = "job"
+        sm["cleaning"].save()
+        schedule = _schedule(
+            sm,
+            items=[
+                {
+                    "product_id": sm["cleaning"].id,
+                    "quantity": 2,
+                    "margin": 10,
+                    "gst_rate": 5,
+                    "base_price": 1,  # ignored: the catalogue's
+                    "description": "Both membranes",
+                },
+                {"product_id": sm["cleaning"].id, "quantity": 1, "hsn": "1234", "unit": "visit"},
+            ],
+        )
+        first, second = MaintenanceScheduleItem.all_territories.filter(schedule=schedule)
+        assert (first.hsn_code, first.unit, first.margin, first.gst_rate) == (
+            "998719",
+            "job",
+            Decimal("10"),
+            Decimal("5"),
+        )
+        assert first.description == "Both membranes"
+        assert first.line_type == "SERVICE"
+        assert first.total_amount == Decimal("4620.00")  # 2 x 2000 x 1.10 x 1.05
+        assert (second.hsn_code, second.unit, second.gst_rate) == ("1234", "visit", Decimal("18"))
+        # The catalogue's price moves: the line's total follows it.
+        sm["cleaning"].base_price = Decimal("3000")
+        sm["cleaning"].save()
+        first.refresh_from_db()
+        assert first.total_amount == Decimal("6930.00")
+
     def test_every_line_is_an_active_item_with_a_quantity(self, sm):
         with pytest.raises(InvalidInputError):
             _schedule(sm, items=[{"quantity": 1}])

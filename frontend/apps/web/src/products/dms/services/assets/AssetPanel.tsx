@@ -28,6 +28,7 @@ import { requestsPath } from "../requests/requestFormPath";
 import type { Asset } from "./api/assets";
 import { ASSET_STATUS_LABEL, warrantyWord } from "./assetWords";
 import { AMC_TYPE_LABEL, amcPlansPath } from "../amc-plans/amcPlanWords";
+import { ScheduleSummaryList } from "../maintenance/ScheduleSummaryList";
 import styles from "./Assets.module.css";
 
 type Tab = "details" | "requests";
@@ -269,6 +270,13 @@ function AmcSection({ asset }: { asset: Asset }) {
         </dl>
       ) : (
         <p className={styles.nothing}>Not under AMC.</p>
+      )}
+      {/* How often it is serviced, and the next visit (Scheduled Maintenance, 2026-12-07). */}
+      {amc && (
+        <ScheduleSummaryList
+          assetId={asset.id}
+          empty="No scheduled maintenance for this asset yet."
+        />
       )}
     </section>
   );

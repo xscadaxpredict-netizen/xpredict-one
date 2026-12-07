@@ -149,7 +149,8 @@ export function AmcPlansScreen() {
             : { label: "Cancel plan", disabled: !canCancel, onSelect: () => setCancelling(plan) },
           {
             label: "Delete",
-            // Scheduled Maintenance (step B) will grey it while a schedule hangs off it.
+            // Refused by the server while a schedule hangs off it (2026-12-07): the
+            // reason comes back in the failure dialog.
             disabled: !canDelete,
             onSelect: () => setDeleting(plan),
           },
@@ -285,7 +286,7 @@ export function AmcPlansScreen() {
         title="Delete AMC plan?"
         message={
           deleting
-            ? `${deleting.amc_no} for ${deleting.customer.name} will be deleted with its planned visits, and its assets are no longer under AMC. This cannot be undone.`
+            ? `${deleting.amc_no} for ${deleting.customer.name} will be deleted, and its assets are no longer under AMC. This cannot be undone.`
             : ""
         }
         confirmLabel={remove.isPending ? "Deleting…" : "Delete"}

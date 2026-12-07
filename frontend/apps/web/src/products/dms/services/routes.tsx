@@ -13,13 +13,15 @@ import { AppointmentsScreen } from "./appointments/AppointmentsScreen";
 import { AppointmentFormScreen } from "./appointments/AppointmentFormScreen";
 import { AmcPlansScreen } from "./amc-plans/AmcPlansScreen";
 import { AmcPlanFormScreen } from "./amc-plans/AmcPlanFormScreen";
+import { MaintenanceSchedulesScreen } from "./maintenance/MaintenanceSchedulesScreen";
+import { MaintenanceFormScreen } from "./maintenance/MaintenanceFormScreen";
 
 /**
  * DMS -> SERVICES (the owner, 2026-12-01, rebuilt after Zoho FSM). EACH PAGE
  * IS A SECTION of DMS's tree, opened by its `view` -- like Sales: a page
  * somebody cannot see is not registered, so its address is not-found. Listed
  * in sidebar order (Assets, Requests, Work Orders, Service Appointments, AMC
- * Plans): the first one they may see is
+ * Plans, Scheduled Maintenance): the first one they may see is
  * where `/services` goes. `new` is a fixed segment, so it wins over `:id`.
  * More sub-modules (AMC plans, work orders, visits) join as they are built.
  */
@@ -60,6 +62,26 @@ const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
   { path: "amc-plans/new", section: "amc_plan", element: <AmcPlanFormScreen /> },
   { path: "amc-plans/:planId/edit", section: "amc_plan", element: <AmcPlanFormScreen /> },
   { path: "amc-plans/:planId", section: "amc_plan", element: <AmcPlansScreen /> },
+  {
+    path: "scheduled-maintenance",
+    section: "maintenance_schedule",
+    element: <MaintenanceSchedulesScreen />,
+  },
+  {
+    path: "scheduled-maintenance/new",
+    section: "maintenance_schedule",
+    element: <MaintenanceFormScreen />,
+  },
+  {
+    path: "scheduled-maintenance/:scheduleId/edit",
+    section: "maintenance_schedule",
+    element: <MaintenanceFormScreen />,
+  },
+  {
+    path: "scheduled-maintenance/:scheduleId",
+    section: "maintenance_schedule",
+    element: <MaintenanceSchedulesScreen />,
+  },
 ];
 
 export default function ServicesRoutes() {

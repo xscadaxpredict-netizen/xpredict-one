@@ -78,6 +78,11 @@ interface LineItemsCardProps {
   title?: string;
   /** Work orders: every line is an item, and the Service / Part column shows. */
   itemsOnly?: boolean;
+  /**
+   * Drawn INSIDE another card (a schedule's Work order template, 2026-12-07):
+   * no card frame of its own, so there is no card within a card.
+   */
+  embedded?: boolean;
 }
 
 const NO_ERROR = () => ({});
@@ -92,6 +97,7 @@ export function LineItemsCard({
   message = NO_MESSAGE,
   title = "Line Items",
   itemsOnly = false,
+  embedded = false,
 }: LineItemsCardProps) {
   const canAddItem = useAccess().can("dms.item.create");
   const [itemTyped, setItemTyped] = useState<Record<string, string>>({});
@@ -137,7 +143,7 @@ export function LineItemsCard({
   const rupees = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2 });
 
   return (
-    <div className={page.card}>
+    <div className={embedded ? styles.embedded : page.card}>
       <div className={page.cardHeader}>
         <h3 className={page.cardTitle}>{title}</h3>
         <button

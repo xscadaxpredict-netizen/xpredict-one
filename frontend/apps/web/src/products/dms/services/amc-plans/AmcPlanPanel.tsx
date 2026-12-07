@@ -6,10 +6,12 @@
  *
  *   Details    the contract: status, type, tenure, period, notes
  *   Assets     the assets it covers
+ *   Schedules  the scheduled maintenance under it: which asset, how often,
+ *              the next visit (only for somebody who may see Scheduled
+ *              Maintenance -- 2026-12-07)
  *   History    made, cancelled, taken back: when, who, why
  *
- * How often each asset is serviced and its visits are Scheduled Maintenance's;
- * a Schedules tab joins when that is built.
+ * How often each asset is serviced and its visits are Scheduled Maintenance's.
  */
 
 import { useState, type ReactNode } from "react";
@@ -17,11 +19,12 @@ import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import { formatDate, formatDateTime } from "../../shared/format/date";
 import { OverflowTabs, type TabSpec } from "../../sales/components/OverflowTabs";
+import { ScheduleSummaryList, useMaySeeMaintenance } from "../maintenance/ScheduleSummaryList";
 import type { AmcPlan } from "./api/amcPlans";
 import { AMC_STATE_LABEL, AMC_TYPE_LABEL, tenureLabel } from "./amcPlanWords";
 import styles from "../requests/Requests.module.css";
 
-type Tab = "details" | "assets" | "history";
+type Tab = "details" | "assets" | "schedules" | "history";
 
 interface AmcPlanPanelProps {
   plan: AmcPlan;
@@ -32,9 +35,11 @@ interface AmcPlanPanelProps {
 
 export function AmcPlanPanel({ plan, menu, onClose }: AmcPlanPanelProps) {
   const [tab, setTab] = useState<Tab>("details");
+  const maySeeSchedules = useMaySeeMaintenance();
   const tabs: TabSpec<Tab>[] = [
     { id: "details", label: "Details" },
     { id: "assets", label: `Assets (${String(plan.assets.length)})` },
+    ...(maySeeSchedules ? [{ id: "schedules" as const, label: "Schedules" }] : []),
     { id: "history", label: `History (${String(plan.history.length)})` },
   ];
 
@@ -71,6 +76,11 @@ export function AmcPlanPanel({ plan, menu, onClose }: AmcPlanPanelProps) {
             <DetailsTab plan={plan} />
           ) : tab === "assets" ? (
             <AssetsTab plan={plan} />
+          ) : tab === "schedules" ? (
+            <ScheduleSummaryList
+              planId={plan.id}
+              empty="No scheduled maintenance under this plan yet."
+            />
           ) : (
             <HistoryTab plan={plan} />
           )}

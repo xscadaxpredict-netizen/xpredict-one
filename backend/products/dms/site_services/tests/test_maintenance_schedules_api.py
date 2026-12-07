@@ -19,6 +19,7 @@ for a date is named only for somebody who may see it); the filters; the pickers.
 from __future__ import annotations
 
 import datetime
+from decimal import Decimal
 
 import pytest
 from rest_framework import status
@@ -81,7 +82,10 @@ def world():
     def rows():
         ro = ProductCatalog.all_territories.create(name="RO Plant", item_type=ItemType.GOODS)
         cleaning = ProductCatalog.all_territories.create(
-            name="Membrane cleaning", item_type=ItemType.SERVICE, is_sellable=True
+            name="Membrane cleaning",
+            item_type=ItemType.SERVICE,
+            is_sellable=True,
+            base_price=Decimal("2000"),
         )
         mine = people["planner_a"].id
         narang = Customer.all_territories.create(
@@ -135,7 +139,7 @@ def _make(world, user=None, **body):
         "start_time": "10:00",
         "end_time": "13:00",
         "appointment_notes": "Carry a spare filter",
-        "items": [{"product_id": str(world["cleaning"].id), "quantity": 2}],
+        "items": [{"product_id": str(world["cleaning"].id), "quantity": 2, "margin": 10}],
     }
     data.update(body)
     return _as(user or world["planner_a"]).post(f"{world['sm']}/", data, format="json")
@@ -179,9 +183,17 @@ class TestMakingOne:
         assert (body["frequency"], body["first_visit_date"]) == ("QUARTERLY", _iso(START))
         assert (body["start_time"], body["end_time"]) == ("10:00", "13:00")
         assert "technician" not in body and "technician_user_id" not in body
-        assert [(i["item_name"], i["item_type"], i["quantity"]) for i in body["items"]] == [
-            ("Membrane cleaning", "SERVICE", 2)
-        ]
+        # THE WORK ORDER'S OWN LINE SHAPE (the owner, 2026-12-07): the base price is
+        # the catalogue's today, the total worked out with margin and tax.
+        [line] = body["items"]
+        assert (line["item_name"], line["line_type"], line["quantity"]) == (
+            "Membrane cleaning",
+            "SERVICE",
+            2,
+        )
+        assert (line["base_price"], line["margin"], line["gst_rate"]) == (2000.0, 10.0, 18.0)
+        assert line["total_amount"] == 5192.0  # 2 x 2000 x 1.10 x 1.18
+        assert body["amount"] == 5192.0
         assert (body["status"], body["makes_visits"]) == ("ACTIVE", True)
         assert [v["date"] for v in body["visits"]] == [
             _iso(services.add_months(START, 3 * n)) for n in range(4)

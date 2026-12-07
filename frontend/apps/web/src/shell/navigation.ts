@@ -260,6 +260,8 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Service Appointments", path: "services/appointments", icon: "calendar", section: "service_appointment", search: "appointments" },
           // The maintenance contracts (Zoho FSM's Scheduled Maintenance, 2026-12-04).
           { label: "AMC Plans", path: "services/amc-plans", icon: "shield-check", section: "amc_plan", search: "AMC plans" },
+          // What each asset under a plan gets, and how often (2026-12-07).
+          { label: "Scheduled Maintenance", path: "services/scheduled-maintenance", icon: "clock", section: "maintenance_schedule", search: "scheduled maintenance" },
         ],
       },
       {
