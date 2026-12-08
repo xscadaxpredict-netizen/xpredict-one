@@ -54,6 +54,9 @@ from .models import (
     AmcPlanTypeClause,
     AmcPlanTypeDocument,
     AmcTenure,
+    AppointmentReport,
+    AppointmentReportItem,
+    AppointmentReportPhoto,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -65,6 +68,7 @@ from .models import (
     PreferredTime,
     RaisedVia,
     ReportAttachment,
+    ReportState,
     ReportStatus,
     RequestAsset,
     RequestPriority,
@@ -76,6 +80,7 @@ from .models import (
     ServiceReport,
     ServiceRequest,
     ServiceSchedule,
+    SignedVia,
     SiteServiceProfile,
     WaterReport,
     WorkOrder,
@@ -1444,6 +1449,7 @@ def set_appointment_status(
     actor_user_id: uuid.UUID,
     status: str,
     reason: str = "",
+    by_report: bool = False,
 ) -> ServiceAppointment:
     """
     Move an appointment along `APPOINTMENT_MOVES`, only while its work order is
@@ -1455,6 +1461,11 @@ def set_appointment_status(
       none still open -- COMPLETES the work order (the owner, 2026-12-03);
     - TAKING a completed one BACK reopens a completed work order (the job is
       not done after all) -- the one move allowed on a closed work order.
+
+    A VISIT MUST HAVE A SIGNED SERVICE REPORT (the owner, 2026-12-08): it is
+    COMPLETED only by its report being signed (`by_report`), and a completed
+    one with a signed report is taken back only by REOPENING that report --
+    never by hand, which would leave a signed report on an unfinished visit.
     """
     appointment = _get_appointment(appointment_id)
     current = appointment.status
@@ -1470,6 +1481,19 @@ def set_appointment_status(
     reason = (reason or "").strip()
     if status == AppointmentStatus.CANCELLED and not reason:
         raise InvalidInputError(message="Say why the appointment is cancelled.")
+    if not by_report:
+        report = AppointmentReport.all_territories.filter(appointment=appointment).first()
+        if status == AppointmentStatus.COMPLETED:
+            raise ConflictError(
+                code="report_not_signed",
+                message=f"{appointment.sa_no} is completed by signing its service report.",
+            )
+        if report is not None and report.status == ReportState.SIGNED:
+            raise ConflictError(
+                code="report_signed",
+                message=f"{appointment.sa_no}'s service report {report.sr_no} is signed. "
+                "Reopen the report instead.",
+            )
     # UNASSIGNED (2026-12-07): nobody can start a visit nobody is going on.
     if status == AppointmentStatus.IN_PROGRESS and not appointment.technician_user_id:
         raise ConflictError(
@@ -1548,7 +1572,461 @@ def delete_appointment(*, appointment_id: uuid.UUID | str, actor_user_id: uuid.U
             message=f"{appointment.sa_no} is {appointment.get_status_display()}. "
             "Cancel it instead of deleting it.",
         )
+    # Started once (cancelled, then taken back): it may have a report, which
+    # keeps it -- named, not the database's PROTECT (CLAUDE.md).
+    report = AppointmentReport.all_territories.filter(appointment=appointment).first()
+    if report is not None:
+        raise ConflictError(
+            code="appointment_has_report",
+            message=f"{appointment.sa_no} has service report {report.sr_no}. Cancel it instead.",
+        )
     appointment.delete()
+
+
+# ============================================================================
+# Service reports, after Zoho FSM (the owner, 2026-12-08) -- one per appointment
+# ============================================================================
+
+#: How long a sign link works (as an invitation's, C62).
+SIGN_LINK_LIFETIME = datetime.timedelta(days=7)
+REPORT_TEXT_FIELDS = ("findings", "remarks")
+
+
+def _get_report(report_id: uuid.UUID | str) -> AppointmentReport:
+    """A report the person may see: it is seen like its appointment."""
+    report = AppointmentReport.objects.filter(id=report_id).first()
+    if report is None or not ServiceAppointment.objects.filter(id=report.appointment_id).exists():
+        raise not_found("Service report")
+    return report
+
+
+def _lock_report(report_id: uuid.UUID | str) -> AppointmentReport:
+    seen = _get_report(report_id)
+    return (
+        AppointmentReport.all_territories.select_for_update()
+        .select_related("appointment")
+        .get(id=seen.id)
+    )
+
+
+def _report_event(report: AppointmentReport, *, actor_user_id, reason: str, to=None, from_=None):
+    report.history = [
+        *report.history,
+        _history_entry(
+            actor_user_id=actor_user_id, to=to or report.status, from_=from_, reason=reason
+        ),
+    ]
+
+
+def _assert_draft(report: AppointmentReport) -> None:
+    if report.status == ReportState.SIGNED:
+        raise ConflictError(
+            code="report_signed",
+            message=f"{report.sr_no} is signed. Reopen it to change it.",
+        )
+
+
+def _clear_signature(report: AppointmentReport, who: str) -> None:
+    field = getattr(report, f"{who}_signature")
+    if field:
+        field.delete(save=False)
+    setattr(report, f"{who}_signature", "")
+    setattr(report, f"{who}_signed_at", None)
+
+
+def _content_changed(report: AppointmentReport, *, actor_user_id) -> None:
+    """
+    A SIGNATURE VOUCHES FOR WHAT IT SAW: changing a draft clears the
+    technician's signature and kills any sign link, so nobody signs a report
+    that changed underneath them.
+    """
+    if report.technician_signature or report.sign_token:
+        _clear_signature(report, "technician")
+        report.technician_signed_by_user_id = None
+        report.sign_token = None
+        report.sign_token_expires_at = None
+        _report_event(
+            report,
+            actor_user_id=actor_user_id,
+            reason="The report changed: the technician's signature and any sign link were cleared.",
+        )
+
+
+def _report_line_from(item: WorkOrderItem, position: int, actor_user_id) -> AppointmentReportItem:
+    return AppointmentReportItem(
+        product=item.product,
+        item_name=item.item_name or (item.product.name if item.product else "Item"),
+        line_type=item.line_type,
+        quantity=item.quantity,
+        description=item.description,
+        position=position,
+        created_by_user_id=actor_user_id,
+    )
+
+
+@tenant_atomic
+def create_appointment_report(
+    *, appointment_id: uuid.UUID | str, actor_user_id: uuid.UUID
+) -> AppointmentReport:
+    """
+    NEW SERVICE REPORT (the owner, 2026-12-08): for an appointment the person
+    may see that is IN PROGRESS -- the visit has started, so somebody is on it.
+    One per appointment. Its lines start as THE APPOINTMENT'S SERVICES and THE
+    WORK ORDER'S PARTS, which the technician then edits; the work order itself
+    never changes. Filed where the appointment lives; SR/<code>/<FY>/<NNNN>.
+    """
+    appointment = _get_appointment(appointment_id)
+    if appointment.status != AppointmentStatus.IN_PROGRESS:
+        raise ConflictError(
+            code="appointment_not_in_progress",
+            message=f"{appointment.sa_no} is {appointment.get_status_display()}. "
+            "A service report is written for a visit in progress.",
+        )
+    existing = AppointmentReport.all_territories.filter(appointment=appointment).first()
+    if existing is not None:
+        raise ConflictError(
+            code="report_exists",
+            message=f"{appointment.sa_no} already has service report {existing.sr_no}.",
+        )
+    report = AppointmentReport(appointment=appointment, created_by_user_id=actor_user_id)
+    report.sr_no = next_number(AppointmentReport, "sr_no", "SR", appointment.territory_id)
+    report.history = [_history_entry(actor_user_id=actor_user_id, to=ReportState.DRAFT)]
+    report.save()
+
+    services_done = [
+        link.work_order_item
+        for link in ServiceAppointmentLine.all_territories.filter(appointment=appointment)
+        .select_related("work_order_item__product")
+        .order_by("created_at")
+    ]
+    parts = list(
+        WorkOrderItem.all_territories.filter(
+            work_order_id=appointment.work_order_id, line_type=WorkOrderLineType.PART
+        )
+        .select_related("product")
+        .order_by("created_at")
+    )
+    for position, item in enumerate([*services_done, *parts], start=1):
+        line = _report_line_from(item, position, actor_user_id)
+        line.report = report
+        line.save()
+    return report
+
+
+def _write_report_items(report: AppointmentReport, items, actor_user_id) -> None:
+    """
+    The report's lines become exactly `items`. A NEW line is an active item and
+    a quantity of at least 1 (Service or Part as the item says); a line SENT
+    WITH ITS `id` and no item -- one copied from an old work order line that
+    had none -- keeps its name.
+    """
+    existing = {
+        str(line.id): line
+        for line in AppointmentReportItem.all_territories.filter(report=report)
+    }
+    rows = []
+    for index, item in enumerate(items or (), start=1):
+        quantity = int(item.get("quantity") or 0)
+        if quantity < 1:
+            raise InvalidInputError(message=f"Line {index}: the quantity is at least 1.")
+        note = (item.get("description") or "").strip()[:500]
+        if item.get("product_id"):
+            product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+            if product is None:
+                raise InvalidInputError(
+                    message=f"Line {index}: that item no longer exists. Pick it again."
+                )
+            rows.append(
+                AppointmentReportItem(
+                    report=report,
+                    product=product,
+                    item_name=product.name[:255],
+                    line_type=_line_type(product),
+                    quantity=quantity,
+                    description=note,
+                    position=index,
+                    created_by_user_id=actor_user_id,
+                )
+            )
+            continue
+        kept = existing.get(str(item.get("id") or ""))
+        if kept is None:
+            raise InvalidInputError(message=f"Line {index}: pick an item.")
+        rows.append(
+            AppointmentReportItem(
+                report=report,
+                product=kept.product,
+                item_name=kept.item_name,
+                line_type=kept.line_type,
+                quantity=quantity,
+                description=note,
+                position=index,
+                created_by_user_id=actor_user_id,
+            )
+        )
+    AppointmentReportItem.all_territories.filter(report=report).delete()
+    for row in rows:
+        row.save()
+
+
+@tenant_atomic
+def update_appointment_report(
+    *, report_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+) -> AppointmentReport:
+    """
+    Edit a DRAFT report: findings, remarks, and its lines (`items` replaces
+    them). Only the keys given change; any change clears the technician's
+    signature and kills the sign link (`_content_changed()`).
+    """
+    report = _lock_report(report_id)
+    _assert_draft(report)
+    changed = False
+    for key in REPORT_TEXT_FIELDS:
+        if key in fields:
+            setattr(report, key, (fields[key] or "").strip())
+            changed = True
+    if fields.get("items") is not None:
+        _write_report_items(report, fields["items"], actor_user_id)
+        changed = True
+    if changed:
+        _content_changed(report, actor_user_id=actor_user_id)
+    report.updated_by_user_id = actor_user_id
+    report.save()
+    return report
+
+
+@tenant_atomic
+def add_report_photo(
+    *, report_id: uuid.UUID | str, actor_user_id: uuid.UUID, file, caption: str = ""
+) -> AppointmentReportPhoto:
+    """A photo on a DRAFT report, in the private store. The report changed."""
+    report = _lock_report(report_id)
+    _assert_draft(report)
+    if not file:
+        raise InvalidInputError(message="Choose the photo to upload.")
+    photo = AppointmentReportPhoto(
+        report=report,
+        caption=(caption or "").strip()[:255],
+        created_by_user_id=actor_user_id,
+    )
+    photo.file = file
+    photo.save()
+    _content_changed(report, actor_user_id=actor_user_id)
+    report.save()
+    return photo
+
+
+@tenant_atomic
+def delete_report_photo(
+    *, report_id: uuid.UUID | str, photo_id: uuid.UUID | str, actor_user_id: uuid.UUID
+) -> None:
+    """Take a photo off a DRAFT report, and its file with it. The report changed."""
+    report = _lock_report(report_id)
+    _assert_draft(report)
+    photo = AppointmentReportPhoto.all_territories.filter(report=report, id=photo_id).first()
+    if photo is None:
+        raise not_found("Photo")
+    photo.file.delete(save=False)
+    photo.delete()
+    _content_changed(report, actor_user_id=actor_user_id)
+    report.save()
+
+
+def _assert_has_lines(report: AppointmentReport) -> None:
+    if not AppointmentReportItem.all_territories.filter(report=report).exists():
+        raise InvalidInputError(message=f"{report.sr_no} has no services or parts. Add one first.")
+
+
+@tenant_atomic
+def sign_as_technician(
+    *, report_id: uuid.UUID | str, actor_user_id: uuid.UUID, signature
+) -> AppointmentReport:
+    """
+    THE TECHNICIAN SIGNS FIRST (the owner, 2026-12-08): a DRAFT with at least
+    one line. Signing again replaces the signature. Who signed is recorded.
+    """
+    report = _lock_report(report_id)
+    _assert_draft(report)
+    _assert_has_lines(report)
+    if not signature:
+        raise InvalidInputError(message="The technician's signature is missing.")
+    _clear_signature(report, "technician")
+    report.technician_signature = signature
+    report.technician_signed_at = timezone.now()
+    report.technician_signed_by_user_id = actor_user_id
+    _report_event(report, actor_user_id=actor_user_id, reason="Signed by the technician.")
+    report.updated_by_user_id = actor_user_id
+    report.save()
+    return report
+
+
+def _customer_signs(
+    report: AppointmentReport, *, customer_name: str, signature, via: str, actor_user_id
+) -> AppointmentReport:
+    """
+    THE CUSTOMER'S SIGNATURE LOCKS THE REPORT AND COMPLETES ITS APPOINTMENT
+    (the owner, 2026-12-08) -- the work order follows, as it always has.
+    """
+    _assert_draft(report)
+    _assert_has_lines(report)
+    if not report.technician_signature:
+        raise ConflictError(
+            code="technician_not_signed",
+            message=f"The technician signs {report.sr_no} first.",
+        )
+    name = (customer_name or "").strip()
+    if not name:
+        raise InvalidInputError(message="Give the name of the person signing for the customer.")
+    if not signature:
+        raise InvalidInputError(message="The customer's signature is missing.")
+    report.customer_name = name[:255]
+    report.customer_signature = signature
+    report.customer_signed_at = timezone.now()
+    report.customer_signed_via = via
+    report.sign_token = None
+    report.sign_token_expires_at = None
+    report.status = ReportState.SIGNED
+    how = "through the sign link" if via == SignedVia.LINK else "on the device"
+    _report_event(
+        report,
+        actor_user_id=actor_user_id,
+        to=ReportState.SIGNED,
+        from_=ReportState.DRAFT,
+        reason=f"Signed by {report.customer_name} for the customer, {how}.",
+    )
+    report.save()
+    set_appointment_status(
+        appointment_id=report.appointment_id,
+        actor_user_id=actor_user_id,
+        status=AppointmentStatus.COMPLETED,
+        reason=f"Service report {report.sr_no} signed by the customer.",
+        by_report=True,
+    )
+    return report
+
+
+@tenant_atomic
+def sign_as_customer(
+    *,
+    report_id: uuid.UUID | str,
+    actor_user_id: uuid.UUID,
+    customer_name: str,
+    signature,
+) -> AppointmentReport:
+    """The customer signs ON THE TECHNICIAN'S DEVICE, after the technician."""
+    report = _lock_report(report_id)
+    return _customer_signs(
+        report,
+        customer_name=customer_name,
+        signature=signature,
+        via=SignedVia.DEVICE,
+        actor_user_id=actor_user_id,
+    )
+
+
+@tenant_atomic
+def issue_sign_link(*, report_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> AppointmentReport:
+    """
+    A SIGN LINK for a customer who was not there (the owner, 2026-12-08): a new
+    token -- the old one stops working -- valid seven days, single use. Only
+    once the technician has signed: the customer signs what the technician
+    vouched for.
+    """
+    report = _lock_report(report_id)
+    _assert_draft(report)
+    if not report.technician_signature:
+        raise ConflictError(
+            code="technician_not_signed",
+            message=f"The technician signs {report.sr_no} before a sign link is sent.",
+        )
+    report.sign_token = uuid.uuid4()
+    report.sign_token_expires_at = timezone.now() + SIGN_LINK_LIFETIME
+    _report_event(report, actor_user_id=actor_user_id, reason="Sign link made for the customer.")
+    report.save()
+    return report
+
+
+def report_for_sign_token(token: uuid.UUID | str) -> AppointmentReport:
+    """
+    The report a sign link opens -- a draft whose link has not expired. Anything
+    else (unknown, expired, replaced, already signed) is NOT FOUND, never why.
+    """
+    try:
+        token = uuid.UUID(str(token))
+    except ValueError as error:
+        raise not_found("Sign link") from error
+    report = AppointmentReport.all_territories.filter(
+        sign_token=token, status=ReportState.DRAFT
+    ).first()
+    if report is None or not report.sign_token_expires_at or (
+        report.sign_token_expires_at <= timezone.now()
+    ):
+        raise not_found("Sign link")
+    return report
+
+
+@tenant_atomic
+def sign_by_link(*, token: uuid.UUID | str, customer_name: str, signature) -> AppointmentReport:
+    """
+    THE CUSTOMER SIGNS THROUGH THE LINK, signed in as nobody: recorded as by
+    the technician who signed (the visit's own person), saying it came by link.
+    The link dies with it.
+    """
+    seen = report_for_sign_token(token)
+    report = (
+        AppointmentReport.all_territories.select_for_update()
+        .select_related("appointment")
+        .get(id=seen.id)
+    )
+    return _customer_signs(
+        report,
+        customer_name=customer_name,
+        signature=signature,
+        via=SignedVia.LINK,
+        actor_user_id=report.technician_signed_by_user_id,
+    )
+
+
+@tenant_atomic
+def reopen_appointment_report(
+    *, report_id: uuid.UUID | str, actor_user_id: uuid.UUID, reason: str
+) -> AppointmentReport:
+    """
+    REOPEN A SIGNED REPORT, with why: back to Draft with BOTH signatures
+    cleared (they vouched for the report as it was), and its appointment back
+    to In Progress -- which reopens a completed work order, as taking a
+    completed appointment back always has.
+    """
+    report = _lock_report(report_id)
+    if report.status != ReportState.SIGNED:
+        raise ConflictError(code="report_not_signed", message=f"{report.sr_no} is a draft.")
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the service report is reopened.")
+    _clear_signature(report, "technician")
+    _clear_signature(report, "customer")
+    report.technician_signed_by_user_id = None
+    report.customer_name = ""
+    report.customer_signed_via = ""
+    report.status = ReportState.DRAFT
+    _report_event(
+        report,
+        actor_user_id=actor_user_id,
+        to=ReportState.DRAFT,
+        from_=ReportState.SIGNED,
+        reason=reason,
+    )
+    report.updated_by_user_id = actor_user_id
+    report.save()
+    if report.appointment.status == AppointmentStatus.COMPLETED:
+        set_appointment_status(
+            appointment_id=report.appointment_id,
+            actor_user_id=actor_user_id,
+            status=AppointmentStatus.IN_PROGRESS,
+            reason=f"Service report {report.sr_no} reopened: {reason}",
+            by_report=True,
+        )
+    return report
 
 # ============================================================================
 # AMC plans -- THE CONTRACT ONLY (the owner, 2026-12-04; split 2026-12-07)

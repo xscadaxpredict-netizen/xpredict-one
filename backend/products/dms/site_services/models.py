@@ -643,6 +643,156 @@ class ServiceAppointmentLine(TerritoryScopedModel):
 
 
 # ============================================================================
+# Service reports, after Zoho FSM (the owner, 2026-12-08) -- one per appointment
+# ============================================================================
+
+
+class ReportState(models.TextChoices):
+    DRAFT = "DRAFT", "Draft"
+    SIGNED = "SIGNED", "Signed"
+
+
+class SignedVia(models.TextChoices):
+    """Where the customer signed: on the technician's device, or through a sign link."""
+
+    DEVICE = "DEVICE", "On the device"
+    LINK = "LINK", "By sign link"
+
+
+def _report_file_path(instance, filename: str) -> str:
+    """`<tenant>/service-reports/<report id>/<random><ext>` in the PRIVATE store."""
+    from config.private_files import tenant_file_path
+
+    report_id = getattr(instance, "report_id", None) or instance.id
+    return tenant_file_path("service-reports", str(report_id), filename=filename)
+
+
+def _private_storage():
+    from config.private_files import private_storage
+
+    return private_storage()
+
+
+class AppointmentReport(TerritoryScopedModel):
+    """
+    A SERVICE REPORT (Zoho FSM's; the owner, 2026-12-08): the signed record of
+    ONE visit -- what was found, what was done, what was used -- signed by the
+    technician and the customer. Screens say "Service Report"; the model has its
+    own name because the old Site Services `ServiceReport` (on the old site and
+    visit) keeps that one.
+
+    - `sr_no` SR/<code>/<FY>/<NNNN>; ONE PER SERVICE APPOINTMENT, made from an
+      appointment IN PROGRESS, filed where the appointment lives; the customer,
+      asset, address, work order and technician are READ THROUGH the
+      appointment, never copied;
+    - findings and remarks; LINES (`AppointmentReportItem`): they start as the
+      appointment's services and the work order's parts and the technician
+      adds or deletes them. A SEPARATE RECORD (the owner's choice): the work
+      order's own lines are never changed by the report;
+    - photos (`AppointmentReportPhoto`); no readings for now (the owner);
+    - SIGNATURES, in the PRIVATE store (Q48 -- never a public address): the
+      technician's first, then the customer's name and signature, on the
+      DEVICE or through a SIGN LINK (`sign_token`, seven days, single use).
+      Changing the report clears the technician's signature and kills the link
+      -- a signature vouches for what it saw;
+    - DRAFT -> SIGNED: the customer's signature LOCKS it and COMPLETES ITS
+      APPOINTMENT (the owner: a visit must have a signed report); REOPEN, with a
+      reason, takes both back. A history.
+    """
+
+    home_follows = ("appointment",)
+
+    sr_no = models.CharField(max_length=50, unique=True)
+    appointment = models.OneToOneField(
+        "ServiceAppointment", on_delete=models.PROTECT, related_name="report"
+    )
+    findings = models.TextField(blank=True, default="")
+    remarks = models.TextField(blank=True, default="")
+    status = models.CharField(
+        max_length=10, choices=ReportState.choices, default=ReportState.DRAFT
+    )
+
+    technician_signature = models.FileField(
+        upload_to=_report_file_path, storage=_private_storage, blank=True, default=""
+    )
+    technician_signed_at = models.DateTimeField(null=True, blank=True)
+    technician_signed_by_user_id = models.UUIDField(null=True, blank=True)
+
+    customer_name = models.CharField(max_length=255, blank=True, default="")
+    customer_signature = models.FileField(
+        upload_to=_report_file_path, storage=_private_storage, blank=True, default=""
+    )
+    customer_signed_at = models.DateTimeField(null=True, blank=True)
+    customer_signed_via = models.CharField(
+        max_length=10, choices=SignedVia.choices, blank=True, default=""
+    )
+
+    # THE SIGN LINK: the token in it IS the credential, so it is single use,
+    # expires, and a new one kills the old one.
+    sign_token = models.UUIDField(null=True, blank=True, unique=True)
+    sign_token_expires_at = models.DateTimeField(null=True, blank=True)
+
+    history = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["territory_id", "status"])]
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return self.sr_no
+
+
+class AppointmentReportItem(TerritoryScopedModel):
+    """
+    One line of a service report: an item (a Service or a Part, as the item
+    says), how many, a note. No prices -- it records what was done. A line
+    copied from an old work order line with no item keeps its name.
+    """
+
+    home_follows = ("report",)
+
+    report = models.ForeignKey(
+        AppointmentReport, on_delete=models.CASCADE, related_name="items"
+    )
+    product = models.ForeignKey(
+        "dms_sales.ProductCatalog",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="appointment_report_items",
+    )
+    item_name = models.CharField(max_length=255)
+    line_type = models.CharField(max_length=10, choices=WorkOrderLineType.choices)
+    quantity = models.PositiveIntegerField(default=1)
+    description = models.CharField(max_length=500, blank=True, default="")
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.report_id} {self.item_name} x{self.quantity}"
+
+
+class AppointmentReportPhoto(TerritoryScopedModel):
+    """A photo on a service report, in the PRIVATE store (Q48)."""
+
+    home_follows = ("report",)
+
+    report = models.ForeignKey(
+        AppointmentReport, on_delete=models.CASCADE, related_name="photos"
+    )
+    file = models.FileField(upload_to=_report_file_path, storage=_private_storage)
+    caption = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.report_id} photo"
+
+
+# ============================================================================
 # AMC plans -- THE CONTRACT ONLY (the owner, 2026-12-04; split 2026-12-07)
 # ============================================================================
 

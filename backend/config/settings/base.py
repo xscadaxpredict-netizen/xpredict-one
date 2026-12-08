@@ -344,6 +344,11 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+# PRIVATE FILES (Q48, 2026-12-08): a SEPARATE folder nothing serves by address
+# -- not Django's dev /media/, not Nginx's /media/ alias. Service reports'
+# signatures and photos live here, handed out only by an authorised endpoint.
+# See `config/private_files.py`. Production sets it in .env (and backs it up).
+PRIVATE_MEDIA_ROOT = env.path("PRIVATE_MEDIA_ROOT", default=BASE_DIR / "private_media")
 # File storage paths are prefixed by org ID --- see shared.storage (Phase 2).
 
 LOGGING = {
