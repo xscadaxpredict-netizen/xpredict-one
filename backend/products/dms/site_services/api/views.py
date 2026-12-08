@@ -1,6 +1,7 @@
 
 from typing import ClassVar
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -10,11 +11,34 @@ from rest_framework.views import APIView
 
 from core.api import TenantAPIView
 from core.organizations.selectors import dms_people_for_territory, permissions_for
+from products.dms.sales.api.serializers import ProductPresetReadSerializer
 from shared.base_models import people_scope, territory_scope
 
 from .. import selectors, services
-from ..models import Asset, RequestStatus, ServiceReport, ServiceRequest
+from ..models import (
+    AmcPlan,
+    AmcPlanStatus,
+    AppointmentStatus,
+    Asset,
+    MaintenanceScheduleStatus,
+    RequestStatus,
+    ServiceReport,
+    ServiceRequest,
+    WorkOrder,
+    WorkOrderStatus,
+)
 from .serializers import (
+    AmcPlanRecordSerializer,
+    AmcPlanStatusSerializer,
+    AmcPlanWriteSerializer,
+    AmcTypeDocumentWriteSerializer,
+    AmcTypeRecordSerializer,
+    AmcTypeWriteSerializer,
+    AppointmentCreateSerializer,
+    AppointmentRecordSerializer,
+    AppointmentStatusSerializer,
+    AppointmentWorkOrderChoiceSerializer,
+    AppointmentWriteSerializer,
     AssetContactChoiceSerializer,
     AssetCustomerChoiceSerializer,
     AssetItemChoiceSerializer,
@@ -22,6 +46,10 @@ from .serializers import (
     AssetWriteSerializer,
     ComplaintReadSerializer,
     ComplaintStatusSerializer,
+    MaintenancePlanChoiceSerializer,
+    MaintenanceScheduleRecordSerializer,
+    MaintenanceScheduleStatusSerializer,
+    MaintenanceScheduleWriteSerializer,
     RequestAssetChoiceSerializer,
     RequestRecordSerializer,
     RequestStatusSerializer,
@@ -35,6 +63,9 @@ from .serializers import (
     VisitCancelSerializer,
     VisitRescheduleSerializer,
     WaterReportReadSerializer,
+    WorkOrderRecordSerializer,
+    WorkOrderStatusSerializer,
+    WorkOrderWriteSerializer,
 )
 
 #: Holding either of these means managing visits: seeing every visit in the
@@ -582,7 +613,12 @@ class AssetChoicesView(TenantAPIView):
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer = self.PICKERS[kind]
-        rows = choose(search=request.query_params.get("search", "").strip())
+        narrowed = (
+            {"customer_id": request.query_params.get("customer_id") or None}
+            if choose is selectors.request_asset_choices
+            else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
 
@@ -704,5 +740,709 @@ class RequestChoicesView(TenantAPIView):
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer = self.PICKERS[kind]
-        rows = choose(search=request.query_params.get("search", "").strip())
+        narrowed = (
+            {"customer_id": request.query_params.get("customer_id") or None}
+            if choose is selectors.request_asset_choices
+            else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# Work orders (Services -> Work Orders, 2026-12-02)
+# ---------------------------------------------------------------------------
+
+
+class WorkOrderListView(TenantAPIView):
+    """
+    Services -> Work Orders. GET: the list (`search`, `status`, `customer_id`,
+    `asset_id`, `request_id`). POST: a work order made DIRECTLY (no request),
+    filed where the person files.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.work_order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.work_order.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_work_orders(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            customer_id=params.get("customer_id") or None,
+            asset_id=params.get("asset_id") or None,
+            request_id=params.get("request_id") or None,
+        )
+        return Response(WorkOrderRecordSerializer(rows, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = WorkOrderWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_work_order(
+            territory_id=self.home_for(WorkOrder),
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_work_order(work_order_id=made.id)
+        return Response(WorkOrderRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class WorkOrderDetailView(TenantAPIView):
+    """One work order: GET, PATCH (only what is sent; open ones only), DELETE (New only)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.work_order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.work_order.update"],
+        "DELETE": ["dms.work_order.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_work_order(work_order_id=pk)
+        if not record:
+            raise NotFound("Work order not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(WorkOrderRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = WorkOrderWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_work_order(
+            work_order_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(WorkOrderRecordSerializer(self._record(pk)).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_work_order(work_order_id=pk, actor_user_id=request.user.id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WorkOrderStatusView(TenantAPIView):
+    """
+    POST {status, reason}: move a work order along (by hand until appointments
+    exist). Cancelling needs `dms.work_order.cancel`; every other move
+    `dms.work_order.update` -- which one depends on what is sent, so it is
+    checked here, beside the page's `view`. Its request follows.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.work_order.view"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_work_order(work_order_id=pk):
+            raise NotFound("Work order not found.")
+        payload = WorkOrderStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        wanted = payload.validated_data["status"]
+        self.require_permissions(
+            "dms.work_order.cancel"
+            if wanted == WorkOrderStatus.CANCELLED
+            else "dms.work_order.update"
+        )
+        services.set_work_order_status(
+            work_order_id=pk,
+            actor_user_id=request.user.id,
+            status=wanted,
+            reason=payload.validated_data["reason"],
+        )
+        return Response(
+            WorkOrderRecordSerializer(selectors.get_work_order(work_order_id=pk)).data
+        )
+
+
+class RequestConvertView(TenantAPIView):
+    """
+    POST: CONVERT a request TO A WORK ORDER (2026-12-02). Seeing the request
+    (`dms.request.view`) and creating work orders (`dms.work_order.create`).
+    The body is New Work Order's form, filled in from the request (2026-12-04):
+    every key optional, one not sent keeps the request's value; the customer is
+    the request's. Answers with the new work order, which the screen opens.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.request.view", "dms.work_order.create"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_request(request_id=pk):
+            raise NotFound("Request not found.")
+        payload = WorkOrderWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        made = services.convert_request_to_work_order(
+            request_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        record = selectors.get_work_order(work_order_id=made.id)
+        return Response(WorkOrderRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class WorkOrderChoicesView(TenantAPIView):
+    """
+    The work order form's pickers: `kind` = asset | customer | contact | item,
+    `search`. On `dms.work_order.view`: whoever makes work orders may not hold
+    the asset, customer or request permissions.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.work_order.view"]
+
+    PICKERS: ClassVar[dict] = {
+        "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
+        "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer),
+        "contact": (selectors.asset_contact_choices, AssetContactChoiceSerializer),
+        "item": (selectors.work_order_item_choices, ProductPresetReadSerializer),
+    }
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind not in self.PICKERS:
+            raise NotFound("No such picker.")
+        choose, serializer = self.PICKERS[kind]
+        narrowed = (
+            {"customer_id": request.query_params.get("customer_id") or None}
+            if choose is selectors.request_asset_choices
+            else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
+        return Response(serializer(rows, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# AMC plans (Services -> AMC Plans, 2026-12-04)
+# ---------------------------------------------------------------------------
+
+
+def _plan_out(request: Request, record):
+    """A plan record; the request makes its type's document addresses whole."""
+    return AmcPlanRecordSerializer(record, context={"request": request}).data
+
+
+def _type_out(request: Request, record, many: bool = False):
+    return AmcTypeRecordSerializer(record, many=many, context={"request": request}).data
+
+
+class AmcPlanListView(TenantAPIView):
+    """
+    Services -> AMC Plans. GET: the list (`search`, `customer_id`, `asset_id`).
+    POST: a new plan, filed where the person files (`home_for`).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.amc_plan.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_amc_plans(
+            search=params.get("search", "").strip(),
+            customer_id=params.get("customer_id") or None,
+            asset_id=params.get("asset_id") or None,
+        )
+        return Response(
+            AmcPlanRecordSerializer(rows, many=True, context={"request": request}).data
+        )
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = AmcPlanWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_amc_plan(
+            territory_id=self.home_for(AmcPlan),
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_amc_plan(plan_id=made.id)
+        return Response(_plan_out(request, record), status=status.HTTP_201_CREATED)
+
+
+class AmcPlanDetailView(TenantAPIView):
+    """One plan: GET, PATCH (only what is sent; live ones only), DELETE (no visit done)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.amc_plan.update"],
+        "DELETE": ["dms.amc_plan.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_amc_plan(plan_id=pk)
+        if not record:
+            raise NotFound("AMC plan not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(_plan_out(request, self._record(pk)))
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = AmcPlanWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_amc_plan(
+            plan_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(_plan_out(request, self._record(pk)))
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_amc_plan(plan_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AmcPlanStatusView(TenantAPIView):
+    """
+    POST {status, reason}: CANCELLED cancels (`dms.amc_plan.cancel`, a reason
+    required); ACTIVE takes a cancelled plan back (`dms.amc_plan.update`) --
+    which one depends on what is sent, so it is checked here, beside the
+    page's `view`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_amc_plan(plan_id=pk):
+            raise NotFound("AMC plan not found.")
+        payload = AmcPlanStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        wanted = payload.validated_data["status"]
+        if wanted == AmcPlanStatus.CANCELLED:
+            self.require_permissions("dms.amc_plan.cancel")
+            services.cancel_amc_plan(
+                plan_id=pk, actor_user_id=request.user.id, reason=payload.validated_data["reason"]
+            )
+        else:
+            self.require_permissions("dms.amc_plan.update")
+            services.restore_amc_plan(plan_id=pk, actor_user_id=request.user.id)
+        return Response(_plan_out(request, selectors.get_amc_plan(plan_id=pk)))
+
+
+class AmcPlanChoicesView(TenantAPIView):
+    """
+    The AMC plan form's pickers, on `dms.amc_plan.view` (whoever makes plans may
+    not hold the asset or customer permissions): `customer`; `asset` -- the
+    picked customer's active assets (`customer_id`); `type` -- the ACTIVE AMC
+    types with their clauses, which a new plan copies (2026-12-07). `search`
+    narrows the first two.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_plan.view"]
+
+    PICKERS: ClassVar[dict] = {
+        "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer),
+        "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
+    }
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind == "type":
+            rows = selectors.list_amc_types(active_only=True)
+            return Response(
+                _type_out(request, rows, many=True)
+            )
+        if kind not in self.PICKERS:
+            raise NotFound("No such picker.")
+        choose, serializer = self.PICKERS[kind]
+        narrowed = (
+            {"customer_id": request.query_params.get("customer_id") or None}
+            if kind == "asset"
+            else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
+        return Response(serializer(rows, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+class AmcTypeListView(TenantAPIView):
+    """Masters -> AMC Types. GET: every type, active or not. POST: a new one."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.amc_type.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        rows = selectors.list_amc_types()
+        return Response(_type_out(request, rows, many=True))
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = AmcTypeWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_amc_type(actor_user_id=request.user.id, **payload.validated_data)
+        record = selectors.get_amc_type(type_id=made.id)
+        return Response(
+            _type_out(request, record),
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AmcTypeDetailView(TenantAPIView):
+    """
+    One type: GET; PATCH (name, description, covers parts, active, clauses --
+    what is sent); DELETE (refused while a plan is on it).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.amc_type.update"],
+        "DELETE": ["dms.amc_type.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_amc_type(type_id=pk)
+        if not record:
+            raise NotFound("AMC type not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(_type_out(request, self._record(pk)))
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = AmcTypeWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_amc_type(
+            type_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(_type_out(request, self._record(pk)))
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_amc_type(type_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AmcTypeDocumentListView(TenantAPIView):
+    """
+    POST (multipart: `file`, optional `title`): add a document to a type --
+    changing the type, so `dms.amc_type.update` beside the page's `view` (C81).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.view", "dms.amc_type.update"]
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_amc_type(type_id=pk):
+            raise NotFound("AMC type not found.")
+        payload = AmcTypeDocumentWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.add_amc_type_document(
+            type_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        record = selectors.get_amc_type(type_id=pk)
+        return Response(
+            _type_out(request, record),
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AmcTypeDocumentDetailView(TenantAPIView):
+    """DELETE: take a document (and its file) off a type -- `update`, beside `view`."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.view", "dms.amc_type.update"]
+
+    def delete(self, request: Request, org_slug: str, pk, document_id) -> Response:
+        if not selectors.get_amc_type(type_id=pk):
+            raise NotFound("AMC type not found.")
+        services.delete_amc_type_document(type_id=pk, document_id=document_id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------
+# Scheduled Maintenance (Services -> Scheduled Maintenance, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+class MaintenanceScheduleListView(TenantAPIView):
+    """
+    Services -> Scheduled Maintenance. GET: the list (`search`, `status`,
+    `customer_id`, `plan_id`, `asset_id` -- the plan's and the asset's panels
+    ask for theirs). POST: a new schedule. It LIVES WHERE ITS PLAN LIVES (the
+    owner, 2026-12-07), so the service files it, not `home_for`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["dms.maintenance_schedule.create"]
+    }
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_maintenance_schedules(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            customer_id=params.get("customer_id") or None,
+            plan_id=params.get("plan_id") or None,
+            asset_id=params.get("asset_id") or None,
+        )
+        return Response(MaintenanceScheduleRecordSerializer(rows, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = MaintenanceScheduleWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_maintenance_schedule(
+            actor_user_id=request.user.id, **payload.validated_data
+        )
+        record = selectors.get_maintenance_schedule(schedule_id=made.id)
+        return Response(
+            MaintenanceScheduleRecordSerializer(record).data, status=status.HTTP_201_CREATED
+        )
+
+
+class MaintenanceScheduleDetailView(TenantAPIView):
+    """One schedule: GET, PATCH (what is sent; Active ones only), DELETE (no work order made)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.maintenance_schedule.update"],
+        "DELETE": ["dms.maintenance_schedule.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_maintenance_schedule(schedule_id=pk)
+        if not record:
+            raise NotFound("Scheduled maintenance not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(MaintenanceScheduleRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = MaintenanceScheduleWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_maintenance_schedule(
+            schedule_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return Response(MaintenanceScheduleRecordSerializer(self._record(pk)).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_maintenance_schedule(schedule_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class MaintenanceScheduleStatusView(TenantAPIView):
+    """
+    POST {status, reason}: CANCELLED cancels (`dms.maintenance_schedule.cancel`,
+    a reason required); ACTIVE takes a cancelled schedule back
+    (`dms.maintenance_schedule.update`) -- which one depends on what is sent,
+    so it is checked here, beside the page's `view`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_maintenance_schedule(schedule_id=pk):
+            raise NotFound("Scheduled maintenance not found.")
+        payload = MaintenanceScheduleStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        if payload.validated_data["status"] == MaintenanceScheduleStatus.CANCELLED:
+            self.require_permissions("dms.maintenance_schedule.cancel")
+            services.cancel_maintenance_schedule(
+                schedule_id=pk,
+                actor_user_id=request.user.id,
+                reason=payload.validated_data["reason"],
+            )
+        else:
+            self.require_permissions("dms.maintenance_schedule.update")
+            services.restore_maintenance_schedule(schedule_id=pk, actor_user_id=request.user.id)
+        record = selectors.get_maintenance_schedule(schedule_id=pk)
+        return Response(MaintenanceScheduleRecordSerializer(record).data)
+
+
+class MaintenanceScheduleChoicesView(TenantAPIView):
+    """
+    The schedule form's pickers, on `dms.maintenance_schedule.view` (whoever
+    makes schedules may not hold the plan, asset or item permissions), in the
+    form's order: `customer`; `plan` -- that customer's LIVE plans
+    (`customer_id`); `asset` -- the picked plan's assets (`plan_id`); `item`
+    -- the template's lines. `search` narrows each.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
+
+    PICKERS: ClassVar[dict] = {
+        "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer, None),
+        "plan": (
+            selectors.maintenance_plan_choices, MaintenancePlanChoiceSerializer, "customer_id"
+        ),
+        "asset": (selectors.maintenance_asset_choices, RequestAssetChoiceSerializer, "plan_id"),
+        "item": (selectors.work_order_item_choices, ProductPresetReadSerializer, None),
+    }
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind not in self.PICKERS:
+            raise NotFound("No such picker.")
+        choose, serializer, narrowed_by = self.PICKERS[kind]
+        narrowed = (
+            {narrowed_by: request.query_params.get(narrowed_by) or None} if narrowed_by else {}
+        )
+        rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
+        return Response(serializer(rows, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# Service appointments (Services -> Service Appointments, 2026-12-03)
+# ---------------------------------------------------------------------------
+
+
+class AppointmentListView(TenantAPIView):
+    """
+    Services -> Service Appointments. GET: the list (`when` = today |
+    upcoming | overdue, `status`, `work_order_id`, `technician_user_id`,
+    `search`). POST: a new appointment for an open work order -- filed at its
+    technician's place, so the service decides where it lives, not `home_for`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["dms.service_appointment.create"]
+    }
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_appointments(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            when=params.get("when", ""),
+            work_order_id=params.get("work_order_id") or None,
+            technician_user_id=params.get("technician_user_id") or None,
+        )
+        return Response(AppointmentRecordSerializer(rows, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = AppointmentCreateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_appointment(
+            organization=self.organization,
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        record = selectors.get_appointment(appointment_id=made.id) or made
+        return Response(
+            AppointmentRecordSerializer(record).data, status=status.HTTP_201_CREATED
+        )
+
+
+class AppointmentDetailView(TenantAPIView):
+    """One appointment: GET, PATCH (only what is sent; open ones only), DELETE (Scheduled only)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.service_appointment.update"],
+        "DELETE": ["dms.service_appointment.delete"],
+    }
+
+    def _record(self, pk):
+        record = selectors.get_appointment(appointment_id=pk)
+        if not record:
+            raise NotFound("Appointment not found.")
+        return record
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return Response(AppointmentRecordSerializer(self._record(pk)).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        payload = AppointmentWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        changed = services.update_appointment(
+            organization=self.organization,
+            appointment_id=pk,
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        # A new technician may move it out of this person's sight; they still
+        # see what they just saved.
+        record = selectors.get_appointment(appointment_id=pk) or changed
+        return Response(AppointmentRecordSerializer(record).data)
+
+    def delete(self, request: Request, org_slug: str, pk) -> Response:
+        self._record(pk)
+        services.delete_appointment(appointment_id=pk, actor_user_id=request.user.id)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AppointmentStatusView(TenantAPIView):
+    """
+    POST {status, reason}: start, complete, cancel or take back an appointment.
+    Cancelling needs `dms.service_appointment.cancel`; every other move
+    `dms.service_appointment.update` -- which one depends on what is sent, so it
+    is checked here, beside the page's `view`. Starting one moves a New work
+    order to In Progress.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_appointment(appointment_id=pk):
+            raise NotFound("Appointment not found.")
+        payload = AppointmentStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        wanted = payload.validated_data["status"]
+        self.require_permissions(
+            "dms.service_appointment.cancel"
+            if wanted == AppointmentStatus.CANCELLED
+            else "dms.service_appointment.update"
+        )
+        services.set_appointment_status(
+            appointment_id=pk,
+            actor_user_id=request.user.id,
+            status=wanted,
+            reason=payload.validated_data["reason"],
+        )
+        return Response(
+            AppointmentRecordSerializer(selectors.get_appointment(appointment_id=pk)).data
+        )
+
+
+class AppointmentChoicesView(TenantAPIView):
+    """
+    The appointment form's pickers, on `dms.service_appointment.view`:
+
+    - `work_order`: open work orders the person may see (`search`; `id` for
+      one, the work order panel's "Schedule appointment");
+    - `technician`: who may go for the work order named -- DMS people at its
+      territory or under it (`work_order_id`, or `appointment_id` when editing);
+    - `service`: that work order's SERVICE lines, each with the appointment that
+      holds it (`booked_on`; the one being edited does not count).
+
+    A work order or appointment the person may not see is not found.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
+
+    def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        params = request.query_params
+        if kind == "work_order":
+            rows = selectors.appointment_work_order_choices(
+                search=params.get("search", "").strip(),
+                work_order_id=params.get("id") or None,
+            )
+            return Response(AppointmentWorkOrderChoiceSerializer(rows, many=True).data)
+        if kind not in ("technician", "service"):
+            raise NotFound("No such picker.")
+        appointment_id = params.get("appointment_id") or None
+        work_order = self._work_order(params.get("work_order_id"), appointment_id)
+        if kind == "technician":
+            people = dms_people_for_territory(
+                organization=self.organization,
+                territory_id=work_order.territory_id,
+                include_below=True,
+            )
+            return Response(UnitPersonSerializer(people, many=True).data)
+        return Response(
+            selectors.appointment_service_choices(
+                work_order=work_order, appointment_id=appointment_id
+            )
+        )
+
+    @staticmethod
+    def _work_order(work_order_id, appointment_id):
+        try:
+            if appointment_id:
+                appointment = selectors.get_appointment(appointment_id=appointment_id)
+                if appointment is not None:
+                    return appointment.work_order
+            elif work_order_id:
+                work_order = selectors.get_work_order(work_order_id=work_order_id)
+                if work_order is not None:
+                    return work_order
+        except DjangoValidationError:
+            pass  # not an id at all: not found, like any other
+        raise NotFound("Work order not found.")

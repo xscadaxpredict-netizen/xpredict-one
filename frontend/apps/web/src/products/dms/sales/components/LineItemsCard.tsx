@@ -12,6 +12,12 @@
  * HSN, unit, price and tax; its base price is the catalogue's (read only -- the
  * server's rule too). The DESCRIPTION is optional beside an item; a line with
  * no item needs one (checked by the form that owns the lines).
+ *
+ * `itemsOnly` (work orders, the owner, 2026-12-03): EVERY LINE IS AN ITEM --
+ * one not in the list is added with "+ Add new item", whose dialog already asks
+ * Goods or Service -- so the description is only a note, and a TYPE column
+ * shows, as plain text, what the item makes the line: a Service item a Service,
+ * a Goods item a Part. Nothing on the line chooses it.
  */
 
 import { useState, type ReactNode } from "react";
@@ -20,7 +26,7 @@ import { formPageStyles as page } from "@xpredict/ui";
 import { useAccess } from "../../../../shell/access";
 import { UNITS } from "../../items/itemWords";
 import { ItemFormDialog } from "../../items/ItemFormDialog";
-import type { ProductPreset, QuotationItem } from "../api/types";
+import type { LineType, ProductPreset, QuotationItem } from "../api/types";
 import { SearchPicker } from "./SearchPicker";
 import styles from "./QuoteForm.module.css";
 
@@ -38,6 +44,11 @@ export function emptyLine(): QuotationItem {
     gst_rate: 18,
     quantity: 1,
   };
+}
+
+/** A picked item's type on a work order line: a Service item is a Service, else a Part. */
+export function lineTypeOf(preset: Pick<ProductPreset, "item_type">): LineType {
+  return preset.item_type === "SERVICE" ? "SERVICE" : "PART";
 }
 
 /** Taxable, GST and grand totals of some lines. */
@@ -63,6 +74,15 @@ interface LineItemsCardProps {
   /** Field-error wiring of the owning form, keyed like the server ("items.0.quantity"). */
   invalid?: (key: string) => Record<string, unknown>;
   message?: (key: string) => ReactNode;
+  /** The card's heading: "Line Items", or a work order's "Services & parts". */
+  title?: string;
+  /** Work orders: every line is an item, and the Service / Part column shows. */
+  itemsOnly?: boolean;
+  /**
+   * Drawn INSIDE another card (a schedule's Work order template, 2026-12-07):
+   * no card frame of its own, so there is no card within a card.
+   */
+  embedded?: boolean;
 }
 
 const NO_ERROR = () => ({});
@@ -75,6 +95,9 @@ export function LineItemsCard({
   idPrefix,
   invalid = NO_ERROR,
   message = NO_MESSAGE,
+  title = "Line Items",
+  itemsOnly = false,
+  embedded = false,
 }: LineItemsCardProps) {
   const canAddItem = useAccess().can("dms.item.create");
   const [itemTyped, setItemTyped] = useState<Record<string, string>>({});
@@ -97,6 +120,7 @@ export function LineItemsCard({
       // The base price is the catalogue's; the margin typed on the line stays.
       base_price: Number(preset.base_price),
       gst_rate: Number(preset.gst_rate),
+      ...(itemsOnly ? { line_type: lineTypeOf(preset) } : {}),
     });
     setItemTyped((current) => {
       const rest = { ...current };
@@ -119,9 +143,9 @@ export function LineItemsCard({
   const rupees = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2 });
 
   return (
-    <div className={page.card}>
+    <div className={embedded ? styles.embedded : page.card}>
       <div className={page.cardHeader}>
-        <h3 className={page.cardTitle}>Line Items</h3>
+        <h3 className={page.cardTitle}>{title}</h3>
         <button
           type="button"
           className={page.btnSecondary}
@@ -136,6 +160,7 @@ export function LineItemsCard({
           <thead>
             <tr>
               <th>Item / Description</th>
+              {itemsOnly && <th style={{ width: "90px" }}>Type</th>}
               <th style={{ width: "80px" }}>Qty</th>
               <th style={{ width: "90px" }}>Unit</th>
               <th style={{ width: "120px" }}>Base (₹)</th>
@@ -170,7 +195,11 @@ export function LineItemsCard({
                       noun={{ one: "item", many: "items" }}
                       inputId={`${idPrefix}-${String(index)}`}
                       ariaLabel={`Item on line ${String(index + 1)}`}
-                      emptyHint="Pick an item, or leave it and type a description."
+                      emptyHint={
+                        itemsOnly
+                          ? "Pick an item, or type its name to add a new one."
+                          : "Pick an item, or leave it and type a description."
+                      }
                     />
                     <input
                       className={styles.input}
@@ -178,11 +207,25 @@ export function LineItemsCard({
                       aria-label={`Description on line ${String(index + 1)}`}
                       value={line.description}
                       onChange={(e) => change(line.id, { description: e.target.value })}
-                      placeholder={line.product_id ? "Description (optional)" : "Description"}
+                      placeholder={
+                        itemsOnly
+                          ? "Note (optional)"
+                          : line.product_id
+                            ? "Description (optional)"
+                            : "Description"
+                      }
                     />
                     {message(`items.${index}.description`)}
                   </div>
                 </td>
+                {itemsOnly && (
+                  <td>
+                    {/* The item's: plain text, nothing to choose (2026-12-03). */}
+                    <span aria-label={`Type of line ${String(index + 1)}`}>
+                      {line.product_id ? (line.line_type === "PART" ? "Part" : "Service") : "—"}
+                    </span>
+                  </td>
+                )}
                 <td>
                   <input
                     required

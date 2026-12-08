@@ -35,6 +35,7 @@ import {
   isOpen,
 } from "./requestWords";
 import { requestFormPath, requestsPath } from "./requestFormPath";
+import { workOrderFormPath, workOrdersPath } from "../work-orders/workOrderWords";
 import styles from "./Requests.module.css";
 
 type Filter = "open" | "all" | "NEW" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED" | "overdue";
@@ -73,6 +74,8 @@ export function RequestsScreen() {
   const canUpdate = access.can("dms.request.update");
   const canDelete = access.can("dms.request.delete");
   const canCancel = access.can("dms.request.cancel");
+  // CONVERT TO WORK ORDER (2026-12-02) is the work order's create.
+  const canConvert = access.can("dms.work_order.create");
 
   const { data: requests, isPending, isError, error, refetch } = useRequests();
   // The TOPBAR's box searches this page ("Search requests", `NavItem.search`).
@@ -120,6 +123,12 @@ export function RequestsScreen() {
     });
   };
 
+  // New Work Order, filled in from the request; Save makes it (the owner, 2026-12-04).
+  const convertToWorkOrder = (req: ServiceRequest) =>
+    void navigate(
+      workOrderFormPath({ orgSlug: membership.org_slug, requestId: req.id, back: pathname }),
+    );
+
   /** The ⋮ of a row, and of the open request's panel. */
   const menu = (req: ServiceRequest) => (
     <RowMenu
@@ -130,9 +139,24 @@ export function RequestsScreen() {
           disabled: !canUpdate || !isOpen(req.status),
           onSelect: () => openForm(req.id),
         },
+        req.work_order
+          ? {
+              label: `Open work order ${req.work_order.wo_no}`,
+              onSelect: () =>
+                void navigate(
+                  `${workOrdersPath(membership.org_slug)}/${req.work_order?.id ?? ""}`,
+                ),
+            }
+          : {
+              label: "Convert to work order",
+              disabled: !canConvert || !isOpen(req.status),
+              onSelect: () => convertToWorkOrder(req),
+            },
+        // A request with a live work order FOLLOWS it: no moving it by hand.
         ...REQUEST_MOVES[req.status].map((step) => ({
           label: step.label,
-          disabled: step.to === "CANCELLED" ? !canCancel : !canUpdate,
+          disabled:
+            Boolean(req.work_order) || (step.to === "CANCELLED" ? !canCancel : !canUpdate),
           onSelect: () => moveTo(req, step.to),
         })),
         {
@@ -142,11 +166,13 @@ export function RequestsScreen() {
         },
       ]}
       note={
-        canUpdate || canCancel || canDelete
-          ? isOpen(req.status)
-            ? undefined
-            : "Reopen or restore it to change it."
-          : "You can view requests but not change them."
+        req.work_order
+          ? `It follows work order ${req.work_order.wo_no}: move that instead.`
+          : canUpdate || canCancel || canDelete
+            ? isOpen(req.status)
+              ? undefined
+              : "Reopen or restore it to change it."
+            : "You can view requests but not change them."
       }
     />
   );

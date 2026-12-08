@@ -24,7 +24,7 @@ from conftest import TEST_TENANT_ALIAS, add_dealer
 from core.organizations.models import Organization, OrganizationStatus
 from products.dms.numbering import FY_ZONE, financial_year_label
 from products.dms.sales import services as sales
-from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
+from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog, quote_today
 from products.dms.site_services import services
 from products.dms.site_services.models import (
     AssetStatus,
@@ -40,6 +40,10 @@ pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 ME = uuid.uuid4()
 COLLEAGUE = uuid.uuid4()
 FY = financial_year_label(timezone.now().astimezone(FY_ZONE).date())
+# Dates relative to today: the dates may not be in the past (2026-12-03).
+TODAY = quote_today()
+IN_FIVE_DAYS = TODAY + datetime.timedelta(days=5)
+IN_A_WEEK = TODAY + datetime.timedelta(days=7)
 
 
 @pytest.fixture(autouse=True)
@@ -151,8 +155,8 @@ class TestNewRequest:
             request_type="INSTALLATION",
             priority="HIGH",
             raised_via="WHATSAPP",
-            due_date=datetime.date(2026, 12, 10),
-            preferred_date=datetime.date(2026, 12, 8),
+            due_date=IN_A_WEEK,
+            preferred_date=IN_FIVE_DAYS,
             preferred_time="MORNING",
         )
         made.refresh_from_db()
@@ -162,8 +166,8 @@ class TestNewRequest:
             "WHATSAPP",
         )
         assert (made.due_date, made.preferred_date, made.preferred_time) == (
-            datetime.date(2026, 12, 10),
-            datetime.date(2026, 12, 8),
+            IN_A_WEEK,
+            IN_FIVE_DAYS,
             "MORNING",
         )
 
@@ -253,25 +257,32 @@ class TestEditRequest:
 
 
 class TestTheStatus:
-    def test_new_to_in_progress_to_completed_and_back(self, world):
+    def test_completed_by_hand_straight_from_new_and_reopened_to_new(self, world):
+        # Solved without a visit (on the phone): no work order, no start.
         made = _request(world)
-        _move(made, RequestStatus.IN_PROGRESS)
         done = _move(made, RequestStatus.COMPLETED)
         assert done.completed_at is not None
 
-        reopened = _move(made, RequestStatus.IN_PROGRESS)
+        reopened = _move(made, RequestStatus.NEW)
         assert reopened.completed_at is None
-        assert [entry["to"] for entry in reopened.history] == [
-            "NEW",
-            "IN_PROGRESS",
-            "COMPLETED",
-            "IN_PROGRESS",
-        ]
+        assert [entry["to"] for entry in reopened.history] == ["NEW", "COMPLETED", "NEW"]
 
-    def test_new_cannot_jump_to_completed(self, world):
+    def test_nobody_starts_one_by_hand(self, world):
+        # The owner, 2026-12-04: converting it to a work order does that.
         made = _request(world)
         with pytest.raises(ConflictError) as refused:
-            _move(made, RequestStatus.COMPLETED)
+            _move(made, RequestStatus.IN_PROGRESS)
+        assert refused.value.code == "starts_with_work_order"
+        _move(made, RequestStatus.COMPLETED)
+        with pytest.raises(ConflictError) as refused:
+            _move(made, RequestStatus.IN_PROGRESS)
+        assert refused.value.code == "starts_with_work_order"
+
+    def test_a_completed_one_cannot_be_cancelled(self, world):
+        made = _request(world)
+        _move(made, RequestStatus.COMPLETED)
+        with pytest.raises(ConflictError) as refused:
+            _move(made, RequestStatus.CANCELLED, "Changed mind")
         assert refused.value.code == "invalid_status_move"
 
     def test_cancelling_needs_a_reason_and_keeps_it(self, world):
@@ -295,9 +306,9 @@ class TestDelete:
         assert not ServiceRequest.all_territories.filter(id=made.id).exists()
         assert not RequestAsset.all_territories.filter(request_id=made.id).exists()
 
-    def test_once_started_it_is_cancelled_instead(self, world):
+    def test_once_finished_it_is_not_deleted(self, world):
         made = _request(world)
-        _move(made, RequestStatus.IN_PROGRESS)
+        _move(made, RequestStatus.COMPLETED)
         with pytest.raises(ConflictError) as refused:
             services.delete_request(request_id=made.id)
         assert refused.value.code == "request_not_new"
@@ -336,3 +347,33 @@ class TestWhoSeesIt:
         with territory_scope(frozenset({world["here"].id})), people_scope(frozenset({ME})):
             with pytest.raises(NotFoundError):
                 services.delete_request(request_id=made.id)
+
+
+class TestDates:
+    """The due and preferred dates (the owner, 2026-12-03)."""
+
+    def test_the_preferred_date_is_on_or_before_the_due_date(self, world):
+        with pytest.raises(InvalidInputError):
+            _request(world, due_date=IN_FIVE_DAYS, preferred_date=IN_A_WEEK)
+        same_day = _request(world, due_date=IN_A_WEEK, preferred_date=IN_A_WEEK)
+        assert same_day.preferred_date == same_day.due_date
+
+    def test_a_new_one_cannot_be_dated_in_the_past(self, world):
+        yesterday = TODAY - datetime.timedelta(days=1)
+        with pytest.raises(InvalidInputError):
+            _request(world, due_date=yesterday)
+        with pytest.raises(InvalidInputError):
+            _request(world, preferred_date=yesterday)
+
+    def test_an_edit_keeps_a_date_that_has_passed_but_cannot_set_one(self, world):
+        made = _request(world, due_date=IN_A_WEEK)
+        ServiceRequest.all_territories.filter(pk=made.pk).update(
+            due_date=TODAY - datetime.timedelta(days=3)
+        )
+        services.update_request(request_id=made.id, actor_user_id=ME, summary="Still leaking")
+        with pytest.raises(InvalidInputError):
+            services.update_request(
+                request_id=made.id,
+                actor_user_id=ME,
+                due_date=TODAY - datetime.timedelta(days=1),
+            )

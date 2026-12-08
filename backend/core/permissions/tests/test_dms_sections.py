@@ -63,6 +63,30 @@ LINKED = {
     "dms.request.update": ("request", "update"),
     "dms.request.delete": ("request", "delete"),
     "dms.request.cancel": ("request", "cancel"),
+    # Services -> Work Orders (`permissions/0035`, 2026-12-02).
+    "dms.work_order.view": ("work_order", "view"),
+    "dms.work_order.create": ("work_order", "create"),
+    "dms.work_order.update": ("work_order", "update"),
+    "dms.work_order.delete": ("work_order", "delete"),
+    "dms.work_order.cancel": ("work_order", "cancel"),
+    # Services -> Service Appointments (`permissions/0037`, 2026-12-03).
+    "dms.service_appointment.view": ("service_appointment", "view"),
+    "dms.service_appointment.create": ("service_appointment", "create"),
+    "dms.service_appointment.update": ("service_appointment", "update"),
+    "dms.service_appointment.delete": ("service_appointment", "delete"),
+    "dms.service_appointment.cancel": ("service_appointment", "cancel"),
+    # Services -> AMC Plans (`permissions/0038`, 2026-12-04).
+    "dms.amc_plan.view": ("amc_plan", "view"),
+    "dms.amc_plan.create": ("amc_plan", "create"),
+    "dms.amc_plan.update": ("amc_plan", "update"),
+    "dms.amc_plan.delete": ("amc_plan", "delete"),
+    "dms.amc_plan.cancel": ("amc_plan", "cancel"),
+    # Services -> Scheduled Maintenance (`permissions/0039`, 2026-12-07).
+    "dms.maintenance_schedule.view": ("maintenance_schedule", "view"),
+    "dms.maintenance_schedule.create": ("maintenance_schedule", "create"),
+    "dms.maintenance_schedule.update": ("maintenance_schedule", "update"),
+    "dms.maintenance_schedule.delete": ("maintenance_schedule", "delete"),
+    "dms.maintenance_schedule.cancel": ("maintenance_schedule", "cancel"),
     "dms.techno_commercial.view": ("techno_commercial", "view"),
     "dms.techno_commercial.create": ("techno_commercial", "create"),
     "dms.techno_commercial.update": ("techno_commercial", "update"),
@@ -94,6 +118,11 @@ LINKED = {
     "dms.bank_account.create": ("bank_account", "create"),
     "dms.bank_account.update": ("bank_account", "update"),
     "dms.bank_account.delete": ("bank_account", "delete"),
+    # Masters -> AMC Types (`permissions/0040`, 2026-12-07).
+    "dms.amc_type.view": ("amc_type", "view"),
+    "dms.amc_type.create": ("amc_type", "create"),
+    "dms.amc_type.update": ("amc_type", "update"),
+    "dms.amc_type.delete": ("amc_type", "delete"),
 }
 
 # The gear's: held by no role, the owner alone (by rule).
@@ -101,8 +130,10 @@ OWNER_ONLY = {
     code
     for code, (section, _action) in LINKED.items()
     if section
-    in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "asset",
-        "request"}
+    in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "amc_type",
+        "asset",
+        "request", "work_order", "service_appointment", "amc_plan",
+        "maintenance_schedule"}
 }
 
 
@@ -146,8 +177,16 @@ class TestTheTree:
             ("sub_module", "techno_commercial", "Techno-Commercial", "sales"),
             ("sub_module", "commission", "Commissions", "sales"),
             ("module", "services", "Services", None),
-            ("sub_module", "request", "Requests", "services"),
+            # Assets, Requests, Work Orders (`permissions/0036`, 2026-12-03).
             ("sub_module", "asset", "Assets", "services"),
+            ("sub_module", "request", "Requests", "services"),
+            ("sub_module", "work_order", "Work Orders", "services"),
+            # Service Appointments, fourth (`permissions/0037`, 2026-12-03).
+            ("sub_module", "service_appointment", "Service Appointments", "services"),
+            # AMC Plans, fifth (`permissions/0038`, 2026-12-04).
+            ("sub_module", "amc_plan", "AMC Plans", "services"),
+            # Scheduled Maintenance, sixth (`permissions/0039`, 2026-12-07).
+            ("sub_module", "maintenance_schedule", "Scheduled Maintenance", "services"),
             ("module", "users_and_roles", "Users & Roles", None),
             ("sub_module", "user", "Users", "users_and_roles"),
             ("sub_module", "role", "Roles", "users_and_roles"),
@@ -163,6 +202,8 @@ class TestTheTree:
             ("tab", "sharing", "Sharing", "position_and_sharing"),
             ("module", "masters", "Masters", None),
             ("sub_module", "bank_account", "Bank Accounts", "masters"),
+            # AMC Types, second (`permissions/0040`, 2026-12-07).
+            ("sub_module", "amc_type", "AMC Types", "masters"),
         ]
 
     def test_the_held_modules_have_no_sections(self):

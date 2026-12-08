@@ -3,7 +3,11 @@
  * 2026-12-01): the big-form format (`formPageStyles`) --
  *
  *   Asset      name, item (which product it is), serial number, status,
- *              installed on, warranty until
+ *              installed on
+ *
+ * NO WARRANTY FIELD HERE (the owner, 2026-12-04): the form neither shows nor
+ * SENDS `warranty_expires_on`, so an edit (a PATCH) keeps whatever an asset
+ * already has; the server, the list and the panel still know it.
  *   Customer   customer and / or contact (search-and-pick); a contact attached
  *              to a customer brings that customer
  *   Address    where the machine stands: filled from the customer's shipping
@@ -11,7 +15,7 @@
  *   Notes
  *
  * The server's rules are the real ones (goods items only, unique serial
- * number, a customer or a contact, warranty not before installation); this
+ * number, a customer or a contact); this
  * page checks the same before sending, so the common mistakes are caught here.
  *
  *   services/assets/new?back=…
@@ -21,12 +25,13 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, useOrgQueryClient } from "@xpredict/api-client";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { CustomerFormDialog } from "../../sales/components/CustomerFormDialog";
 import { SearchPicker } from "../../sales/components/SearchPicker";
 import type { Address } from "../../sales/api/types";
 import type {
@@ -51,7 +56,7 @@ import { assetBack, assetsPath } from "./assetFormPath";
 import styles from "./Assets.module.css";
 
 type Errors = Partial<
-  Record<"name" | "item" | "serial_number" | "party" | "warranty_expires_on" | "form", string>
+  Record<"name" | "item" | "serial_number" | "party" | "form", string>
 >;
 
 const ADDRESS_FIELDS: { key: keyof Address; label: string; wide?: boolean }[] = [
@@ -76,7 +81,6 @@ interface Fields extends Address {
   name: string;
   serial_number: string;
   installed_on: string;
-  warranty_expires_on: string;
   status: AssetStatus;
   notes: string;
 }
@@ -88,7 +92,6 @@ function fieldsOf(asset: Asset | undefined): Fields {
       name: "",
       serial_number: "",
       installed_on: "",
-      warranty_expires_on: "",
       status: "ACTIVE",
       notes: "",
     };
@@ -98,7 +101,6 @@ function fieldsOf(asset: Asset | undefined): Fields {
     name: asset.name,
     serial_number: asset.serial_number ?? "",
     installed_on: asset.installed_on ?? "",
-    warranty_expires_on: asset.warranty_expires_on ?? "",
     status: asset.status,
     notes: asset.notes,
   };
@@ -150,6 +152,10 @@ function AssetForm({
   onSaved: (saved: Asset) => void;
 }) {
   const access = useAccess();
+  // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
+  // a quote; the saved customer is picked here.
+  const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
+  const orgQuery = useOrgQueryClient();
   const allowed = access.can(existing ? "dms.asset.update" : "dms.asset.create");
   const [fields, setFields] = useState<Fields>(() => fieldsOf(existing));
   const [errors, setErrors] = useState<Errors>({});
@@ -225,13 +231,6 @@ function AssetForm({
     if (!fields.name.trim()) found.name = "An asset needs a name.";
     if (!item) found.item = "Pick the item this asset is.";
     if (!customer) found.party = "Pick the customer it belongs to.";
-    if (
-      fields.installed_on &&
-      fields.warranty_expires_on &&
-      fields.warranty_expires_on < fields.installed_on
-    ) {
-      found.warranty_expires_on = "The warranty cannot end before the asset was installed.";
-    }
     if (Object.keys(found).length > 0) {
       setErrors(found);
       return;
@@ -243,7 +242,6 @@ function AssetForm({
       customer_id: customer?.id ?? null,
       contact_id: contact?.id ?? null,
       installed_on: fields.installed_on || null,
-      warranty_expires_on: fields.warranty_expires_on || null,
     };
     const onError = (err: unknown) => {
       if (asProblem(err).code === "asset_serial_taken") {
@@ -368,24 +366,6 @@ function AssetForm({
               />
             </div>
             <div className={page.field}>
-              <label className={page.label} htmlFor="asset-warranty">
-                Warranty until
-              </label>
-              <input
-                id="asset-warranty"
-                type="date"
-                className={page.input}
-                value={fields.warranty_expires_on}
-                min={fields.installed_on || undefined}
-                aria-invalid={errors.warranty_expires_on ? true : undefined}
-                aria-describedby={
-                  errors.warranty_expires_on ? "asset-warranty_expires_on-error" : undefined
-                }
-                onChange={(event) => set("warranty_expires_on", event.target.value)}
-              />
-              {fieldError("warranty_expires_on")}
-            </div>
-            <div className={page.field}>
               <label className={page.label} htmlFor="asset-status">
                 Status
               </label>
@@ -431,6 +411,9 @@ function AssetForm({
                 }
                 noun={{ one: "customer", many: "customers" }}
                 inputId="asset-customer"
+                onAddNew={
+                  access.can("dms.customer.create") ? (name) => setNewCustomerName(name) : undefined
+                }
               />
             </div>
             <div className={page.field}>
@@ -526,6 +509,17 @@ function AssetForm({
           Cancel
         </button>
       </footer>
+
+      <CustomerFormDialog
+        initialName={newCustomerName}
+        onClose={() => setNewCustomerName(null)}
+        onSaved={(saved) => {
+          setNewCustomerName(null);
+          // The pickers ask the server: let them see the new customer too.
+          void orgQuery.invalidate(["dms", "assets", "choices", "customer"]);
+          pickCustomer(saved);
+        }}
+      />
     </div>
   );
 }

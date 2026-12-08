@@ -26,6 +26,8 @@ import {
 import { ApiError } from "@xpredict/api-client";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
+import { createCustomer } from "../../products/dms/sales/api/customers";
+import type * as customersApi from "../../products/dms/sales/api/customers";
 import { renderRoute } from "./harness";
 import { me, ownerMembership } from "./factories";
 
@@ -50,6 +52,13 @@ function asset(overrides: Partial<Asset>): Asset {
     installed_on: "2026-01-12",
     warranty_expires_on: "2027-01-11",
     in_warranty: true,
+    amc: {
+      plan: { id: "m1", amc_no: "AMC/HO/26-27/0001" },
+      state: "ACTIVE",
+      plan_type: { id: "t-comp", name: "Comprehensive", covers_parts: true },
+      start_date: "2026-04-01",
+      end_date: "2027-03-31",
+    },
     status: "ACTIVE",
     notes: "Roof-top",
     territory_id: "t1",
@@ -73,6 +82,7 @@ const ASSETS: Asset[] = [
     installed_on: "2022-02-01",
     warranty_expires_on: "2023-02-01",
     in_warranty: false,
+    amc: null,
     status: "INACTIVE",
     notes: "",
   }),
@@ -118,6 +128,11 @@ vi.mock("../../products/dms/services/requests/api/requests", async (importOrigin
       },
     ]),
   ),
+}));
+
+vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
+  ...(await importOriginal<typeof customersApi>()),
+  createCustomer: vi.fn(),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -210,17 +225,33 @@ describe("the Assets list", () => {
       "Company / Contact",
       "Installed",
       "Warranty",
+      "AMC",
       "Status",
       "Actions",
     ]);
     const narang = within(table).getByRole("rowheader", { name: /Narang RO/ }).closest("tr")!;
     expect(within(narang).getByText("RO1K-0042")).toBeInTheDocument();
     expect(within(narang).getByText("Under warranty")).toBeInTheDocument();
+    // Under AMC, of which type, till when and how often (2026-12-04).
+    expect(within(narang).getByText("Comprehensive")).toBeInTheDocument();
+    // The contract only (the split, 2026-12-07): how often comes with Scheduled Maintenance.
+    expect(within(narang).getByText("Till 31 Mar 2027")).toBeInTheDocument();
     const vrk = within(table).getByRole("rowheader", { name: /VRK RO/ }).closest("tr")!;
     expect(within(vrk).getByText("No serial number")).toBeInTheDocument();
     expect(within(vrk).getByText("Walk-in Ravi")).toBeInTheDocument();
     expect(within(vrk).getByText("Warranty ended")).toBeInTheDocument();
     expect(within(vrk).getByText("Inactive")).toBeInTheDocument();
+    expect(within(vrk).getByText("No AMC")).toBeInTheDocument();
+  });
+
+  it("filters by AMC cover (2026-12-04)", async () => {
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "under_amc" } });
+    expect(rows()).toEqual([expect.stringContaining("Narang RO")]);
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "no_amc" } });
+    expect(rows()).toEqual([expect.stringContaining("VRK RO")]);
   });
 
   it("filters by status and warranty, and is searched from the topbar", async () => {
@@ -244,6 +275,29 @@ describe("the Assets list", () => {
     expect(within(panel).getByText("RO Plant 1000 LPH (RO-1000)")).toBeInTheDocument();
     expect(within(panel).getByText("Plot 4, Bengaluru 560058")).toBeInTheDocument();
     expect(within(panel).getByText("Roof-top")).toBeInTheDocument();
+  });
+
+  it("answers whether it is under AMC, which type and the period", async () => {
+    renderRoute({ path: `${BASE}/a1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "Narang RO – Peenya" });
+    const amc = within(panel).getByRole("heading", { name: "AMC" }).closest("section")!;
+    const fact = (label: string) =>
+      within(amc).getByText(label).closest("div")!.querySelector("dd")!.textContent;
+    expect(fact("Under AMC")).toBe("Yes");
+    expect(fact("AMC type")).toBe("Comprehensive (labour and parts)");
+    expect(fact("Period")).toBe("01 Apr 2026 – 31 Mar 2027");
+    expect(within(amc).queryByText("Service interval")).not.toBeInTheDocument();
+    expect(within(amc).getByRole("link", { name: "AMC/HO/26-27/0001" })).toHaveAttribute(
+      "href",
+      "/acme-motors/dms/services/amc-plans/m1",
+    );
+  });
+
+  it("says when a machine is not under AMC", async () => {
+    renderRoute({ path: `${BASE}/a2`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "VRK RO" });
+    expect(within(panel).getByText("Not under AMC.")).toBeInTheDocument();
   });
 
   it("shows the machine's requests in its own tab", async () => {
@@ -311,7 +365,7 @@ describe("the Assets list", () => {
 });
 
 describe("New Asset, on its own page", () => {
-  it("saves the item, the customer with its shipping address, and the dates", async () => {
+  it("saves the item, the customer with its shipping address, and the installation date", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Asset" });
 
@@ -326,9 +380,6 @@ describe("New Asset, on its own page", () => {
     fireEvent.change(screen.getByLabelText("City"), { target: { value: "Hosur" } });
     fireEvent.change(screen.getByLabelText("Serial number"), { target: { value: "RO1K-0043" } });
     fireEvent.change(screen.getByLabelText("Installed on"), { target: { value: "2026-12-01" } });
-    fireEvent.change(screen.getByLabelText("Warranty until"), {
-      target: { value: "2027-11-30" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "Save Asset" }));
 
     await waitFor(() => expect(createAsset).toHaveBeenCalled());
@@ -341,9 +392,9 @@ describe("New Asset, on its own page", () => {
       street1: "Plot 4",
       city: "Hosur",
       installed_on: "2026-12-01",
-      warranty_expires_on: "2027-11-30",
       status: "ACTIVE",
     });
+    expect(vi.mocked(createAsset).mock.calls[0]![1]).not.toHaveProperty("warranty_expires_on");
   });
 
   it("a contact attached to a customer brings the customer", async () => {
@@ -367,23 +418,13 @@ describe("New Asset, on its own page", () => {
     expect(createAsset).not.toHaveBeenCalled();
   });
 
-  it("refuses a warranty ending before installation", async () => {
+  it("has no warranty field (the owner, 2026-12-04)", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Asset" });
 
-    fireEvent.change(screen.getByLabelText(/Asset name/), { target: { value: "X" } });
-    await pick("asset-item", /RO Plant 1000 LPH/);
-    await pick("asset-contact", /Walk-in Ravi/);
-    fireEvent.change(screen.getByLabelText("Installed on"), { target: { value: "2026-12-01" } });
-    fireEvent.change(screen.getByLabelText("Warranty until"), {
-      target: { value: "2026-11-01" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save Asset" }));
-
-    expect(
-      await screen.findByText("The warranty cannot end before the asset was installed."),
-    ).toBeInTheDocument();
-    expect(createAsset).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Installed on")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Warranty until")).not.toBeInTheDocument();
+    expect(screen.queryByText(/warranty/i)).not.toBeInTheDocument();
   });
 
   it("shows a taken serial number under its field", async () => {
@@ -426,5 +467,51 @@ describe("Edit Asset", () => {
     const [, assetId, input] = vi.mocked(updateAsset).mock.calls[0]!;
     expect(assetId).toBe("a1");
     expect(input).toMatchObject({ status: "INACTIVE", item_id: "i1", customer_id: "c1" });
+    // Not sent at all, so the asset keeps its warranty date (2027-01-11).
+    expect(input).not.toHaveProperty("warranty_expires_on");
+  });
+});
+
+describe("+ Add new customer (the owner, 2026-12-03)", () => {
+  const SRI = {
+    id: "c9",
+    name: "Sri Water",
+    shipping_address: { ...NO_ADDRESS, city: "Hebbal" },
+    contacts: [],
+  };
+
+  it("adds a customer in the New Customer dialog and picks them", async () => {
+    signedInWith([...ALL, "dms.customer.create"]);
+    vi.mocked(createCustomer).mockResolvedValue(SRI as never);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Asset" });
+
+    const box = document.getElementById("asset-customer")!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Sri Water" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new customer “Sri Water”/ }));
+
+    // The same New Customer form as Sales -> Customers, never inside this page's form.
+    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    expect(dialog.parentElement?.closest("form")).toBeNull();
+    expect(within(dialog).getByLabelText(/^Display Name/)).toHaveValue("Sri Water");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(createCustomer).toHaveBeenCalled());
+    // Still on this page, with the new customer picked and their address filled.
+    await waitFor(() => expect(box).toHaveValue("Sri Water"));
+    expect(screen.getByRole("heading", { level: 1, name: "New Asset" })).toBeInTheDocument();
+    expect(screen.getByLabelText("City")).toHaveValue("Hebbal");
+  });
+
+  it("is not offered to somebody who may not add customers", async () => {
+    signedInWith(ALL);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Asset" });
+
+    const box = document.getElementById("asset-customer")!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Sri Water" } });
+    expect(screen.queryByRole("option", { name: /Add new customer/ })).not.toBeInTheDocument();
   });
 });

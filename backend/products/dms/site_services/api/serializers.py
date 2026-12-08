@@ -9,20 +9,31 @@ from products.dms.sales.models import ConfirmedSite, quote_today
 
 from ..models import (
     ASSET_ADDRESS_PARTS,
+    AmcFrequency,
+    AmcPlan,
+    AmcPlanStatus,
+    AmcPlanType,
+    AmcTenure,
+    AppointmentStatus,
     Asset,
     AssetStatus,
     Complaint,
+    MaintenanceSchedule,
+    MaintenanceScheduleStatus,
     PreferredTime,
     RaisedVia,
     ReportAttachment,
     RequestPriority,
     RequestStatus,
     RequestType,
+    ServiceAppointment,
     ServiceReport,
     ServiceRequest,
     ServiceSchedule,
     SiteServiceProfile,
     WaterReport,
+    WorkOrder,
+    WorkOrderStatus,
 )
 
 
@@ -339,6 +350,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
     party_name = serializers.CharField(read_only=True)
     address = serializers.SerializerMethodField()
     in_warranty = serializers.SerializerMethodField()
+    amc = serializers.SerializerMethodField()
 
     class Meta:
         model = Asset
@@ -354,6 +366,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
             "installed_on",
             "warranty_expires_on",
             "in_warranty",
+            "amc",
             "status",
             "notes",
             "territory_id",
@@ -361,6 +374,29 @@ class AssetRecordSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_amc(self, obj: Asset) -> dict | None:
+        """
+        ITS AMC (2026-12-04): `asset_amc()`, the plan's number and id only when
+        the person may see the plan -- the machine's cover is a fact about the
+        machine; the contract is somebody's record.
+        """
+        from .. import selectors
+
+        amc = selectors.asset_amc(obj)
+        if amc is None:
+            return None
+        seen = _visible_amc_plans(self, [amc["plan_id"]])
+        plan = (
+            {"id": amc["plan_id"], "amc_no": amc["amc_no"]} if amc["plan_id"] in seen else None
+        )
+        return {
+            "plan": plan,
+            "state": amc["state"],
+            "plan_type": amc["plan_type"],
+            "start_date": amc["start_date"].isoformat(),
+            "end_date": amc["end_date"].isoformat(),
+        }
 
     def get_item(self, obj: Asset) -> dict:
         item = obj.item
@@ -471,6 +507,448 @@ def _user_names(serializer, user_ids) -> dict[str, str]:
     return cache
 
 
+def _visible_amc_plans(serializer, plan_ids) -> set[str]:
+    """Which of these plans the person may see, looked up once per plan per response."""
+    cache = serializer.root.__dict__.setdefault("_visible_amc_plans", {})
+    wanted = {str(pid) for pid in plan_ids if pid and str(pid) not in cache}
+    if wanted:
+        rows = AmcPlan.objects.filter(id__in=wanted).values_list("id", flat=True)
+        seen = {str(pk) for pk in rows}
+        for pid in wanted:
+            cache[pid] = pid in seen
+    return {pid for pid, ok in cache.items() if ok}
+
+
+# ---------------------------------------------------------------------------
+# AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+def amc_type_documents(serializer, plan_type: AmcPlanType) -> list[dict]:
+    """A type's documents with their addresses (Q48: public to whoever has one)."""
+    request = serializer.context.get("request")
+    return [
+        {
+            "id": str(doc.id),
+            "title": doc.title,
+            "url": request.build_absolute_uri(doc.file.url) if request else doc.file.url,
+            "created_at": doc.created_at,
+        }
+        for doc in plan_type.documents.all()
+    ]
+
+
+class AmcTypeWriteSerializer(serializers.Serializer):
+    """New / Edit AMC Type. Name unique and required: the services' rules."""
+
+    name = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    description = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    covers_parts = serializers.BooleanField(required=False)
+    is_active = serializers.BooleanField(required=False)
+    clauses = serializers.ListField(
+        child=serializers.CharField(allow_blank=True), required=False, allow_null=True
+    )
+
+
+class AmcTypeDocumentWriteSerializer(serializers.Serializer):
+    title = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    file = serializers.FileField()
+
+
+class AmcTypeRecordSerializer(serializers.ModelSerializer):
+    """
+    An AMC type on Masters -> AMC Types: its clauses in order, its documents,
+    and how many plans are on it (a type in use is made inactive, not deleted).
+    """
+
+    clauses = serializers.SerializerMethodField()
+    documents = serializers.SerializerMethodField()
+    plan_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = AmcPlanType
+        fields = [
+            "id",
+            "name",
+            "description",
+            "covers_parts",
+            "is_active",
+            "clauses",
+            "documents",
+            "plan_count",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_clauses(self, obj: AmcPlanType) -> list[dict]:
+        return [{"id": str(c.id), "text": c.text} for c in obj.clauses.all()]
+
+    def get_documents(self, obj: AmcPlanType) -> list[dict]:
+        return amc_type_documents(self, obj)
+
+
+# ---------------------------------------------------------------------------
+# AMC plans (Services -> AMC Plans, 2026-12-04)
+# ---------------------------------------------------------------------------
+
+
+class AmcPlanWriteSerializer(serializers.Serializer):
+    """
+    New AMC Plan / Edit -- the contract. Shape only: "the assets are the
+    customer's", "no double cover", "the customer is fixed" and the period
+    rules are the services'. `asset_ids` replaces the list.
+    """
+
+    customer_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    # The organisation's own type (2026-12-07); its clauses come with it unless
+    # `clauses` is sent (the form's edited copy). Clauses sent replace the plan's.
+    plan_type_id = serializers.UUIDField(required=False, allow_null=True)
+    clauses = serializers.ListField(
+        child=serializers.CharField(allow_blank=True), required=False, allow_null=True
+    )
+    start_date = serializers.DateField(required=False, allow_null=True)
+    # How long it runs; the END DATE is worked out, never sent (2026-12-04).
+    tenure_months = serializers.ChoiceField(choices=AmcTenure.choices, required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class AmcPlanStatusSerializer(serializers.Serializer):
+    """Cancel a plan (with a reason) or take a cancelled one back."""
+
+    status = serializers.ChoiceField(choices=AmcPlanStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AmcPlanRecordSerializer(serializers.ModelSerializer):
+    """
+    An AMC plan on Services -> AMC Plans: the contract, whose it is and the
+    assets it covers. `state` (Upcoming / Active / Expired / Cancelled) is worked
+    out on every read, on India's date.
+    """
+
+    customer = serializers.SerializerMethodField()
+    party_name = serializers.CharField(read_only=True)
+    assets = serializers.SerializerMethodField()
+    plan_type = serializers.SerializerMethodField()
+    clauses = serializers.SerializerMethodField()
+    documents = serializers.SerializerMethodField()
+    state = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AmcPlan
+        fields = [
+            "id",
+            "amc_no",
+            "customer",
+            "party_name",
+            "assets",
+            "plan_type",
+            "clauses",
+            "documents",
+            "start_date",
+            "tenure_months",
+            "end_date",
+            "notes",
+            "status",
+            "state",
+            "cancelled_at",
+            "cancel_reason",
+            "history",
+            "territory_id",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_customer(self, obj: AmcPlan) -> dict:
+        return {"id": str(obj.customer.id), "name": obj.customer.name}
+
+    def get_assets(self, obj: AmcPlan) -> list[dict]:
+        return [
+            {
+                "id": str(link.asset.id),
+                "name": link.asset.name,
+                "serial_number": link.asset.serial_number or "",
+                "item_name": link.asset.item.name,
+            }
+            for link in obj.plan_assets.all()
+        ]
+
+    def get_plan_type(self, obj: AmcPlan) -> dict:
+        return {
+            "id": str(obj.plan_type_id),
+            "name": obj.plan_type.name,
+            "covers_parts": obj.plan_type.covers_parts,
+            "is_active": obj.plan_type.is_active,
+        }
+
+    def get_clauses(self, obj: AmcPlan) -> list[dict]:
+        """The plan's OWN clauses, copied from its type when made."""
+        return [{"id": str(c.id), "text": c.text} for c in obj.clauses.all()]
+
+    def get_documents(self, obj: AmcPlan) -> list[dict]:
+        """The TYPE's documents (read from it, not copied)."""
+        return amc_type_documents(self, obj.plan_type)
+
+    def get_state(self, obj: AmcPlan) -> str:
+        from ..services import amc_plan_state
+
+        return amc_plan_state(obj)
+
+    def get_history(self, obj: AmcPlan) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj: AmcPlan) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
+class WorkOrderLineSerializer(serializers.Serializer):
+    """
+    A service or part sent with a work order: the quote's line shape. "Every
+    line is an item" (2026-12-03), the item's name, its catalogue price and
+    whether it is a service or a part are the services' rules.
+    """
+
+    # A line already on the work order is sent with its id and changed in
+    # place (2026-12-03), so a service booked on an appointment stays booked.
+    id = serializers.UUIDField(required=False)
+    product_id = serializers.UUIDField(required=False, allow_null=True)
+    description = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
+    hsn = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    unit = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    base_price = serializers.DecimalField(max_digits=12, decimal_places=2, default=0)
+    margin = serializers.DecimalField(max_digits=5, decimal_places=2, default=0)
+    gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, default=18)
+    quantity = serializers.IntegerField(min_value=1, default=1)
+
+
+# ---------------------------------------------------------------------------
+# Scheduled Maintenance (Services -> Scheduled Maintenance, 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+class MaintenanceScheduleLineSerializer(WorkOrderLineSerializer):
+    """
+    A line of the work order template: THE WORK ORDER'S OWN LINE SHAPE (the owner,
+    2026-12-07), so the same table writes both. `id` and `base_price` are read
+    and ignored -- the template's lines are replaced, and the price is the
+    catalogue's.
+    """
+
+
+class MaintenanceScheduleWriteSerializer(serializers.Serializer):
+    """
+    New Scheduled Maintenance / Edit. Shape only: "a live plan", "the plan's
+    asset", "the first visit inside the period", "plan and asset fixed" and
+    "every line an active item" are the services'. `items` replaces the lines.
+    There is no technician field: the appointment template has none.
+    """
+
+    plan_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_id = serializers.UUIDField(required=False, allow_null=True)
+    frequency = serializers.ChoiceField(choices=AmcFrequency.choices, required=False)
+    first_visit_date = serializers.DateField(required=False, allow_null=True)
+    summary = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    description = serializers.CharField(required=False, allow_blank=True)
+    work_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
+    priority = serializers.ChoiceField(choices=RequestPriority.choices, required=False)
+    start_time = serializers.TimeField(required=False, allow_null=True)
+    end_time = serializers.TimeField(required=False, allow_null=True)
+    appointment_notes = serializers.CharField(required=False, allow_blank=True)
+    items = MaintenanceScheduleLineSerializer(many=True, required=False)
+
+
+class MaintenanceScheduleStatusSerializer(serializers.Serializer):
+    """Cancel a schedule (with a reason) or take a cancelled one back."""
+
+    status = serializers.ChoiceField(choices=MaintenanceScheduleStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+def _visible_work_orders(serializer, work_order_ids) -> set[str]:
+    """Which of these work orders the person may see, looked up once per response."""
+    cache = serializer.root.__dict__.setdefault("_visible_work_orders", {})
+    wanted = {str(wid) for wid in work_order_ids if wid and str(wid) not in cache}
+    if wanted:
+        rows = WorkOrder.objects.filter(id__in=wanted).values_list("id", flat=True)
+        seen = {str(pk) for pk in rows}
+        for wid in wanted:
+            cache[wid] = wid in seen
+    return {wid for wid, ok in cache.items() if ok}
+
+
+class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
+    """
+    A schedule on Services -> Scheduled Maintenance: its plan and customer, its
+    asset, how often, both templates, and its VISITS -- worked out on every
+    read, never stored (the owner, 2026-12-07): each date, and the work order
+    made for it if any (named only for somebody who may see that work order;
+    `made` says it exists either way). `makes_visits` is false while it or its
+    plan is cancelled or the plan has expired; `next_visit` is the next date,
+    today or later, with no work order yet.
+    """
+
+    plan = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    asset = serializers.SerializerMethodField()
+    start_time = serializers.TimeField(format="%H:%M", allow_null=True)
+    end_time = serializers.TimeField(format="%H:%M", allow_null=True)
+    items = serializers.SerializerMethodField()
+    amount = serializers.SerializerMethodField()
+    makes_visits = serializers.SerializerMethodField()
+    next_visit = serializers.SerializerMethodField()
+    visits = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MaintenanceSchedule
+        fields = [
+            "id",
+            "sm_no",
+            "plan",
+            "customer",
+            "asset",
+            "frequency",
+            "first_visit_date",
+            "summary",
+            "description",
+            "work_type",
+            "priority",
+            "start_time",
+            "end_time",
+            "appointment_notes",
+            "items",
+            "amount",
+            "status",
+            "makes_visits",
+            "next_visit",
+            "visits",
+            "cancelled_at",
+            "cancel_reason",
+            "history",
+            "territory_id",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_plan(self, obj: MaintenanceSchedule) -> dict:
+        from ..services import amc_plan_state
+
+        plan = obj.plan
+        return {
+            "id": str(plan.id),
+            "amc_no": plan.amc_no,
+            "state": amc_plan_state(plan),
+            "start_date": plan.start_date,
+            "end_date": plan.end_date,
+        }
+
+    def get_customer(self, obj: MaintenanceSchedule) -> dict:
+        customer = obj.plan.customer
+        return {"id": str(customer.id), "name": customer.name}
+
+    def get_asset(self, obj: MaintenanceSchedule) -> dict:
+        asset = obj.asset
+        return {
+            "id": str(asset.id),
+            "name": asset.name,
+            "serial_number": asset.serial_number or "",
+            "item_name": asset.item.name,
+        }
+
+    def get_items(self, obj: MaintenanceSchedule) -> list[dict]:
+        """A work order line's shape; the base price and the total are TODAY's catalogue's."""
+        return [
+            {
+                "id": str(line.id),
+                "product_id": str(line.product_id),
+                "item_name": line.product.name,
+                "description": line.description,
+                "hsn": line.hsn_code,
+                "unit": line.unit,
+                "base_price": float(line.product.base_price),
+                "margin": float(line.margin),
+                "gst_rate": float(line.gst_rate),
+                "quantity": line.quantity,
+                "line_type": line.line_type,
+                "total_amount": float(line.total_amount),
+            }
+            for line in obj.items.all()
+        ]
+
+    def get_amount(self, obj: MaintenanceSchedule) -> float:
+        return float(sum((line.total_amount for line in obj.items.all()), 0))
+
+    def get_makes_visits(self, obj: MaintenanceSchedule) -> bool:
+        from ..services import schedule_makes_visits
+
+        return schedule_makes_visits(obj)
+
+    def get_next_visit(self, obj: MaintenanceSchedule):
+        from ..services import next_maintenance_date
+
+        return next_maintenance_date(obj)
+
+    def get_visits(self, obj: MaintenanceSchedule) -> list[dict]:
+        from ..services import maintenance_dates
+
+        made = {wo.scheduled_for: wo for wo in obj.work_orders.all()}
+        visible = _visible_work_orders(self, [wo.id for wo in made.values()])
+        visits = []
+        for due in maintenance_dates(obj):
+            work_order = made.get(due)
+            shown = work_order is not None and str(work_order.id) in visible
+            visits.append(
+                {
+                    "date": due,
+                    "made": work_order is not None,
+                    "work_order": (
+                        {
+                            "id": str(work_order.id),
+                            "wo_no": work_order.wo_no,
+                            "status": work_order.status,
+                        }
+                        if shown
+                        else None
+                    ),
+                }
+            )
+        return visits
+
+    def get_history(self, obj: MaintenanceSchedule) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj: MaintenanceSchedule) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
+class MaintenancePlanChoiceSerializer(serializers.Serializer):
+    """A live plan the schedule form offers, with its customer and period."""
+
+    id = serializers.UUIDField()
+    amc_no = serializers.CharField()
+    customer = serializers.SerializerMethodField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+
+    def get_customer(self, obj) -> dict:
+        return {"id": str(obj.customer.id), "name": obj.customer.name}
+
+
 class RequestRecordSerializer(serializers.ModelSerializer):
     """
     A request on Services -> Requests. `is_overdue` is worked out on every read
@@ -486,6 +964,8 @@ class RequestRecordSerializer(serializers.ModelSerializer):
     is_overdue = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
+    # ITS WORK ORDER (2026-12-02): the live one (not cancelled), if any.
+    work_order = serializers.SerializerMethodField()
 
     class Meta:
         model = ServiceRequest
@@ -511,12 +991,20 @@ class RequestRecordSerializer(serializers.ModelSerializer):
             "cancelled_at",
             "cancel_reason",
             "history",
+            "work_order",
             "territory_id",
             "created_by_name",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_work_order(self, obj: ServiceRequest) -> dict | None:
+        live = [wo for wo in obj.work_orders.all() if wo.status != WorkOrderStatus.CANCELLED]
+        if not live:
+            return None
+        wo = live[0]
+        return {"id": str(wo.id), "wo_no": wo.wo_no, "status": wo.status}
 
     def get_customer(self, obj: ServiceRequest) -> dict | None:
         customer = obj.customer
@@ -553,6 +1041,153 @@ class RequestRecordSerializer(serializers.ModelSerializer):
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
 
+class WorkOrderWriteSerializer(serializers.Serializer):
+    """
+    New Work Order / Edit work order. Shape only: "the assets are the
+    customer's", "a converted one keeps its customer" and the status rules are
+    the services'. The address comes back FLAT; `asset_ids` and `items` replace
+    their lists.
+    """
+
+    summary = serializers.CharField(max_length=255, allow_blank=True)
+    description = serializers.CharField(required=False, allow_blank=True)
+    work_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
+    priority = serializers.ChoiceField(choices=RequestPriority.choices, required=False)
+    customer_id = serializers.UUIDField(required=False, allow_null=True)
+    contact_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    street1 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    street2 = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    city = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    state = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    zip_code = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    country = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    due_date = serializers.DateField(required=False, allow_null=True)
+    preferred_date = serializers.DateField(required=False, allow_null=True)
+    preferred_time = serializers.ChoiceField(choices=PreferredTime.choices, required=False)
+    items = WorkOrderLineSerializer(many=True, required=False)
+
+
+class WorkOrderStatusSerializer(serializers.Serializer):
+    """Move a work order along: In Progress, Completed, Cancelled (with a reason), or back."""
+
+    status = serializers.ChoiceField(choices=WorkOrderStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class WorkOrderRecordSerializer(serializers.ModelSerializer):
+    """
+    A work order on Services -> Work Orders: the job, whose it is, where, its
+    request, its services & parts with their amounts, and its history.
+    `is_overdue` is worked out on every read (an open one past its due date,
+    on India's date).
+    """
+
+    request = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    contact = serializers.SerializerMethodField()
+    party_name = serializers.CharField(read_only=True)
+    assets = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
+    amount = serializers.SerializerMethodField()
+    is_overdue = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = WorkOrder
+        fields = [
+            "id",
+            "wo_no",
+            "request",
+            "summary",
+            "description",
+            "work_type",
+            "priority",
+            "customer",
+            "contact",
+            "party_name",
+            "assets",
+            "address",
+            "due_date",
+            "preferred_date",
+            "preferred_time",
+            "items",
+            "amount",
+            "status",
+            "is_overdue",
+            "completed_at",
+            "cancelled_at",
+            "cancel_reason",
+            "history",
+            "territory_id",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_request(self, obj: WorkOrder) -> dict | None:
+        req = obj.request
+        return {"id": str(req.id), "request_no": req.request_no} if req else None
+
+    def get_customer(self, obj: WorkOrder) -> dict:
+        return {"id": str(obj.customer.id), "name": obj.customer.name}
+
+    def get_contact(self, obj: WorkOrder) -> dict | None:
+        contact = obj.contact
+        return {"id": str(contact.id), "name": contact.name} if contact else None
+
+    def get_assets(self, obj: WorkOrder) -> list[dict]:
+        return [
+            {
+                "id": str(link.asset.id),
+                "name": link.asset.name,
+                "serial_number": link.asset.serial_number or "",
+                "item_name": link.asset.item.name,
+            }
+            for link in obj.work_order_assets.all()
+        ]
+
+    def get_address(self, obj: WorkOrder) -> dict:
+        return {part: getattr(obj, part) for part in ASSET_ADDRESS_PARTS}
+
+    def get_items(self, obj: WorkOrder) -> list[dict]:
+        return [
+            {
+                "id": str(line.id),
+                "product_id": str(line.product_id) if line.product_id else None,
+                "item_name": line.item_name,
+                "description": line.description,
+                "hsn": line.hsn_code,
+                "unit": line.unit,
+                "base_price": float(line.locked_base_price),
+                "margin": float(line.locked_margin),
+                "gst_rate": float(line.locked_gst_rate),
+                "quantity": line.quantity,
+                "line_type": line.line_type,
+                "total_amount": float(line.total_amount),
+            }
+            for line in obj.items.all()
+        ]
+
+    def get_amount(self, obj: WorkOrder) -> float:
+        return float(sum((line.total_amount for line in obj.items.all()), 0))
+
+    def get_is_overdue(self, obj: WorkOrder) -> bool:
+        open_ = obj.status in (WorkOrderStatus.NEW, WorkOrderStatus.IN_PROGRESS)
+        return bool(open_ and obj.due_date and obj.due_date < quote_today())
+
+    def get_history(self, obj: WorkOrder) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj: WorkOrder) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
 class RequestAssetChoiceSerializer(serializers.Serializer):
     """An asset the request form offers, with whose it is and where it stands."""
 
@@ -577,3 +1212,143 @@ class RequestAssetChoiceSerializer(serializers.Serializer):
 
     def get_address(self, obj) -> dict:
         return {part: getattr(obj, part) for part in ASSET_ADDRESS_PARTS}
+
+
+# ---------------------------------------------------------------------------
+# Service appointments (Services -> Service Appointments, 2026-12-03)
+# ---------------------------------------------------------------------------
+
+
+class AppointmentWriteSerializer(serializers.Serializer):
+    """
+    Edit an appointment: only what is sent changes. Shape only: "the
+    technician is placed at the work order's territory or under it", "a
+    service on one appointment at a time", the date and times are the
+    services' rules. `line_ids` replaces its services.
+    """
+
+    # Null: UNASSIGNED (2026-12-07), filled in later.
+    technician_user_id = serializers.UUIDField(required=False, allow_null=True)
+    line_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
+    scheduled_date = serializers.DateField(required=False)
+    start_time = serializers.TimeField(required=False)
+    end_time = serializers.TimeField(required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class AppointmentCreateSerializer(AppointmentWriteSerializer):
+    """New appointment: for one work order, which never changes afterwards."""
+
+    work_order_id = serializers.UUIDField()
+
+
+class AppointmentStatusSerializer(serializers.Serializer):
+    """Move an appointment along: start, complete, cancel (with a reason), or take back."""
+
+    status = serializers.ChoiceField(choices=AppointmentStatus.choices)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AppointmentRecordSerializer(serializers.Serializer):
+    """
+    An appointment on Services -> Service Appointments: the visit, what it is
+    for (its work order's number, summary, customer, assets and address, read
+    from the work order), its technician by name, the services it does, and
+    its history. `is_overdue` (still open, its date passed, on India's date)
+    is worked out on every read.
+    """
+
+    id = serializers.UUIDField()
+    sa_no = serializers.CharField()
+    work_order = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    assets = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+    scheduled_date = serializers.DateField()
+    start_time = serializers.TimeField(format="%H:%M")
+    end_time = serializers.TimeField(format="%H:%M")
+    technician = serializers.SerializerMethodField()
+    notes = serializers.CharField()
+    services = serializers.SerializerMethodField()
+    status = serializers.CharField()
+    is_overdue = serializers.SerializerMethodField()
+    started_at = serializers.DateTimeField(allow_null=True)
+    completed_at = serializers.DateTimeField(allow_null=True)
+    cancelled_at = serializers.DateTimeField(allow_null=True)
+    cancel_reason = serializers.CharField()
+    history = serializers.SerializerMethodField()
+    territory_id = serializers.UUIDField()
+    created_by_name = serializers.SerializerMethodField()
+    created_at = serializers.DateTimeField()
+    updated_at = serializers.DateTimeField()
+
+    def get_work_order(self, obj: ServiceAppointment) -> dict:
+        work_order = obj.work_order
+        return {
+            "id": str(work_order.id),
+            "wo_no": work_order.wo_no,
+            "summary": work_order.summary,
+            "status": work_order.status,
+        }
+
+    def get_customer(self, obj: ServiceAppointment) -> dict:
+        customer = obj.work_order.customer
+        return {"id": str(customer.id), "name": customer.name}
+
+    def get_assets(self, obj: ServiceAppointment) -> list[dict]:
+        return [
+            {
+                "id": str(link.asset.id),
+                "name": link.asset.name,
+                "serial_number": link.asset.serial_number or "",
+                "item_name": link.asset.item.name,
+            }
+            for link in obj.work_order.work_order_assets.all()
+        ]
+
+    def get_address(self, obj: ServiceAppointment) -> dict:
+        return {part: getattr(obj.work_order, part) for part in ASSET_ADDRESS_PARTS}
+
+    def get_technician(self, obj: ServiceAppointment) -> dict | None:
+        """Who goes; None while UNASSIGNED (2026-12-07)."""
+        if not obj.technician_user_id:
+            return None
+        uid = str(obj.technician_user_id)
+        return {"id": uid, "name": _user_names(self, [uid]).get(uid, "")}
+
+    def get_services(self, obj: ServiceAppointment) -> list[dict]:
+        return [
+            {
+                "id": str(link.work_order_item.id),
+                "item_name": link.work_order_item.item_name,
+                "description": link.work_order_item.description,
+                "quantity": link.work_order_item.quantity,
+                "unit": link.work_order_item.unit,
+            }
+            for link in obj.lines.all()
+        ]
+
+    def get_is_overdue(self, obj: ServiceAppointment) -> bool:
+        open_ = obj.status in (AppointmentStatus.SCHEDULED, AppointmentStatus.IN_PROGRESS)
+        return bool(open_ and obj.scheduled_date < quote_today())
+
+    def get_history(self, obj: ServiceAppointment) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj: ServiceAppointment) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
+class AppointmentWorkOrderChoiceSerializer(serializers.Serializer):
+    """An open work order the appointment form offers."""
+
+    id = serializers.UUIDField()
+    wo_no = serializers.CharField()
+    summary = serializers.CharField()
+    status = serializers.CharField()
+    customer = serializers.SerializerMethodField()
+
+    def get_customer(self, obj) -> dict:
+        return {"id": str(obj.customer.id), "name": obj.customer.name}

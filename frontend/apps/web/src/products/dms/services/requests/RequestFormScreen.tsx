@@ -20,11 +20,13 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
+import { useOrgQueryClient } from "@xpredict/api-client";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { CustomerFormDialog } from "../../sales/components/CustomerFormDialog";
 import { SearchPicker } from "../../sales/components/SearchPicker";
 import type { Address } from "../../sales/api/types";
 import type { CustomerChoice, ContactChoice, Named } from "../assets/api/assets";
@@ -55,7 +57,7 @@ import {
 import { requestBack, requestsPath } from "./requestFormPath";
 import styles from "./Requests.module.css";
 
-type Errors = Partial<Record<"summary" | "party" | "form", string>>;
+type Errors = Partial<Record<"summary" | "party" | "dates" | "form", string>>;
 
 const ADDRESS_FIELDS: { key: keyof Address; label: string; wide?: boolean }[] = [
   { key: "street1", label: "Street 1", wide: true },
@@ -116,7 +118,12 @@ function fieldsOf(req: ServiceRequest | undefined): Fields {
 /** The chips under the asset picker: enough to show and send. */
 type PickedAsset = Named & { serial_number: string };
 
-const isEmptyAddress = (fields: Address) => ADDRESS_FIELDS.every(({ key }) => !fields[key].trim());
+/** Today as `YYYY-MM-DD`, the person's own day (what a date box shows). */
+function todayIso(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 
 const options = <T extends string>(labels: Record<T, string>) =>
   (Object.keys(labels) as T[]).map((value) => (
@@ -168,10 +175,15 @@ function RequestForm({
   onSaved: (saved: ServiceRequest) => void;
 }) {
   const access = useAccess();
+  // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
+  // a quote; the saved customer is picked here.
+  const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
+  const orgQuery = useOrgQueryClient();
   const closed = existing ? !isOpen(existing.status) : false;
   const allowed =
     access.can(existing ? "dms.request.update" : "dms.request.create") && !closed;
   const [fields, setFields] = useState<Fields>(() => fieldsOf(existing));
+  const today = todayIso();
   const [errors, setErrors] = useState<Errors>({});
   const bannerRef = useRef<HTMLParagraphElement>(null);
 
@@ -181,7 +193,9 @@ function RequestForm({
   const [customerTyped, setCustomerTyped] = useState(existing?.customer?.name ?? "");
   const [contact, setContact] = useState<Named | null>(existing?.contact ?? null);
   const [contactTyped, setContactTyped] = useState(existing?.contact?.name ?? "");
-  const { data: assetChoices } = useRequestAssetChoices(assetTyped);
+  const { data: assetChoices } = useRequestAssetChoices(assetTyped, customer?.id ?? null);
+  // An address typed by hand is never overwritten by a pick (2026-12-03).
+  const [addressTyped, setAddressTyped] = useState(Boolean(existing));
   const { data: customers } = useRequestCustomerChoices(customer ? "" : customerTyped);
   const { data: contacts } = useRequestContactChoices(contact ? "" : contactTyped);
 
@@ -194,32 +208,24 @@ function RequestForm({
     setErrors((current) => ({ ...current, [key]: undefined, form: undefined }));
   };
 
-  const fillAddress = (from: Address, always = false) =>
-    setFields((current) => (always || isEmptyAddress(current) ? { ...current, ...from } : current));
-
-  /** Does this asset belong to the customer picked so far (or is nobody picked)? */
-  const belongs = (choice: RequestAssetChoice) => {
-    if (customer) return choice.customer?.id === customer.id;
-    if (contact) return !choice.customer && choice.contact?.id === contact.id;
-    return true;
+  /**
+   * WHERE TO GO (2026-12-03): the customer's shipping address when the customer
+   * is picked, then the FIRST MACHINE's (the job is where the machine stands) --
+   * unless the address was typed by hand. "Use the ... address" always fills.
+   */
+  const fillAddress = (from: Address, always = false) => {
+    if (!always && addressTyped) return;
+    setFields((current) => ({ ...current, ...from }));
   };
+
+  /** CUSTOMER FIRST (the owner, 2026-12-03): only the picked customer's machines. */
+  const belongs = (choice: RequestAssetChoice) => choice.customer?.id === customer?.id;
 
   const addAsset = (picked: RequestAssetChoice) => {
     setAssetTyped("");
     if (assets.some((a) => a.id === picked.id)) return;
+    if (assets.length === 0) fillAddress(picked.address);
     setAssets((current) => [...current, picked]);
-    // THE FIRST ASSET FILLS THE REST (the owner's "pick one thing").
-    if (!customer && !contact) {
-      if (picked.customer) {
-        setCustomer(picked.customer);
-        setCustomerTyped(picked.customer.name);
-      }
-      if (picked.contact) {
-        setContact(picked.contact);
-        setContactTyped(picked.contact.name);
-      }
-    }
-    fillAddress(picked.address);
     setErrors((current) => ({ ...current, party: undefined }));
   };
 
@@ -265,8 +271,18 @@ function RequestForm({
     event.preventDefault();
     const found: Errors = {};
     if (!fields.summary.trim()) found.summary = "A request needs a summary.";
-    if (!customer && !contact && assets.length === 0) {
-      found.party = "Pick an asset, or the customer or contact who asked.";
+    if (!customer) {
+      found.party = "Choose the customer first, then their machines.";
+    }
+    // THE DATES (2026-12-03): preferred on or before due; a date set or changed
+    // now is not in the past (one left as it was is kept). The server checks too.
+    const changed = (name: "due_date" | "preferred_date") =>
+      fields[name] && fields[name] !== (existing?.[name] ?? "");
+    if ((changed("due_date") && fields.due_date < today) ||
+        (changed("preferred_date") && fields.preferred_date < today)) {
+      found.dates = "A due or preferred date cannot be in the past.";
+    } else if (fields.due_date && fields.preferred_date && fields.preferred_date > fields.due_date) {
+      found.dates = "The preferred date cannot be after the due date.";
     }
     if (Object.keys(found).length > 0) {
       setErrors(found);
@@ -311,7 +327,7 @@ function RequestForm({
               {existing ? `Edit ${existing.request_no}` : "New Request"}
             </h1>
             <p className={page.subtitle}>
-              What the customer asked for. Pick their machine and the rest fills in.
+              What the customer asked for. Pick the customer, then their machine.
             </p>
           </div>
         </div>
@@ -412,6 +428,51 @@ function RequestForm({
             Customer
           </h2>
           <div className={page.pair}>
+            <div className={page.field}>
+              <label className={page.label} htmlFor="request-customer">
+                Customer<span className={page.required}>*</span>
+              </label>
+              <SearchPicker
+                items={customers}
+                value={customerTyped}
+                selectedId={customer?.id ?? null}
+                onType={(text) => {
+                  setCustomerTyped(text);
+                  setCustomer(null);
+                }}
+                onPick={pickCustomer}
+                meta={(choice) =>
+                  [choice.shipping_address.city, choice.shipping_address.state]
+                    .filter(Boolean)
+                    .join(", ")
+                }
+                noun={{ one: "customer", many: "customers" }}
+                inputId="request-customer"
+                onAddNew={
+                  access.can("dms.customer.create") ? (name) => setNewCustomerName(name) : undefined
+                }
+              />
+            </div>
+            <div className={page.field}>
+              <label className={page.label} htmlFor="request-contact">
+                Contact person
+              </label>
+              <SearchPicker
+                items={contactChoices}
+                value={contactTyped}
+                selectedId={contact?.id ?? null}
+                onType={(text) => {
+                  setContactTyped(text);
+                  setContact(null);
+                }}
+                onPick={pickContact}
+                meta={(choice) => (customer ? "" : choice.customer.name)}
+                searchText={(choice) => choice.customer?.name ?? ""}
+                noun={{ one: "contact", many: "contacts" }}
+                inputId="request-contact"
+                disabled={!customer}
+              />
+            </div>
             <div className={`${page.field} ${page.fieldWide}`}>
               <label className={page.label} htmlFor="request-asset">
                 Assets
@@ -423,18 +484,17 @@ function RequestForm({
                 onType={setAssetTyped}
                 onPick={addAsset}
                 meta={(choice) =>
-                  [choice.serial_number, choice.item_name, customer ? "" : (choice.customer?.name ?? choice.contact?.name)]
-                    .filter(Boolean)
-                    .join(" · ")
+                  [choice.serial_number, choice.item_name].filter(Boolean).join(" · ")
                 }
-                searchText={(choice) =>
-                  [choice.serial_number, choice.customer?.name, choice.contact?.name]
-                    .filter(Boolean)
-                    .join(" ")
-                }
+                searchText={(choice) => choice.serial_number}
                 noun={{ one: "asset", many: "assets" }}
                 inputId="request-asset"
-                emptyHint="Type a serial number or a machine's name: its customer and address fill in."
+                emptyHint={
+                  customer
+                    ? "The customer's machines: type a name or serial number."
+                    : "Pick the customer first."
+                }
+                disabled={!customer}
               />
               {assets.length > 0 && (
                 <ul className={styles.chips} aria-label="Assets on this request">
@@ -454,50 +514,9 @@ function RequestForm({
                 </ul>
               )}
             </div>
-            <div className={page.field}>
-              <label className={page.label} htmlFor="request-customer">
-                Company
-              </label>
-              <SearchPicker
-                items={customers}
-                value={customerTyped}
-                selectedId={customer?.id ?? null}
-                onType={(text) => {
-                  setCustomerTyped(text);
-                  setCustomer(null);
-                }}
-                onPick={pickCustomer}
-                meta={(choice) =>
-                  [choice.shipping_address.city, choice.shipping_address.state]
-                    .filter(Boolean)
-                    .join(", ")
-                }
-                noun={{ one: "customer", many: "customers" }}
-                inputId="request-customer"
-              />
-            </div>
-            <div className={page.field}>
-              <label className={page.label} htmlFor="request-contact">
-                Contact
-              </label>
-              <SearchPicker
-                items={contactChoices}
-                value={contactTyped}
-                selectedId={contact?.id ?? null}
-                onType={(text) => {
-                  setContactTyped(text);
-                  setContact(null);
-                }}
-                onPick={pickContact}
-                meta={(choice) => (customer ? "" : choice.customer.name)}
-                searchText={(choice) => choice.customer?.name ?? ""}
-                noun={{ one: "contact", many: "contacts" }}
-                inputId="request-contact"
-              />
-            </div>
           </div>
           {fieldError("party") ?? (
-            <p className={page.hint}>Pick the machine and the customer fills in, or pick the customer.</p>
+            <p className={page.hint}>Pick the customer, then their machines.</p>
           )}
         </section>
 
@@ -515,6 +534,7 @@ function RequestForm({
                 id="request-due"
                 type="date"
                 className={page.input}
+                min={today}
                 value={fields.due_date}
                 onChange={(event) => set("due_date", event.target.value)}
               />
@@ -527,6 +547,8 @@ function RequestForm({
                 id="request-preferred-date"
                 type="date"
                 className={page.input}
+                min={today}
+                max={fields.due_date || undefined}
                 value={fields.preferred_date}
                 onChange={(event) => set("preferred_date", event.target.value)}
               />
@@ -545,6 +567,11 @@ function RequestForm({
               </select>
             </div>
           </div>
+          {fieldError("dates") ?? (
+            <p className={page.hint}>
+              The preferred date is on or before the due date; neither is in the past.
+            </p>
+          )}
         </section>
 
         {/* ---- Where to go ---- */}
@@ -582,7 +609,10 @@ function RequestForm({
                   id={`request-${key}`}
                   className={page.input}
                   value={fields[key]}
-                  onChange={(event) => set(key, event.target.value)}
+                  onChange={(event) => {
+                    set(key, event.target.value);
+                    setAddressTyped(true);
+                  }}
                 />
               </div>
             ))}
@@ -603,6 +633,17 @@ function RequestForm({
           Cancel
         </button>
       </footer>
+
+      <CustomerFormDialog
+        initialName={newCustomerName}
+        onClose={() => setNewCustomerName(null)}
+        onSaved={(saved) => {
+          setNewCustomerName(null);
+          // The pickers ask the server: let them see the new customer too.
+          void orgQuery.invalidate(["dms", "requests", "choices", "customer"]);
+          pickCustomer(saved);
+        }}
+      />
     </div>
   );
 }

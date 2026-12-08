@@ -115,14 +115,25 @@ WHOLE_DMS = [
         sub("techno_commercial"),
         sub("commission"),
     ),
-    module("services", sub("request"), sub("asset")),
+    # Assets, Requests, Work Orders (`permissions/0036`, 2026-12-03).
+    # Service Appointments fourth (`permissions/0037`, 2026-12-03); AMC Plans fifth (`0038`).
+    module(
+        "services",
+        sub("asset"),
+        sub("request"),
+        sub("work_order"),
+        sub("service_appointment"),
+        sub("amc_plan"),
+        sub("maintenance_schedule"),
+    ),
     module("users_and_roles", sub("user"), sub("role")),
     module(
         "security_and_controls",
         sub("territory"),
         sub("position_and_sharing", "position", "sharing"),
     ),
-    module("masters", sub("bank_account")),
+    # AMC Types second (`permissions/0040`, 2026-12-07).
+    module("masters", sub("bank_account"), sub("amc_type")),
     module("ecommerce"),
     module("service"),
     module("tech-support"),
@@ -278,8 +289,13 @@ class TestTheOwner:
         # `permissions/0005`, merged 2026-11-26). 60: Items' four (`permissions/0028`).
         # 87: DMS on the section tree (`permissions/0029`, 2026-11-28).
         # 99: Sales -> Contacts' four folded into customers (`permissions/0034`).
-        # 102: Invoices' three (`permissions/0035`).
-        assert len(dms.permissions) == 102
+        # 102: Invoices' three (`permissions/0035_invoices`).
+        # 107: Services -> Work Orders' five (`permissions/0035_services_work_orders`).
+        # 112: Services -> Service Appointments' five (`permissions/0037`).
+        # 117: Services -> AMC Plans' five (`permissions/0038`).
+        # 122: Services -> Scheduled Maintenance's five (`permissions/0039`).
+        # 126: Masters -> AMC Types' four (`permissions/0040`).
+        assert len(dms.permissions) == 126
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """

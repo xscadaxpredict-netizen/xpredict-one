@@ -27,15 +27,25 @@ import type { Asset } from "./api/assets";
 import { useAssets, useDeleteAsset } from "./hooks/useAssets";
 import { AssetPanel } from "./AssetPanel";
 import { ASSET_STATUS_LABEL, warrantyWord } from "./assetWords";
+import { amcCoverLine } from "../amc-plans/amcPlanWords";
 import { assetFormPath, assetsPath } from "./assetFormPath";
 import styles from "./Assets.module.css";
 
-type Filter = "all" | "active" | "inactive" | "in_warranty" | "warranty_ended";
+type Filter =
+  | "all"
+  | "active"
+  | "inactive"
+  | "under_amc"
+  | "no_amc"
+  | "in_warranty"
+  | "warranty_ended";
 
 const FILTERS = [
   { value: "all", label: "All assets" },
   { value: "active", label: "Active" },
   { value: "inactive", label: "Inactive" },
+  { value: "under_amc", label: "Under AMC" },
+  { value: "no_amc", label: "No AMC" },
   { value: "in_warranty", label: "Under warranty" },
   { value: "warranty_ended", label: "Warranty ended" },
 ] as const;
@@ -44,6 +54,8 @@ const FILTER_WORD: Record<Filter, string> = {
   all: "assets",
   active: "active assets",
   inactive: "inactive assets",
+  under_amc: "assets under AMC",
+  no_amc: "assets with no AMC",
   in_warranty: "assets under warranty",
   warranty_ended: "assets whose warranty has ended",
 };
@@ -51,6 +63,9 @@ const FILTER_WORD: Record<Filter, string> = {
 function keeps(asset: Asset, filter: Filter): boolean {
   if (filter === "active") return asset.status === "ACTIVE";
   if (filter === "inactive") return asset.status === "INACTIVE";
+  // Under AMC: covered today or by a plan still to start (2026-12-04).
+  if (filter === "under_amc") return asset.amc !== null;
+  if (filter === "no_amc") return asset.amc === null;
   if (filter === "in_warranty") return asset.in_warranty === true;
   if (filter === "warranty_ended") return asset.in_warranty === false;
   return true;
@@ -166,6 +181,7 @@ export function AssetsScreen() {
                     <th scope="col">Company / Contact</th>
                     <th scope="col">Installed</th>
                     <th scope="col">Warranty</th>
+                    <th scope="col">AMC</th>
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -298,6 +314,16 @@ function AssetRow({
           </div>
         ) : (
           "—"
+        )}
+      </td>
+      <td>
+        {asset.amc ? (
+          <div className={listStyles.stack}>
+            <span>{asset.amc.plan_type.name}</span>
+            <span className={`${listStyles.sub} ${styles.nowrap}`}>{amcCoverLine(asset.amc)}</span>
+          </div>
+        ) : (
+          <span className={listStyles.sub}>No AMC</span>
         )}
       </td>
       <td>

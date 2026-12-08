@@ -340,11 +340,16 @@ describe("quote lines pick DMS items (2026-11-27)", () => {
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new item “Softener 10”/ }));
 
     const dialog = await screen.findByRole("dialog", { name: "New Item" });
+    // Never a form inside the quote's form (2026-12-03): the browser then sent
+    // the whole page as a GET and the item was never saved.
+    expect(dialog.closest("form#quote-form")).toBeNull();
     expect(within(dialog).getByLabelText(/^Name/)).toHaveValue("Softener 10");
     fireEvent.change(within(dialog).getByLabelText(/Selling price/), { target: { value: "4200" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save Item" }));
 
     await waitFor(() => expect(createItem).toHaveBeenCalled());
+    // Saving the item does not also try to save the quote.
+    expect(saveQuotation).not.toHaveBeenCalled();
     // Still on New Quote, the new item on the line with its price; no description needed.
     await waitFor(() => expect(picker).toHaveValue("Softener 10"));
     expect(screen.getByRole("heading", { level: 1, name: "New Quote" })).toBeInTheDocument();

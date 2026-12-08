@@ -213,6 +213,9 @@ export type QuotationStatus = "DRAFT" | "SENT" | "CONFIRMED" | "REJECTED" | "REV
 export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
 
 
+/** A work order line is work done or a thing supplied (2026-12-03). */
+export type LineType = "SERVICE" | "PART";
+
 export interface QuotationItem {
   id: string;
   product_id: string | null;
@@ -227,6 +230,12 @@ export interface QuotationItem {
   margin: number;
   gst_rate: number;
   quantity: number;
+  /**
+   * WORK ORDER LINES ONLY (2026-12-03): Service or Part, as the picked item
+   * is (a Service item is a Service, a Goods item a Part). Every work order
+   * line is an item, so nothing else decides it.
+   */
+  line_type?: LineType;
 }
 
 export interface AddressDetails {

@@ -1,0 +1,214 @@
+/**
+ * SERVICES -> SCHEDULED MAINTENANCE (the owner, 2026-12-07; the AMC split): a
+ * standing instruction under a live AMC plan -- one of its assets, how often,
+ * a first visit date, a work order template and an appointment template (NO
+ * technician: each visit's appointment is made unassigned).
+ *
+ * ITS VISITS ARE WORKED OUT BY THE SERVER ON EVERY READ, never stored: each
+ * date, and the work order made for it when there is one (named only for
+ * somebody who may see that work order). Nothing makes those work orders yet --
+ * that is the next step.
+ *
+ *   GET    site-services/maintenance-schedules/              the list (view)
+ *   POST   site-services/maintenance-schedules/              a new one (create)
+ *   GET    site-services/maintenance-schedules/<id>/         one schedule
+ *   PATCH  site-services/maintenance-schedules/<id>/         Edit (update), Active ones only
+ *   DELETE site-services/maintenance-schedules/<id>/         Delete (delete), none made yet
+ *   POST   site-services/maintenance-schedules/<id>/status/  CANCELLED (cancel, a reason)
+ *                                                            or ACTIVE = take back (update)
+ *   GET    site-services/maintenance-schedules/choices/<customer|plan|asset|item>/
+ */
+
+import { request } from "../../../shared/api/request";
+import type { ProductPreset, QuotationItem } from "../../../sales/api/types";
+import type { AmcFrequency, AmcPlanState } from "../../amc-plans/api/amcPlans";
+import type { CustomerChoice, Named } from "../../assets/api/assets";
+import type {
+  RequestAssetChoice,
+  RequestAssetSummary,
+  RequestPriority,
+  RequestType,
+} from "../../requests/api/requests";
+import type { WorkOrderStatus } from "../../work-orders/api/workOrders";
+
+export type MaintenanceScheduleStatus = "ACTIVE" | "CANCELLED";
+
+export interface MaintenanceHistoryEntry {
+  at: string;
+  by: string;
+  by_name: string;
+  to: MaintenanceScheduleStatus;
+  from?: MaintenanceScheduleStatus;
+  reason?: string;
+}
+
+/**
+ * A line of the work order template: THE WORK ORDER'S OWN LINE (the owner,
+ * 2026-12-07: "match them"), so the same table shows and edits both. The base
+ * price and the total are TODAY's catalogue's; each work order locks its own.
+ */
+export interface MaintenanceLine extends QuotationItem {
+  product_id: string;
+  item_name: string;
+  line_type: "SERVICE" | "PART";
+  total_amount: number;
+}
+
+/** One worked-out date, and the work order made for it when there is one. */
+export interface MaintenanceVisit {
+  date: string;
+  made: boolean;
+  /** Null when none is made, or when the person may not see the one that is. */
+  work_order: { id: string; wo_no: string; status: WorkOrderStatus } | null;
+}
+
+export interface MaintenanceSchedule {
+  id: string;
+  sm_no: string;
+  plan: {
+    id: string;
+    amc_no: string;
+    state: AmcPlanState;
+    start_date: string;
+    end_date: string;
+  };
+  customer: Named;
+  asset: RequestAssetSummary;
+  frequency: AmcFrequency;
+  first_visit_date: string;
+  summary: string;
+  description: string;
+  work_type: RequestType;
+  priority: RequestPriority;
+  /** "HH:MM", or null when the template gives no time. */
+  start_time: string | null;
+  end_time: string | null;
+  appointment_notes: string;
+  items: MaintenanceLine[];
+  /** The lines' total with tax, at today's catalogue prices. */
+  amount: number;
+  status: MaintenanceScheduleStatus;
+  /** False while it or its plan is cancelled, or the plan has ended. */
+  makes_visits: boolean;
+  /** The next date, today or later, with no work order yet. */
+  next_visit: string | null;
+  visits: MaintenanceVisit[];
+  cancelled_at: string | null;
+  cancel_reason: string;
+  history: MaintenanceHistoryEntry[];
+  territory_id: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A work order line as the table sends it (the base price is ignored: the catalogue's). */
+export interface MaintenanceLineInput {
+  product_id: string;
+  description: string;
+  hsn: string;
+  unit?: string;
+  base_price: number;
+  margin: number;
+  gst_rate: number;
+  quantity: number;
+}
+
+/** What New / Edit sends. `items` replaces the lines; plan and asset only on New. */
+export interface MaintenanceScheduleInput {
+  plan_id: string;
+  asset_id: string;
+  frequency: AmcFrequency;
+  first_visit_date: string | null;
+  summary: string;
+  description: string;
+  work_type: RequestType;
+  priority: RequestPriority;
+  start_time: string | null;
+  end_time: string | null;
+  appointment_notes: string;
+  items: MaintenanceLineInput[];
+}
+
+/** A live plan the form offers. */
+export interface MaintenancePlanChoice {
+  id: string;
+  amc_no: string;
+  customer: Named;
+  start_date: string;
+  end_date: string;
+}
+
+const base = (orgSlug: string) =>
+  `/api/v1/orgs/${orgSlug}/dms/site-services/maintenance-schedules`;
+
+export function fetchMaintenanceSchedules(orgSlug: string): Promise<MaintenanceSchedule[]> {
+  return request<MaintenanceSchedule[]>(`${base(orgSlug)}/`);
+}
+
+export function createMaintenanceSchedule(
+  orgSlug: string,
+  input: MaintenanceScheduleInput,
+): Promise<MaintenanceSchedule> {
+  return request<MaintenanceSchedule>(`${base(orgSlug)}/`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateMaintenanceSchedule(
+  orgSlug: string,
+  scheduleId: string,
+  input: Partial<MaintenanceScheduleInput>,
+): Promise<MaintenanceSchedule> {
+  return request<MaintenanceSchedule>(`${base(orgSlug)}/${scheduleId}/`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteMaintenanceSchedule(orgSlug: string, scheduleId: string): Promise<void> {
+  return request<void>(`${base(orgSlug)}/${scheduleId}/`, { method: "DELETE" });
+}
+
+export function setMaintenanceScheduleStatus(
+  orgSlug: string,
+  scheduleId: string,
+  status: MaintenanceScheduleStatus,
+  reason = "",
+): Promise<MaintenanceSchedule> {
+  return request<MaintenanceSchedule>(`${base(orgSlug)}/${scheduleId}/status/`, {
+    method: "POST",
+    body: JSON.stringify({ status, reason }),
+  });
+}
+
+export function fetchMaintenanceCustomerChoices(
+  orgSlug: string,
+  search: string,
+): Promise<CustomerChoice[]> {
+  const query = new URLSearchParams({ search });
+  return request<CustomerChoice[]>(`${base(orgSlug)}/choices/customer/?${query.toString()}`);
+}
+
+/** The customer's LIVE plans. */
+export function fetchMaintenancePlanChoices(
+  orgSlug: string,
+  customerId: string,
+): Promise<MaintenancePlanChoice[]> {
+  const query = new URLSearchParams({ customer_id: customerId });
+  return request<MaintenancePlanChoice[]>(`${base(orgSlug)}/choices/plan/?${query.toString()}`);
+}
+
+/** The picked plan's assets. */
+export function fetchMaintenanceAssetChoices(
+  orgSlug: string,
+  planId: string,
+): Promise<RequestAssetChoice[]> {
+  const query = new URLSearchParams({ plan_id: planId });
+  return request<RequestAssetChoice[]>(`${base(orgSlug)}/choices/asset/?${query.toString()}`);
+}
+
+export function fetchMaintenanceItemChoices(orgSlug: string): Promise<ProductPreset[]> {
+  return request<ProductPreset[]>(`${base(orgSlug)}/choices/item/`);
+}

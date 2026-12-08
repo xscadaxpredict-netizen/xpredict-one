@@ -26,6 +26,21 @@ export interface Named {
   name: string;
 }
 
+/**
+ * IS IT UNDER AMC (2026-12-04): the live plan covering it today, else the next
+ * one to start; `plan` only when the person may open that plan. The contract
+ * only (the split, 2026-12-07): how often it is serviced and its next visit
+ * come back with Scheduled Maintenance.
+ */
+export interface AssetAmc {
+  plan: { id: string; amc_no: string } | null;
+  state: "ACTIVE" | "UPCOMING";
+  /** The organisation's own AMC type (2026-12-07). */
+  plan_type: { id: string; name: string; covers_parts: boolean };
+  start_date: string;
+  end_date: string;
+}
+
 export interface Asset {
   id: string;
   name: string;
@@ -40,6 +55,8 @@ export interface Asset {
   warranty_expires_on: string | null;
   /** Worked out by the server on India's date; null when no expiry is recorded. */
   in_warranty: boolean | null;
+  /** Null: not under AMC (no plan, or only expired / cancelled ones). */
+  amc: AssetAmc | null;
   status: AssetStatus;
   notes: string;
   territory_id: string;
@@ -55,7 +72,8 @@ export interface AssetInput extends Address {
   customer_id: string | null;
   contact_id: string | null;
   installed_on: string | null;
-  warranty_expires_on: string | null;
+  /** Not on the form (2026-12-04): left out, an edit keeps the asset's own. */
+  warranty_expires_on?: string | null;
   status: AssetStatus;
   notes: string;
 }

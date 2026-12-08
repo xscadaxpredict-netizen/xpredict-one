@@ -50,8 +50,13 @@ class TestPermissions:
         # 122: Services -> Assets' four (`0032`, 2026-12-01).
         # 127: Services -> Requests' five (`0033`, 2026-12-01).
         # 123: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
-        # 126: Invoices' three (`0035`).
-        assert Permission.objects.count() == 126
+        # 126: Invoices' three (`0035_invoices`).
+        # 131: Services -> Work Orders' five (`0035_services_work_orders`).
+        # 136: Services -> Service Appointments' five (`0037`).
+        # 141: Services -> AMC Plans' five (`0038`).
+        # 146: Services -> Scheduled Maintenance's five (`0039`).
+        # 150: Masters -> AMC Types' four (`0040`).
+        assert Permission.objects.count() == 150
 
     def test_split_by_app_as_decided(self):
         """
@@ -74,8 +79,13 @@ class TestPermissions:
         # 98: Services -> Assets' four (`0032`, 2026-12-01).
         # 103: Services -> Requests' five (`0033`, 2026-12-01).
         # 99: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
-        # 102: Invoices' three (`0035`).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 102
+        # 102: Invoices' three (`0035_invoices`).
+        # 107: Services -> Work Orders' five (`0035_services_work_orders`).
+        # 112: Services -> Service Appointments' five (`0037`).
+        # 117: Services -> AMC Plans' five (`0038`).
+        # 122: Services -> Scheduled Maintenance's five (`0039`).
+        # 126: Masters -> AMC Types' four (`0040`).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 126
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):

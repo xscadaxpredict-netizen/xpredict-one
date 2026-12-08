@@ -15,6 +15,7 @@ import type * as requestsApi from "../../products/dms/services/requests/api/requ
 import {
   createRequest,
   deleteRequest,
+  fetchRequestAssetChoices,
   setRequestStatus,
   updateRequest,
   type RequestAssetChoice,
@@ -22,6 +23,8 @@ import {
 } from "../../products/dms/services/requests/api/requests";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
+import { createCustomer } from "../../products/dms/sales/api/customers";
+import type * as customersApi from "../../products/dms/sales/api/customers";
 import { renderRoute } from "./harness";
 import { me, ownerMembership } from "./factories";
 
@@ -56,6 +59,7 @@ function req(overrides: Partial<ServiceRequest>): ServiceRequest {
     cancelled_at: null,
     cancel_reason: "",
     history: [{ at: "2026-11-18T10:00:00Z", by: "u1", by_name: "Meena", to: "NEW" }],
+    work_order: null,
     territory_id: "t1",
     created_by_name: "Meena",
     created_at: "2026-11-18T10:00:00Z",
@@ -129,6 +133,11 @@ vi.mock("../../products/dms/services/requests/api/requests", async (importOrigin
   setRequestStatus: vi.fn(() => Promise.resolve(REQUESTS[0])),
 }));
 
+vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
+  ...(await importOriginal<typeof customersApi>()),
+  createCustomer: vi.fn(),
+}));
+
 vi.mock("../hooks/useNotifications", () => ({
   useNotifications: () => ({
     notifications: [],
@@ -191,13 +200,13 @@ async function openMenu(label: string) {
 }
 
 describe("Requests in the sidebar", () => {
-  it("comes first under Services, before Assets", async () => {
+  it("comes after Assets under Services (Assets, Requests, Work Orders; 2026-12-03)", async () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
     const requests = screen.getByRole("link", { name: "Requests" });
     const assets = screen.getByRole("link", { name: "Assets" });
-    expect(requests.compareDocumentPosition(assets) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(assets.compareDocumentPosition(requests) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 
@@ -246,15 +255,17 @@ describe("the Requests list", () => {
 });
 
 describe("moving a request along", () => {
-  it("starts work from the ⋮", async () => {
+  it("is never started by hand; a New one is completed straight from the ⋮", async () => {
+    // The owner, 2026-12-04: converting it to a work order starts it.
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
     const menu = await openMenu("REQ/HO/26-27/0001");
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Start work" }));
+    expect(within(menu).queryByRole("menuitem", { name: "Start work" })).not.toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Mark completed" }));
 
     await waitFor(() => expect(setRequestStatus).toHaveBeenCalled());
-    expect(vi.mocked(setRequestStatus).mock.calls[0]!.slice(1, 3)).toEqual(["r1", "IN_PROGRESS"]);
+    expect(vi.mocked(setRequestStatus).mock.calls[0]!.slice(1, 3)).toEqual(["r1", "COMPLETED"]);
   });
 
   it("asks for a reason before cancelling", async () => {
@@ -312,18 +323,21 @@ describe("moving a request along", () => {
 });
 
 describe("New Request, on its own page", () => {
-  it("picking the machine fills the customer, contact and address", async () => {
+  it("picks the customer first, then one of their machines, which sets the address", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Request" });
 
     fireEvent.change(screen.getByLabelText(/Summary/), {
       target: { value: "RO not producing water" },
     });
+    // CUSTOMER FIRST (2026-12-03): no machines until the customer is picked.
+    expect(document.getElementById("request-asset")).toBeDisabled();
+    fireEvent.focus(document.getElementById("request-customer")!);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang Plastics/ }));
+    await waitFor(() => expect(document.getElementById("request-asset")).toBeEnabled());
+
     fireEvent.focus(document.getElementById("request-asset")!);
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang RO/ }));
-
-    expect(document.getElementById("request-customer")).toHaveValue("Narang Plastics");
-    expect(document.getElementById("request-contact")).toHaveValue("Priya");
     expect(screen.getByLabelText("City")).toHaveValue("Peenya");
     expect(screen.getByRole("list", { name: "Assets on this request" })).toHaveTextContent(
       "RO1K-0042",
@@ -336,22 +350,51 @@ describe("New Request, on its own page", () => {
     expect(vi.mocked(createRequest).mock.calls[0]![1]).toMatchObject({
       summary: "RO not producing water",
       customer_id: "c1",
-      contact_id: "p1",
       asset_ids: ["a1"],
       raised_via: "WHATSAPP",
       city: "Peenya",
     });
   });
 
-  it("offers only the picked customer's machines after that", async () => {
+  it("offers only the picked customer's machines, asking the server for them", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Request" });
 
-    fireEvent.focus(document.getElementById("request-asset")!);
-    fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang RO/ }));
+    fireEvent.focus(document.getElementById("request-customer")!);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang Plastics/ }));
+    await waitFor(() => expect(document.getElementById("request-asset")).toBeEnabled());
     fireEvent.focus(document.getElementById("request-asset")!);
 
+    expect(await screen.findByRole("option", { name: /Narang RO/ })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: /Ravi's RO/ })).not.toBeInTheDocument();
+    expect(fetchRequestAssetChoices).toHaveBeenLastCalledWith("acme-motors", "", "c1");
+  });
+
+  it("keeps the preferred date on or before the due date, and neither in the past", async () => {
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Request" });
+
+    fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "2099-01-10" } });
+    const preferred = screen.getByLabelText("Preferred date");
+    // The date box offers nothing after the due date or before today.
+    expect(preferred).toHaveAttribute("max", "2099-01-10");
+    expect(preferred).toHaveAttribute("min");
+    fireEvent.change(preferred, { target: { value: "2099-01-12" } });
+    fireEvent.change(screen.getByLabelText(/Summary/), { target: { value: "Leak" } });
+    fireEvent.focus(document.getElementById("request-customer")!);
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang Plastics/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+
+    expect(
+      await screen.findByText("The preferred date cannot be after the due date."),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "2020-01-01" } });
+    fireEvent.change(preferred, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
+    expect(
+      await screen.findByText("A due or preferred date cannot be in the past."),
+    ).toBeInTheDocument();
+    expect(createRequest).not.toHaveBeenCalled();
   });
 
   it("asks for a summary and a customer before sending", async () => {
@@ -361,7 +404,7 @@ describe("New Request, on its own page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save Request" }));
 
     expect(await screen.findByText("A request needs a summary.")).toBeInTheDocument();
-    expect(screen.getByText("Pick an asset, or the customer or contact who asked.")).toBeInTheDocument();
+    expect(screen.getByText("Choose the customer first, then their machines.")).toBeInTheDocument();
     expect(createRequest).not.toHaveBeenCalled();
   });
 });
@@ -389,5 +432,49 @@ describe("Edit Request", () => {
       screen.getByText("This request is finished. Reopen or restore it to change it."),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save Request" })).toBeDisabled();
+  });
+});
+
+describe("+ Add new customer (the owner, 2026-12-03)", () => {
+  const SRI = {
+    id: "c9",
+    name: "Sri Water",
+    shipping_address: { ...NO_ADDRESS, city: "Hebbal" },
+    contacts: [],
+  };
+
+  it("adds a customer in the New Customer dialog and picks them", async () => {
+    signedInWith([...ALL, "dms.customer.create"]);
+    vi.mocked(createCustomer).mockResolvedValue(SRI as never);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Request" });
+
+    const box = document.getElementById("request-customer")!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Sri Water" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Add new customer “Sri Water”/ }));
+
+    // The same New Customer form as Sales -> Customers, never inside this page's form.
+    const dialog = await screen.findByRole("dialog", { name: "New Customer" });
+    expect(dialog.parentElement?.closest("form")).toBeNull();
+    expect(within(dialog).getByLabelText(/^Display Name/)).toHaveValue("Sri Water");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(createCustomer).toHaveBeenCalled());
+    // Still on this page, with the new customer picked and their address filled.
+    await waitFor(() => expect(box).toHaveValue("Sri Water"));
+    expect(screen.getByRole("heading", { level: 1, name: "New Request" })).toBeInTheDocument();
+    expect(screen.getByLabelText("City")).toHaveValue("Hebbal");
+  });
+
+  it("is not offered to somebody who may not add customers", async () => {
+    signedInWith(ALL);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Request" });
+
+    const box = document.getElementById("request-customer")!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Sri Water" } });
+    expect(screen.queryByRole("option", { name: /Add new customer/ })).not.toBeInTheDocument();
   });
 });

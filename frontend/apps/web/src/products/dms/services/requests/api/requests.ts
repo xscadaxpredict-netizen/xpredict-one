@@ -60,6 +60,8 @@ export interface ServiceRequest {
   cancelled_at: string | null;
   cancel_reason: string;
   history: RequestHistoryEntry[];
+  /** ITS WORK ORDER (2026-12-02): the live one (not cancelled); it follows it. */
+  work_order: { id: string; wo_no: string; status: string } | null;
   territory_id: string;
   created_by_name: string;
   created_at: string;
@@ -147,8 +149,10 @@ export function setRequestStatus(
 export function fetchRequestAssetChoices(
   orgSlug: string,
   search: string,
+  customerId: string | null = null,
 ): Promise<RequestAssetChoice[]> {
-  const query = new URLSearchParams({ search });
+  // CUSTOMER FIRST (2026-12-03): only that customer's machines.
+  const query = new URLSearchParams({ search, ...(customerId ? { customer_id: customerId } : {}) });
   return request<RequestAssetChoice[]>(`${base(orgSlug)}/choices/asset/?${query.toString()}`);
 }
 

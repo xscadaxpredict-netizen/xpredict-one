@@ -5,14 +5,17 @@ Write logic for Site Services.
 from __future__ import annotations
 
 import base64
+import calendar
+import datetime
 import random
 import uuid
+from decimal import Decimal
 
 from django.core.files.base import ContentFile
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
-from core.organizations.selectors import dms_people_for_territory
+from core.organizations.selectors import dms_people_for_territory, dms_place_within
 from products.dms.numbering import next_number
 from products.dms.sales.models import (
     ConfirmedSite,
@@ -20,17 +23,32 @@ from products.dms.sales.models import (
     Customer,
     ItemType,
     ProductCatalog,
+    quote_today,
 )
 from products.dms.sales.selectors import confirmed_amc_quotes
 from shared.exceptions import AuthorizationError, ConflictError, FieldError, InvalidInputError
 
 from .exceptions import AssetSerialTakenError, not_found
 from .models import (
+    AMC_FREQUENCY_MONTHS,
     ASSET_ADDRESS_PARTS,
+    AmcFrequency,
+    AmcPlan,
+    AmcPlanAsset,
+    AmcPlanClause,
+    AmcPlanStatus,
+    AmcPlanType,
+    AmcPlanTypeClause,
+    AmcPlanTypeDocument,
+    AmcTenure,
+    AppointmentStatus,
     Asset,
     AssetStatus,
     Complaint,
     ComplaintStatus,
+    MaintenanceSchedule,
+    MaintenanceScheduleItem,
+    MaintenanceScheduleStatus,
     PreferredTime,
     RaisedVia,
     ReportAttachment,
@@ -40,11 +58,18 @@ from .models import (
     RequestStatus,
     RequestType,
     ScheduleStatus,
+    ServiceAppointment,
+    ServiceAppointmentLine,
     ServiceReport,
     ServiceRequest,
     ServiceSchedule,
     SiteServiceProfile,
     WaterReport,
+    WorkOrder,
+    WorkOrderAsset,
+    WorkOrderItem,
+    WorkOrderLineType,
+    WorkOrderStatus,
 )
 
 
@@ -247,6 +272,18 @@ def delete_asset(*, asset_id: uuid.UUID) -> None:
             message=f"A request names {asset.name}, so the asset cannot be deleted. "
             "Mark it inactive instead.",
         )
+    if asset.work_order_links(manager="all_territories").exists():
+        raise ConflictError(
+            code="asset_on_work_orders",
+            message=f"A work order names {asset.name}, so the asset cannot be deleted. "
+            "Mark it inactive instead.",
+        )
+    if asset.amc_plan_links(manager="all_territories").exists():
+        raise ConflictError(
+            code="asset_on_amc_plans",
+            message=f"An AMC plan covers {asset.name}, so the asset cannot be deleted. "
+            "Mark it inactive instead.",
+        )
     asset.delete()
 
 
@@ -264,13 +301,17 @@ REQUEST_CHOICE_FIELDS = {
     "preferred_time": PreferredTime,
 }
 
-#: THE ALLOWED MOVES (the owner, 2026-12-01). A finished request can be taken
-#: back: Completed -> In Progress (it was not fixed after all), Cancelled ->
-#: New (the customer asked again).
+#: THE MOVES A PERSON MAKES (the owner, 2026-12-01; amended 2026-12-04). They
+#: are only for a request with NO live work order (one that has it follows it).
+#: NOBODY STARTS A REQUEST BY HAND (2026-12-04): it becomes In Progress when it
+#: is converted to a work order. By hand it is Completed (solved without a visit,
+#: e.g. on the phone) or Cancelled, straight from New. Taking one back: Completed
+#: -> New (it was not fixed after all), Cancelled -> New (the customer asked
+#: again). In Progress keeps its moves for a request already there without one.
 REQUEST_MOVES: dict[str, frozenset[str]] = {
-    RequestStatus.NEW: frozenset({RequestStatus.IN_PROGRESS, RequestStatus.CANCELLED}),
+    RequestStatus.NEW: frozenset({RequestStatus.COMPLETED, RequestStatus.CANCELLED}),
     RequestStatus.IN_PROGRESS: frozenset({RequestStatus.COMPLETED, RequestStatus.CANCELLED}),
-    RequestStatus.COMPLETED: frozenset({RequestStatus.IN_PROGRESS}),
+    RequestStatus.COMPLETED: frozenset({RequestStatus.NEW}),
     RequestStatus.CANCELLED: frozenset({RequestStatus.NEW}),
 }
 
@@ -342,6 +383,33 @@ def _set_request_fields(service_request: ServiceRequest, fields: dict) -> None:
         raise InvalidInputError(message="A request needs a summary.")
 
 
+#: What a request's / work order's dates are called in messages.
+_DATE_WORDS = {"due_date": "due date", "preferred_date": "preferred date"}
+
+
+def _assert_dates(record, *, before: dict | None) -> None:
+    """
+    THE DUE AND PREFERRED DATES (the owner, 2026-12-03), for requests and work
+    orders alike. The due date is the deadline; the preferred date is when the
+    customer would like the visit -- so it is ON OR BEFORE the due date. A date
+    set now (`before` None: a new record) or changed now is not in the past
+    (India's today); one left as it was is not re-checked, so an old job can
+    still be saved. Converting a request copies its dates as they are.
+    """
+    today = quote_today()
+    for name, word in _DATE_WORDS.items():
+        value = getattr(record, name)
+        changed = before is None or before.get(name) != value
+        if value and changed and value < today:
+            raise InvalidInputError(message=f"The {word} cannot be in the past.")
+    if record.due_date and record.preferred_date and record.preferred_date > record.due_date:
+        raise InvalidInputError(message="The preferred date cannot be after the due date.")
+
+
+def _dates_of(record) -> dict:
+    return {name: getattr(record, name) for name in _DATE_WORDS}
+
+
 def _history_entry(*, actor_user_id, to: str, from_: str | None = None, reason: str = "") -> dict:
     entry = {"at": timezone.now().isoformat(), "by": str(actor_user_id), "to": to}
     if from_:
@@ -399,6 +467,7 @@ def create_request(
         for part, value in source.items():
             setattr(service_request, part, value)
     _set_request_fields(service_request, fields)
+    _assert_dates(service_request, before=None)
     service_request.request_no = next_number(ServiceRequest, "request_no", "REQ", territory_id)
     service_request.history = [_history_entry(actor_user_id=actor_user_id, to=RequestStatus.NEW)]
     service_request.save()
@@ -434,7 +503,9 @@ def update_request(*, request_id: uuid.UUID, actor_user_id: uuid.UUID, **fields)
         _assert_assets_belong(assets, customer, contact)
         service_request.customer, service_request.contact = customer, contact
         _link_assets(service_request, assets, actor_user_id)
+    dates_before = _dates_of(service_request)
     _set_request_fields(service_request, fields)
+    _assert_dates(service_request, before=dates_before)
     service_request.updated_by_user_id = actor_user_id
     service_request.save()
     return service_request
@@ -450,6 +521,19 @@ def set_request_status(
     """
     service_request = _get_request(request_id)
     current = service_request.status
+    # THE REQUEST FOLLOWS ITS WORK ORDER (2026-12-02): move that instead.
+    work_order = _live_work_order(service_request)
+    if work_order is not None:
+        raise ConflictError(
+            code="request_has_work_order",
+            message=f"{service_request.request_no} follows its work order {work_order.wo_no}. "
+            "Move the work order instead.",
+        )
+    if status == RequestStatus.IN_PROGRESS:
+        raise ConflictError(
+            code="starts_with_work_order",
+            message=f"{service_request.request_no} starts when it is converted to a work order.",
+        )
     if status not in REQUEST_MOVES.get(current, frozenset()):
         wanted = RequestStatus(status).label if status in RequestStatus.values else status
         raise ConflictError(
@@ -478,6 +562,12 @@ def set_request_status(
 def delete_request(*, request_id: uuid.UUID) -> None:
     """Delete a New request (raised by mistake). Once work has started, cancel it instead."""
     service_request = _get_request(request_id)
+    if WorkOrder.all_territories.filter(request=service_request).exists():
+        raise ConflictError(
+            code="request_has_work_order",
+            message=f"{service_request.request_no} has a work order, so it cannot be deleted. "
+            "Cancel it instead.",
+        )
     if service_request.status != RequestStatus.NEW:
         raise ConflictError(
             code="request_not_new",
@@ -485,6 +575,1767 @@ def delete_request(*, request_id: uuid.UUID) -> None:
             "Cancel it instead of deleting it.",
         )
     service_request.delete()
+
+
+# ---------------------------------------------------------------------------
+# Work orders (Services, 2026-12-02): the job itself
+# ---------------------------------------------------------------------------
+
+#: What New / Edit Work Order may set besides the customer, assets, address and lines.
+WORK_ORDER_TEXT_FIELDS = ("summary", "description")
+WORK_ORDER_DATE_FIELDS = ("due_date", "preferred_date")
+WORK_ORDER_CHOICE_FIELDS = {
+    "work_type": RequestType,
+    "priority": RequestPriority,
+    "preferred_time": PreferredTime,
+}
+
+#: THE MOVES A PERSON MAKES (the owner, 2026-12-02; amended 2026-12-03). A finished
+#: work order can be taken back: Completed -> In Progress, Cancelled -> New.
+#: NOBODY STARTS ONE BY HAND (the owner, 2026-12-03): New -> In Progress happens
+#: only when its first appointment starts (`set_appointment_status()`). New ->
+#: Completed is by hand for a work order with NO services (parts only, no visit
+#: possible); one with services is refused by `_assert_appointments_finished()`.
+WORK_ORDER_MOVES: dict[str, frozenset[str]] = {
+    WorkOrderStatus.NEW: frozenset({WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELLED}),
+    WorkOrderStatus.IN_PROGRESS: frozenset(
+        {WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELLED}
+    ),
+    WorkOrderStatus.COMPLETED: frozenset({WorkOrderStatus.IN_PROGRESS}),
+    WorkOrderStatus.CANCELLED: frozenset({WorkOrderStatus.NEW}),
+}
+
+_OPEN_WORK_ORDER = (WorkOrderStatus.NEW, WorkOrderStatus.IN_PROGRESS)
+
+#: What the REQUEST becomes when its work order moves (the request follows it).
+_REQUEST_FOLLOWS = {
+    WorkOrderStatus.IN_PROGRESS: RequestStatus.IN_PROGRESS,
+    WorkOrderStatus.COMPLETED: RequestStatus.COMPLETED,
+    WorkOrderStatus.NEW: RequestStatus.IN_PROGRESS,
+    WorkOrderStatus.CANCELLED: RequestStatus.NEW,
+}
+
+
+def _get_work_order(work_order_id: uuid.UUID | str) -> WorkOrder:
+    """A work order the person may see; another territory's or a colleague's is not found."""
+    work_order = WorkOrder.objects.filter(id=work_order_id).first()
+    if work_order is None:
+        raise not_found("Work order")
+    return work_order
+
+
+def _live_work_order(service_request: ServiceRequest) -> WorkOrder | None:
+    """The request's work order that is not cancelled, if any (one at a time)."""
+    return (
+        WorkOrder.all_territories.filter(request=service_request)
+        .exclude(status=WorkOrderStatus.CANCELLED)
+        .first()
+    )
+
+
+def _set_work_order_fields(work_order: WorkOrder, fields: dict) -> None:
+    """Text, dates, choices and address parts, as given; other keys are ignored."""
+    for key in WORK_ORDER_TEXT_FIELDS + ASSET_ADDRESS_PARTS:
+        if key in fields:
+            setattr(work_order, key, (fields[key] or "").strip())
+    for key in WORK_ORDER_DATE_FIELDS:
+        if key in fields:
+            setattr(work_order, key, fields[key] or None)
+    for key, choices in WORK_ORDER_CHOICE_FIELDS.items():
+        if key in fields:
+            if fields[key] not in choices.values:
+                raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {fields[key]}.")
+            setattr(work_order, key, fields[key])
+    if not work_order.summary:
+        raise InvalidInputError(message="A work order needs a summary.")
+
+
+def _link_work_order_assets(work_order: WorkOrder, assets: list[Asset], actor_user_id) -> None:
+    """The work order's assets become exactly `assets`."""
+    keep = {asset.id for asset in assets}
+    work_order.work_order_assets.exclude(asset_id__in=keep).delete()
+    have = set(work_order.work_order_assets.values_list("asset_id", flat=True))
+    for asset in assets:
+        if asset.id not in have:
+            WorkOrderAsset.objects.create(
+                work_order=work_order, asset=asset, created_by_user_id=actor_user_id
+            )
+
+
+def _line_type(product: ProductCatalog) -> str:
+    """
+    SERVICE OR PART (the owner, 2026-12-03): the item decides -- a Service item
+    is a Service line, a Goods item a Part. Nothing the screen sends changes it.
+    """
+    return (
+        WorkOrderLineType.SERVICE
+        if product.item_type == ItemType.SERVICE
+        else WorkOrderLineType.PART
+    )
+
+
+#: An appointment that still holds its services: any but a cancelled one (a
+#: completed appointment did them).
+_HOLDING_APPOINTMENT = (
+    AppointmentStatus.SCHEDULED,
+    AppointmentStatus.IN_PROGRESS,
+    AppointmentStatus.COMPLETED,
+)
+_OPEN_APPOINTMENT = (AppointmentStatus.SCHEDULED, AppointmentStatus.IN_PROGRESS)
+
+
+def _holding_appointment(
+    line: WorkOrderItem, *, exclude: ServiceAppointment | None = None
+) -> ServiceAppointment | None:
+    """The appointment that holds this service line, if any (one at a time)."""
+    qs = ServiceAppointment.all_territories.filter(
+        lines__work_order_item=line, status__in=_HOLDING_APPOINTMENT
+    )
+    if exclude is not None and exclude.pk:
+        qs = qs.exclude(id=exclude.pk)
+    return qs.first()
+
+
+def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None:
+    """
+    The work order's SERVICES AND PARTS become exactly `items`. EVERY LINE IS AN
+    ITEM (the owner, 2026-12-03): one not in the list is added first (the line's
+    "+ Add new item"), so no line is typed by hand; the description is an
+    optional note. The item's name, base price and whether it is a service or a
+    part (`_line_type`) are the server's.
+
+    LINES KEEP WHO THEY ARE (service appointments, 2026-12-03): a line sent with
+    its `id` is changed in place, so a service booked on an appointment stays
+    booked through an edit. A line left out is removed -- refused while an
+    appointment holds it -- and a booked service keeps its item.
+    """
+    existing = {str(line.id): line for line in WorkOrderItem.all_territories.filter(
+        work_order=work_order
+    )}
+    kept: set[str] = set()
+    for index, item in enumerate(items or ()):
+        if not item.get("product_id"):
+            raise InvalidInputError(
+                message=f"Line {index + 1}: pick an item, or add it as a new item."
+            )
+        product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+        if product is None:
+            raise InvalidInputError(
+                message=f"Line {index + 1}: that item no longer exists. Pick it again.",
+            )
+        description = (item.get("description") or "").strip()
+        quantity = int(item.get("quantity") or 0)
+        if quantity < 1:
+            raise InvalidInputError(message=f"Line {index + 1}: the quantity is at least 1.")
+        line = existing.get(str(item.get("id") or ""))
+        if line is None:
+            line = WorkOrderItem(work_order=work_order, created_by_user_id=actor_user_id)
+        else:
+            kept.add(str(line.id))
+            if line.product_id != product.id:
+                holder = _holding_appointment(line)
+                if holder is not None:
+                    raise ConflictError(
+                        code="service_booked",
+                        message=f"Line {index + 1} ({line.item_name}) is on appointment "
+                        f"{holder.sa_no}, so its item cannot change. Take it off that "
+                        "appointment first.",
+                    )
+            line.updated_by_user_id = actor_user_id
+        line.product = product
+        line.item_name = product.name[:255]
+        line.description = description[:500]
+        line.hsn_code = (item.get("hsn") or product.hsn_code)[:20]
+        line.unit = (item.get("unit") or product.unit)[:20]
+        # The catalogue's price, whatever the screen sent.
+        line.locked_base_price = product.base_price
+        line.locked_margin = Decimal(str(item.get("margin") or 0))
+        line.locked_gst_rate = Decimal(
+            str(item.get("gst_rate") if item.get("gst_rate") is not None else 18)
+        )
+        line.quantity = quantity
+        line.line_type = _line_type(product)
+        line.save()
+    for line_id, line in existing.items():
+        if line_id in kept:
+            continue
+        holder = _holding_appointment(line)
+        if holder is not None:
+            raise ConflictError(
+                code="service_booked",
+                message=f"{line.item_name} is on appointment {holder.sa_no}. Take it off "
+                "that appointment before removing it.",
+            )
+        # Only cancelled appointments name it now; they let it go.
+        ServiceAppointmentLine.all_territories.filter(work_order_item=line).delete()
+        line.delete()
+
+
+def _move_request(service_request: ServiceRequest, to: str, *, actor_user_id, reason: str) -> None:
+    """
+    THE REQUEST FOLLOWS ITS WORK ORDER (the owner, 2026-12-02): moved by the
+    system, outside `REQUEST_MOVES` (a person cannot move a request that has a
+    live work order), and written to its history with why.
+    """
+    current = service_request.status
+    if current == to:
+        return
+    now = timezone.now()
+    service_request.status = to
+    service_request.completed_at = now if to == RequestStatus.COMPLETED else None
+    service_request.cancelled_at = None
+    service_request.cancel_reason = ""
+    service_request.history = [
+        *service_request.history,
+        _history_entry(actor_user_id=actor_user_id, to=to, from_=current, reason=reason),
+    ]
+    service_request.updated_by_user_id = actor_user_id
+    service_request.save()
+
+
+@tenant_atomic
+def create_work_order(
+    *,
+    territory_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    customer_id: uuid.UUID | str | None = None,
+    contact_id: uuid.UUID | str | None = None,
+    asset_ids=(),
+    items=(),
+    **fields,
+) -> WorkOrder:
+    """
+    New Work Order, DIRECTLY (no request): for the customer named, or the first
+    asset's. With no address given it takes the first asset's, else the
+    customer's shipping address.
+    """
+    assets = _request_assets(asset_ids)
+    customer, contact = _request_party(customer_id, contact_id, assets)
+    work_order = WorkOrder(
+        territory_id=territory_id,
+        customer=customer,
+        contact=contact,
+        created_by_user_id=actor_user_id,
+    )
+    if not any((fields.get(part) or "").strip() for part in ASSET_ADDRESS_PARTS):
+        if assets:
+            source = {part: getattr(assets[0], part) for part in ASSET_ADDRESS_PARTS}
+        else:
+            source = {part: getattr(customer, f"shipping_{part}") for part in ASSET_ADDRESS_PARTS}
+        for part, value in source.items():
+            setattr(work_order, part, value)
+    _set_work_order_fields(work_order, fields)
+    _assert_dates(work_order, before=None)
+    work_order.wo_no = next_number(WorkOrder, "wo_no", "WO", territory_id)
+    work_order.history = [_history_entry(actor_user_id=actor_user_id, to=WorkOrderStatus.NEW)]
+    work_order.save()
+    _link_work_order_assets(work_order, assets, actor_user_id)
+    _write_work_order_items(work_order, items, actor_user_id)
+    return work_order
+
+
+@tenant_atomic
+def convert_request_to_work_order(
+    *, request_id: uuid.UUID, actor_user_id: uuid.UUID, items=(), **fields
+) -> WorkOrder:
+    """
+    CONVERT TO WORK ORDER (the owner, 2026-12-02): a New work order copying the
+    request -- summary, description, type, priority, customer, contact, assets,
+    address and dates -- living where the request lives. Refused for a
+    completed or cancelled request, and while the request already has a live
+    work order (one at a time). The request becomes In Progress.
+
+    THROUGH THE NEW WORK ORDER FORM (the owner, 2026-12-04): the form opens
+    filled in from the request and sends what it holds, so `fields` (the New
+    Work Order fields) and `items` (its services & parts) override the copy --
+    a key not sent keeps the request's value. THE CUSTOMER IS LOCKED: a
+    `customer_id` other than the request's is refused (409 `customer_locked`);
+    the contact person and assets may change within that customer. The
+    request's own dates are not re-checked; a date changed here is.
+    """
+    service_request = (
+        ServiceRequest.objects.select_for_update().filter(id=request_id).first()
+    )
+    if service_request is None:
+        raise not_found("Request")
+    if service_request.status not in _OPEN_REQUEST:
+        raise ConflictError(
+            code="request_closed",
+            message=f"{service_request.request_no} is {service_request.get_status_display()}. "
+            "Take it back before converting it.",
+        )
+    existing = _live_work_order(service_request)
+    if existing is not None:
+        raise ConflictError(
+            code="request_has_work_order",
+            message=f"{service_request.request_no} already has work order {existing.wo_no}. "
+            "Cancel that one first.",
+        )
+    work_order = WorkOrder(
+        territory_id=service_request.territory_id,
+        request=service_request,
+        summary=service_request.summary,
+        description=service_request.description,
+        work_type=service_request.request_type,
+        priority=service_request.priority,
+        customer=service_request.customer,
+        contact=service_request.contact,
+        due_date=service_request.due_date,
+        preferred_date=service_request.preferred_date,
+        preferred_time=service_request.preferred_time,
+        created_by_user_id=actor_user_id,
+        **{part: getattr(service_request, part) for part in ASSET_ADDRESS_PARTS},
+    )
+    if "customer_id" in fields and str(fields.pop("customer_id")) != str(
+        service_request.customer_id
+    ):
+        raise ConflictError(
+            code="customer_locked",
+            message=f"A work order made from {service_request.request_no} is for its customer, "
+            f"{service_request.customer.name}.",
+        )
+    assets = [link.asset for link in service_request.request_assets.select_related("asset")]
+    if {"contact_id", "asset_ids"} & fields.keys():
+        if "asset_ids" in fields:
+            assets = _request_assets(fields.pop("asset_ids"))
+        customer, contact = _asset_party(
+            service_request.customer_id,
+            fields.pop("contact_id", service_request.contact_id),
+            missing="Choose the customer the work order is for.",
+        )
+        _assert_assets_belong(assets, customer, contact)
+        work_order.contact = contact
+    dates_before = _dates_of(work_order)
+    _set_work_order_fields(work_order, fields)
+    _assert_dates(work_order, before=dates_before)
+    work_order.wo_no = next_number(WorkOrder, "wo_no", "WO", service_request.territory_id)
+    work_order.history = [
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=WorkOrderStatus.NEW,
+            reason=f"Made from request {service_request.request_no}.",
+        )
+    ]
+    work_order.save()
+    _link_work_order_assets(work_order, assets, actor_user_id)
+    _write_work_order_items(work_order, items, actor_user_id)
+    _move_request(
+        service_request,
+        RequestStatus.IN_PROGRESS,
+        actor_user_id=actor_user_id,
+        reason=f"Work order {work_order.wo_no} made.",
+    )
+    return work_order
+
+
+@tenant_atomic
+def update_work_order(
+    *, work_order_id: uuid.UUID, actor_user_id: uuid.UUID, items=None, **fields
+) -> WorkOrder:
+    """
+    Edit an open work order (New or In Progress); a Completed or Cancelled one
+    is read only until it is taken back. Only the keys given change; a new
+    customer or asset list re-checks that the assets are the customer's. One
+    made from a request keeps the request's customer.
+    """
+    work_order = _get_work_order(work_order_id)
+    if work_order.status not in _OPEN_WORK_ORDER:
+        raise ConflictError(
+            code="work_order_closed",
+            message=f"{work_order.wo_no} is {work_order.get_status_display()}. "
+            "Take it back to change it.",
+        )
+    if work_order.request_id is not None and "customer_id" in fields and str(
+        fields["customer_id"]
+    ) != str(work_order.customer_id):
+        raise ConflictError(
+            code="customer_locked",
+            message=f"{work_order.wo_no} was made from request {work_order.request.request_no}, "
+            "so its customer cannot change.",
+        )
+    if {"customer_id", "contact_id", "asset_ids"} & fields.keys():
+        assets = (
+            _request_assets(fields.pop("asset_ids"))
+            if "asset_ids" in fields
+            else [link.asset for link in work_order.work_order_assets.select_related("asset")]
+        )
+        customer, contact = _asset_party(
+            fields.pop("customer_id", work_order.customer_id),
+            fields.pop("contact_id", work_order.contact_id),
+            missing="Choose the customer the work order is for.",
+        )
+        _assert_assets_belong(assets, customer, contact)
+        work_order.customer, work_order.contact = customer, contact
+        _link_work_order_assets(work_order, assets, actor_user_id)
+    dates_before = _dates_of(work_order)
+    _set_work_order_fields(work_order, fields)
+    _assert_dates(work_order, before=dates_before)
+    work_order.updated_by_user_id = actor_user_id
+    work_order.save()
+    if items is not None:
+        _write_work_order_items(work_order, items, actor_user_id)
+    return work_order
+
+
+@tenant_atomic
+def set_work_order_status(
+    *, work_order_id: uuid.UUID, actor_user_id: uuid.UUID, status: str, reason: str = ""
+) -> WorkOrder:
+    """
+    Move a work order along `WORK_ORDER_MOVES`, by hand. It is never STARTED by
+    hand -- its first appointment starting does that. Cancelling needs a
+    reason. Each move is written to its history;
+    taking one back clears when it finished. ITS REQUEST FOLLOWS: In Progress
+    while worked on, Completed with it, back to New when it is cancelled (and
+    In Progress again when it is taken back). Taking a cancelled one back is
+    refused while its request has another live work order.
+    """
+    work_order = _get_work_order(work_order_id)
+    current = work_order.status
+    if current == WorkOrderStatus.NEW and status == WorkOrderStatus.IN_PROGRESS:
+        raise ConflictError(
+            code="starts_with_appointment",
+            message=f"{work_order.wo_no} starts when its first appointment starts.",
+        )
+    if status not in WORK_ORDER_MOVES.get(current, frozenset()):
+        wanted = WorkOrderStatus(status).label if status in WorkOrderStatus.values else status
+        raise ConflictError(
+            code="invalid_status_move",
+            message=f"{work_order.wo_no} is {work_order.get_status_display()}; "
+            f"it cannot become {wanted}.",
+        )
+    reason = (reason or "").strip()
+    if status == WorkOrderStatus.CANCELLED and not reason:
+        raise InvalidInputError(message="Say why the work order is cancelled.")
+    if status in (WorkOrderStatus.COMPLETED, WorkOrderStatus.CANCELLED):
+        _assert_appointments_finished(work_order, completing=status == WorkOrderStatus.COMPLETED)
+    return _apply_work_order_move(
+        work_order, status, actor_user_id=actor_user_id, reason=reason
+    )
+
+
+def _open_appointment(work_order: WorkOrder) -> ServiceAppointment | None:
+    """The work order's first appointment still Scheduled or In Progress, if any."""
+    return (
+        ServiceAppointment.all_territories.filter(
+            work_order=work_order, status__in=_OPEN_APPOINTMENT
+        )
+        .order_by("scheduled_date", "start_time")
+        .first()
+    )
+
+
+def _services_not_done(work_order: WorkOrder) -> list[str]:
+    """The work order's SERVICE lines not done on a completed appointment, by name."""
+    return [
+        line.item_name
+        for line in WorkOrderItem.all_territories.filter(
+            work_order=work_order, line_type=WorkOrderLineType.SERVICE
+        ).exclude(appointment_lines__appointment__status=AppointmentStatus.COMPLETED)
+    ]
+
+
+def _all_services_done(work_order: WorkOrder) -> bool:
+    """
+    THE JOB IS DONE (the owner, 2026-12-03): it has services, none of its
+    appointments is open, and every service was done on a completed appointment.
+    """
+    has_services = WorkOrderItem.all_territories.filter(
+        work_order=work_order, line_type=WorkOrderLineType.SERVICE
+    ).exists()
+    return (
+        has_services
+        and _open_appointment(work_order) is None
+        and not _services_not_done(work_order)
+    )
+
+
+def _assert_appointments_finished(work_order: WorkOrder, *, completing: bool) -> None:
+    """
+    By hand, a work order is completed or cancelled only when no appointment
+    of it is still Scheduled or In Progress -- and completed only when every
+    service on it was done on a completed appointment. A work order with no
+    services is not held back. (It also COMPLETES BY ITSELF when its last
+    appointment does: `set_appointment_status()`, the owner, 2026-12-03.)
+    """
+    still_open = _open_appointment(work_order)
+    if still_open is not None:
+        raise ConflictError(
+            code="appointment_open",
+            message=f"Appointment {still_open.sa_no} is still "
+            f"{still_open.get_status_display()}. Complete or cancel it first.",
+        )
+    if not completing:
+        return
+    not_done = _services_not_done(work_order)
+    if not_done:
+        raise ConflictError(
+            code="services_not_done",
+            message="Not done on an appointment yet: " + ", ".join(not_done) + ".",
+        )
+
+
+def _apply_work_order_move(
+    work_order: WorkOrder, status: str, *, actor_user_id: uuid.UUID, reason: str = ""
+) -> WorkOrder:
+    """
+    The move itself, written to the work order's history; ITS REQUEST FOLLOWS.
+    Also made by the system: an appointment starting moves a New work order to
+    In Progress, whoever may see the work order.
+    """
+    current = work_order.status
+    service_request = None
+    if work_order.request_id is not None:
+        service_request = ServiceRequest.all_territories.select_for_update().get(
+            id=work_order.request_id
+        )
+        if current == WorkOrderStatus.CANCELLED:
+            other = _live_work_order(service_request)
+            if other is not None:
+                raise ConflictError(
+                    code="request_has_work_order",
+                    message=f"Request {service_request.request_no} has work order "
+                    f"{other.wo_no} now, so {work_order.wo_no} cannot be taken back.",
+                )
+    now = timezone.now()
+    work_order.status = status
+    work_order.completed_at = now if status == WorkOrderStatus.COMPLETED else None
+    work_order.cancelled_at = now if status == WorkOrderStatus.CANCELLED else None
+    work_order.cancel_reason = reason if status == WorkOrderStatus.CANCELLED else ""
+    work_order.history = [
+        *work_order.history,
+        _history_entry(actor_user_id=actor_user_id, to=status, from_=current, reason=reason),
+    ]
+    work_order.updated_by_user_id = actor_user_id
+    work_order.save()
+    if service_request is not None:
+        _move_request(
+            service_request,
+            _REQUEST_FOLLOWS[status],
+            actor_user_id=actor_user_id,
+            reason=f"Work order {work_order.wo_no}: {WorkOrderStatus(status).label}.",
+        )
+    return work_order
+
+
+@tenant_atomic
+def delete_work_order(*, work_order_id: uuid.UUID, actor_user_id: uuid.UUID) -> None:
+    """
+    Delete a New work order (made by mistake). Once work has started, cancel it
+    instead. One made from a request puts the request back to New.
+    """
+    work_order = _get_work_order(work_order_id)
+    if work_order.status != WorkOrderStatus.NEW:
+        raise ConflictError(
+            code="work_order_not_new",
+            message=f"{work_order.wo_no} is {work_order.get_status_display()}. "
+            "Cancel it instead of deleting it.",
+        )
+    if ServiceAppointment.all_territories.filter(work_order=work_order).exists():
+        raise ConflictError(
+            code="work_order_has_appointments",
+            message=f"{work_order.wo_no} has appointments. Cancel it instead of deleting it.",
+        )
+    service_request = work_order.request
+    wo_no = work_order.wo_no
+    work_order.delete()
+    if service_request is not None and _live_work_order(service_request) is None:
+        _move_request(
+            service_request,
+            RequestStatus.NEW,
+            actor_user_id=actor_user_id,
+            reason=f"Work order {wo_no} deleted.",
+        )
+
+
+# ============================================================================
+# Service appointments (the owner, 2026-12-03)
+# ============================================================================
+
+#: THE ALLOWED MOVES. A finished appointment can be taken back: Completed ->
+#: In Progress, Cancelled -> Scheduled (if its services are still free).
+APPOINTMENT_MOVES: dict[str, frozenset[str]] = {
+    AppointmentStatus.SCHEDULED: frozenset(
+        {AppointmentStatus.IN_PROGRESS, AppointmentStatus.CANCELLED}
+    ),
+    AppointmentStatus.IN_PROGRESS: frozenset(
+        {AppointmentStatus.COMPLETED, AppointmentStatus.CANCELLED}
+    ),
+    AppointmentStatus.COMPLETED: frozenset({AppointmentStatus.IN_PROGRESS}),
+    AppointmentStatus.CANCELLED: frozenset({AppointmentStatus.SCHEDULED}),
+}
+
+_WHEN = ("scheduled_date", "start_time", "end_time")
+
+
+def _get_appointment(appointment_id: uuid.UUID | str) -> ServiceAppointment:
+    """An appointment the person may see (theirs, their technician's, or below them)."""
+    appointment = ServiceAppointment.objects.filter(id=appointment_id).first()
+    if appointment is None:
+        raise not_found("Appointment")
+    return appointment
+
+
+def _lock_work_order(work_order_id) -> WorkOrder:
+    """
+    The appointment's work order, locked, so two appointments cannot book the
+    same service at once. `all_territories`: a branch technician may not see a
+    dealer's work order, yet works on its appointment.
+    """
+    return WorkOrder.all_territories.select_for_update().get(id=work_order_id)
+
+
+def _assert_work_order_open(work_order: WorkOrder) -> None:
+    if work_order.status not in _OPEN_WORK_ORDER:
+        raise ConflictError(
+            code="work_order_closed",
+            message=f"{work_order.wo_no} is {work_order.get_status_display()}. "
+            "Appointments are for open work orders only.",
+        )
+
+
+def _technician_home(*, organization, work_order: WorkOrder, technician_user_id) -> uuid.UUID:
+    """
+    WHO MAY GO (the owner, 2026-12-03): somebody with DMS placed at the work
+    order's territory OR ANYWHERE UNDER IT -- never above, never another
+    branch of the tree. Their place there is where the appointment is filed.
+    """
+    home = None
+    if technician_user_id:
+        try:
+            user_id = uuid.UUID(str(technician_user_id))
+        except ValueError:
+            user_id = None
+        if user_id is not None:
+            home = dms_place_within(
+                organization=organization, territory_id=work_order.territory_id, user_id=user_id
+            )
+    if home is None:
+        raise InvalidInputError(
+            "Choose the technician.",
+            field_errors=[
+                FieldError(
+                    field="technician_user_id",
+                    code="not_assignable",
+                    detail="Choose someone with DMS who is placed at the work order's "
+                    "territory or under it.",
+                )
+            ],
+        )
+    return home
+
+
+def _appointment_home(*, organization, work_order: WorkOrder, technician_user_id) -> uuid.UUID:
+    """
+    WHERE AN APPOINTMENT IS FILED: at its technician's place (`_technician_home`),
+    or -- UNASSIGNED (the owner, 2026-12-07) -- at its work order's territory.
+    """
+    if not technician_user_id:
+        return work_order.territory_id
+    return _technician_home(
+        organization=organization, work_order=work_order, technician_user_id=technician_user_id
+    )
+
+
+def _set_when(appointment: ServiceAppointment, fields: dict, *, before) -> str:
+    """
+    THE DATE AND TIMES: all three needed; it ends after it starts; a date set
+    or changed now is not in the past (India's today), one left alone is kept.
+    Answers how it was before, for the history, when it changed.
+    """
+    was = "" if before is None else _when_words(*before)
+    for key in _WHEN:
+        if key in fields:
+            setattr(appointment, key, fields[key] or None)
+    if not all(getattr(appointment, key) for key in _WHEN):
+        raise InvalidInputError(message="Choose the date, the start time and the end time.")
+    if appointment.end_time <= appointment.start_time:
+        raise InvalidInputError(message="The appointment ends after it starts.")
+    if (before is None or before[0] != appointment.scheduled_date) and (
+        appointment.scheduled_date < quote_today()
+    ):
+        raise InvalidInputError(message="The appointment date cannot be in the past.")
+    now = _when_words(appointment.scheduled_date, appointment.start_time, appointment.end_time)
+    return was if was and was != now else ""
+
+
+def _when_words(day, start, end) -> str:
+    return f"{day:%d %b %Y} {start:%H:%M}-{end:%H:%M}"
+
+
+def _book_services(
+    appointment: ServiceAppointment, work_order: WorkOrder, line_ids, actor_user_id
+) -> None:
+    """
+    The appointment's services become exactly `line_ids`: at least one; each a
+    SERVICE line of this work order (never a part); none held by another
+    appointment (one at a time -- a cancelled one lets go).
+    """
+    wanted: list[str] = []
+    for raw in line_ids or ():
+        try:
+            line_id = str(uuid.UUID(str(raw)))
+        except ValueError as error:
+            raise InvalidInputError(message="That service is not on the work order.") from error
+        if line_id not in wanted:
+            wanted.append(line_id)
+    if not wanted:
+        raise InvalidInputError(message="Pick at least one of the work order's services.")
+    lines = {
+        str(line.id): line
+        for line in WorkOrderItem.all_territories.filter(work_order=work_order, id__in=wanted)
+    }
+    for line_id in wanted:
+        line = lines.get(line_id)
+        if line is None:
+            raise InvalidInputError(message=f"That service is not on {work_order.wo_no}.")
+        if line.line_type != WorkOrderLineType.SERVICE:
+            raise InvalidInputError(
+                message=f"{line.item_name} is a part. An appointment takes services only."
+            )
+        holder = _holding_appointment(line, exclude=appointment)
+        if holder is not None:
+            raise ConflictError(
+                code="service_booked",
+                message=f"{line.item_name} is already on appointment {holder.sa_no}.",
+            )
+    ServiceAppointmentLine.all_territories.filter(appointment=appointment).exclude(
+        work_order_item_id__in=wanted
+    ).delete()
+    have = {
+        str(item_id)
+        for item_id in ServiceAppointmentLine.all_territories.filter(
+            appointment=appointment
+        ).values_list("work_order_item_id", flat=True)
+    }
+    for line_id in wanted:
+        if line_id not in have:
+            ServiceAppointmentLine(
+                appointment=appointment,
+                work_order_item=lines[line_id],
+                created_by_user_id=actor_user_id,
+            ).save()
+
+
+@tenant_atomic
+def create_appointment(
+    *,
+    organization,
+    work_order_id: uuid.UUID | str,
+    actor_user_id: uuid.UUID,
+    technician_user_id=None,
+    line_ids=(),
+    notes: str = "",
+    **when,
+) -> ServiceAppointment:
+    """
+    New appointment for an OPEN work order the person may see: one technician
+    (placed at the work order's territory or under it) OR NONE YET (the owner,
+    2026-12-07: assigned later), a date, a start and an end time, and some of
+    the work order's free service lines. Filed at the technician's place, or
+    at the work order's territory while unassigned; numbered
+    SA/<code>/<FY>/<NNNN> there.
+    """
+    work_order = _lock_work_order(_get_work_order(work_order_id).id)
+    _assert_work_order_open(work_order)
+    home = _appointment_home(
+        organization=organization, work_order=work_order, technician_user_id=technician_user_id
+    )
+    appointment = ServiceAppointment(
+        work_order=work_order,
+        territory_id=home,
+        technician_user_id=technician_user_id or None,
+        notes=(notes or "").strip(),
+        created_by_user_id=actor_user_id,
+    )
+    _set_when(appointment, when, before=None)
+    appointment.sa_no = next_number(ServiceAppointment, "sa_no", "SA", home)
+    appointment.history = [
+        _history_entry(actor_user_id=actor_user_id, to=AppointmentStatus.SCHEDULED)
+    ]
+    appointment.save()
+    _book_services(appointment, work_order, line_ids, actor_user_id)
+    return appointment
+
+
+@tenant_atomic
+def update_appointment(
+    *, organization, appointment_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+) -> ServiceAppointment:
+    """
+    Edit an open appointment (Scheduled or In Progress) of an open work order:
+    date and times (a change is written to its history as a reschedule), the
+    technician (who moves it to their place; None UNASSIGNS a Scheduled one,
+    back to the work order's territory -- one in progress keeps somebody),
+    notes, and its services (`line_ids`). Only the keys given change.
+    """
+    appointment = _get_appointment(appointment_id)
+    if appointment.status not in _OPEN_APPOINTMENT:
+        raise ConflictError(
+            code="appointment_closed",
+            message=f"{appointment.sa_no} is {appointment.get_status_display()}. "
+            "Take it back to change it.",
+        )
+    work_order = _lock_work_order(appointment.work_order_id)
+    _assert_work_order_open(work_order)
+    if "technician_user_id" in fields and str(fields["technician_user_id"] or None) != str(
+        appointment.technician_user_id
+    ):
+        if not fields["technician_user_id"] and appointment.status != AppointmentStatus.SCHEDULED:
+            raise ConflictError(
+                code="appointment_needs_technician",
+                message=f"{appointment.sa_no} is {appointment.get_status_display()}; "
+                "it keeps a technician.",
+            )
+        appointment.territory_id = _appointment_home(
+            organization=organization,
+            work_order=work_order,
+            technician_user_id=fields["technician_user_id"],
+        )
+        appointment.technician_user_id = fields["technician_user_id"] or None
+    rescheduled_from = _set_when(
+        appointment,
+        fields,
+        before=(appointment.scheduled_date, appointment.start_time, appointment.end_time),
+    )
+    if "notes" in fields:
+        appointment.notes = (fields["notes"] or "").strip()
+    if rescheduled_from:
+        appointment.history = [
+            *appointment.history,
+            _history_entry(
+                actor_user_id=actor_user_id,
+                to=appointment.status,
+                from_=appointment.status,
+                reason=f"Rescheduled from {rescheduled_from}.",
+            ),
+        ]
+    appointment.updated_by_user_id = actor_user_id
+    appointment.save()
+    # Its services live where it lives.
+    ServiceAppointmentLine.all_territories.filter(appointment=appointment).update(
+        territory_id=appointment.territory_id
+    )
+    if "line_ids" in fields:
+        _book_services(appointment, work_order, fields["line_ids"], actor_user_id)
+    return appointment
+
+
+@tenant_atomic
+def set_appointment_status(
+    *,
+    appointment_id: uuid.UUID | str,
+    actor_user_id: uuid.UUID,
+    status: str,
+    reason: str = "",
+) -> ServiceAppointment:
+    """
+    Move an appointment along `APPOINTMENT_MOVES`, only while its work order is
+    open. Cancelling needs a reason and frees its services; taking a cancelled
+    one back needs them still free. THE WORK ORDER FOLLOWS (its request with it):
+
+    - STARTING one moves a New work order to In Progress;
+    - COMPLETING the last one -- every service done on a completed appointment,
+      none still open -- COMPLETES the work order (the owner, 2026-12-03);
+    - TAKING a completed one BACK reopens a completed work order (the job is
+      not done after all) -- the one move allowed on a closed work order.
+    """
+    appointment = _get_appointment(appointment_id)
+    current = appointment.status
+    if status not in APPOINTMENT_MOVES.get(current, frozenset()):
+        wanted = (
+            AppointmentStatus(status).label if status in AppointmentStatus.values else status
+        )
+        raise ConflictError(
+            code="invalid_status_move",
+            message=f"{appointment.sa_no} is {appointment.get_status_display()}; "
+            f"it cannot become {wanted}.",
+        )
+    reason = (reason or "").strip()
+    if status == AppointmentStatus.CANCELLED and not reason:
+        raise InvalidInputError(message="Say why the appointment is cancelled.")
+    # UNASSIGNED (2026-12-07): nobody can start a visit nobody is going on.
+    if status == AppointmentStatus.IN_PROGRESS and not appointment.technician_user_id:
+        raise ConflictError(
+            code="appointment_unassigned",
+            message=f"{appointment.sa_no} has no technician yet. Assign one to start it.",
+        )
+    work_order = _lock_work_order(appointment.work_order_id)
+    reopening_the_job = (
+        current == AppointmentStatus.COMPLETED
+        and status == AppointmentStatus.IN_PROGRESS
+        and work_order.status == WorkOrderStatus.COMPLETED
+    )
+    if not reopening_the_job:
+        _assert_work_order_open(work_order)
+    if current == AppointmentStatus.CANCELLED:
+        for link in ServiceAppointmentLine.all_territories.filter(
+            appointment=appointment
+        ).select_related("work_order_item"):
+            holder = _holding_appointment(link.work_order_item, exclude=appointment)
+            if holder is not None:
+                raise ConflictError(
+                    code="service_booked",
+                    message=f"{link.work_order_item.item_name} is on appointment "
+                    f"{holder.sa_no} now, so {appointment.sa_no} cannot be taken back.",
+                )
+    now = timezone.now()
+    appointment.status = status
+    if status == AppointmentStatus.IN_PROGRESS and appointment.started_at is None:
+        appointment.started_at = now
+    if status == AppointmentStatus.SCHEDULED:
+        appointment.started_at = None
+    appointment.completed_at = now if status == AppointmentStatus.COMPLETED else None
+    appointment.cancelled_at = now if status == AppointmentStatus.CANCELLED else None
+    appointment.cancel_reason = reason if status == AppointmentStatus.CANCELLED else ""
+    appointment.history = [
+        *appointment.history,
+        _history_entry(actor_user_id=actor_user_id, to=status, from_=current, reason=reason),
+    ]
+    appointment.updated_by_user_id = actor_user_id
+    appointment.save()
+    if status == AppointmentStatus.IN_PROGRESS and work_order.status == WorkOrderStatus.NEW:
+        _apply_work_order_move(
+            work_order,
+            WorkOrderStatus.IN_PROGRESS,
+            actor_user_id=actor_user_id,
+            reason=f"Appointment {appointment.sa_no} started.",
+        )
+    elif (
+        status == AppointmentStatus.COMPLETED
+        and work_order.status == WorkOrderStatus.IN_PROGRESS
+        and _all_services_done(work_order)
+    ):
+        _apply_work_order_move(
+            work_order,
+            WorkOrderStatus.COMPLETED,
+            actor_user_id=actor_user_id,
+            reason=f"All services done; appointment {appointment.sa_no} completed.",
+        )
+    elif reopening_the_job:
+        _apply_work_order_move(
+            work_order,
+            WorkOrderStatus.IN_PROGRESS,
+            actor_user_id=actor_user_id,
+            reason=f"Appointment {appointment.sa_no} reopened.",
+        )
+    return appointment
+
+
+@tenant_atomic
+def delete_appointment(*, appointment_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> None:
+    """Delete a Scheduled appointment (made by mistake); once started, cancel it instead."""
+    appointment = _get_appointment(appointment_id)
+    if appointment.status != AppointmentStatus.SCHEDULED:
+        raise ConflictError(
+            code="appointment_not_scheduled",
+            message=f"{appointment.sa_no} is {appointment.get_status_display()}. "
+            "Cancel it instead of deleting it.",
+        )
+    appointment.delete()
+
+# ============================================================================
+# AMC plans -- THE CONTRACT ONLY (the owner, 2026-12-04; split 2026-12-07)
+# ============================================================================
+
+
+def add_months(day: datetime.date, months: int) -> datetime.date:
+    """`day` moved on by whole months, clamped to the month's end (31 Jan + 1 = 28/29 Feb)."""
+    index = day.month - 1 + months
+    year, month = day.year + index // 12, index % 12 + 1
+    last = calendar.monthrange(year, month)[1]
+    return day.replace(year=year, month=month, day=min(day.day, last))
+
+
+def amc_end_date(start: datetime.date, tenure_months: int) -> datetime.date:
+    """
+    THE LAST DAY OF THE AMC (the owner, 2026-12-04): the day before the same
+    date `tenure_months` later -- 4 Dec 2026 for 1 year ends 3 Dec 2027. When
+    that date does not exist (31 Jan + 3 months), the contract runs to the end
+    of the shorter month (30 Apr).
+    """
+    index = start.month - 1 + tenure_months
+    year, month = start.year + index // 12, index % 12 + 1
+    last = calendar.monthrange(year, month)[1]
+    if start.day > last:
+        return datetime.date(year, month, last)
+    return datetime.date(year, month, start.day) - datetime.timedelta(days=1)
+
+
+def amc_visit_dates(
+    start: datetime.date, end: datetime.date, frequency: str
+) -> list[datetime.date]:
+    """
+    Kept for SCHEDULED MAINTENANCE (the split, 2026-12-07), which owns the visits.
+    THE PLANNED VISITS (the owner, 2026-12-04): the first on the start date, then
+    one every `frequency` months while still inside the period (both ends
+    included). Each date is counted FROM THE START, so a day clamped in a short
+    month does not drift (31 Jan, 28 Feb, 31 Mar -- not 28 Mar).
+    """
+    step = AMC_FREQUENCY_MONTHS[frequency]
+    dates = []
+    while (due := add_months(start, step * len(dates))) <= end:
+        dates.append(due)
+    return dates
+
+
+def amc_plan_state(plan: AmcPlan, today: datetime.date | None = None) -> str:
+    """
+    What lists show (2026-12-04), worked out, never stored: CANCELLED; else
+    UPCOMING before its start, EXPIRED after its end, ACTIVE in between -- on
+    India's date, as a quote's validity is.
+    """
+    if plan.status == AmcPlanStatus.CANCELLED:
+        return "CANCELLED"
+    today = today or quote_today()
+    if today < plan.start_date:
+        return "UPCOMING"
+    if today > plan.end_date:
+        return "EXPIRED"
+    return "ACTIVE"
+
+
+def _get_amc_plan(plan_id: uuid.UUID | str) -> AmcPlan:
+    """A plan the person may see; another territory's or a colleague's is not found."""
+    plan = AmcPlan.objects.filter(id=plan_id).first()
+    if plan is None:
+        raise not_found("AMC plan")
+    return plan
+
+
+def _amc_assets(customer: Customer, asset_ids) -> list[Asset]:
+    """
+    ONE OR MORE OF THE CUSTOMER'S ACTIVE ASSETS (the owner: several per plan).
+    Their rows are locked first, so two plans saved at once for one machine
+    queue up and the second sees the first (`_assert_no_double_cover`).
+    """
+    ids = [str(a) for a in asset_ids or ()]
+    if not ids:
+        raise InvalidInputError(message="Pick the assets the AMC covers (at least one).")
+    list(Asset.all_territories.select_for_update().filter(id__in=ids).values_list("id", flat=True))
+    assets = _request_assets(ids)
+    _assert_assets_belong(assets, customer, None)
+    return assets
+
+
+def _assert_no_double_cover(
+    assets: list[Asset],
+    start: datetime.date,
+    end: datetime.date,
+    *,
+    exclude_plan_id: uuid.UUID | None = None,
+) -> None:
+    """
+    NO DOUBLE COVER (the owner, 2026-12-04): an asset is in at most one live
+    (not cancelled) plan on any day. Checked across EVERY plan
+    (`all_territories`), seen or not -- but a plan the person may not see is
+    not named.
+    """
+    clash = (
+        AmcPlanAsset.all_territories.filter(
+            asset__in=assets,
+            plan__status=AmcPlanStatus.ACTIVE,
+            plan__start_date__lte=end,
+            plan__end_date__gte=start,
+        )
+        .exclude(plan_id=exclude_plan_id)
+        .select_related("plan", "asset")
+        .first()
+    )
+    if clash is None:
+        return
+    seen = AmcPlan.objects.filter(id=clash.plan_id).exists()
+    which = (
+        f"AMC plan {clash.plan.amc_no} "
+        f"({clash.plan.start_date:%d %b %Y} to {clash.plan.end_date:%d %b %Y})"
+        if seen
+        else "another AMC plan"
+    )
+    raise ConflictError(
+        code="asset_already_under_amc",
+        message=f"{clash.asset.name} is already under {which} for part of that period. "
+        "A renewal starts after the old plan ends.",
+    )
+
+
+def _set_amc_fields(plan: AmcPlan, fields: dict) -> None:
+    """
+    Start, tenure and notes, as given. THE END DATE IS NEVER
+    TAKEN FROM THE CALLER (the owner, 2026-12-04): it is worked out from the
+    start and the tenure (`amc_end_date()`); an `end_date` sent is ignored.
+    The type is `_set_amc_type()`'s.
+    """
+    if "tenure_months" in fields:
+        if fields["tenure_months"] not in AmcTenure.values:
+            raise InvalidInputError(message=f"Unknown tenure months: {fields['tenure_months']}.")
+        plan.tenure_months = fields["tenure_months"]
+    if "start_date" in fields:
+        plan.start_date = fields["start_date"] or None
+    if "notes" in fields:
+        plan.notes = (fields["notes"] or "").strip()
+    if not plan.start_date:
+        raise InvalidInputError(message="Give the AMC's start date.")
+    plan.end_date = amc_end_date(plan.start_date, plan.tenure_months)
+
+
+def _clean_clauses(clauses) -> list[str]:
+    """Clauses as sent: each stripped, empty ones dropped, in the order given."""
+    return [text for text in ((c or "").strip() for c in clauses or ()) if text]
+
+
+def _write_plan_clauses(plan: AmcPlan, clauses: list[str], actor_user_id) -> None:
+    """The plan's clauses become exactly these, in this order."""
+    AmcPlanClause.all_territories.filter(plan=plan).delete()
+    for position, text in enumerate(clauses, start=1):
+        AmcPlanClause.objects.create(
+            plan=plan, text=text, position=position, created_by_user_id=actor_user_id
+        )
+
+
+def _set_amc_type(plan: AmcPlan, plan_type_id) -> bool:
+    """
+    THE PLAN'S TYPE (the organisation's own, 2026-12-07): an ACTIVE type when
+    picked; a plan may keep an inactive one it already has. Says whether it
+    changed (a new type brings its clauses unless clauses are sent).
+    """
+    if not plan_type_id:
+        raise InvalidInputError(message="Choose the AMC type.")
+    if plan.plan_type_id and str(plan.plan_type_id) == str(plan_type_id):
+        return False
+    plan_type = AmcPlanType.objects.filter(id=plan_type_id).first()
+    if plan_type is None:
+        raise InvalidInputError(message="That AMC type no longer exists. Pick it again.")
+    if not plan_type.is_active:
+        raise InvalidInputError(message=f"The AMC type {plan_type.name} is inactive.")
+    plan.plan_type = plan_type
+    return True
+
+
+def _type_clauses(plan_type: AmcPlanType) -> list[str]:
+    return list(plan_type.clauses.order_by("position", "created_at").values_list("text", flat=True))
+
+
+@tenant_atomic
+def create_amc_plan(
+    *,
+    territory_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    customer_id: uuid.UUID | str | None = None,
+    asset_ids=(),
+    plan_type_id: uuid.UUID | str | None = None,
+    clauses=None,
+    **fields,
+) -> AmcPlan:
+    """
+    NEW AMC PLAN -- THE CONTRACT (the owner, 2026-12-04; split 2026-12-07): a
+    customer, one or more of its active assets, the type, the period (a start
+    date and a tenure; the end worked out), notes. The period may start in the
+    past (a contract signed before it is entered). Refused while any of the
+    assets is under another live plan for part of the period. How often each
+    asset is serviced is SCHEDULED MAINTENANCE's.
+    """
+    customer, _ = _asset_party(customer_id, None, missing="Choose the customer the AMC is with.")
+    assets = _amc_assets(customer, asset_ids)
+    plan = AmcPlan(territory_id=territory_id, customer=customer, created_by_user_id=actor_user_id)
+    _set_amc_type(plan, plan_type_id)
+    _set_amc_fields(plan, fields)
+    _assert_no_double_cover(assets, plan.start_date, plan.end_date)
+    plan.amc_no = next_number(AmcPlan, "amc_no", "AMC", territory_id)
+    plan.history = [_history_entry(actor_user_id=actor_user_id, to=AmcPlanStatus.ACTIVE)]
+    plan.save()
+    for asset in assets:
+        AmcPlanAsset.objects.create(plan=plan, asset=asset, created_by_user_id=actor_user_id)
+    # THE TYPE'S CLAUSES ARE COPIED ONTO THE PLAN (2026-12-07), unless the form
+    # sent its own (edited from them).
+    _write_plan_clauses(
+        plan,
+        _clean_clauses(clauses) if clauses is not None else _type_clauses(plan.plan_type),
+        actor_user_id,
+    )
+    return plan
+
+
+def _assert_schedules_still_fit(plan: AmcPlan, assets: list[Asset]) -> None:
+    """
+    A PLAN'S EDIT MAY NOT PULL THE GROUND FROM UNDER ITS SCHEDULES (Scheduled
+    Maintenance, 2026-12-07):
+    - an asset is not taken off the plan while a schedule (any, cancelled too)
+      is for it -- named;
+    - the period may not move so that an Active schedule's first visit falls
+      outside it -- named. Otherwise its dates are simply worked out again.
+    """
+    keep = {asset.id for asset in assets}
+    schedules = MaintenanceSchedule.all_territories.filter(plan=plan).select_related("asset")
+    for schedule in schedules:
+        if schedule.asset_id not in keep:
+            raise ConflictError(
+                code="asset_on_schedule",
+                message=f"{schedule.sm_no} services {schedule.asset.name}, so it cannot be "
+                f"taken off {plan.amc_no}.",
+            )
+        if schedule.status == MaintenanceScheduleStatus.ACTIVE and not (
+            plan.start_date <= schedule.first_visit_date <= plan.end_date
+        ):
+            raise ConflictError(
+                code="schedule_outside_period",
+                message=f"{schedule.sm_no}'s first visit ({schedule.first_visit_date:%d %b %Y}) "
+                "would fall outside the new period. Change that schedule first.",
+            )
+
+
+@tenant_atomic
+def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields) -> AmcPlan:
+    """
+    Edit a live plan; a cancelled one is read only until restored. Only the keys
+    given change. THE CUSTOMER IS FIXED once the plan is made (409
+    `customer_locked`). A new period or asset list re-checks double cover.
+    """
+    plan = _get_amc_plan(plan_id)
+    if plan.status == AmcPlanStatus.CANCELLED:
+        raise ConflictError(
+            code="amc_plan_cancelled",
+            message=f"{plan.amc_no} is cancelled. Restore it to change it.",
+        )
+    if "customer_id" in fields and str(fields.pop("customer_id")) != str(plan.customer_id):
+        raise ConflictError(
+            code="customer_locked",
+            message=f"{plan.amc_no} is with {plan.customer.name}; its customer cannot change.",
+        )
+    type_changed = (
+        _set_amc_type(plan, fields["plan_type_id"]) if "plan_type_id" in fields else False
+    )
+    _set_amc_fields(plan, fields)
+    if "asset_ids" in fields:
+        assets = _amc_assets(plan.customer, fields["asset_ids"])
+    else:
+        assets = [link.asset for link in plan.plan_assets.select_related("asset")]
+    _assert_no_double_cover(assets, plan.start_date, plan.end_date, exclude_plan_id=plan.id)
+    _assert_schedules_still_fit(plan, assets)
+    plan.updated_by_user_id = actor_user_id
+    plan.save()
+    if "asset_ids" in fields:
+        keep = {asset.id for asset in assets}
+        plan.plan_assets.exclude(asset_id__in=keep).delete()
+        have = set(plan.plan_assets.values_list("asset_id", flat=True))
+        for asset in assets:
+            if asset.id not in have:
+                AmcPlanAsset.objects.create(
+                    plan=plan, asset=asset, created_by_user_id=actor_user_id
+                )
+    # Clauses sent replace the plan's; a NEW TYPE with none sent brings its own.
+    if fields.get("clauses") is not None:
+        _write_plan_clauses(plan, _clean_clauses(fields["clauses"]), actor_user_id)
+    elif type_changed:
+        _write_plan_clauses(plan, _type_clauses(plan.plan_type), actor_user_id)
+    return plan
+
+
+@tenant_atomic
+def cancel_amc_plan(
+    *, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, reason: str = ""
+) -> AmcPlan:
+    """Cancel a live plan, with a reason. Its assets are then free for another plan."""
+    plan = _get_amc_plan(plan_id)
+    if plan.status == AmcPlanStatus.CANCELLED:
+        raise ConflictError(
+            code="amc_plan_cancelled", message=f"{plan.amc_no} is already cancelled."
+        )
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the AMC plan is cancelled.")
+    plan.status = AmcPlanStatus.CANCELLED
+    plan.cancelled_at = timezone.now()
+    plan.cancel_reason = reason
+    plan.history = [
+        *plan.history,
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=AmcPlanStatus.CANCELLED,
+            from_=AmcPlanStatus.ACTIVE,
+            reason=reason,
+        ),
+    ]
+    plan.updated_by_user_id = actor_user_id
+    plan.save()
+    return plan
+
+
+@tenant_atomic
+def restore_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> AmcPlan:
+    """Take a cancelled plan back -- refused if another plan now covers one of its assets."""
+    plan = _get_amc_plan(plan_id)
+    if plan.status != AmcPlanStatus.CANCELLED:
+        raise ConflictError(code="amc_plan_not_cancelled", message=f"{plan.amc_no} is live.")
+    assets = list(
+        Asset.all_territories.select_for_update().filter(amc_plan_links__plan=plan)
+    )
+    _assert_no_double_cover(assets, plan.start_date, plan.end_date, exclude_plan_id=plan.id)
+    plan.status = AmcPlanStatus.ACTIVE
+    plan.cancelled_at = None
+    plan.cancel_reason = ""
+    plan.history = [
+        *plan.history,
+        _history_entry(
+            actor_user_id=actor_user_id, to=AmcPlanStatus.ACTIVE, from_=AmcPlanStatus.CANCELLED
+        ),
+    ]
+    plan.updated_by_user_id = actor_user_id
+    plan.save()
+    return plan
+
+
+@tenant_atomic
+def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
+    """
+    Delete a plan made by mistake -- refused while a schedule hangs off it, any
+    schedule, cancelled too (Scheduled Maintenance, 2026-12-07): cancel the
+    plan instead.
+    """
+    plan = _get_amc_plan(plan_id)
+    if MaintenanceSchedule.all_territories.filter(plan=plan).exists():
+        raise ConflictError(
+            code="amc_plan_has_schedules",
+            message=f"{plan.amc_no} has scheduled maintenance. Cancel the plan instead of "
+            "deleting it.",
+        )
+    plan.delete()
+
+
+# ============================================================================
+# AMC types -- the organisation's own (DMS settings -> Masters, 2026-12-07)
+# ============================================================================
+
+
+def _get_amc_type(type_id: uuid.UUID | str) -> AmcPlanType:
+    plan_type = AmcPlanType.objects.filter(id=type_id).first()
+    if plan_type is None:
+        raise not_found("AMC type")
+    return plan_type
+
+
+def _set_amc_type_fields(plan_type: AmcPlanType, fields: dict) -> None:
+    """Name (required, unique in the organisation), description, covers parts."""
+    if "name" in fields:
+        plan_type.name = (fields["name"] or "").strip()[:100]
+    if "description" in fields:
+        plan_type.description = (fields["description"] or "").strip()[:255]
+    if "covers_parts" in fields:
+        plan_type.covers_parts = bool(fields["covers_parts"])
+    if not plan_type.name:
+        raise InvalidInputError(message="Give the AMC type a name.")
+    taken = AmcPlanType.objects.filter(name__iexact=plan_type.name).exclude(id=plan_type.id)
+    if taken.exists():
+        raise ConflictError(
+            code="amc_type_name_taken",
+            message=f"There is already an AMC type called {plan_type.name}.",
+        )
+
+
+def _write_type_clauses(plan_type: AmcPlanType, clauses: list[str], actor_user_id) -> None:
+    """The type's clauses become exactly these, in this order. Plans keep their own copies."""
+    AmcPlanTypeClause.objects.filter(plan_type=plan_type).delete()
+    for position, text in enumerate(clauses, start=1):
+        AmcPlanTypeClause.objects.create(
+            plan_type=plan_type, text=text, position=position, created_by_user_id=actor_user_id
+        )
+
+
+@tenant_atomic
+def create_amc_type(*, actor_user_id: uuid.UUID, clauses=(), **fields) -> AmcPlanType:
+    """
+    NEW AMC TYPE (the owner, 2026-12-07): a name, a description, whether it
+    covers parts, and its clauses in order. Documents are added to it after.
+    """
+    plan_type = AmcPlanType(created_by_user_id=actor_user_id)
+    _set_amc_type_fields(plan_type, fields)
+    plan_type.save()
+    _write_type_clauses(plan_type, _clean_clauses(clauses), actor_user_id)
+    return plan_type
+
+
+@tenant_atomic
+def update_amc_type(
+    *, type_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+) -> AmcPlanType:
+    """
+    Edit a type; only the keys given change. `clauses` replaces its list --
+    PLANS ALREADY MADE KEEP THE CLAUSES THEY WERE MADE WITH. `is_active` makes
+    it offered (or not) on new plans; plans already on it keep it.
+    """
+    plan_type = _get_amc_type(type_id)
+    _set_amc_type_fields(plan_type, fields)
+    if "is_active" in fields:
+        plan_type.is_active = bool(fields["is_active"])
+    plan_type.updated_by_user_id = actor_user_id
+    plan_type.save()
+    if fields.get("clauses") is not None:
+        _write_type_clauses(plan_type, _clean_clauses(fields["clauses"]), actor_user_id)
+    return plan_type
+
+
+@tenant_atomic
+def delete_amc_type(*, type_id: uuid.UUID | str) -> None:
+    """
+    Delete a type made by mistake -- refused while ANY plan is on it (every
+    territory's, seen or not): make it inactive instead.
+    """
+    plan_type = _get_amc_type(type_id)
+    in_use = AmcPlan.all_territories.filter(plan_type=plan_type).count()
+    if in_use:
+        raise ConflictError(
+            code="amc_type_in_use",
+            message=f"{in_use} AMC plan{'s are' if in_use != 1 else ' is'} on {plan_type.name}, "
+            "so it cannot be deleted. Make it inactive instead.",
+        )
+    for document in plan_type.documents.all():
+        document.file.delete(save=False)
+    plan_type.delete()
+
+
+@tenant_atomic
+def add_amc_type_document(
+    *, type_id: uuid.UUID | str, actor_user_id: uuid.UUID, file, title: str = ""
+) -> AmcPlanTypeDocument:
+    """
+    A document for a type: the file and a title (the file's name unless given).
+    NOTE (Q48, open): anybody with an uploaded file's address can open it today.
+    """
+    plan_type = _get_amc_type(type_id)
+    if not file:
+        raise InvalidInputError(message="Choose the file to upload.")
+    title = (title or "").strip() or getattr(file, "name", "") or "Document"
+    return AmcPlanTypeDocument.objects.create(
+        plan_type=plan_type, title=title[:255], file=file, created_by_user_id=actor_user_id
+    )
+
+
+@tenant_atomic
+def delete_amc_type_document(*, type_id: uuid.UUID | str, document_id: uuid.UUID | str) -> None:
+    """Take a document off a type, and its file with it."""
+    plan_type = _get_amc_type(type_id)
+    document = plan_type.documents.filter(id=document_id).first()
+    if document is None:
+        raise not_found("Document")
+    document.file.delete(save=False)
+    document.delete()
+
+
+# ============================================================================
+# Scheduled Maintenance (the owner, 2026-12-07: the AMC split, step B)
+# ============================================================================
+
+#: What New / Edit Scheduled Maintenance may set besides the plan, the asset,
+#: the first visit date and the lines.
+SCHEDULE_TEXT_FIELDS = ("summary", "description", "appointment_notes")
+SCHEDULE_CHOICE_FIELDS = {
+    "frequency": AmcFrequency,
+    "work_type": RequestType,
+    "priority": RequestPriority,
+}
+SCHEDULE_TIME_FIELDS = ("start_time", "end_time")
+
+
+def maintenance_dates(schedule: MaintenanceSchedule) -> list[datetime.date]:
+    """
+    A SCHEDULE'S DATES, WORKED OUT, NEVER STORED (the owner, 2026-12-07): the
+    first visit date, then every N months counted from it, never past its
+    plan's end. A new interval, first date or plan period simply works them out
+    again; the work orders already made for earlier dates stay as they are.
+    """
+    return amc_visit_dates(schedule.first_visit_date, schedule.plan.end_date, schedule.frequency)
+
+
+def schedule_makes_visits(
+    schedule: MaintenanceSchedule, today: datetime.date | None = None
+) -> bool:
+    """An Active schedule whose plan is live (not cancelled, not expired) on India's date."""
+    return schedule.status == MaintenanceScheduleStatus.ACTIVE and amc_plan_state(
+        schedule.plan, today
+    ) in ("UPCOMING", "ACTIVE")
+
+
+def _made_dates(schedule: MaintenanceSchedule) -> set[datetime.date]:
+    """The dates that already have a work order from this schedule -- a cancelled one too."""
+    return set(
+        WorkOrder.all_territories.filter(schedule=schedule).values_list("scheduled_for", flat=True)
+    )
+
+
+def due_maintenance_dates(
+    schedule: MaintenanceSchedule,
+    *,
+    up_to: datetime.date,
+    today: datetime.date | None = None,
+) -> list[datetime.date]:
+    """
+    THE DATES DUE AND NOT YET MADE, up to `up_to` (today plus a lead time; step
+    E decides how much). None while the schedule is cancelled or its plan is
+    cancelled or expired. A date that has a work order -- even a CANCELLED one,
+    which is how a visit is SKIPPED -- is never offered again.
+    """
+    if not schedule_makes_visits(schedule, today):
+        return []
+    made = _made_dates(schedule)
+    return [due for due in maintenance_dates(schedule) if due <= up_to and due not in made]
+
+
+def next_maintenance_date(
+    schedule: MaintenanceSchedule, today: datetime.date | None = None
+) -> datetime.date | None:
+    """The next date, today or later, with no work order yet; None when it makes no more."""
+    today = today or quote_today()
+    if not schedule_makes_visits(schedule, today):
+        return None
+    made = _made_dates(schedule)
+    return next(
+        (due for due in maintenance_dates(schedule) if due >= today and due not in made), None
+    )
+
+
+def _get_schedule(schedule_id: uuid.UUID | str) -> MaintenanceSchedule:
+    """
+    A schedule the person may see: inside the territory wall AND its plan one
+    they may see (it is seen like its plan, the owner, 2026-12-07).
+    """
+    schedule = MaintenanceSchedule.objects.filter(id=schedule_id).select_related("plan").first()
+    if schedule is None or not AmcPlan.objects.filter(id=schedule.plan_id).exists():
+        raise not_found("Scheduled maintenance")
+    return schedule
+
+
+def _assert_plan_makes_visits(plan: AmcPlan) -> None:
+    """A schedule is made only under a live plan: not cancelled, not expired."""
+    state = amc_plan_state(plan)
+    if state == "CANCELLED":
+        raise ConflictError(
+            code="amc_plan_cancelled",
+            message=f"{plan.amc_no} is cancelled, so nothing can be scheduled under it.",
+        )
+    if state == "EXPIRED":
+        raise ConflictError(
+            code="amc_plan_expired",
+            message=f"{plan.amc_no} ended on {plan.end_date:%d %b %Y}, so nothing can be "
+            "scheduled under it.",
+        )
+
+
+def _set_schedule_fields(schedule: MaintenanceSchedule, fields: dict) -> None:
+    """
+    The interval, the first visit date and the two templates, as given; other
+    keys are ignored. THE FIRST VISIT IS INSIDE THE PLAN'S PERIOD and is the
+    plan's start unless told.
+    """
+    for key in SCHEDULE_TEXT_FIELDS:
+        if key in fields:
+            setattr(schedule, key, (fields[key] or "").strip())
+    for key, choices in SCHEDULE_CHOICE_FIELDS.items():
+        if key in fields:
+            if fields[key] not in choices.values:
+                raise InvalidInputError(message=f"Unknown {key.replace('_', ' ')}: {fields[key]}.")
+            setattr(schedule, key, fields[key])
+    for key in SCHEDULE_TIME_FIELDS:
+        if key in fields:
+            setattr(schedule, key, fields[key] or None)
+    if "first_visit_date" in fields:
+        schedule.first_visit_date = fields["first_visit_date"] or None
+    plan = schedule.plan
+    if not schedule.first_visit_date:
+        schedule.first_visit_date = plan.start_date
+    if not schedule.frequency:
+        raise InvalidInputError(message="Choose how often the asset is serviced.")
+    if not schedule.summary:
+        raise InvalidInputError(message="The work order template needs a summary.")
+    if not plan.start_date <= schedule.first_visit_date <= plan.end_date:
+        raise InvalidInputError(
+            message=f"The first visit must fall inside {plan.amc_no}'s period "
+            f"({plan.start_date:%d %b %Y} to {plan.end_date:%d %b %Y}).",
+        )
+    if schedule.start_time and schedule.end_time and schedule.end_time <= schedule.start_time:
+        raise InvalidInputError(message="The appointment ends after it starts.")
+
+
+def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -> None:
+    """
+    The work order template's lines become exactly `items` -- THE WORK ORDER'S
+    LINE (the owner, 2026-12-07): EVERY LINE AN ITEM (active), a quantity of at
+    least 1, and the description, HSN, unit, margin and tax a work order line
+    takes (HSN and unit default to the item's, tax to 18%). The base price is
+    the catalogue's: not kept here, locked when each work order is made.
+    """
+    rows = []
+    for index, item in enumerate(items or ()):
+        if not item.get("product_id"):
+            raise InvalidInputError(message=f"Line {index + 1}: pick an item.")
+        product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+        if product is None:
+            raise InvalidInputError(
+                message=f"Line {index + 1}: that item no longer exists. Pick it again."
+            )
+        quantity = int(item.get("quantity") or 0)
+        if quantity < 1:
+            raise InvalidInputError(message=f"Line {index + 1}: the quantity is at least 1.")
+        rows.append(
+            MaintenanceScheduleItem(
+                schedule=schedule,
+                product=product,
+                quantity=quantity,
+                description=(item.get("description") or "").strip()[:500],
+                hsn_code=(item.get("hsn") or product.hsn_code)[:20],
+                unit=(item.get("unit") or product.unit)[:20],
+                margin=Decimal(str(item.get("margin") or 0)),
+                gst_rate=Decimal(
+                    str(item.get("gst_rate") if item.get("gst_rate") is not None else 18)
+                ),
+                created_by_user_id=actor_user_id,
+            )
+        )
+    MaintenanceScheduleItem.all_territories.filter(schedule=schedule).delete()
+    for row in rows:
+        row.save()
+
+
+@tenant_atomic
+def create_maintenance_schedule(
+    *,
+    actor_user_id: uuid.UUID,
+    plan_id: uuid.UUID | str | None = None,
+    asset_id: uuid.UUID | str | None = None,
+    items=(),
+    **fields,
+) -> MaintenanceSchedule:
+    """
+    NEW SCHEDULED MAINTENANCE (the owner, 2026-12-07): a LIVE AMC plan the
+    person may see, ONE of its assets, how often, the first visit date, and the
+    work order and appointment templates. It lives where its plan lives.
+    """
+    if not plan_id:
+        raise InvalidInputError(message="Choose the AMC plan.")
+    plan = _get_amc_plan(plan_id)
+    _assert_plan_makes_visits(plan)
+    link = (
+        AmcPlanAsset.all_territories.filter(plan=plan, asset_id=asset_id).select_related("asset")
+        .first()
+        if asset_id
+        else None
+    )
+    if link is None:
+        raise InvalidInputError(message=f"Pick one of the assets {plan.amc_no} covers.")
+    schedule = MaintenanceSchedule(plan=plan, asset=link.asset, created_by_user_id=actor_user_id)
+    _set_schedule_fields(schedule, fields)
+    schedule.sm_no = next_number(MaintenanceSchedule, "sm_no", "SM", plan.territory_id)
+    schedule.history = [
+        _history_entry(actor_user_id=actor_user_id, to=MaintenanceScheduleStatus.ACTIVE)
+    ]
+    schedule.save()
+    _write_schedule_items(schedule, items, actor_user_id)
+    return schedule
+
+
+@tenant_atomic
+def update_maintenance_schedule(
+    *, schedule_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+) -> MaintenanceSchedule:
+    """
+    Edit an Active schedule; a cancelled one is read only until restored. Only
+    the keys given change. THE PLAN AND THE ASSET ARE FIXED once made (409
+    `plan_locked` / `asset_locked`). Its dates are simply worked out again.
+    """
+    schedule = _get_schedule(schedule_id)
+    if schedule.status == MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(
+            code="schedule_cancelled",
+            message=f"{schedule.sm_no} is cancelled. Restore it to change it.",
+        )
+    if "plan_id" in fields and str(fields.pop("plan_id")) != str(schedule.plan_id):
+        raise ConflictError(
+            code="plan_locked",
+            message=f"{schedule.sm_no} is under {schedule.plan.amc_no}; its plan cannot change.",
+        )
+    if "asset_id" in fields and str(fields.pop("asset_id")) != str(schedule.asset_id):
+        raise ConflictError(
+            code="asset_locked",
+            message=f"{schedule.sm_no} is for {schedule.asset.name}; its asset cannot change.",
+        )
+    _set_schedule_fields(schedule, fields)
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save()
+    if "items" in fields:
+        _write_schedule_items(schedule, fields["items"], actor_user_id)
+    return schedule
+
+
+@tenant_atomic
+def cancel_maintenance_schedule(
+    *, schedule_id: uuid.UUID | str, actor_user_id: uuid.UUID, reason: str = ""
+) -> MaintenanceSchedule:
+    """Cancel an Active schedule, with a reason: it makes no more visits; work made stays."""
+    schedule = _get_schedule(schedule_id)
+    if schedule.status == MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(
+            code="schedule_cancelled", message=f"{schedule.sm_no} is already cancelled."
+        )
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the scheduled maintenance is cancelled.")
+    schedule.status = MaintenanceScheduleStatus.CANCELLED
+    schedule.cancelled_at = timezone.now()
+    schedule.cancel_reason = reason
+    schedule.history = [
+        *schedule.history,
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=MaintenanceScheduleStatus.CANCELLED,
+            from_=MaintenanceScheduleStatus.ACTIVE,
+            reason=reason,
+        ),
+    ]
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save()
+    return schedule
+
+
+@tenant_atomic
+def restore_maintenance_schedule(
+    *, schedule_id: uuid.UUID | str, actor_user_id: uuid.UUID
+) -> MaintenanceSchedule:
+    """Take a cancelled schedule back -- refused while its plan is cancelled (restore it first)."""
+    schedule = _get_schedule(schedule_id)
+    if schedule.status != MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(code="schedule_not_cancelled", message=f"{schedule.sm_no} is active.")
+    if schedule.plan.status == AmcPlanStatus.CANCELLED:
+        raise ConflictError(
+            code="amc_plan_cancelled",
+            message=f"{schedule.plan.amc_no} is cancelled. Restore the plan first.",
+        )
+    schedule.status = MaintenanceScheduleStatus.ACTIVE
+    schedule.cancelled_at = None
+    schedule.cancel_reason = ""
+    schedule.history = [
+        *schedule.history,
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=MaintenanceScheduleStatus.ACTIVE,
+            from_=MaintenanceScheduleStatus.CANCELLED,
+        ),
+    ]
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save()
+    return schedule
+
+
+@tenant_atomic
+def delete_maintenance_schedule(*, schedule_id: uuid.UUID | str) -> None:
+    """
+    Delete a schedule made by mistake -- refused once it has made a work order
+    (cancel it instead), so a visit never loses the schedule it came from.
+    """
+    schedule = _get_schedule(schedule_id)
+    if WorkOrder.all_territories.filter(schedule=schedule).exists():
+        raise ConflictError(
+            code="schedule_has_work_orders",
+            message=f"{schedule.sm_no} has made work orders. Cancel it instead of deleting it.",
+        )
+    schedule.delete()
 
 
 @tenant_atomic

@@ -151,6 +151,14 @@ class TestEveryRecordTypeDeclaresItsHome:
             "Asset",
             # A service request, filed like an asset (2026-12-01).
             "ServiceRequest",
+            # A work order made directly, filed like a request (2026-12-02); one
+            # converted from a request lives where the request lives.
+            "WorkOrder",
+            # A service appointment is filed at its technician's place, at or
+            # under its work order's territory (2026-12-03), so they can see it.
+            "ServiceAppointment",
+            # An AMC plan, filed like a work order (2026-12-04).
+            "AmcPlan",
             "CallRequest",
             "TechnoCommercialDocument",
             "AgentPayout",

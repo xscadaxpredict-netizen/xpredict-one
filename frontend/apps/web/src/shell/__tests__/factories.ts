@@ -57,8 +57,12 @@ export const DMS_TREE: AppModule[] = [
   {
     code: "services",
     sub_modules: [
-      { code: "request", tabs: [] },
       { code: "asset", tabs: [] },
+      { code: "request", tabs: [] },
+      { code: "work_order", tabs: [] },
+      { code: "service_appointment", tabs: [] },
+      { code: "amc_plan", tabs: [] },
+      { code: "maintenance_schedule", tabs: [] },
     ],
   },
   {
@@ -75,7 +79,13 @@ export const DMS_TREE: AppModule[] = [
       { code: "position_and_sharing", tabs: ["position", "sharing"] },
     ],
   },
-  { code: "masters", sub_modules: [{ code: "bank_account", tabs: [] }] },
+  {
+    code: "masters",
+    sub_modules: [
+      { code: "bank_account", tabs: [] },
+      { code: "amc_type", tabs: [] },
+    ],
+  },
   ...modulesOf("ecommerce", "service", "tech-support", "tools"),
 ];
 
@@ -102,6 +112,26 @@ export const DMS_TREE_PERMISSIONS: string[] = [
   "dms.request.update",
   "dms.request.delete",
   "dms.request.cancel",
+  "dms.work_order.view",
+  "dms.work_order.create",
+  "dms.work_order.update",
+  "dms.work_order.delete",
+  "dms.work_order.cancel",
+  "dms.service_appointment.view",
+  "dms.service_appointment.create",
+  "dms.service_appointment.update",
+  "dms.service_appointment.delete",
+  "dms.service_appointment.cancel",
+  "dms.amc_plan.view",
+  "dms.amc_plan.create",
+  "dms.amc_plan.update",
+  "dms.amc_plan.delete",
+  "dms.amc_plan.cancel",
+  "dms.maintenance_schedule.view",
+  "dms.maintenance_schedule.create",
+  "dms.maintenance_schedule.update",
+  "dms.maintenance_schedule.delete",
+  "dms.maintenance_schedule.cancel",
   "dms.enquiry.view",
   "dms.enquiry.create",
   "dms.enquiry.update",
@@ -158,6 +188,10 @@ export const DMS_TREE_PERMISSIONS: string[] = [
   "dms.bank_account.create",
   "dms.bank_account.update",
   "dms.bank_account.delete",
+  "dms.amc_type.view",
+  "dms.amc_type.create",
+  "dms.amc_type.update",
+  "dms.amc_type.delete",
 ];
 
 /**

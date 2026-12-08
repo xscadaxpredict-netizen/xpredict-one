@@ -16,6 +16,8 @@ record's shape (number, assets, address, history with names, overdue).
 
 from __future__ import annotations
 
+import datetime
+
 import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -34,6 +36,7 @@ from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Permission, Role, RoleLevel, RolePermission
 from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
 from products.dms.site_services import services
+from products.dms.site_services.models import ServiceRequest
 from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -206,9 +209,17 @@ class TestRaiseARequest:
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
     def test_a_past_due_open_request_reads_overdue(self, world):
-        body = _raise(world, due_date="2020-01-01").json()
-        assert body["is_overdue"] is True
-        assert _raise(world, due_date="2099-01-01").json()["is_overdue"] is False
+        # A past due date cannot be SET (2026-12-03), but one can pass: made
+        # for tomorrow, then the day is moved back in the database.
+        body = _raise(world, due_date="2099-01-01").json()
+        assert body["is_overdue"] is False
+        _tenant_rows(
+            lambda: ServiceRequest.all_territories.filter(id=body["id"]).update(
+                due_date=datetime.date(2020, 1, 1)
+            )
+        )
+        again = _as(world["desk_a"]).get(f"{world['base']}/{body['id']}/").json()
+        assert again["is_overdue"] is True
 
     def test_needs_dms_request_create(self, world):
         assert _raise(world, user=world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN
@@ -218,10 +229,10 @@ class TestTheList:
     def test_filters_by_status_and_searches(self, world):
         first = _raise(world).json()
         _raise(world, summary="Low pressure", asset_ids=[], customer_id=str(world["narang"].id))
-        _move(world, world["desk_a"], first["id"], "IN_PROGRESS")
+        _move(world, world["desk_a"], first["id"], "COMPLETED")
         client = _as(world["desk_a"])
 
-        working = client.get(f"{world['base']}/", {"status": "IN_PROGRESS"}).json()
+        working = client.get(f"{world['base']}/", {"status": "COMPLETED"}).json()
         by_serial = client.get(f"{world['base']}/", {"search": "ro1k"}).json()
 
         assert [row["id"] for row in working] == [first["id"]]
@@ -255,7 +266,7 @@ class TestOneRequest:
     def test_only_a_new_request_is_deleted(self, world):
         kept = _raise(world).json()
         gone = _raise(world, summary="Mistake").json()
-        _move(world, world["desk_a"], kept["id"], "IN_PROGRESS")
+        _move(world, world["desk_a"], kept["id"], "COMPLETED")
         client = _as(world["desk_a"])
 
         assert client.delete(f"{world['base']}/{gone['id']}/").status_code == 204
@@ -271,18 +282,17 @@ class TestOneRequest:
         assert client.get(url).status_code == 200
         assert client.patch(url, {"summary": "x"}, format="json").status_code == 403
         assert client.delete(url).status_code == 403
-        assert _move(world, world["viewer_a"], made["id"], "IN_PROGRESS").status_code == 403
+        assert _move(world, world["viewer_a"], made["id"], "COMPLETED").status_code == 403
 
 
 class TestTheStatus:
     def test_moves_along_and_records_who(self, world):
         made = _raise(world).json()
-        _move(world, world["desk_a"], made["id"], "IN_PROGRESS")
         body = _move(world, world["desk_a"], made["id"], "COMPLETED").json()
 
         assert body["status"] == "COMPLETED"
         assert body["completed_at"] is not None
-        assert [entry["to"] for entry in body["history"]] == ["NEW", "IN_PROGRESS", "COMPLETED"]
+        assert [entry["to"] for entry in body["history"]] == ["NEW", "COMPLETED"]
 
     def test_cancelling_needs_its_own_permission(self, world):
         made = _raise(world).json()
@@ -290,7 +300,7 @@ class TestTheStatus:
         refused = _move(world, world["helper_a"], made["id"], "CANCELLED", "Not needed")
         assert refused.status_code == status.HTTP_403_FORBIDDEN
         # The same person may move it along.
-        moved = _move(world, world["helper_a"], made["id"], "IN_PROGRESS")
+        moved = _move(world, world["helper_a"], made["id"], "COMPLETED")
         assert moved.status_code == status.HTTP_200_OK
 
     def test_cancelling_needs_a_reason(self, world):
@@ -300,7 +310,12 @@ class TestTheStatus:
 
     def test_an_impossible_move_is_409(self, world):
         made = _raise(world).json()
-        response = _move(world, world["desk_a"], made["id"], "COMPLETED")
+        # Nobody starts a request by hand (2026-12-04).
+        started = _move(world, world["desk_a"], made["id"], "IN_PROGRESS")
+        assert started.status_code == status.HTTP_409_CONFLICT
+        assert started.json()["code"] == "starts_with_work_order"
+        _move(world, world["desk_a"], made["id"], "COMPLETED")
+        response = _move(world, world["desk_a"], made["id"], "CANCELLED", "Too late")
         assert response.status_code == status.HTTP_409_CONFLICT
         assert response.json()["code"] == "invalid_status_move"
 
@@ -314,7 +329,7 @@ class TestWhoSeesIt:
         assert client.get(url).status_code == 404
         assert client.patch(url, {"summary": "x"}, format="json").status_code == 404
         assert client.delete(url).status_code == 404
-        assert _move(world, world["desk_b"], made["id"], "IN_PROGRESS").status_code == 404
+        assert _move(world, world["desk_b"], made["id"], "COMPLETED").status_code == 404
         assert client.get(f"{world['base']}/").json() == []
 
     def test_a_peers_request_is_hidden_and_the_boss_sees_it(self, world):

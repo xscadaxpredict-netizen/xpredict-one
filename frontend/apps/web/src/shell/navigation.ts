@@ -253,8 +253,17 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "gauge",
         items: [
           // Requests first, Zoho's order (`permissions/0033`): the day's work.
-          { label: "Requests", path: "services/requests", icon: "alert-circle", section: "request", search: "requests" },
+          // Assets, Requests, Work Orders (the owner, 2026-12-03): the machine,
+          // what is asked about it, then the job.
           { label: "Assets", path: "services/assets", icon: "gauge", section: "asset", search: "assets" },
+          { label: "Requests", path: "services/requests", icon: "alert-circle", section: "request", search: "requests" },
+          { label: "Work Orders", path: "services/work-orders", icon: "wrench", section: "work_order", search: "work orders" },
+          // The visits made for a work order's services (2026-12-03).
+          { label: "Service Appointments", path: "services/appointments", icon: "calendar", section: "service_appointment", search: "appointments" },
+          // The maintenance contracts (Zoho FSM's Scheduled Maintenance, 2026-12-04).
+          { label: "AMC Plans", path: "services/amc-plans", icon: "shield-check", section: "amc_plan", search: "AMC plans" },
+          // What each asset under a plan gets, and how often (2026-12-07).
+          { label: "Scheduled Maintenance", path: "services/scheduled-maintenance", icon: "clock", section: "maintenance_schedule", search: "scheduled maintenance" },
         ],
       },
       {
@@ -352,6 +361,8 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "database",
         items: [
           { label: "Bank Accounts", path: "bank-accounts", icon: "card", module: null, search: "bank accounts" },
+          // The organisation's own AMC types, with clauses and documents (2026-12-07).
+          { label: "AMC Types", path: "amc-types", icon: "shield-check", module: null, search: "AMC types" },
           { label: "User Manuals", path: "user-manuals", icon: "book-open", module: null, search: "manuals" },
           { label: "Machine Videos", path: "machine-videos", icon: "video", module: null, search: "videos" },
           { label: "Marketing Kit", path: "marketing-kit", icon: "tag", module: null, search: "materials" },
