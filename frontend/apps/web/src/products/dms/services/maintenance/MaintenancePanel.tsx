@@ -3,13 +3,15 @@
  * owner, 2026-12-07). The shared side panel: header with the number, the asset
  * and the row's own ⋮, fixed tabs (those that do not fit go into a ⋮).
  *
- *   Details      status, plan, customer, asset, how often, the next visit
+ *   Details      status, plan, customer, asset, how often, the next visit, the
+ *                responsible person (the daily run makes each visit in their name)
  *   Work order   what each visit's work order says -- summary, type, priority,
  *                description -- and the services and parts it carries
  *   Appointment  what each visit's appointment says: the time and the notes
  *                (no technician -- picked on each appointment)
  *   Visits       every date, worked out by the server, and the work order made
- *                for it (named only when the person may see it)
+ *                for it (named only when the person may see it); a passed date
+ *                with nothing made is MISSED (Q122)
  *   History      made, cancelled, taken back: when, who, why
  *
  * The two templates have a tab each (the owner, 2026-12-07), not sections of
@@ -135,6 +137,13 @@ function DetailsTab({ schedule }: { schedule: MaintenanceSchedule }) {
         </Fact>
         <Fact label="How often" wide>
           {howOftenLine(schedule)}
+        </Fact>
+        <Fact label="Responsible person">
+          {schedule.responsible?.name ?? null}
+        </Fact>
+        <Fact label="Visits are made" wide>
+          Automatically, two days before each visit: a work order and an unassigned
+          appointment, in the responsible person's name.
         </Fact>
         <Fact label="Made by">
           {[schedule.created_by_name, formatDateTime(schedule.created_at)]
@@ -273,6 +282,8 @@ function VisitsTab({ schedule }: { schedule: MaintenanceSchedule }) {
                 </>
               ) : visit.made ? (
                 "Made (not yours to see)"
+              ) : visit.missed ? (
+                <span className={styles.overdue}>Missed: its date passed with nothing made</span>
               ) : (
                 "Not made yet"
               )}

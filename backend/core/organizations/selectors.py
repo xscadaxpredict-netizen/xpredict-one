@@ -2707,3 +2707,63 @@ def dms_people_for_territory(
         for m in members
     }
     return sorted(people.values(), key=lambda p: p.name.lower())
+
+
+def dms_people_seeing_territory(
+    *, organization: Organization, territory_id: uuid.UUID | None
+) -> list[UnitPerson]:
+    """
+    WHO MAY BE RESPONSIBLE FOR A RECORD FILED AT `territory_id` (Scheduled
+    Maintenance's responsible person, the owner, 2026-12-08): the people whose
+    ACTIVE DMS grant places them THERE OR ANYWHERE ABOVE IT (open territories
+    only) -- so the territory wall lets them see what is filed there -- and the
+    owner, who sees everything. By name.
+
+    The opposite direction from `dms_people_for_territory(include_below=True)`
+    (who can be SENT to do the work): this is who can SEE it.
+    """
+    if territory_id is None:
+        return []
+    try:
+        territory = (
+            Territory.objects.of(organization, AppCode.DMS).filter(id=territory_id).first()
+        )
+    except (DjangoValidationError, ValueError):
+        return []
+    if territory is None:
+        return []
+    above = with_ancestors(organization.id, [territory])
+    members = list(
+        Membership.objects.filter(
+            organization=organization,
+            status=MembershipStatus.ACTIVE,
+            user__is_active=True,
+            grants__app_id=AppCode.DMS,
+            grants__status=GrantStatus.ACTIVE,
+            grants__territories__territory__in=above,
+            grants__territories__territory__status=UnitStatus.ACTIVE,
+        )
+        .distinct()
+        .select_related("user")
+    )
+    owner = (
+        Membership.objects.filter(
+            organization=organization,
+            is_owner=True,
+            status=MembershipStatus.ACTIVE,
+            user__is_active=True,
+        )
+        .select_related("user")
+        .first()
+    )
+    if owner is not None:
+        members.append(owner)
+    people = {
+        m.user_id: UnitPerson(
+            user_id=m.user_id,
+            name=f"{m.user.first_name} {m.user.last_name}".strip() or m.user.email,
+            email=m.user.email,
+        )
+        for m in members
+    }
+    return sorted(people.values(), key=lambda p: p.name.lower())

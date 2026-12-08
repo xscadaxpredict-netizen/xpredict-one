@@ -792,9 +792,13 @@ class MaintenanceScheduleWriteSerializer(serializers.Serializer):
     asset", "the first visit inside the period", "plan and asset fixed" and
     "every line an active item" are the services'. `items` replaces the lines.
     There is no technician field: the appointment template has none.
+    `responsible_user_id` (2026-12-08): who the daily run makes each visit's
+    work order in the name of -- the creator when not sent; "can see this
+    territory" is the services'.
     """
 
     plan_id = serializers.UUIDField(required=False, allow_null=True)
+    responsible_user_id = serializers.UUIDField(required=False)
     asset_id = serializers.UUIDField(required=False, allow_null=True)
     frequency = serializers.ChoiceField(choices=AmcFrequency.choices, required=False)
     first_visit_date = serializers.DateField(required=False, allow_null=True)
@@ -836,6 +840,11 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
     `made` says it exists either way). `makes_visits` is false while it or its
     plan is cancelled or the plan has expired; `next_visit` is the next date,
     today or later, with no work order yet.
+
+    A visit is MISSED (Q122, the owner 2026-12-08) when its date has passed
+    with no work order while the schedule makes visits: the daily run never
+    makes one dated in the past, so a person decides. `responsible` is who the
+    run makes each work order in the name of.
     """
 
     plan = serializers.SerializerMethodField()
@@ -850,6 +859,7 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
     visits = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
+    responsible = serializers.SerializerMethodField()
 
     class Meta:
         model = MaintenanceSchedule
@@ -878,11 +888,18 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
             "cancel_reason",
             "history",
             "territory_id",
+            "responsible",
             "created_by_name",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_responsible(self, obj: MaintenanceSchedule) -> dict | None:
+        uid = obj.responsible_user_id
+        if not uid:
+            return None
+        return {"id": str(uid), "name": _user_names(self, [uid]).get(str(uid), "")}
 
     def get_plan(self, obj: MaintenanceSchedule) -> dict:
         from ..services import amc_plan_state
@@ -943,8 +960,12 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
         return next_maintenance_date(obj)
 
     def get_visits(self, obj: MaintenanceSchedule) -> list[dict]:
-        from ..services import maintenance_dates
+        from products.dms.sales.models import quote_today
 
+        from ..services import maintenance_dates, schedule_makes_visits
+
+        today = quote_today()
+        live = schedule_makes_visits(obj, today)
         made = {wo.scheduled_for: wo for wo in obj.work_orders.all()}
         visible = _visible_work_orders(self, [wo.id for wo in made.values()])
         visits = []
@@ -955,6 +976,7 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
                 {
                     "date": due,
                     "made": work_order is not None,
+                    "missed": live and work_order is None and due < today,
                     "work_order": (
                         {
                             "id": str(work_order.id),

@@ -10,6 +10,10 @@
  * once made -- how often and the first visit, the two templates, the lines,
  * and the visit dates shown before saving. The plan's panel lists its
  * schedules.
+ *
+ * THE DAILY RUN (the owner, 2026-12-08): the RESPONSIBLE PERSON (whoever saves
+ * it unless changed; only people who can see the plan's territory are offered)
+ * and a MISSED visit (its date passed with nothing made).
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -88,16 +92,18 @@ function schedule(overrides: Partial<MaintenanceSchedule>): MaintenanceSchedule 
       {
         date: "2026-04-01",
         made: true,
+        missed: false,
         work_order: { id: "w1", wo_no: "WO/DLA/26-27/0007", status: "COMPLETED" },
       },
-      { date: "2026-07-01", made: true, work_order: null },
-      { date: "2026-10-01", made: false, work_order: null },
-      { date: "2027-01-01", made: false, work_order: null },
+      { date: "2026-07-01", made: true, missed: false, work_order: null },
+      { date: "2026-10-01", made: false, missed: true, work_order: null },
+      { date: "2027-01-01", made: false, missed: false, work_order: null },
     ],
     cancelled_at: null,
     cancel_reason: "",
     history: [{ at: "2026-04-01T10:00:00Z", by: "u1", by_name: "Meena", to: "ACTIVE" }],
     territory_id: "t1",
+    responsible: { id: "u1", name: "Meena" },
     created_by_name: "Meena",
     created_at: "2026-04-01T10:00:00Z",
     updated_at: "2026-04-01T10:00:00Z",
@@ -113,7 +119,7 @@ const SCHEDULES: MaintenanceSchedule[] = [
     asset: { id: "a2", name: "Narang RO – Hosur", serial_number: "", item_name: "RO Plant" },
     frequency: "YEARLY",
     summary: "Yearly overhaul",
-    visits: [{ date: "2026-04-01", made: false, work_order: null }],
+    visits: [{ date: "2026-04-01", made: false, missed: false, work_order: null }],
     next_visit: null,
     plan: {
       id: "m3",
@@ -164,6 +170,12 @@ vi.mock(
           contact: null,
           address: NO_ADDRESS,
         },
+      ]),
+    ),
+    fetchMaintenanceResponsibleChoices: vi.fn(() =>
+      Promise.resolve([
+        { user_id: "user-1", name: "Anita Fernandes", email: "anita.f@acmemotors.in" },
+        { user_id: "u1", name: "Meena", email: "meena@acmemotors.in" },
       ]),
     ),
     fetchMaintenanceItemChoices: vi.fn(() =>
@@ -291,6 +303,10 @@ describe("the Scheduled Maintenance list", () => {
 
     const panel = await screen.findByRole("complementary", { name: "SM/DLA/26-27/0001" });
     expect(within(panel).getByText("Quarterly, from 01 Apr 2026")).toBeInTheDocument();
+    // Who the daily run makes each visit in the name of (2026-12-08).
+    const responsible = within(panel).getByText("Responsible person").closest("div")!;
+    expect(within(responsible).getByText("Meena")).toBeInTheDocument();
+    expect(within(panel).getByText(/two days before each visit/)).toBeInTheDocument();
     expect(within(panel).getByRole("link", { name: "AMC/DLA/26-27/0001" })).toBeInTheDocument();
     // The templates have their own tabs (the owner, 2026-12-07), not sections of Details.
     expect(within(panel).queryByText("Quarterly service")).not.toBeInTheDocument();
@@ -311,10 +327,13 @@ describe("the Scheduled Maintenance list", () => {
     expect(within(panel).getByText("Carry a spare filter")).toBeInTheDocument();
 
     fireEvent.click(within(panel).getByRole("tab", { name: "Visits (4)" }));
-    // Made and seen; made but not the person's to see; not made yet.
+    // Made and seen; made but not the person's to see; missed; not made yet.
     expect(within(panel).getByRole("link", { name: "WO/DLA/26-27/0007" })).toBeInTheDocument();
     expect(within(panel).getByText("Made (not yours to see)")).toBeInTheDocument();
-    expect(within(panel).getAllByText("Not made yet")).toHaveLength(2);
+    expect(
+      within(panel).getByText("Missed: its date passed with nothing made"),
+    ).toBeInTheDocument();
+    expect(within(panel).getAllByText("Not made yet")).toHaveLength(1);
   });
 
   it("greys Delete once a work order is made, and cancels only with a reason", async () => {
@@ -380,6 +399,11 @@ describe("New / Edit Scheduled Maintenance", () => {
     fireEvent.change(screen.getByLabelText("End time"), { target: { value: "12:30" } });
     // No technician anywhere on the template.
     expect(screen.queryByLabelText(/Technician/)).not.toBeInTheDocument();
+    // The responsible person: whoever saves it, offered from the plan's people.
+    expect(await screen.findByRole("option", { name: "Anita Fernandes (you)" })).toHaveProperty(
+      "selected",
+      true,
+    );
 
     // The work order's own line table, inside the Work order template card.
     const woCard = screen.getByRole("region", { name: "Work order template" });
@@ -403,6 +427,7 @@ describe("New / Edit Scheduled Maintenance", () => {
       start_time: "10:00",
       end_time: "12:30",
       appointment_notes: "",
+      responsible_user_id: "user-1",
       items: [
         {
           product_id: "p2",
@@ -446,6 +471,12 @@ describe("New / Edit Scheduled Maintenance", () => {
     expect(screen.getByText(/Work orders already made stay as they are/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("How often"), { target: { value: "MONTHLY" } });
+    // The responsible person comes filled in; another is named here.
+    await screen.findByRole("option", { name: "Meena" });
+    expect(screen.getByLabelText("Responsible person")).toHaveValue("u1");
+    fireEvent.change(screen.getByLabelText("Responsible person"), {
+      target: { value: "user-1" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save Scheduled Maintenance" }));
     await waitFor(() => expect(updateMaintenanceSchedule).toHaveBeenCalled());
     const [, scheduleId, input] = vi.mocked(updateMaintenanceSchedule).mock.calls[0]!;
@@ -454,6 +485,7 @@ describe("New / Edit Scheduled Maintenance", () => {
     expect(input).not.toHaveProperty("asset_id");
     expect(input).toMatchObject({
       frequency: "MONTHLY",
+      responsible_user_id: "user-1",
       first_visit_date: "2026-04-01",
       items: [
         {

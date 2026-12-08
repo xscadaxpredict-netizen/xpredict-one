@@ -974,6 +974,16 @@ class MaintenanceSchedule(TerritoryScopedModel):
         max_length=10, choices=RequestPriority.choices, default=RequestPriority.MEDIUM
     )
 
+    # THE RESPONSIBLE PERSON (the owner, 2026-12-08): every work order and
+    # appointment the daily run makes for this schedule is made IN THEIR NAME
+    # -- a work order is seen by its creator and everybody above them on the
+    # chart, so a work order made by "nobody" would be seen by the owner alone.
+    # The creator unless changed; somebody placed at the schedule's territory or
+    # above it (or the owner). When they leave, Edit names another and every
+    # LATER work order follows; ones already made keep theirs. A control-plane
+    # user id, as `created_by_user_id`. Nullable only for the backfill.
+    responsible_user_id = models.UUIDField(null=True, blank=True)
+
     # The appointment template -- no technician.
     start_time = models.TimeField(null=True, blank=True)
     end_time = models.TimeField(null=True, blank=True)

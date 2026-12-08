@@ -7,15 +7,21 @@ from __future__ import annotations
 import base64
 import calendar
 import datetime
+import logging
 import random
 import uuid
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from django.core.files.base import ContentFile
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
-from core.organizations.selectors import dms_people_for_territory, dms_place_within
+from core.organizations.selectors import (
+    dms_people_for_territory,
+    dms_people_seeing_territory,
+    dms_place_within,
+)
 from products.dms.numbering import next_number
 from products.dms.sales.models import (
     ConfirmedSite,
@@ -26,7 +32,14 @@ from products.dms.sales.models import (
     quote_today,
 )
 from products.dms.sales.selectors import confirmed_amc_quotes
-from shared.exceptions import AuthorizationError, ConflictError, FieldError, InvalidInputError
+from shared.base_models import closed_territories, people_scope, territory_scope
+from shared.exceptions import (
+    AuthorizationError,
+    ConflictError,
+    DomainError,
+    FieldError,
+    InvalidInputError,
+)
 
 from .exceptions import AssetSerialTakenError, not_found
 from .models import (
@@ -72,6 +85,8 @@ from .models import (
     WorkOrderStatus,
 )
 from .selectors import territory_and_above
+
+logger = logging.getLogger(__name__)
 
 
 def _decode_base64_signature(b64_string: str, name_prefix: str) -> ContentFile | None:
@@ -2171,6 +2186,27 @@ def _set_schedule_fields(schedule: MaintenanceSchedule, fields: dict) -> None:
         raise InvalidInputError(message="The appointment ends after it starts.")
 
 
+def _set_responsible(
+    schedule: MaintenanceSchedule, *, organization, user_id, territory_id
+) -> None:
+    """
+    THE RESPONSIBLE PERSON (the owner, 2026-12-08): the daily run makes each
+    visit's work order and appointment in their name, so they must be able to
+    SEE what is filed at the schedule's territory -- placed there or above it,
+    with an active DMS grant, or the owner (`dms_people_seeing_territory()`).
+    Anybody else is refused by name, never quietly accepted.
+    """
+    if not user_id:
+        raise InvalidInputError(message="Choose the responsible person.")
+    people = dms_people_seeing_territory(organization=organization, territory_id=territory_id)
+    if not any(str(person.user_id) == str(user_id) for person in people):
+        raise InvalidInputError(
+            message="The responsible person must be able to see this schedule's work orders: "
+            "somebody placed at its territory or above it."
+        )
+    schedule.responsible_user_id = user_id
+
+
 def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -> None:
     """
     The work order template's lines become exactly `items` -- THE WORK ORDER'S
@@ -2214,9 +2250,11 @@ def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -
 @tenant_atomic
 def create_maintenance_schedule(
     *,
+    organization,
     actor_user_id: uuid.UUID,
     plan_id: uuid.UUID | str | None = None,
     asset_id: uuid.UUID | str | None = None,
+    responsible_user_id: uuid.UUID | str | None = None,
     items=(),
     **fields,
 ) -> MaintenanceSchedule:
@@ -2224,6 +2262,8 @@ def create_maintenance_schedule(
     NEW SCHEDULED MAINTENANCE (the owner, 2026-12-07): a LIVE AMC plan the
     person may see, ONE of its assets, how often, the first visit date, and the
     work order and appointment templates. It lives where its plan lives.
+    THE RESPONSIBLE PERSON is whoever makes it unless another is named
+    (2026-12-08, `_set_responsible()`).
     """
     if not plan_id:
         raise InvalidInputError(message="Choose the AMC plan.")
@@ -2239,6 +2279,12 @@ def create_maintenance_schedule(
         raise InvalidInputError(message=f"Pick one of the assets {plan.amc_no} covers.")
     schedule = MaintenanceSchedule(plan=plan, asset=link.asset, created_by_user_id=actor_user_id)
     _set_schedule_fields(schedule, fields)
+    _set_responsible(
+        schedule,
+        organization=organization,
+        user_id=responsible_user_id or actor_user_id,
+        territory_id=plan.territory_id,
+    )
     schedule.sm_no = next_number(MaintenanceSchedule, "sm_no", "SM", plan.territory_id)
     schedule.history = [
         _history_entry(actor_user_id=actor_user_id, to=MaintenanceScheduleStatus.ACTIVE)
@@ -2250,12 +2296,18 @@ def create_maintenance_schedule(
 
 @tenant_atomic
 def update_maintenance_schedule(
-    *, schedule_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+    *,
+    schedule_id: uuid.UUID | str,
+    actor_user_id: uuid.UUID,
+    organization=None,
+    **fields,
 ) -> MaintenanceSchedule:
     """
     Edit an Active schedule; a cancelled one is read only until restored. Only
     the keys given change. THE PLAN AND THE ASSET ARE FIXED once made (409
-    `plan_locked` / `asset_locked`). Its dates are simply worked out again.
+    `plan_locked` / `asset_locked`). Its dates are simply worked out again. A
+    new RESPONSIBLE PERSON makes every LATER visit in their name; work orders
+    already made keep theirs.
     """
     schedule = _get_schedule(schedule_id)
     if schedule.status == MaintenanceScheduleStatus.CANCELLED:
@@ -2274,6 +2326,17 @@ def update_maintenance_schedule(
             message=f"{schedule.sm_no} is for {schedule.asset.name}; its asset cannot change.",
         )
     _set_schedule_fields(schedule, fields)
+    if "responsible_user_id" in fields and str(fields["responsible_user_id"]) != str(
+        schedule.responsible_user_id
+    ):
+        if organization is None:
+            raise TypeError("A new responsible person is checked against the organisation.")
+        _set_responsible(
+            schedule,
+            organization=organization,
+            user_id=fields["responsible_user_id"],
+            territory_id=schedule.territory_id,
+        )
     schedule.updated_by_user_id = actor_user_id
     schedule.save()
     if "items" in fields:
@@ -2353,6 +2416,234 @@ def delete_maintenance_schedule(*, schedule_id: uuid.UUID | str) -> None:
             message=f"{schedule.sm_no} has made work orders. Cancel it instead of deleting it.",
         )
     schedule.delete()
+
+
+# ----------------------------------------------------------------------------
+# THE DAILY RUN (the owner, 2026-12-08: step F, answering Q121): a Linux
+# (systemd) timer starts `manage.py make_due_maintenance` at 00:30 India time.
+# ----------------------------------------------------------------------------
+
+#: A visit's work order and appointment are made this many days BEFORE its
+#: date (the owner, 2026-12-08: "2 days prior to the visit date").
+MAINTENANCE_LEAD_DAYS = 2
+
+
+@dataclass
+class MaintenanceRun:
+    """What one organisation's run did: visits made, and visits it could not make."""
+
+    made: list[tuple[str, datetime.date, str]] = field(default_factory=list)
+    skipped: list[tuple[str, datetime.date, str]] = field(default_factory=list)
+
+
+def _service_line_ids(work_order: WorkOrder) -> list[str]:
+    return [
+        str(line_id)
+        for line_id in WorkOrderItem.all_territories.filter(
+            work_order=work_order, line_type=WorkOrderLineType.SERVICE
+        ).values_list("id", flat=True)
+    ]
+
+
+@tenant_atomic
+def make_maintenance_visit(
+    *,
+    organization,
+    schedule_id: uuid.UUID | str,
+    visit_date: datetime.date,
+    today: datetime.date | None = None,
+) -> WorkOrder:
+    """
+    ONE VISIT BECOMES REAL (Scheduled Maintenance, step E/F): its WORK ORDER,
+    from the template -- the plan's customer, the schedule's asset (and its
+    address), summary, type, priority, description and lines (priced from the
+    catalogue NOW), preferred and due date the visit's -- and an UNASSIGNED
+    APPOINTMENT on the visit's date at the template's times, booking every
+    service line. Filed where the schedule lives, IN THE RESPONSIBLE PERSON'S
+    NAME (2026-12-08), so they and everybody above them on the chart see it.
+
+    Refused (and so skipped by the run, never half made -- one transaction):
+    a date not due (made already, or not one of its dates); a date in the PAST
+    (missed: a person decides, Q122); a schedule with nobody responsible, or
+    whose responsible person can no longer see its territory (they left or
+    moved: Edit names another); and whatever the work order's own rules refuse
+    (an item made inactive, a closed territory).
+
+    No appointment when the template cannot make one -- no times, or no
+    service line -- and the work order's history says why.
+    """
+    today = today or quote_today()
+    schedule = (
+        MaintenanceSchedule.all_territories.select_for_update()
+        .select_related("plan", "asset")
+        .get(id=schedule_id)
+    )
+    if visit_date < today:
+        raise ConflictError(
+            code="visit_missed",
+            message=f"{schedule.sm_no}'s visit on {visit_date:%d %b %Y} has passed; "
+            "it is not made automatically.",
+        )
+    if visit_date not in due_maintenance_dates(schedule, up_to=visit_date, today=today):
+        raise ConflictError(
+            code="visit_not_due",
+            message=f"{schedule.sm_no} has no visit to make on {visit_date:%d %b %Y}.",
+        )
+    actor = schedule.responsible_user_id
+    seeing = dms_people_seeing_territory(
+        organization=organization, territory_id=schedule.territory_id
+    )
+    if not actor or not any(str(p.user_id) == str(actor) for p in seeing):
+        raise ConflictError(
+            code="responsible_cannot_see",
+            message=f"{schedule.sm_no}'s responsible person can no longer see its work orders. "
+            "Edit the schedule and name another.",
+        )
+
+    lines = [
+        {
+            "product_id": line.product_id,
+            "quantity": line.quantity,
+            "description": line.description,
+            "hsn": line.hsn_code,
+            "unit": line.unit,
+            "margin": line.margin,
+            "gst_rate": line.gst_rate,
+        }
+        for line in MaintenanceScheduleItem.all_territories.filter(schedule=schedule)
+    ]
+    work_order = create_work_order(
+        territory_id=schedule.territory_id,
+        actor_user_id=actor,
+        customer_id=schedule.plan.customer_id,
+        asset_ids=[schedule.asset_id],
+        items=lines,
+        summary=schedule.summary,
+        description=schedule.description,
+        work_type=schedule.work_type,
+        priority=schedule.priority,
+        preferred_date=visit_date,
+        due_date=visit_date,
+    )
+    made_by = f"Made automatically by {schedule.sm_no} for the visit on {visit_date:%d %b %Y}."
+    work_order.schedule = schedule
+    work_order.scheduled_for = visit_date
+    work_order.history = [
+        _history_entry(actor_user_id=actor, to=WorkOrderStatus.NEW, reason=made_by)
+    ]
+
+    services_booked = _service_line_ids(work_order)
+    if not (schedule.start_time and schedule.end_time):
+        why = "the schedule's appointment template has no start and end time"
+    elif not services_booked:
+        why = "the work order has no service to book (parts only)"
+    else:
+        why = ""
+    if why:
+        work_order.history = [
+            *work_order.history,
+            _history_entry(
+                actor_user_id=actor,
+                to=WorkOrderStatus.NEW,
+                from_=WorkOrderStatus.NEW,
+                reason=f"No appointment made: {why}.",
+            ),
+        ]
+    work_order.save()
+
+    if not why:
+        appointment = create_appointment(
+            organization=organization,
+            work_order_id=work_order.id,
+            actor_user_id=actor,
+            technician_user_id=None,
+            line_ids=services_booked,
+            notes=schedule.appointment_notes,
+            scheduled_date=visit_date,
+            start_time=schedule.start_time,
+            end_time=schedule.end_time,
+        )
+        appointment.history = [
+            _history_entry(actor_user_id=actor, to=AppointmentStatus.SCHEDULED, reason=made_by)
+        ]
+        appointment.save(update_fields=["history"])
+    return work_order
+
+
+def make_due_maintenance(
+    *,
+    organization,
+    today: datetime.date | None = None,
+    lead_days: int = MAINTENANCE_LEAD_DAYS,
+    dry_run: bool = False,
+) -> MaintenanceRun:
+    """
+    THE DAILY RUN for one organisation (the owner, 2026-12-08): every visit of
+    every live schedule dated from TODAY to `lead_days` ahead that has no work
+    order yet is made (`make_maintenance_visit()`) -- so a visit on the 10th is
+    made on the 8th, and a run that missed a day catches up while the date is
+    still ahead. A date already PASSED is never made here: it is MISSED and a
+    person decides (Q122).
+
+    EACH VISIT ON ITS OWN: one that cannot be made is SKIPPED, logged with why,
+    and the rest still run; the next day's run tries again while the date is
+    ahead. Safe to run twice -- a made date is never offered again.
+
+    A SYSTEM RUN, so it sees every territory and every person's records, on
+    purpose; and a CLOSED territory's records stay read only here too (C63).
+    The caller binds the organisation's database (`current_tenant_db`).
+    `dry_run` lists what would be made (`made` with no work order number) and
+    makes nothing.
+    """
+    from core.organizations.models import Territory, UnitStatus
+    from core.permissions.models import AppCode
+
+    today = today or quote_today()
+    up_to = today + datetime.timedelta(days=lead_days)
+    report = MaintenanceRun()
+    closed = frozenset(
+        Territory.objects.of(organization, AppCode.DMS)
+        .filter(status=UnitStatus.DISABLED)
+        .values_list("pk", flat=True)
+    )
+    token = closed_territories.set(closed)
+    try:
+        with territory_scope(None), people_scope(None):
+            schedules = MaintenanceSchedule.all_territories.filter(
+                status=MaintenanceScheduleStatus.ACTIVE
+            ).select_related("plan")
+            for schedule in schedules:
+                for visit in due_maintenance_dates(schedule, up_to=up_to, today=today):
+                    if visit < today:
+                        continue  # missed: shown on the schedule, a person decides
+                    if dry_run:
+                        report.made.append((schedule.sm_no, visit, ""))
+                        continue
+                    try:
+                        work_order = make_maintenance_visit(
+                            organization=organization,
+                            schedule_id=schedule.id,
+                            visit_date=visit,
+                            today=today,
+                        )
+                    except Exception as error:  # one visit never stops the rest
+                        reason = getattr(error, "message", "") or str(error) or type(error).__name__
+                        report.skipped.append((schedule.sm_no, visit, reason))
+                        logger.warning(
+                            "maintenance_visit_skipped",
+                            extra={
+                                "organization": organization.slug,
+                                "schedule": schedule.sm_no,
+                                "visit_date": visit.isoformat(),
+                                "reason": reason,
+                            },
+                            exc_info=not isinstance(error, DomainError),
+                        )
+                        continue
+                    report.made.append((schedule.sm_no, visit, work_order.wo_no))
+    finally:
+        closed_territories.reset(token)
+    return report
 
 
 @tenant_atomic

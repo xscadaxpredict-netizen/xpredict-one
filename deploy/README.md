@@ -424,6 +424,38 @@ organisation once any exist.
 > deleted volume. Shipping them to S3 is the next step and needs an IAM role
 > and a bucket decision, so it is deliberately not scripted here.
 
+## 14b. The scheduled maintenance run
+
+Once a day at **00:30 India time** a timer makes the work order and an
+unassigned appointment of every Scheduled Maintenance visit due in the next two
+days, for every organisation (the owner, 2026-12-08). Rehearse it first -- it
+makes nothing with `--plan`:
+
+```bash
+cd /srv/xpredict/backend && sudo -u xpredict .venv/bin/python manage.py make_due_maintenance --plan --settings=config.settings.prod
+```
+
+```bash
+sudo cp /srv/xpredict/deploy/xpredict-maintenance.service /srv/xpredict/deploy/xpredict-maintenance.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now xpredict-maintenance.timer
+```
+
+Check that systemd read the India time zone, and when it runs next:
+
+```bash
+systemd-analyze calendar "*-*-* 00:30:00 Asia/Kolkata" && systemctl list-timers xpredict-maintenance.timer
+```
+
+What a run made, and what it skipped and why:
+
+```bash
+journalctl -u xpredict-maintenance.service --since today
+```
+
+> **A skipped visit is not a failure** -- an item made inactive, a closed
+> territory, a responsible person who left. It is printed with the reason and
+> tried again the next day while its date is still ahead; once the date has
+> passed the schedule shows it as **Missed**.
+
 ## 15. First real use
 
 Mint an activation code — signup is gated by one, single-use, and one code

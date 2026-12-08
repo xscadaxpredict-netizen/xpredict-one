@@ -4,7 +4,9 @@
  *   AMC plan and asset     the customer, then one of THEIR LIVE AMC plans, then
  *                          ONE of that plan's assets -- all three fixed once made
  *   Schedule               how often and the first visit (the plan's start unless
- *                          changed; inside the plan's period)
+ *                          changed; inside the plan's period), and the
+ *                          RESPONSIBLE PERSON (2026-12-08): the daily run makes
+ *                          each visit's work order in their name, two days before
  *   Work order template    summary, type, priority, description, and INSIDE IT
  *                          the services and parts -- the work order's own line
  *                          table (`LineItemsCard itemsOnly`, the owner,
@@ -47,6 +49,7 @@ import {
   useMaintenanceCustomerChoices,
   useMaintenanceItemChoices,
   useMaintenancePlanChoices,
+  useMaintenanceResponsibleChoices,
   useMaintenanceSchedules,
   useUpdateMaintenanceSchedule,
 } from "./hooks/useMaintenanceSchedules";
@@ -124,6 +127,7 @@ function MaintenanceForm({
   onSaved: (saved: MaintenanceSchedule) => void;
 }) {
   const access = useAccess();
+  const { me } = useShellContext();
   const cancelled = existing?.status === "CANCELLED";
   const allowed =
     access.can(existing ? "dms.maintenance_schedule.update" : "dms.maintenance_schedule.create") &&
@@ -149,6 +153,14 @@ function MaintenanceForm({
   const { data: assetChoices } = useMaintenanceAssetChoices(existing ? null : (plan?.id ?? null));
 
   const { data: itemChoices } = useMaintenanceItemChoices();
+
+  // WHO THE DAILY RUN MAKES EACH VISIT IN THE NAME OF (2026-12-08): somebody
+  // who can see the plan's territory. Whoever saves it, unless changed.
+  const { data: responsibleChoices } = useMaintenanceResponsibleChoices(plan?.id ?? null);
+  const [responsibleId, setResponsibleId] = useState(existing?.responsible?.id ?? "");
+  const shownResponsible =
+    responsibleId ||
+    (responsibleChoices?.some((person) => person.user_id === me.id) ? me.id : "");
 
   const [fields, setFields] = useState<Fields>({
     frequency: existing?.frequency ?? "QUARTERLY",
@@ -232,6 +244,7 @@ function MaintenanceForm({
       start_time: fields.start_time || null,
       end_time: fields.end_time || null,
       appointment_notes: fields.appointment_notes.trim(),
+      ...(shownResponsible ? { responsible_user_id: shownResponsible } : {}),
       items: lines.map((line) => ({
         product_id: line.product_id ?? "",
         description: line.description,
@@ -439,6 +452,38 @@ function MaintenanceForm({
                   : "Pick the AMC plan first."}
               </p>
               {fieldError("first")}
+            </div>
+            <div className={`${page.field} ${page.fieldWide}`}>
+              <label className={page.label} htmlFor="sm-responsible">
+                Responsible person
+              </label>
+              <select
+                id="sm-responsible"
+                className={page.select}
+                value={shownResponsible}
+                disabled={!plan || !responsibleChoices}
+                aria-describedby="sm-responsible-hint"
+                onChange={(event) => setResponsibleId(event.target.value)}
+              >
+                {!plan && <option value="">Pick the AMC plan first</option>}
+                {plan && !shownResponsible && <option value="">You (whoever saves it)</option>}
+                {existing?.responsible &&
+                  !responsibleChoices?.some((p) => p.user_id === existing.responsible?.id) && (
+                    <option value={existing.responsible.id}>
+                      {`${existing.responsible.name} (can no longer see it)`}
+                    </option>
+                  )}
+                {responsibleChoices?.map((person) => (
+                  <option key={person.user_id} value={person.user_id}>
+                    {person.user_id === me.id ? `${person.name} (you)` : person.name}
+                  </option>
+                ))}
+              </select>
+              <p id="sm-responsible-hint" className={page.hint}>
+                Each visit's work order and appointment are made automatically two days
+                before the visit, in this person's name. Only people placed at the plan's
+                territory or above it can be chosen.
+              </p>
             </div>
           </div>
         </section>

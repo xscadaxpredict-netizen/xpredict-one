@@ -1,4 +1,5 @@
 
+import uuid
 from typing import ClassVar
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -12,6 +13,7 @@ from rest_framework.views import APIView
 from core.api import TenantAPIView, home_for
 from core.organizations.selectors import (
     dms_people_for_territory,
+    dms_people_seeing_territory,
     permissions_for,
     resolve_territories_with_ancestors,
 )
@@ -1256,7 +1258,7 @@ class MaintenanceScheduleListView(TenantAPIView):
         payload = MaintenanceScheduleWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         made = services.create_maintenance_schedule(
-            actor_user_id=request.user.id, **payload.validated_data
+            organization=self.organization, actor_user_id=request.user.id, **payload.validated_data
         )
         record = selectors.get_maintenance_schedule(schedule_id=made.id)
         return Response(
@@ -1287,7 +1289,10 @@ class MaintenanceScheduleDetailView(TenantAPIView):
         payload = MaintenanceScheduleWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
         services.update_maintenance_schedule(
-            schedule_id=pk, actor_user_id=request.user.id, **payload.validated_data
+            organization=self.organization,
+            schedule_id=pk,
+            actor_user_id=request.user.id,
+            **payload.validated_data,
         )
         return Response(MaintenanceScheduleRecordSerializer(self._record(pk)).data)
 
@@ -1332,7 +1337,9 @@ class MaintenanceScheduleChoicesView(TenantAPIView):
     makes schedules may not hold the plan, asset or item permissions), in the
     form's order: `customer`; `plan` -- that customer's LIVE plans
     (`customer_id`); `asset` -- the picked plan's assets (`plan_id`); `item`
-    -- the template's lines. `search` narrows each.
+    -- the template's lines. `search` narrows each. `responsible` (2026-12-08)
+    -- who may be the responsible person for the picked plan (`plan_id`): the
+    people placed at its territory or above it, and the owner.
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
@@ -1347,6 +1354,20 @@ class MaintenanceScheduleChoicesView(TenantAPIView):
     }
 
     def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind == "responsible":
+            try:
+                plan_id = uuid.UUID(request.query_params.get("plan_id") or "")
+            except ValueError:
+                return Response([])
+            plan = AmcPlan.objects.filter(id=plan_id).first()
+            if plan is None:
+                return Response([])
+            people = dms_people_seeing_territory(
+                organization=self.organization, territory_id=plan.territory_id
+            )
+            return Response(
+                [{"user_id": str(p.user_id), "name": p.name, "email": p.email} for p in people]
+            )
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer, narrowed_by = self.PICKERS[kind]

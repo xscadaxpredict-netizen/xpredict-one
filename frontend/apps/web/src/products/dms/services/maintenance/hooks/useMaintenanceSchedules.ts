@@ -13,6 +13,7 @@ import {
   fetchMaintenanceCustomerChoices,
   fetchMaintenanceItemChoices,
   fetchMaintenancePlanChoices,
+  fetchMaintenanceResponsibleChoices,
   fetchMaintenanceSchedules,
   setMaintenanceScheduleStatus,
   updateMaintenanceSchedule,
@@ -59,6 +60,15 @@ export function useMaintenanceAssetChoices(planId: string | null) {
   return useOrgQuery({
     key: maintenanceKeys.choices("asset", planId),
     queryFn: (orgSlug) => fetchMaintenanceAssetChoices(orgSlug, planId ?? ""),
+    enabled: planId !== null,
+  });
+}
+
+/** Who may be responsible under the picked plan; off until a plan is picked. */
+export function useMaintenanceResponsibleChoices(planId: string | null) {
+  return useOrgQuery({
+    key: maintenanceKeys.choices("responsible", planId),
+    queryFn: (orgSlug) => fetchMaintenanceResponsibleChoices(orgSlug, planId ?? ""),
     enabled: planId !== null,
   });
 }

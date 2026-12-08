@@ -30,6 +30,8 @@ import pytest
 from django.db import IntegrityError, transaction
 
 from conftest import TEST_TENANT_ALIAS
+from core.accounts.models import User
+from core.organizations.models import Membership, MembershipStatus
 from products.dms.sales.models import ItemType, ProductCatalog
 from products.dms.site_services import services
 from products.dms.site_services.models import (
@@ -78,7 +80,14 @@ def sm(world):  # noqa: F811
         name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
     )
     plan = _plan(world, [world["peenya_ro"].id, hosur.id])
-    return {**world, "hosur_ro": hosur, "cleaning": cleaning, "plan": plan}
+    # ME owns the organisation, so ME may be a schedule's responsible person
+    # (2026-12-08: the creator is, unless another is named).
+    org = world["here"].organization
+    owner = User.objects.create_user(id=ME, email="me@example.com", password="password123")
+    Membership.objects.create(
+        user=owner, organization=org, status=MembershipStatus.ACTIVE, is_owner=True
+    )
+    return {**world, "hosur_ro": hosur, "cleaning": cleaning, "plan": plan, "org": org}
 
 
 def _plan(w, asset_ids, **overrides) -> AmcPlan:
@@ -97,6 +106,7 @@ def _plan(w, asset_ids, **overrides) -> AmcPlan:
 
 def _schedule(sm, **overrides) -> MaintenanceSchedule:
     data = {
+        "organization": sm["org"],
         "actor_user_id": ME,
         "plan_id": sm["plan"].id,
         "asset_id": sm["peenya_ro"].id,

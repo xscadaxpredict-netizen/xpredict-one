@@ -6,8 +6,12 @@
  *
  * ITS VISITS ARE WORKED OUT BY THE SERVER ON EVERY READ, never stored: each
  * date, and the work order made for it when there is one (named only for
- * somebody who may see that work order). Nothing makes those work orders yet --
- * that is the next step.
+ * somebody who may see that work order).
+ *
+ * THE DAILY RUN (the owner, 2026-12-08): a Linux timer at 00:30 India time makes
+ * each visit's work order and an unassigned appointment TWO DAYS BEFORE its
+ * date, in the RESPONSIBLE PERSON's name. A date that passed with nothing made
+ * is MISSED (`missed`): never made automatically, a person decides.
  *
  *   GET    site-services/maintenance-schedules/              the list (view)
  *   POST   site-services/maintenance-schedules/              a new one (create)
@@ -17,6 +21,9 @@
  *   POST   site-services/maintenance-schedules/<id>/status/  CANCELLED (cancel, a reason)
  *                                                            or ACTIVE = take back (update)
  *   GET    site-services/maintenance-schedules/choices/<customer|plan|asset|item>/
+ *   GET    site-services/maintenance-schedules/choices/responsible/?plan_id=   who may be
+ *                                                            responsible: placed at the
+ *                                                            plan's territory or above
  */
 
 import { request } from "../../../shared/api/request";
@@ -58,6 +65,8 @@ export interface MaintenanceLine extends QuotationItem {
 export interface MaintenanceVisit {
   date: string;
   made: boolean;
+  /** Its date has passed with no work order made: a person decides (Q122). */
+  missed: boolean;
   /** Null when none is made, or when the person may not see the one that is. */
   work_order: { id: string; wo_no: string; status: WorkOrderStatus } | null;
 }
@@ -97,6 +106,8 @@ export interface MaintenanceSchedule {
   cancel_reason: string;
   history: MaintenanceHistoryEntry[];
   territory_id: string;
+  /** The daily run makes each visit's work order in their name. */
+  responsible: { id: string; name: string } | null;
   created_by_name: string;
   created_at: string;
   updated_at: string;
@@ -128,6 +139,15 @@ export interface MaintenanceScheduleInput {
   end_time: string | null;
   appointment_notes: string;
   items: MaintenanceLineInput[];
+  /** Left out: whoever saves it. */
+  responsible_user_id?: string;
+}
+
+/** Somebody who may be a schedule's responsible person. */
+export interface ResponsibleChoice {
+  user_id: string;
+  name: string;
+  email: string;
 }
 
 /** A live plan the form offers. */
@@ -207,6 +227,17 @@ export function fetchMaintenanceAssetChoices(
 ): Promise<RequestAssetChoice[]> {
   const query = new URLSearchParams({ plan_id: planId });
   return request<RequestAssetChoice[]>(`${base(orgSlug)}/choices/asset/?${query.toString()}`);
+}
+
+/** Who may be responsible for a schedule under this plan. */
+export function fetchMaintenanceResponsibleChoices(
+  orgSlug: string,
+  planId: string,
+): Promise<ResponsibleChoice[]> {
+  const query = new URLSearchParams({ plan_id: planId });
+  return request<ResponsibleChoice[]>(
+    `${base(orgSlug)}/choices/responsible/?${query.toString()}`,
+  );
 }
 
 export function fetchMaintenanceItemChoices(orgSlug: string): Promise<ProductPreset[]> {
