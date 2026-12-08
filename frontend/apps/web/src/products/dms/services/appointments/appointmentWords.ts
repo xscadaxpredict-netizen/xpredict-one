@@ -15,7 +15,12 @@ export const APPOINTMENT_STATUS_LABEL: Record<AppointmentStatus, string> = {
   CANCELLED: "Cancelled",
 };
 
-/** The moves the server allows (`APPOINTMENT_MOVES`), as the menu offers them. */
+/**
+ * The moves the server allows BY HAND (`APPOINTMENT_MOVES`), as the menu offers
+ * them. NO "Mark completed" and NO "Reopen" (the owner, 2026-12-08): a visit is
+ * completed by SIGNING ITS SERVICE REPORT and taken back by REOPENING it --
+ * the menu offers "Write service report" / "Open service report" instead.
+ */
 export const APPOINTMENT_MOVES: Record<
   AppointmentStatus,
   { to: AppointmentStatus; label: string }[]
@@ -24,11 +29,8 @@ export const APPOINTMENT_MOVES: Record<
     { to: "IN_PROGRESS", label: "Start visit" },
     { to: "CANCELLED", label: "Cancel appointment" },
   ],
-  IN_PROGRESS: [
-    { to: "COMPLETED", label: "Mark completed" },
-    { to: "CANCELLED", label: "Cancel appointment" },
-  ],
-  COMPLETED: [{ to: "IN_PROGRESS", label: "Reopen" }],
+  IN_PROGRESS: [{ to: "CANCELLED", label: "Cancel appointment" }],
+  COMPLETED: [],
   CANCELLED: [{ to: "SCHEDULED", label: "Restore" }],
 };
 

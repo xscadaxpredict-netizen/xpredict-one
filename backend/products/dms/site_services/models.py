@@ -659,6 +659,14 @@ class SignedVia(models.TextChoices):
     LINK = "LINK", "By sign link"
 
 
+#: A report file's stored path: `<tenant>/service-reports/<report id>/<32 hex>.<ext>`
+#: -- up to about 155 characters with the longest tenant name (64). Django's
+#: default of 100 is too short: an organisation with a long name could not
+#: store a signature (found in the browser, 2026-12-08; the test tenant's name
+#: is short, so no test saw it).
+REPORT_FILE_PATH_MAX = 255
+
+
 def _report_file_path(instance, filename: str) -> str:
     """`<tenant>/service-reports/<report id>/<random><ext>` in the PRIVATE store."""
     from config.private_files import tenant_file_path
@@ -713,14 +721,22 @@ class AppointmentReport(TerritoryScopedModel):
     )
 
     technician_signature = models.FileField(
-        upload_to=_report_file_path, storage=_private_storage, blank=True, default=""
+        upload_to=_report_file_path,
+        storage=_private_storage,
+        max_length=REPORT_FILE_PATH_MAX,
+        blank=True,
+        default="",
     )
     technician_signed_at = models.DateTimeField(null=True, blank=True)
     technician_signed_by_user_id = models.UUIDField(null=True, blank=True)
 
     customer_name = models.CharField(max_length=255, blank=True, default="")
     customer_signature = models.FileField(
-        upload_to=_report_file_path, storage=_private_storage, blank=True, default=""
+        upload_to=_report_file_path,
+        storage=_private_storage,
+        max_length=REPORT_FILE_PATH_MAX,
+        blank=True,
+        default="",
     )
     customer_signed_at = models.DateTimeField(null=True, blank=True)
     customer_signed_via = models.CharField(
@@ -782,7 +798,9 @@ class AppointmentReportPhoto(TerritoryScopedModel):
     report = models.ForeignKey(
         AppointmentReport, on_delete=models.CASCADE, related_name="photos"
     )
-    file = models.FileField(upload_to=_report_file_path, storage=_private_storage)
+    file = models.FileField(
+        upload_to=_report_file_path, storage=_private_storage, max_length=REPORT_FILE_PATH_MAX
+    )
     caption = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:

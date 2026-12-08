@@ -1696,6 +1696,22 @@ class AppointmentReportDetailView(_AppointmentReportView):
         return self.fresh(request, pk)
 
 
+class AppointmentReportItemChoicesView(TenantAPIView):
+    """
+    GET: the items a report line may be (`search`) -- active items, as a work
+    order's lines -- on `dms.service_report.view`: whoever writes reports may
+    not hold the work order or item permissions.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        rows = selectors.work_order_item_choices(
+            search=request.query_params.get("search", "").strip()
+        )
+        return Response(ProductPresetReadSerializer(rows, many=True).data)
+
+
 class AppointmentReportPhotoListView(_AppointmentReportView):
     """POST (multipart `file`, `caption`): a photo on a draft -- `update` beside `view`."""
 

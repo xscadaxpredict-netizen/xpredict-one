@@ -396,3 +396,30 @@ class TestPhotos:
         huge = ContentFile(PNG + b"0" * services.SIGNATURE_MAX_BYTES, name="sig.png")
         with pytest.raises(InvalidInputError, match="too large"):
             services.sign_as_technician(report_id=report.id, actor_user_id=ME, signature=huge)
+
+
+class TestLongOrganisationNames:
+    def test_a_report_file_fits_with_the_longest_organisation_name(self):
+        """
+        The stored path carries the tenant's database name (up to 64), the report
+        id and a random name: about 155 characters. Django's default of 100 made
+        a long-named organisation's signature a 500 (found in the browser).
+        """
+        from config.routers import current_tenant_db
+        from products.dms.site_services.models import (
+            AppointmentReportPhoto,
+            _report_file_path,
+        )
+
+        report = AppointmentReport(id="0" * 32)
+        token = current_tenant_db.set("x" * 64)
+        try:
+            path = _report_file_path(report, "a-long-original-name-of-a-signature.jpeg")
+        finally:
+            current_tenant_db.reset(token)
+        for field in (
+            AppointmentReport._meta.get_field("technician_signature"),
+            AppointmentReport._meta.get_field("customer_signature"),
+            AppointmentReportPhoto._meta.get_field("file"),
+        ):
+            assert len(path) <= field.max_length, field.name

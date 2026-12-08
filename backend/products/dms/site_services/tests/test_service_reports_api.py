@@ -122,6 +122,19 @@ class TestTheReport:
         by_hand = _move(sr, sr["tech_a"], sr["appointment"]["id"], "COMPLETED")
         assert by_hand.status_code == status.HTTP_409_CONFLICT
 
+    def test_the_appointment_names_its_report_and_lines_pick_from_items(self, sr):
+        visit = f"{sr['sa']}/{sr['appointment']['id']}/"
+        assert _as(sr["tech_a"]).get(visit).json()["report"] is None
+        report = _write(sr).json()
+        assert _as(sr["tech_a"]).get(visit).json()["report"] == {
+            "id": report["id"],
+            "sr_no": report["sr_no"],
+            "status": "DRAFT",
+        }
+        items = _as(sr["viewer_a"]).get(f"{sr['sr']}/choices/item/").json()
+        assert "Membrane cleaning" in {row["name"] for row in items}
+        assert APIClient().get(f"{sr['sr']}/choices/item/").status_code in (401, 403)
+
     def test_each_action_needs_its_permission(self, sr):
         viewer, tech = sr["viewer_a"], sr["tech_a"]
         assert _write(sr, user=viewer).status_code == status.HTTP_403_FORBIDDEN

@@ -502,7 +502,7 @@ def list_appointments(
     work order's, and a branch technician still sees what the visit is for.
     """
     qs = (
-        ServiceAppointment.objects.select_related("work_order__customer")
+        ServiceAppointment.objects.select_related("work_order__customer", "report")
         .prefetch_related(
             Prefetch(
                 "lines",

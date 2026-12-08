@@ -213,6 +213,7 @@ function sa(overrides: Partial<Appointment>): Appointment {
     cancelled_at: null,
     cancel_reason: "",
     history: [],
+    report: null,
     territory_id: "t1",
     created_by_name: "Meena",
     created_at: "2026-12-04T10:00:00Z",

@@ -1366,10 +1366,23 @@ class AppointmentRecordSerializer(serializers.Serializer):
     cancelled_at = serializers.DateTimeField(allow_null=True)
     cancel_reason = serializers.CharField()
     history = serializers.SerializerMethodField()
+    report = serializers.SerializerMethodField()
     territory_id = serializers.UUIDField()
     created_by_name = serializers.SerializerMethodField()
     created_at = serializers.DateTimeField()
     updated_at = serializers.DateTimeField()
+
+    def get_report(self, obj: ServiceAppointment) -> dict | None:
+        """
+        ITS SERVICE REPORT, if written (2026-12-08): a visit is completed by
+        signing it, so the appointment's screens open it from here. A report is
+        seen like its appointment.
+        """
+        try:
+            report = obj.report
+        except AppointmentReport.DoesNotExist:
+            return None
+        return {"id": str(report.id), "sr_no": report.sr_no, "status": report.status}
 
     def get_work_order(self, obj: ServiceAppointment) -> dict:
         work_order = obj.work_order

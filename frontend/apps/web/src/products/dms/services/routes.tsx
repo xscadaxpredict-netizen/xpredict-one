@@ -11,6 +11,8 @@ import { WorkOrdersScreen } from "./work-orders/WorkOrdersScreen";
 import { WorkOrderFormScreen } from "./work-orders/WorkOrderFormScreen";
 import { AppointmentsScreen } from "./appointments/AppointmentsScreen";
 import { AppointmentFormScreen } from "./appointments/AppointmentFormScreen";
+import { ServiceReportsScreen } from "./service-reports/ServiceReportsScreen";
+import { ServiceReportFormScreen } from "./service-reports/ServiceReportFormScreen";
 import { AmcPlansScreen } from "./amc-plans/AmcPlansScreen";
 import { AmcPlanFormScreen } from "./amc-plans/AmcPlanFormScreen";
 import { MaintenanceSchedulesScreen } from "./maintenance/MaintenanceSchedulesScreen";
@@ -20,8 +22,8 @@ import { MaintenanceFormScreen } from "./maintenance/MaintenanceFormScreen";
  * DMS -> SERVICES (the owner, 2026-12-01, rebuilt after Zoho FSM). EACH PAGE
  * IS A SECTION of DMS's tree, opened by its `view` -- like Sales: a page
  * somebody cannot see is not registered, so its address is not-found. Listed
- * in sidebar order (Assets, Requests, Work Orders, Service Appointments, AMC
- * Plans, Scheduled Maintenance): the first one they may see is
+ * in sidebar order (Assets, Requests, Work Orders, Service Appointments,
+ * Service Reports, AMC Plans, Scheduled Maintenance): the first one they may see is
  * where `/services` goes. `new` is a fixed segment, so it wins over `:id`.
  * More sub-modules (AMC plans, work orders, visits) join as they are built.
  */
@@ -57,6 +59,18 @@ const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
     path: "appointments/:appointmentId",
     section: "service_appointment",
     element: <AppointmentsScreen />,
+  },
+  // Service reports (2026-12-08): written FROM an appointment, so no `new` page.
+  { path: "service-reports", section: "service_report", element: <ServiceReportsScreen /> },
+  {
+    path: "service-reports/:reportId/edit",
+    section: "service_report",
+    element: <ServiceReportFormScreen />,
+  },
+  {
+    path: "service-reports/:reportId",
+    section: "service_report",
+    element: <ServiceReportsScreen />,
   },
   { path: "amc-plans", section: "amc_plan", element: <AmcPlansScreen /> },
   { path: "amc-plans/new", section: "amc_plan", element: <AmcPlanFormScreen /> },

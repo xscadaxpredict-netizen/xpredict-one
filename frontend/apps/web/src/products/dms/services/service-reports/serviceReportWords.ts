@@ -1,0 +1,45 @@
+/**
+ * The words and paths of Services -> Service Reports (2026-12-08), in one place
+ * for the list, the panel, the form and the appointment's screens.
+ *
+ *   list: /<org>/dms/services/service-reports
+ *   one:  /<org>/dms/services/service-reports/<reportId>
+ *   edit: /<org>/dms/services/service-reports/<reportId>/edit?back=…
+ */
+
+import type { ReportStatus, ServiceReport } from "./api/serviceReports";
+
+export const REPORT_STATUS_LABEL: Record<ReportStatus, string> = {
+  DRAFT: "Draft",
+  SIGNED: "Signed",
+};
+
+/** Where a report stands, in one line: what is still missing before it is signed. */
+export function signatureStep(report: Pick<ServiceReport, "status" | "technician_signature">): string {
+  if (report.status === "SIGNED") return "Signed by both";
+  return report.technician_signature ? "Waiting for the customer" : "Waiting for the technician";
+}
+
+export function serviceReportsPath(orgSlug: string): string {
+  return `/${orgSlug}/dms/services/service-reports`;
+}
+
+export function serviceReportFormPath({
+  orgSlug,
+  reportId,
+  back,
+}: {
+  orgSlug: string;
+  reportId: string;
+  back: string;
+}): string {
+  const params = new URLSearchParams({ back });
+  return `${serviceReportsPath(orgSlug)}/${reportId}/edit?${params.toString()}`;
+}
+
+/** `back` if it is a page of this organisation's DMS, else the report itself. */
+export function serviceReportBack(value: string | null, orgSlug: string, reportId: string): string {
+  const fallback = `${serviceReportsPath(orgSlug)}/${reportId}`;
+  if (!value || !value.startsWith(`/${orgSlug}/dms/`) || value.startsWith("//")) return fallback;
+  return value;
+}

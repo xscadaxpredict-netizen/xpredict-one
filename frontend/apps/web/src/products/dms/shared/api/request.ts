@@ -74,3 +74,26 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
   return (await response.json()) as T;
 }
+
+/**
+ * A FILE the API hands out after checking who asks -- a service report's photo
+ * or signature (Q48, 2026-12-08). Same sign-in and refresh as `request()`; the
+ * bytes come back as a Blob for an object URL, never as an address of their own.
+ */
+export async function requestBlob(url: string): Promise<Blob> {
+  let response = await fetch(url, { credentials: "include" });
+  if (response.status === 401 && (await refreshOnce())) {
+    response = await fetch(url, { credentials: "include" });
+  }
+  if (!response.ok) {
+    throw new ApiError({
+      type: "about:blank",
+      title: "Error",
+      status: response.status,
+      detail: "The file could not be loaded.",
+      code: "file_not_loaded",
+      trace_id: "",
+    });
+  }
+  return response.blob();
+}
