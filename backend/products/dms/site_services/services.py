@@ -2489,6 +2489,33 @@ def make_maintenance_visit(
             code="visit_not_due",
             message=f"{schedule.sm_no} has no visit to make on {visit_date:%d %b %Y}.",
         )
+    return _make_visit(
+        organization=organization,
+        schedule=schedule,
+        visit_date=visit_date,
+        on_date=visit_date,
+        reason=f"Made automatically by {schedule.sm_no} for the visit on {visit_date:%d %b %Y}.",
+        recorded_by=None,
+    )
+
+
+def _make_visit(
+    *,
+    organization,
+    schedule: MaintenanceSchedule,
+    visit_date: datetime.date,
+    on_date: datetime.date,
+    reason: str,
+    recorded_by,
+) -> WorkOrder:
+    """
+    THE MAKING, shared by the daily run and "Make it now" (2026-12-08): the
+    work order for `visit_date` (which visit it is) dated `on_date` (when it
+    happens -- the same date for the run, the date picked for a missed one),
+    and its unassigned appointment on `on_date`, both IN THE RESPONSIBLE
+    PERSON'S NAME. Their first history line says `reason`, recorded as by
+    `recorded_by` (whoever clicked; the responsible person for the run).
+    """
     actor = schedule.responsible_user_id
     seeing = dms_people_seeing_territory(
         organization=organization, territory_id=schedule.territory_id
@@ -2522,15 +2549,13 @@ def make_maintenance_visit(
         description=schedule.description,
         work_type=schedule.work_type,
         priority=schedule.priority,
-        preferred_date=visit_date,
-        due_date=visit_date,
+        preferred_date=on_date,
+        due_date=on_date,
     )
-    made_by = f"Made automatically by {schedule.sm_no} for the visit on {visit_date:%d %b %Y}."
+    by = recorded_by or actor
     work_order.schedule = schedule
     work_order.scheduled_for = visit_date
-    work_order.history = [
-        _history_entry(actor_user_id=actor, to=WorkOrderStatus.NEW, reason=made_by)
-    ]
+    work_order.history = [_history_entry(actor_user_id=by, to=WorkOrderStatus.NEW, reason=reason)]
 
     services_booked = _service_line_ids(work_order)
     if not (schedule.start_time and schedule.end_time):
@@ -2559,15 +2584,193 @@ def make_maintenance_visit(
             technician_user_id=None,
             line_ids=services_booked,
             notes=schedule.appointment_notes,
-            scheduled_date=visit_date,
+            scheduled_date=on_date,
             start_time=schedule.start_time,
             end_time=schedule.end_time,
         )
         appointment.history = [
-            _history_entry(actor_user_id=actor, to=AppointmentStatus.SCHEDULED, reason=made_by)
+            _history_entry(actor_user_id=by, to=AppointmentStatus.SCHEDULED, reason=reason)
         ]
         appointment.save(update_fields=["history"])
     return work_order
+
+
+# ----------------------------------------------------------------------------
+# MISSED VISITS: MAKE IT NOW, SKIP, UNDO SKIP (the owner, 2026-12-08, Q122)
+# ----------------------------------------------------------------------------
+
+
+def skipped_dates(schedule: MaintenanceSchedule) -> set[datetime.date]:
+    """The dates skipped on purpose."""
+    return {datetime.date.fromisoformat(entry["date"]) for entry in schedule.skipped_visits}
+
+
+def missed_maintenance_dates(
+    schedule: MaintenanceSchedule, today: datetime.date | None = None
+) -> list[datetime.date]:
+    """
+    THE MISSED VISITS: dates that have PASSED with no work order and were not
+    skipped, while the schedule makes visits (Active, plan live). The daily
+    run never makes these; a person makes one late or skips it.
+    """
+    today = today or quote_today()
+    if not schedule_makes_visits(schedule, today):
+        return []
+    made = _made_dates(schedule)
+    skipped = skipped_dates(schedule)
+    return [
+        due
+        for due in maintenance_dates(schedule)
+        if due < today and due not in made and due not in skipped
+    ]
+
+
+def _locked_schedule(schedule_id) -> MaintenanceSchedule:
+    """A schedule the person may see, locked for a change to its visits."""
+    seen = _get_schedule(schedule_id)
+    return (
+        MaintenanceSchedule.all_territories.select_for_update()
+        .select_related("plan", "asset")
+        .get(id=seen.id)
+    )
+
+
+def _assert_missed(schedule: MaintenanceSchedule, visit_date: datetime.date) -> None:
+    if schedule.status == MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(
+            code="schedule_cancelled",
+            message=f"{schedule.sm_no} is cancelled. Restore it first.",
+        )
+    if visit_date not in missed_maintenance_dates(schedule):
+        raise ConflictError(
+            code="visit_not_missed",
+            message=f"{schedule.sm_no} has no missed visit on {visit_date:%d %b %Y}.",
+        )
+
+
+def _visit_event(
+    schedule: MaintenanceSchedule, *, actor_user_id, event: str, reason: str
+) -> None:
+    """A line in the schedule's history about one of its visits (its status unchanged)."""
+    entry = _history_entry(
+        actor_user_id=actor_user_id, to=schedule.status, from_=schedule.status, reason=reason
+    )
+    entry["event"] = event
+    schedule.history = [*schedule.history, entry]
+
+
+@tenant_atomic
+def make_missed_visit(
+    *,
+    organization,
+    schedule_id: uuid.UUID | str,
+    visit_date: datetime.date,
+    on_date: datetime.date | None,
+    actor_user_id: uuid.UUID,
+) -> WorkOrder:
+    """
+    MAKE IT NOW (the owner, 2026-12-08): a MISSED visit gets its work order and
+    unassigned appointment late, dated `on_date` -- today or later, picked by
+    the person -- still counted as the visit of `visit_date`. In the
+    RESPONSIBLE PERSON'S name, like every visit of the schedule (the owner's
+    choice); the history records who clicked. Refused for a date that is not
+    missed (made, skipped, not passed, not one of its dates), a cancelled
+    schedule, and whatever the daily run refuses (its responsible person can no
+    longer see it, an inactive item, a closed territory).
+    """
+    schedule = _locked_schedule(schedule_id)
+    _assert_missed(schedule, visit_date)
+    if on_date is None or on_date < quote_today():
+        raise InvalidInputError(message="Pick when the visit will happen: today or later.")
+    work_order = _make_visit(
+        organization=organization,
+        schedule=schedule,
+        visit_date=visit_date,
+        on_date=on_date,
+        reason=f"Made late for {schedule.sm_no}'s missed visit of {visit_date:%d %b %Y}.",
+        recorded_by=actor_user_id,
+    )
+    _visit_event(
+        schedule,
+        actor_user_id=actor_user_id,
+        event="visit_made_late",
+        reason=f"Missed visit of {visit_date:%d %b %Y} made for {on_date:%d %b %Y}: "
+        f"{work_order.wo_no}.",
+    )
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save(update_fields=["history", "updated_by_user_id", "updated_at"])
+    return work_order
+
+
+@tenant_atomic
+def skip_missed_visit(
+    *,
+    schedule_id: uuid.UUID | str,
+    visit_date: datetime.date,
+    reason: str,
+    actor_user_id: uuid.UUID,
+) -> MaintenanceSchedule:
+    """
+    SKIP (the owner, 2026-12-08): a MISSED visit will not happen -- WHY is
+    required. Nothing is made; the date is never missed again. Undo skip takes
+    it back.
+    """
+    schedule = _locked_schedule(schedule_id)
+    _assert_missed(schedule, visit_date)
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the visit is skipped.")
+    schedule.skipped_visits = [
+        *schedule.skipped_visits,
+        {
+            "date": visit_date.isoformat(),
+            "reason": reason,
+            "by": str(actor_user_id),
+            "at": timezone.now().isoformat(),
+        },
+    ]
+    _visit_event(
+        schedule,
+        actor_user_id=actor_user_id,
+        event="visit_skipped",
+        reason=f"Visit of {visit_date:%d %b %Y} skipped: {reason}",
+    )
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save(update_fields=["skipped_visits", "history", "updated_by_user_id", "updated_at"])
+    return schedule
+
+
+@tenant_atomic
+def undo_skipped_visit(
+    *,
+    schedule_id: uuid.UUID | str,
+    visit_date: datetime.date,
+    actor_user_id: uuid.UUID,
+) -> MaintenanceSchedule:
+    """UNDO SKIP (the owner, 2026-12-08): a skipped visit is missed again."""
+    schedule = _locked_schedule(schedule_id)
+    if schedule.status == MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(
+            code="schedule_cancelled",
+            message=f"{schedule.sm_no} is cancelled. Restore it first.",
+        )
+    if visit_date not in skipped_dates(schedule):
+        raise ConflictError(
+            code="visit_not_skipped",
+            message=f"{schedule.sm_no}'s visit of {visit_date:%d %b %Y} is not skipped.",
+        )
+    schedule.skipped_visits = [
+        entry for entry in schedule.skipped_visits if entry["date"] != visit_date.isoformat()
+    ]
+    _visit_event(
+        schedule,
+        actor_user_id=actor_user_id,
+        event="skip_undone",
+        reason=f"Skip of the visit of {visit_date:%d %b %Y} taken back; it is missed again.",
+    )
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save(update_fields=["skipped_visits", "history", "updated_by_user_id", "updated_at"])
+    return schedule
 
 
 def make_due_maintenance(

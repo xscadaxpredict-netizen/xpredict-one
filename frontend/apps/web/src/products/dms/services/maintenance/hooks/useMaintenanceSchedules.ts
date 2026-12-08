@@ -6,7 +6,10 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
+import { appointmentKeys } from "../../appointments/hooks/useAppointments";
+import { workOrderKeys } from "../../work-orders/hooks/useWorkOrders";
 import {
+  actOnMissedVisit,
   createMaintenanceSchedule,
   deleteMaintenanceSchedule,
   fetchMaintenanceAssetChoices,
@@ -19,6 +22,7 @@ import {
   updateMaintenanceSchedule,
   type MaintenanceScheduleInput,
   type MaintenanceScheduleStatus,
+  type MissedVisitAction,
 } from "../api/maintenanceSchedules";
 
 export const maintenanceKeys = {
@@ -102,6 +106,20 @@ export function useDeleteMaintenanceSchedule() {
   return useOrgMutation({
     mutationFn: (orgSlug, scheduleId: string) => deleteMaintenanceSchedule(orgSlug, scheduleId),
     invalidates: AFTER_A_WRITE,
+  });
+}
+
+/**
+ * Make a missed visit now, skip it, or undo a skip (2026-12-08). Making one
+ * adds a work order and an appointment, so their lists refresh too.
+ */
+export function useMaintenanceVisitAction() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, variables: { scheduleId: string } & MissedVisitAction) => {
+      const { scheduleId, ...body } = variables;
+      return actOnMissedVisit(orgSlug, scheduleId, body);
+    },
+    invalidates: [maintenanceKeys.list(), workOrderKeys.list(), appointmentKeys.list()],
   });
 }
 

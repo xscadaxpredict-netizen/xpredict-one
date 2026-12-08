@@ -58,6 +58,7 @@ from .serializers import (
     MaintenanceScheduleRecordSerializer,
     MaintenanceScheduleStatusSerializer,
     MaintenanceScheduleWriteSerializer,
+    MaintenanceVisitActionSerializer,
     RequestAssetChoiceSerializer,
     RequestRecordSerializer,
     RequestStatusSerializer,
@@ -1327,6 +1328,50 @@ class MaintenanceScheduleStatusView(TenantAPIView):
         else:
             self.require_permissions("dms.maintenance_schedule.update")
             services.restore_maintenance_schedule(schedule_id=pk, actor_user_id=request.user.id)
+        record = selectors.get_maintenance_schedule(schedule_id=pk)
+        return Response(MaintenanceScheduleRecordSerializer(record).data)
+
+
+class MaintenanceVisitActionView(TenantAPIView):
+    """
+    POST {date, action, on_date?, reason?} -- a MISSED visit (the owner,
+    2026-12-08): `make` makes its work order and unassigned appointment late,
+    dated `on_date`, in the responsible person's name; `skip` records that it
+    will not happen, with a reason; `undo_skip` makes a skipped one missed
+    again. All three change the schedule: `dms.maintenance_schedule.update`
+    beside the page's `view` (C81). Answers with the schedule.
+    """
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.maintenance_schedule.view",
+        "dms.maintenance_schedule.update",
+    ]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_maintenance_schedule(schedule_id=pk):
+            raise NotFound("Scheduled maintenance not found.")
+        payload = MaintenanceVisitActionSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        if data["action"] == "make":
+            services.make_missed_visit(
+                organization=self.organization,
+                schedule_id=pk,
+                visit_date=data["date"],
+                on_date=data.get("on_date"),
+                actor_user_id=request.user.id,
+            )
+        elif data["action"] == "skip":
+            services.skip_missed_visit(
+                schedule_id=pk,
+                visit_date=data["date"],
+                reason=data["reason"],
+                actor_user_id=request.user.id,
+            )
+        else:
+            services.undo_skipped_visit(
+                schedule_id=pk, visit_date=data["date"], actor_user_id=request.user.id
+            )
         record = selectors.get_maintenance_schedule(schedule_id=pk)
         return Response(MaintenanceScheduleRecordSerializer(record).data)
 

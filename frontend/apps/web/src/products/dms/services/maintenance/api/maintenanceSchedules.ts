@@ -20,6 +20,9 @@
  *   DELETE site-services/maintenance-schedules/<id>/         Delete (delete), none made yet
  *   POST   site-services/maintenance-schedules/<id>/status/  CANCELLED (cancel, a reason)
  *                                                            or ACTIVE = take back (update)
+ *   POST   site-services/maintenance-schedules/<id>/visits/  a MISSED visit (update):
+ *                                                            {date, action: make (on_date) |
+ *                                                            skip (reason) | undo_skip}
  *   GET    site-services/maintenance-schedules/choices/<customer|plan|asset|item>/
  *   GET    site-services/maintenance-schedules/choices/responsible/?plan_id=   who may be
  *                                                            responsible: placed at the
@@ -47,6 +50,8 @@ export interface MaintenanceHistoryEntry {
   to: MaintenanceScheduleStatus;
   from?: MaintenanceScheduleStatus;
   reason?: string;
+  /** Something that happened to one of its visits (2026-12-08); the status did not change. */
+  event?: "visit_made_late" | "visit_skipped" | "skip_undone";
 }
 
 /**
@@ -67,6 +72,8 @@ export interface MaintenanceVisit {
   made: boolean;
   /** Its date has passed with no work order made: a person decides (Q122). */
   missed: boolean;
+  /** Skipped on purpose (2026-12-08): why, who, when. Undo skip takes it back. */
+  skipped: { reason: string; by_name: string; at: string } | null;
   /** Null when none is made, or when the person may not see the one that is. */
   work_order: { id: string; wo_no: string; status: WorkOrderStatus } | null;
 }
@@ -200,6 +207,23 @@ export function setMaintenanceScheduleStatus(
   return request<MaintenanceSchedule>(`${base(orgSlug)}/${scheduleId}/status/`, {
     method: "POST",
     body: JSON.stringify({ status, reason }),
+  });
+}
+
+/** What a missed visit's action sends (2026-12-08). */
+export type MissedVisitAction =
+  | { date: string; action: "make"; on_date: string }
+  | { date: string; action: "skip"; reason: string }
+  | { date: string; action: "undo_skip" };
+
+export function actOnMissedVisit(
+  orgSlug: string,
+  scheduleId: string,
+  body: MissedVisitAction,
+): Promise<MaintenanceSchedule> {
+  return request<MaintenanceSchedule>(`${base(orgSlug)}/${scheduleId}/visits/`, {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }
 

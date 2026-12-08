@@ -998,6 +998,12 @@ class MaintenanceSchedule(TerritoryScopedModel):
     cancel_reason = models.TextField(blank=True, default="")
     # WHAT HAPPENED TO IT, oldest first, as on a plan. Written only by services.
     history = models.JSONField(default=list, blank=True)
+    # MISSED VISITS SKIPPED ON PURPOSE (the owner, 2026-12-08): a visit whose
+    # date passed with nothing made is MISSED until somebody makes it late or
+    # SKIPS it with a reason -- `{"date", "reason", "by", "at"}`, oldest first.
+    # Undo skip takes an entry out again. Written only by services. Nothing is
+    # made for a skipped date, so no work order number is used up.
+    skipped_visits = models.JSONField(default=list, blank=True)
 
     class Meta:
         indexes = [

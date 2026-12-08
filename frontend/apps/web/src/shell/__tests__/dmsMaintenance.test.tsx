@@ -13,7 +13,9 @@
  *
  * THE DAILY RUN (the owner, 2026-12-08): the RESPONSIBLE PERSON (whoever saves
  * it unless changed; only people who can see the plan's territory are offered)
- * and a MISSED visit (its date passed with nothing made).
+ * and a MISSED visit (its date passed with nothing made) -- with MAKE IT NOW (a
+ * day picked, today or later) and SKIP (a reason), and UNDO SKIP on a skipped
+ * one.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,8 +26,10 @@ import type * as authApi from "../api/auth";
 import type * as amcApi from "../../products/dms/services/amc-plans/api/amcPlans";
 import type * as smApi from "../../products/dms/services/maintenance/api/maintenanceSchedules";
 import {
+  actOnMissedVisit,
   createMaintenanceSchedule,
   fetchMaintenanceAssetChoices,
+  fetchMaintenanceSchedules,
   fetchMaintenancePlanChoices,
   setMaintenanceScheduleStatus,
   updateMaintenanceSchedule,
@@ -93,11 +97,12 @@ function schedule(overrides: Partial<MaintenanceSchedule>): MaintenanceSchedule 
         date: "2026-04-01",
         made: true,
         missed: false,
+        skipped: null,
         work_order: { id: "w1", wo_no: "WO/DLA/26-27/0007", status: "COMPLETED" },
       },
-      { date: "2026-07-01", made: true, missed: false, work_order: null },
-      { date: "2026-10-01", made: false, missed: true, work_order: null },
-      { date: "2027-01-01", made: false, missed: false, work_order: null },
+      { date: "2026-07-01", made: true, missed: false, skipped: null, work_order: null },
+      { date: "2026-10-01", made: false, missed: true, skipped: null, work_order: null },
+      { date: "2027-01-01", made: false, missed: false, skipped: null, work_order: null },
     ],
     cancelled_at: null,
     cancel_reason: "",
@@ -119,7 +124,7 @@ const SCHEDULES: MaintenanceSchedule[] = [
     asset: { id: "a2", name: "Narang RO – Hosur", serial_number: "", item_name: "RO Plant" },
     frequency: "YEARLY",
     summary: "Yearly overhaul",
-    visits: [{ date: "2026-04-01", made: false, missed: false, work_order: null }],
+    visits: [{ date: "2026-04-01", made: false, missed: false, skipped: null, work_order: null }],
     next_visit: null,
     plan: {
       id: "m3",
@@ -187,6 +192,7 @@ vi.mock(
     createMaintenanceSchedule: vi.fn(() => Promise.resolve({ ...SCHEDULES[0]!, id: "s9" })),
     updateMaintenanceSchedule: vi.fn(() => Promise.resolve(SCHEDULES[0])),
     setMaintenanceScheduleStatus: vi.fn(() => Promise.resolve(SCHEDULES[0])),
+    actOnMissedVisit: vi.fn(() => Promise.resolve(SCHEDULES[0])),
   }),
 );
 
@@ -516,5 +522,109 @@ describe("an AMC plan's panel", () => {
     expect(within(panel).getByText("Cancelled")).toBeInTheDocument();
     // Another plan's schedule is not here.
     expect(within(panel).queryByText("SM/DLA/26-27/0002")).not.toBeInTheDocument();
+  });
+});
+
+
+describe("a missed visit (2026-12-08)", () => {
+  /** Today as the dialog reads it, the person's own day. */
+  const today = () => {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+
+  async function visitsTab() {
+    const panel = await screen.findByRole("complementary", { name: "SM/DLA/26-27/0001" });
+    fireEvent.click(within(panel).getByRole("tab", { name: "Visits (4)" }));
+    return panel;
+  }
+
+  it("Make it now: made for the day picked, today unless changed", async () => {
+    renderRoute({ path: `${BASE}/s1`, children: screens });
+    const panel = await visitsTab();
+    fireEvent.click(within(panel).getByRole("button", { name: "Make it now" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Make the visit of 01 Oct 2026 now",
+    });
+    expect(within(dialog).getByText(/in Meena's name/)).toBeInTheDocument();
+    expect(within(dialog).getByText("The appointment is at 10:00 – 13:00, as the template says.")).toBeInTheDocument();
+    const day = within(dialog).getByLabelText(/Visit on/);
+    expect(day).toHaveValue(today());
+
+    // Not a past day.
+    fireEvent.change(day, { target: { value: "2020-01-01" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make it now" }));
+    expect(
+      await within(dialog).findByText("Pick when the visit will happen: today or later."),
+    ).toBeInTheDocument();
+    expect(actOnMissedVisit).not.toHaveBeenCalled();
+
+    fireEvent.change(day, { target: { value: today() } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make it now" }));
+    await waitFor(() => expect(actOnMissedVisit).toHaveBeenCalled());
+    expect(vi.mocked(actOnMissedVisit).mock.calls[0]!.slice(1)).toEqual([
+      "s1",
+      { date: "2026-10-01", action: "make", on_date: today() },
+    ]);
+  });
+
+  it("Skip needs a reason", async () => {
+    renderRoute({ path: `${BASE}/s1`, children: screens });
+    const panel = await visitsTab();
+    fireEvent.click(within(panel).getByRole("button", { name: "Skip" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Skip the visit of 01 Oct 2026" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Skip visit" }));
+    expect(await within(dialog).findByText("Say why the visit is skipped.")).toBeInTheDocument();
+    expect(actOnMissedVisit).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText(/Reason/), {
+      target: { value: "Plant shut" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Skip visit" }));
+    await waitFor(() => expect(actOnMissedVisit).toHaveBeenCalled());
+    expect(vi.mocked(actOnMissedVisit).mock.calls[0]!.slice(1)).toEqual([
+      "s1",
+      { date: "2026-10-01", action: "skip", reason: "Plant shut" },
+    ]);
+  });
+
+  it("a skipped visit says why and can be taken back", async () => {
+    const skipped = schedule({
+      visits: [
+        {
+          date: "2026-10-01",
+          made: false,
+          missed: false,
+          skipped: { reason: "Plant shut", by_name: "Meena", at: "2026-10-03T10:00:00Z" },
+          work_order: null,
+        },
+      ],
+    });
+    vi.mocked(fetchMaintenanceSchedules).mockResolvedValueOnce([skipped]);
+    renderRoute({ path: `${BASE}/s1`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "SM/DLA/26-27/0001" });
+    fireEvent.click(within(panel).getByRole("tab", { name: "Visits (1)" }));
+
+    expect(within(panel).getByText("Skipped: Plant shut")).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Make it now" })).not.toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Undo skip" }));
+    await waitFor(() => expect(actOnMissedVisit).toHaveBeenCalled());
+    expect(vi.mocked(actOnMissedVisit).mock.calls[0]!.slice(1)).toEqual([
+      "s1",
+      { date: "2026-10-01", action: "undo_skip" },
+    ]);
+  });
+
+  it("a cancelled schedule's missed visit cannot be acted on", async () => {
+    vi.mocked(fetchMaintenanceSchedules).mockResolvedValueOnce([
+      schedule({ status: "CANCELLED", cancel_reason: "Asset moved" }),
+    ]);
+    renderRoute({ path: `${BASE}/s1`, children: screens });
+    const panel = await visitsTab();
+    expect(within(panel).getByRole("button", { name: "Make it now" })).toBeDisabled();
+    expect(within(panel).getByRole("button", { name: "Skip" })).toBeDisabled();
   });
 });

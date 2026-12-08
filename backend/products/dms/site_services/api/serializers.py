@@ -812,6 +812,19 @@ class MaintenanceScheduleWriteSerializer(serializers.Serializer):
     items = MaintenanceScheduleLineSerializer(many=True, required=False)
 
 
+class MaintenanceVisitActionSerializer(serializers.Serializer):
+    """
+    A missed visit's action (the owner, 2026-12-08): `make` (with `on_date`,
+    when it will happen), `skip` (with a `reason`) or `undo_skip`. Which date is
+    missed, and the rest, are the services' rules.
+    """
+
+    date = serializers.DateField()
+    action = serializers.ChoiceField(choices=["make", "skip", "undo_skip"])
+    on_date = serializers.DateField(required=False, allow_null=True)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
 class MaintenanceScheduleStatusSerializer(serializers.Serializer):
     """Cancel a schedule (with a reason) or take a cancelled one back."""
 
@@ -967,16 +980,28 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
         today = quote_today()
         live = schedule_makes_visits(obj, today)
         made = {wo.scheduled_for: wo for wo in obj.work_orders.all()}
+        skipped = {entry["date"]: entry for entry in obj.skipped_visits}
+        skip_names = _user_names(self, [entry.get("by") for entry in obj.skipped_visits])
         visible = _visible_work_orders(self, [wo.id for wo in made.values()])
         visits = []
         for due in maintenance_dates(obj):
             work_order = made.get(due)
             shown = work_order is not None and str(work_order.id) in visible
+            skip = skipped.get(due.isoformat())
             visits.append(
                 {
                     "date": due,
                     "made": work_order is not None,
-                    "missed": live and work_order is None and due < today,
+                    "missed": live and work_order is None and skip is None and due < today,
+                    "skipped": (
+                        {
+                            "reason": skip["reason"],
+                            "by_name": skip_names.get(skip.get("by"), ""),
+                            "at": skip["at"],
+                        }
+                        if skip
+                        else None
+                    ),
                     "work_order": (
                         {
                             "id": str(work_order.id),

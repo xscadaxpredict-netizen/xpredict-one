@@ -24,6 +24,7 @@ from .views import (
     MaintenanceScheduleDetailView,
     MaintenanceScheduleListView,
     MaintenanceScheduleStatusView,
+    MaintenanceVisitActionView,
     PublicServiceReportSignView,
     PublicServiceReportView,
     RequestChoicesView,
@@ -126,6 +127,11 @@ urlpatterns = [
         "maintenance-schedules/<uuid:pk>/status/",
         MaintenanceScheduleStatusView.as_view(),
         name="maintenance-schedule-status",
+    ),
+    path(
+        "maintenance-schedules/<uuid:pk>/visits/",
+        MaintenanceVisitActionView.as_view(),
+        name="maintenance-schedule-visits",
     ),
 
     # Service appointments (Services -> Service Appointments, 2026-12-03)

@@ -11,7 +11,8 @@
  *                (no technician -- picked on each appointment)
  *   Visits       every date, worked out by the server, and the work order made
  *                for it (named only when the person may see it); a passed date
- *                with nothing made is MISSED (Q122)
+ *                with nothing made is MISSED (Q122) and offers Make it now and
+ *                Skip; a skipped one says why and offers Undo skip (2026-12-08)
  *   History      made, cancelled, taken back: when, who, why
  *
  * The two templates have a tab each (the owner, 2026-12-07), not sections of
@@ -23,13 +24,17 @@ import { Link } from "react-router-dom";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
+import { useAccess } from "../../../../shell/access";
+import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { formatDate, formatDateTime } from "../../shared/format/date";
 import { OverflowTabs, type TabSpec } from "../../sales/components/OverflowTabs";
 import { money } from "../../sales/components/salesWords";
 import { amcPlansPath } from "../amc-plans/amcPlanWords";
 import { PRIORITY_LABEL, REQUEST_TYPE_LABEL } from "../requests/requestWords";
 import { WORK_ORDER_STATUS_LABEL, workOrdersPath } from "../work-orders/workOrderWords";
-import type { MaintenanceSchedule } from "./api/maintenanceSchedules";
+import type { MaintenanceHistoryEntry, MaintenanceSchedule } from "./api/maintenanceSchedules";
+import { useMaintenanceVisitAction } from "./hooks/useMaintenanceSchedules";
+import { MissedVisitDialog, type MissedVisitTarget } from "./MissedVisitDialog";
 import {
   SHOWN_STATE_LABEL,
   howOftenLine,
@@ -248,10 +253,28 @@ function ItemsTable({ schedule }: { schedule: MaintenanceSchedule }) {
 
 function VisitsTab({ schedule }: { schedule: MaintenanceSchedule }) {
   const { membership } = useShellContext();
+  const access = useAccess();
+  // Making late, skipping and undoing all change the schedule (2026-12-08).
+  const mayAct =
+    access.can("dms.maintenance_schedule.update") && schedule.status !== "CANCELLED";
+  const [target, setTarget] = useState<MissedVisitTarget | null>(null);
+  const [failure, setFailure] = useState("");
+  const undo = useMaintenanceVisitAction();
   if (schedule.visits.length === 0) {
     return <p className={styles.historyMeta}>No visits fall inside the plan's period.</p>;
   }
+  const actionTitle = mayAct
+    ? undefined
+    : schedule.status === "CANCELLED"
+      ? "The schedule is cancelled. Restore it first."
+      : "You can view scheduled maintenance but not change it.";
   return (
+    <>
+    {failure && (
+      <p role="alert" className={styles.overdue}>
+        {failure}
+      </p>
+    )}
     <table className={styles.lines}>
       <caption className={styles.visuallyHidden}>
         Visits, worked out from the first visit date and how often
@@ -283,7 +306,60 @@ function VisitsTab({ schedule }: { schedule: MaintenanceSchedule }) {
               ) : visit.made ? (
                 "Made (not yours to see)"
               ) : visit.missed ? (
-                <span className={styles.overdue}>Missed: its date passed with nothing made</span>
+                <>
+                  <span className={styles.overdue}>
+                    Missed: its date passed with nothing made
+                  </span>
+                  <span className={styles.historyMeta}>
+                    <button
+                      type="button"
+                      className={styles.linkButton}
+                      disabled={!mayAct}
+                      title={actionTitle}
+                      onClick={() => setTarget({ schedule, date: visit.date, mode: "make" })}
+                    >
+                      Make it now
+                    </button>
+                    {" · "}
+                    <button
+                      type="button"
+                      className={styles.linkButton}
+                      disabled={!mayAct}
+                      title={actionTitle}
+                      onClick={() => setTarget({ schedule, date: visit.date, mode: "skip" })}
+                    >
+                      Skip
+                    </button>
+                  </span>
+                </>
+              ) : visit.skipped ? (
+                <>
+                  {`Skipped: ${visit.skipped.reason}`}
+                  <span className={styles.historyMeta}>
+                    {[visit.skipped.by_name, formatDateTime(visit.skipped.at)]
+                      .filter(Boolean)
+                      .join(", ")}
+                    {" · "}
+                    <button
+                      type="button"
+                      className={styles.linkButton}
+                      disabled={!mayAct || undo.isPending}
+                      title={actionTitle}
+                      onClick={() => {
+                        setFailure("");
+                        undo.mutate(
+                          { scheduleId: schedule.id, date: visit.date, action: "undo_skip" },
+                          {
+                            onError: (err) =>
+                              setFailure(apiErrorMessage(err, "The skip was not taken back.")),
+                          },
+                        );
+                      }}
+                    >
+                      Undo skip
+                    </button>
+                  </span>
+                </>
               ) : (
                 "Not made yet"
               )}
@@ -292,7 +368,18 @@ function VisitsTab({ schedule }: { schedule: MaintenanceSchedule }) {
         ))}
       </tbody>
     </table>
+    <MissedVisitDialog target={target} onClose={() => setTarget(null)} />
+    </>
   );
+}
+
+/** A history line in plain words: made, cancelled, taken back, or a visit's change. */
+function historyWord(entry: MaintenanceHistoryEntry): string {
+  if (entry.event === "visit_made_late") return "Missed visit made";
+  if (entry.event === "visit_skipped") return "Visit skipped";
+  if (entry.event === "skip_undone") return "Skip taken back";
+  if (!entry.from) return "Made";
+  return entry.to === "CANCELLED" ? "Cancelled" : "Taken back";
 }
 
 function HistoryTab({ schedule }: { schedule: MaintenanceSchedule }) {
@@ -301,7 +388,7 @@ function HistoryTab({ schedule }: { schedule: MaintenanceSchedule }) {
     <ol className={styles.history} aria-label="History, newest first">
       {entries.map((entry, index) => (
         <li key={`${entry.at}-${String(index)}`}>
-          {!entry.from ? "Made" : entry.to === "CANCELLED" ? "Cancelled" : "Taken back"}
+          {historyWord(entry)}
           {entry.reason && `: ${entry.reason}`}
           <span className={styles.historyMeta}>
             {[entry.by_name, formatDateTime(entry.at)].filter(Boolean).join(", ")}

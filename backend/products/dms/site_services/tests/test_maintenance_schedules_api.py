@@ -322,7 +322,8 @@ class TestVisits:
 
         mine = _as(world["planner_a"]).get(f"{world['sm']}/{made['id']}/").json()
         assert mine["visits"][0] == {
-            "date": _iso(START), "made": True, "missed": False, "work_order": None
+            "date": _iso(START), "made": True, "missed": False, "skipped": None,
+            "work_order": None,
         }
         assert mine["visits"][1]["made"] is False
 
@@ -429,3 +430,51 @@ class TestMissedVisits:
         assert visits[_iso(START)]["missed"] is True
         upcoming = [v for v in body["visits"] if v["date"] >= _iso(TODAY)]
         assert upcoming and not any(v["missed"] for v in upcoming)
+
+
+class TestMissedVisitActions:
+    """
+    `maintenance-schedules/<id>/visits/` (the owner, 2026-12-08): make a missed
+    visit now, skip it, undo the skip -- `view` and `update`, like every change.
+    """
+
+    def _act(self, world, user, schedule_id, **body):
+        return _as(user).post(f"{world['sm']}/{schedule_id}/visits/", body, format="json")
+
+    def test_make_skip_and_undo_through_the_endpoint(self, world):
+        schedule = _make(world, first_visit_date=_iso(START), frequency="MONTHLY").json()
+        first = schedule["visits"][0]
+        assert (first["missed"], first["skipped"]) == (True, None)
+
+        skipped = self._act(
+            world, world["planner_a"], schedule["id"],
+            date=first["date"], action="skip", reason="Customer away",
+        )
+        assert skipped.status_code == 200, skipped.json()
+        row = skipped.json()["visits"][0]
+        assert row["missed"] is False
+        assert (row["skipped"]["reason"], row["skipped"]["by_name"]) == ("Customer away", "Meena")
+
+        undone = self._act(
+            world, world["planner_a"], schedule["id"], date=first["date"], action="undo_skip"
+        )
+        assert undone.json()["visits"][0]["missed"] is True
+
+        late = self._act(
+            world, world["planner_a"], schedule["id"],
+            date=first["date"], action="make", on_date=_iso(TODAY),
+        )
+        assert late.status_code == 200, late.json()
+        row = late.json()["visits"][0]
+        assert row["made"] is True and row["work_order"]["wo_no"].startswith("WO/")
+
+    def test_needs_update_and_another_dealer_gets_404(self, world):
+        schedule = _make(world, first_visit_date=_iso(START), frequency="MONTHLY").json()
+        body = {"date": schedule["visits"][0]["date"], "action": "skip", "reason": "x"}
+        assert self._act(world, world["viewer_a"], schedule["id"], **body).status_code == 403
+        assert self._act(world, world["planner_b"], schedule["id"], **body).status_code == 404
+        bad = self._act(world, world["planner_a"], schedule["id"], date=body["date"], action="x")
+        assert bad.status_code == 422
+        # Nothing changed.
+        again = _as(world["planner_a"]).get(f"{world['sm']}/{schedule['id']}/").json()
+        assert again["visits"][0]["missed"] is True
