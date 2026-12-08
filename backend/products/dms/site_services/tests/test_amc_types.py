@@ -29,7 +29,7 @@ from products.dms.site_services.models import (
     AmcPlanType,
     AmcPlanTypeDocument,
 )
-from products.dms.site_services.tests.test_amc_plans import amc_type
+from products.dms.site_services.tests.test_amc_plans import amc_type, dms_root
 from products.dms.site_services.tests.test_requests import (  # noqa: F401 -- fixtures
     ME,
     tenant,
@@ -50,6 +50,12 @@ def media(settings, tmp_path):
     settings.MEDIA_ROOT = tmp_path
 
 
+@pytest.fixture(autouse=True)
+def organisation(tenant, world):  # noqa: F811
+    """Every test has its organisation: a type is filed at a territory (2026-12-08)."""
+    return world
+
+
 def _clauses_of(plan: AmcPlan) -> list[str]:
     return list(
         AmcPlanClause.all_territories.filter(plan=plan)
@@ -60,6 +66,7 @@ def _clauses_of(plan: AmcPlan) -> list[str]:
 
 def _type(name="Gold", **fields) -> AmcPlanType:
     data = {
+        "territory_id": dms_root().id,
         "actor_user_id": ME,
         "name": name,
         "description": "Two visits a year, parts included",
@@ -201,3 +208,53 @@ class TestPlansAndTheirClauses:
         unused = amc_type("Bronze")
         services.delete_amc_type(type_id=unused.id)
         assert not AmcPlanType.objects.filter(name="Bronze").exists()
+
+
+class TestFiledAtATerritory:
+    """
+    THE OWNER, 2026-12-08: "the types created by the territory are shown only
+    to its own territory". A type is filed at a territory and offered there and
+    everywhere BELOW it -- never at a sibling; the organisation's (root's) are
+    offered everywhere.
+    """
+
+    def test_a_plan_takes_a_type_from_its_own_territory_or_above_never_a_siblings(
+        self, world  # noqa: F811
+    ):
+        at_root = _type("Head office plan")
+        own = _type("Peenya plan", territory_id=world["here"].id)
+        siblings = _type("Hosur plan", territory_id=world["elsewhere"].id)
+
+        assert _plan(world, at_root).plan_type == at_root
+        assert _plan(world, own, asset_ids=[world["ravis_ro"].id], customer_id=world["walk_in"].id)
+        with pytest.raises(InvalidInputError, match="no longer exists"):
+            _plan(world, siblings, start_date=datetime.date(2028, 4, 1))
+
+    def test_a_dealership_is_offered_its_own_its_regions_and_the_organisations(
+        self, world  # noqa: F811
+    ):
+        from conftest import add_dealer
+        from core.organizations.services import add_territory
+        from products.dms.site_services import selectors
+
+        org = world["here"].organization
+        south = add_territory(organization=org, kind="region", name="South", code="STH")
+        chennai = add_dealer(organization=org, name="Chennai Dealer", parent_id=south.id)
+        madurai = add_dealer(organization=org, name="Madurai Dealer", parent_id=south.id)
+        _type("Everywhere")
+        _type("South only", territory_id=south.id)
+        _type("Chennai only", territory_id=chennai.id)
+        _type("Madurai only", territory_id=madurai.id)
+        _type("Peenya only", territory_id=world["here"].id)
+
+        offered = {t.name for t in selectors.amc_type_choices(territory_id=chennai.id)}
+        assert offered == {"Everywhere", "South only", "Chennai only"}
+        at_region = {t.name for t in selectors.amc_type_choices(territory_id=south.id)}
+        assert at_region == {"Everywhere", "South only"}
+
+    def test_the_name_is_unique_per_territory_case_ignored(self, world):  # noqa: F811
+        _type("Gold")
+        _type("Gold", territory_id=world["here"].id)
+        _type("Gold", territory_id=world["elsewhere"].id)
+        with pytest.raises(ConflictError, match="at this territory"):
+            _type("gold", territory_id=world["here"].id)

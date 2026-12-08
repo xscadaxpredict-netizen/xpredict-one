@@ -113,9 +113,10 @@ function AmcPlanForm({
   const { data: assetChoices } = useAmcAssetChoices(customer?.id ?? null);
 
   const [assetIds, setAssetIds] = useState<string[]>(existing?.assets.map((a) => a.id) ?? []);
-  // THE ORGANISATION'S OWN TYPES (2026-12-07): the active ones, plus the plan's
-  // own if it has since been made inactive (a plan may keep it).
-  const { data: typeChoices } = useAmcTypeChoices();
+  // THE ORGANISATION'S OWN TYPES (2026-12-07): the active ones filed at the
+  // plan's territory or above it (2026-12-08), plus the plan's own if it has
+  // since been made inactive (a plan may keep it).
+  const { data: typeChoices } = useAmcTypeChoices(existing?.id ?? null);
   const types = useMemo(() => {
     const offered = typeChoices ?? [];
     const own = existing?.plan_type;

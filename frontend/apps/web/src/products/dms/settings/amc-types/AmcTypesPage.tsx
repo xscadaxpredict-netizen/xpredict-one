@@ -6,7 +6,11 @@
  * on it), and a type opening beside the list (`amc-types/<id>`). New and Edit
  * are their own page.
  *
- * Every organisation started with Comprehensive and Non-Comprehensive.
+ * FILED AT A TERRITORY (2026-12-08): a Territory column; a type made above this
+ * person's places is listed (it is offered on their plans) and greyed in the ⋮.
+ *
+ * Every organisation started with Comprehensive and Non-Comprehensive, at the
+ * organisation.
  */
 
 import { useState } from "react";
@@ -29,7 +33,7 @@ import styles from "../../services/requests/Requests.module.css";
 import { PlusIcon } from "../icons";
 import type { AmcTypeRecord } from "./amcTypes";
 import { AmcTypePanel } from "./AmcTypePanel";
-import { amcTypesPath, coversPartsWord } from "./amcTypeWords";
+import { amcTypesPath, coversPartsWord, madeAboveNote } from "./amcTypeWords";
 import { useAmcTypes, useDeleteAmcType, useUpdateAmcType } from "./useAmcTypes";
 
 type Filter = "active" | "inactive" | "all";
@@ -63,7 +67,8 @@ export function AmcTypesPage() {
   const shown = types?.filter(
     (t) =>
       (filter === "all" || (filter === "active") === t.is_active) &&
-      (!needle || `${t.name} ${t.description}`.toLowerCase().includes(needle)),
+      (!needle ||
+        `${t.name} ${t.description} ${t.territory_name}`.toLowerCase().includes(needle)),
   );
   const selected = typeId ? types?.find((t) => t.id === typeId) : undefined;
 
@@ -75,31 +80,36 @@ export function AmcTypesPage() {
 
   const menu = (type: AmcTypeRecord) => {
     const inUse = type.plan_count > 0;
+    // A type made above this person's places is theirs to use, not to change.
+    const mayUpdate = canUpdate && type.editable;
+    const mayDelete = canDelete && type.editable;
     return (
       <RowMenu
         label={`More actions for ${type.name}`}
         items={[
           {
             label: "Edit",
-            disabled: !canUpdate,
+            disabled: !mayUpdate,
             onSelect: () => void navigate(`${basePath}/${type.id}/edit`),
           },
           type.is_active
-            ? { label: "Make inactive", disabled: !canUpdate, onSelect: () => setActive(type, false) }
-            : { label: "Make active", disabled: !canUpdate, onSelect: () => setActive(type, true) },
+            ? { label: "Make inactive", disabled: !mayUpdate, onSelect: () => setActive(type, false) }
+            : { label: "Make active", disabled: !mayUpdate, onSelect: () => setActive(type, true) },
           {
             label: "Delete",
             // A type a plan is on is made inactive, never deleted.
-            disabled: !canDelete || inUse,
+            disabled: !mayDelete || inUse,
             onSelect: () => setDeleting(type),
           },
         ]}
         note={
-          canUpdate || canDelete
-            ? inUse
-              ? "AMC plans are on it, so it cannot be deleted; make it inactive instead."
-              : undefined
-            : "You can view AMC types but not change them."
+          !canUpdate && !canDelete
+            ? "You can view AMC types but not change them."
+            : !type.editable
+              ? madeAboveNote(type.territory_name)
+              : inUse
+                ? "AMC plans are on it, so it cannot be deleted; make it inactive instead."
+                : undefined
         }
       />
     );
@@ -135,7 +145,7 @@ export function AmcTypesPage() {
 
       <div className={listStyles.split} data-detail={selected ? "" : undefined}>
         <div className={listStyles.listArea}>
-          {isPending && <TableSkeleton label="AMC types" columns={[240, 200, 90, 90, 90, 100, 56]} rows={4} />}
+          {isPending && <TableSkeleton label="AMC types" columns={[240, 160, 200, 90, 90, 90, 100, 56]} rows={4} />}
           {isError && (
             <ErrorState
               title="Could not load AMC types"
@@ -153,6 +163,7 @@ export function AmcTypesPage() {
                 <thead>
                   <tr>
                     <th scope="col">AMC type</th>
+                    <th scope="col">Territory</th>
                     <th scope="col">Covers</th>
                     <th scope="col">Clauses</th>
                     <th scope="col">Documents</th>
@@ -188,6 +199,7 @@ export function AmcTypesPage() {
                             )}
                           </div>
                         </th>
+                        <td>{type.territory_name}</td>
                         <td>{coversPartsWord(type.covers_parts)}</td>
                         <td>{type.clauses.length}</td>
                         <td>{type.documents.length}</td>
@@ -231,7 +243,7 @@ export function AmcTypesPage() {
               key={selected.id}
               type={selected}
               menu={menu(selected)}
-              canUpdate={canUpdate}
+              canUpdate={canUpdate && selected.editable}
               onClose={() => void navigate(basePath)}
             />
           </div>

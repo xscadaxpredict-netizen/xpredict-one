@@ -647,14 +647,22 @@ class ServiceAppointmentLine(TerritoryScopedModel):
 # ============================================================================
 
 
-class AmcPlanType(BaseModel):
+class AmcPlanType(TerritoryScopedModel):
     """
     AN AMC TYPE -- THE ORGANISATION'S OWN (the owner, 2026-12-07: "what if users
     want a new type with defined clauses and documents?"), managed in DMS
-    settings -> Masters -> AMC Types. One copy per organisation, read by every
-    territory (a `BaseModel`, like the other masters).
+    settings -> Masters -> AMC Types.
 
-    - a name (unique) and a short description;
+    FILED AT A TERRITORY (the owner, 2026-12-08: "the types created by the
+    territory are shown only to its own territory"): a type made at the
+    organisation (the root) is offered everywhere; one made at a region,
+    dealership or branch is offered there and everywhere BELOW it -- never at
+    a sibling. A plan may only be on a type filed at its own territory or one
+    above it (`services._set_amc_type()`); people see the types of their area
+    and of every box above their places
+    (`resolve_territories_with_ancestors()`). The territory is fixed once made.
+
+    - a name (unique at its territory, case ignored) and a short description;
     - COVERS PARTS: what "Comprehensive" really means -- whether a visit's
       parts are part of the contract (later billing reads it);
     - CLAUSES (`AmcPlanTypeClause`, in order): COPIED onto each plan when it is
@@ -668,6 +676,8 @@ class AmcPlanType(BaseModel):
     Non-Comprehensive (does not) -- the two fixed choices this replaces.
     """
 
+    home_kinds = DEALERSHIP_RECORD
+
     name = models.CharField(max_length=100)
     description = models.CharField(max_length=255, blank=True, default="")
     covers_parts = models.BooleanField(default=True)
@@ -676,7 +686,11 @@ class AmcPlanType(BaseModel):
     class Meta:
         ordering = ["name"]
         constraints = [
-            models.UniqueConstraint(fields=["name"], name="uq_amc_plan_type_name"),
+            # Unique PER TERRITORY: North and South may each have their own
+            # "Gold" (case is ignored by the services, which say so by name).
+            models.UniqueConstraint(
+                fields=["territory_id", "name"], name="uq_amc_plan_type_territory_name"
+            ),
         ]
 
     def __str__(self) -> str:
@@ -684,7 +698,12 @@ class AmcPlanType(BaseModel):
 
 
 class AmcPlanTypeClause(BaseModel):
-    """One clause of an AMC type, in order (`position`)."""
+    """
+    One clause of an AMC type, in order (`position`). NOT territory-scoped on
+    purpose: it is only ever reached through its type, which is the gate -- a
+    territory filter here would hand a dealership a root type with its clauses
+    missing.
+    """
 
     plan_type = models.ForeignKey(
         AmcPlanType, on_delete=models.CASCADE, related_name="clauses"
@@ -701,8 +720,9 @@ class AmcPlanTypeClause(BaseModel):
 
 class AmcPlanTypeDocument(BaseModel):
     """
-    A document of an AMC type: a title and the file. NOTE (Q48, open): an
-    uploaded file can be opened by anybody who has its address today.
+    A document of an AMC type: a title and the file. Reached only through its
+    type, like the clauses. NOTE (Q48, open): an uploaded file can be opened by
+    anybody who has its address today.
     """
 
     plan_type = models.ForeignKey(

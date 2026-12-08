@@ -3,6 +3,11 @@
  * a short description, what it covers (labour and parts, or labour only), and
  * its CLAUSES in order -- copied onto each new AMC plan of this type; plans
  * already made keep their own. Documents are added on the type's panel.
+ *
+ * ITS TERRITORY (2026-12-08): chosen on New from the places this person may
+ * file at (their own first), offered on AMC plans there and below; shown, not
+ * changed, on Edit. A type made above this person's places is not theirs to
+ * edit.
  */
 
 import { useState, type FormEvent } from "react";
@@ -14,9 +19,20 @@ import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { ClausesEditor } from "../../services/amc-plans/ClausesEditor";
-import type { AmcTypeRecord } from "./amcTypes";
-import { amcTypesPath } from "./amcTypeWords";
-import { useAmcTypes, useCreateAmcType, useUpdateAmcType } from "./useAmcTypes";
+import { KIND_LABEL } from "../../app-settings/territories";
+import type { AmcTypePlace, AmcTypeRecord } from "./amcTypes";
+import { amcTypesPath, madeAboveNote } from "./amcTypeWords";
+import {
+  useAmcTypePlaces,
+  useAmcTypes,
+  useCreateAmcType,
+  useUpdateAmcType,
+} from "./useAmcTypes";
+
+/** "North (Region)" -- as every territory picker reads (no dashes). */
+function placeLabel(place: AmcTypePlace): string {
+  return `${place.name} (${KIND_LABEL[place.kind]})`;
+}
 
 export function AmcTypeFormScreen() {
   const { membership } = useShellContext();
@@ -57,7 +73,13 @@ function AmcTypeForm({
   onSaved: (saved: AmcTypeRecord) => void;
 }) {
   const access = useAccess();
-  const allowed = access.can(existing ? "dms.amc_type.update" : "dms.amc_type.create");
+  const permitted = access.can(existing ? "dms.amc_type.update" : "dms.amc_type.create");
+  const allowed = permitted && (existing ? existing.editable : true);
+  const { data: places } = useAmcTypePlaces(!existing && permitted);
+  // Blank until chosen: the server files it at the person's own place, which
+  // is also the first one offered (the root for the owner).
+  const [territoryId, setTerritoryId] = useState("");
+  const shownTerritory = territoryId || places?.[0]?.id || "";
   const [name, setName] = useState(existing?.name ?? "");
   const [description, setDescription] = useState(existing?.description ?? "");
   const [coversParts, setCoversParts] = useState(existing?.covers_parts ?? true);
@@ -75,6 +97,7 @@ function AmcTypeForm({
     }
     setErrors({});
     const input = {
+      ...(existing ? {} : { territory_id: shownTerritory || undefined }),
       name: name.trim(),
       description: description.trim(),
       covers_parts: coversParts,
@@ -103,7 +126,9 @@ function AmcTypeForm({
       <form id="amc-type-form" className={page.body} onSubmit={handleSubmit} noValidate>
         {!allowed && (
           <p className={page.notice}>
-            You can view AMC types but not {existing ? "edit" : "make"} them.
+            {permitted && existing
+              ? madeAboveNote(existing.territory_name)
+              : `You can view AMC types but not ${existing ? "edit" : "make"} them.`}
           </p>
         )}
         {errors.form && (
@@ -134,6 +159,40 @@ function AmcTypeForm({
                   {errors.name}
                 </p>
               )}
+            </div>
+            <div className={page.field}>
+              <label className={page.label} htmlFor="amct-territory">
+                Territory{!existing && <span className={page.required}>*</span>}
+              </label>
+              {existing ? (
+                <input
+                  id="amct-territory"
+                  className={page.input}
+                  value={existing.territory_name}
+                  readOnly
+                  disabled
+                />
+              ) : (
+                <select
+                  id="amct-territory"
+                  className={page.select}
+                  value={shownTerritory}
+                  disabled={!places || places.length === 0}
+                  onChange={(event) => setTerritoryId(event.target.value)}
+                >
+                  {!places && <option value="">Loading…</option>}
+                  {places?.map((place) => (
+                    <option key={place.id} value={place.id}>
+                      {placeLabel(place)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <p className={page.hint}>
+                {existing
+                  ? "Fixed once made."
+                  : "Offered on AMC plans here and in every territory under it. Fixed once made."}
+              </p>
             </div>
             <div className={page.field}>
               <label className={page.label} htmlFor="amct-covers">

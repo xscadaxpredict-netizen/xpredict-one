@@ -156,6 +156,9 @@ class TestEveryRecordTypeDeclaresItsHome:
             "ServiceAppointment",
             # An AMC plan, filed like a work order (2026-12-04).
             "AmcPlan",
+            # An AMC type, filed at the territory chosen on New and offered there
+            # and below (the owner, 2026-12-08).
+            "AmcPlanType",
             "CallRequest",
             "TechnoCommercialDocument",
             "AgentPayout",

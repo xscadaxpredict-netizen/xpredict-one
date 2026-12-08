@@ -1,7 +1,7 @@
 /**
  * An AMC type opened beside Masters -> AMC Types (2026-12-07):
  *
- *   Details     name, what it covers, status, how many plans are on it
+ *   Details     territory, what it covers, status, how many plans are on it
  *   Clauses     in order -- copied onto each NEW plan of this type
  *   Documents   the terms, brochure, rate card: Add document, open, remove
  */
@@ -15,7 +15,7 @@ import { OverflowTabs, type TabSpec } from "../../sales/components/OverflowTabs"
 import clauseStyles from "../../services/amc-plans/Clauses.module.css";
 import styles from "../../services/requests/Requests.module.css";
 import type { AmcTypeDocument, AmcTypeRecord } from "./amcTypes";
-import { coversPartsWord } from "./amcTypeWords";
+import { coversPartsWord, madeAboveNote } from "./amcTypeWords";
 import { UploadAmcTypeDocumentDialog } from "./UploadAmcTypeDocumentDialog";
 import { useDeleteAmcTypeDocument } from "./useAmcTypes";
 
@@ -24,7 +24,10 @@ type Tab = "details" | "clauses" | "documents";
 interface AmcTypePanelProps {
   type: AmcTypeRecord;
   menu: ReactNode;
-  /** May change it (documents included): `dms.amc_type.update`. */
+  /**
+   * May change it (documents included): `dms.amc_type.update`, and the type
+   * is filed in this person's area (not above it).
+   */
   canUpdate: boolean;
   onClose: () => void;
 }
@@ -61,9 +64,13 @@ export function AmcTypePanel({ type, menu, canUpdate, onClose }: AmcTypePanelPro
                   {type.is_active ? "Active" : "Inactive"}
                 </span>
               </Fact>
+              <Fact label="Territory">{type.territory_name}</Fact>
               <Fact label="Covers">{coversPartsWord(type.covers_parts)}</Fact>
               <Fact label="AMC plans on it">{String(type.plan_count)}</Fact>
               <Fact label="Last changed">{formatDateTime(type.updated_at)}</Fact>
+              <Fact label="Offered on" wide>
+                AMC plans at {type.territory_name} and every territory under it
+              </Fact>
               <Fact label="Description" wide>
                 {type.description}
               </Fact>
@@ -147,7 +154,13 @@ function DocumentsTab({ type, canUpdate }: { type: AmcTypeRecord; canUpdate: boo
           type="button"
           className={styles.linkButton}
           disabled={!canUpdate}
-          title={canUpdate ? undefined : "You can view AMC types but not change them."}
+          title={
+            canUpdate
+              ? undefined
+              : type.editable
+                ? "You can view AMC types but not change them."
+                : madeAboveNote(type.territory_name)
+          }
           onClick={() => setAdding(true)}
         >
           + Add document

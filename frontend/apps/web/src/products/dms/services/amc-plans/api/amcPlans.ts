@@ -136,9 +136,17 @@ export function fetchAmcCustomerChoices(
   return request<CustomerChoice[]>(`${base(orgSlug)}/choices/customer/?${query.toString()}`);
 }
 
-/** The ACTIVE AMC types, with their clauses (a new plan copies them). */
-export function fetchAmcTypeChoices(orgSlug: string): Promise<AmcTypeRecord[]> {
-  return request<AmcTypeRecord[]>(`${base(orgSlug)}/choices/type/`);
+/**
+ * The ACTIVE AMC types, with their clauses (a new plan copies them) -- those
+ * filed at the plan's territory or above it (2026-12-08): an existing plan's
+ * (`planId`, Edit), else where a new plan from this person is filed.
+ */
+export function fetchAmcTypeChoices(
+  orgSlug: string,
+  planId: string | null = null,
+): Promise<AmcTypeRecord[]> {
+  const query = planId ? `?${new URLSearchParams({ plan_id: planId }).toString()}` : "";
+  return request<AmcTypeRecord[]>(`${base(orgSlug)}/choices/type/${query}`);
 }
 
 /** The customer's active assets. */

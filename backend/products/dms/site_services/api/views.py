@@ -9,15 +9,21 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.api import TenantAPIView
-from core.organizations.selectors import dms_people_for_territory, permissions_for
+from core.api import TenantAPIView, home_for
+from core.organizations.selectors import (
+    dms_people_for_territory,
+    permissions_for,
+    resolve_territories_with_ancestors,
+)
 from products.dms.sales.api.serializers import ProductPresetReadSerializer
-from shared.base_models import people_scope, territory_scope
+from shared.base_models import allowed_territories, people_scope, territory_scope
+from shared.exceptions import ConflictError
 
 from .. import selectors, services
 from ..models import (
     AmcPlan,
     AmcPlanStatus,
+    AmcPlanType,
     AppointmentStatus,
     Asset,
     MaintenanceScheduleStatus,
@@ -1028,10 +1034,7 @@ class AmcPlanChoicesView(TenantAPIView):
 
     def get(self, request: Request, org_slug: str, kind: str) -> Response:
         if kind == "type":
-            rows = selectors.list_amc_types(active_only=True)
-            return Response(
-                _type_out(request, rows, many=True)
-            )
+            return Response(_type_out(request, self._types_for_plan(request), many=True))
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer = self.PICKERS[kind]
@@ -1043,34 +1046,91 @@ class AmcPlanChoicesView(TenantAPIView):
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
+    def _types_for_plan(self, request: Request):
+        """
+        ACTIVE types filed at the plan's territory or above it (2026-12-08):
+        an existing plan's (`plan_id`, Edit), else where a new plan from this
+        person is filed (`home_for`). Nowhere to file: none.
+        """
+        plan_id = request.query_params.get("plan_id")
+        if plan_id:
+            plan = selectors.get_amc_plan(plan_id=plan_id)
+            if not plan:
+                raise NotFound("AMC plan not found.")
+            return selectors.amc_type_choices(territory_id=plan.territory_id)
+        try:
+            home = self.home_for(AmcPlan)
+        except ConflictError:
+            home = None
+        return selectors.amc_type_choices(territory_id=home)
+
 
 # ---------------------------------------------------------------------------
 # AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
+#
+# FILED AT A TERRITORY (2026-12-08): a person sees the types of their area and
+# of every box above their places, and changes only those in their area.
 # ---------------------------------------------------------------------------
 
 
-class AmcTypeListView(TenantAPIView):
-    """Masters -> AMC Types. GET: every type, active or not. POST: a new one."""
+class _AmcTypeView(TenantAPIView):
+    def seen(self) -> frozenset | None:
+        return resolve_territories_with_ancestors(self.membership, self.app_code)
+
+    def record(self, pk):
+        record = selectors.get_amc_type(type_id=pk, territories=self.seen())
+        if not record:
+            raise NotFound("AMC type not found.")
+        return record
+
+    def new_type_home(self, wanted):
+        """
+        Where a NEW type is filed: the territory the form chose, if it is a
+        place this person may file a type at -- anything else is a 404, as a
+        territory they cannot see must be. Nothing chosen: their own place
+        (the root for the owner).
+        """
+        home = home_for(
+            AmcPlanType,
+            membership=self.membership,
+            organization=self.organization,
+            requested=str(wanted) if wanted else None,
+            app=self.app_code,
+        )
+        if wanted and home != wanted:
+            raise NotFound("Territory not found.")
+        return home
+
+
+class AmcTypeListView(_AmcTypeView):
+    """
+    Masters -> AMC Types. GET: the types this person sees, active or not.
+    POST: a new one, at the territory chosen (`territory_id`) or their own.
+    """
 
     required_permissions: ClassVar[list[str]] = ["dms.amc_type.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.amc_type.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        rows = selectors.list_amc_types()
+        rows = selectors.list_amc_types(territories=self.seen())
         return Response(_type_out(request, rows, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = AmcTypeWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        made = services.create_amc_type(actor_user_id=request.user.id, **payload.validated_data)
-        record = selectors.get_amc_type(type_id=made.id)
+        data = dict(payload.validated_data)
+        territory_id = self.new_type_home(data.pop("territory_id", None))
+        made = services.create_amc_type(
+            territory_id=territory_id, actor_user_id=request.user.id, **data
+        )
+        record = self.record(made.id)
         return Response(
             _type_out(request, record),
             status=status.HTTP_201_CREATED,
         )
 
 
-class AmcTypeDetailView(TenantAPIView):
+class AmcTypeDetailView(_AmcTypeView):
     """
     One type: GET; PATCH (name, description, covers parts, active, clauses --
     what is sent); DELETE (refused while a plan is on it).
@@ -1082,31 +1142,25 @@ class AmcTypeDetailView(TenantAPIView):
         "DELETE": ["dms.amc_type.delete"],
     }
 
-    def _record(self, pk):
-        record = selectors.get_amc_type(type_id=pk)
-        if not record:
-            raise NotFound("AMC type not found.")
-        return record
-
     def get(self, request: Request, org_slug: str, pk) -> Response:
-        return Response(_type_out(request, self._record(pk)))
+        return Response(_type_out(request, self.record(pk)))
 
     def patch(self, request: Request, org_slug: str, pk) -> Response:
-        self._record(pk)
+        self.record(pk)
         payload = AmcTypeWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
-        services.update_amc_type(
-            type_id=pk, actor_user_id=request.user.id, **payload.validated_data
-        )
-        return Response(_type_out(request, self._record(pk)))
+        data = dict(payload.validated_data)
+        data.pop("territory_id", None)  # a type never moves
+        services.update_amc_type(type_id=pk, actor_user_id=request.user.id, **data)
+        return Response(_type_out(request, self.record(pk)))
 
     def delete(self, request: Request, org_slug: str, pk) -> Response:
-        self._record(pk)
+        self.record(pk)
         services.delete_amc_type(type_id=pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class AmcTypeDocumentListView(TenantAPIView):
+class AmcTypeDocumentListView(_AmcTypeView):
     """
     POST (multipart: `file`, optional `title`): add a document to a type --
     changing the type, so `dms.amc_type.update` beside the page's `view` (C81).
@@ -1116,30 +1170,57 @@ class AmcTypeDocumentListView(TenantAPIView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
-        if not selectors.get_amc_type(type_id=pk):
-            raise NotFound("AMC type not found.")
+        self.record(pk)
         payload = AmcTypeDocumentWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         services.add_amc_type_document(
             type_id=pk, actor_user_id=request.user.id, **payload.validated_data
         )
-        record = selectors.get_amc_type(type_id=pk)
+        record = self.record(pk)
         return Response(
             _type_out(request, record),
             status=status.HTTP_201_CREATED,
         )
 
 
-class AmcTypeDocumentDetailView(TenantAPIView):
+class AmcTypeDocumentDetailView(_AmcTypeView):
     """DELETE: take a document (and its file) off a type -- `update`, beside `view`."""
 
     required_permissions: ClassVar[list[str]] = ["dms.amc_type.view", "dms.amc_type.update"]
 
     def delete(self, request: Request, org_slug: str, pk, document_id) -> Response:
-        if not selectors.get_amc_type(type_id=pk):
-            raise NotFound("AMC type not found.")
+        self.record(pk)
         services.delete_amc_type_document(type_id=pk, document_id=document_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AmcTypeTerritoryChoicesView(TenantAPIView):
+    """
+    New AMC Type's Territory field (2026-12-08): the open places this person
+    may file a type at, in tree order -- `{id, name, kind, depth}`, the root
+    named after the organisation. On `dms.amc_type.create`: only who may make
+    a type needs it.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.create"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        places = selectors.amc_type_homes(
+            organization=self.organization,
+            app=self.app_code,
+            allowed=allowed_territories.get(),
+        )
+        return Response(
+            [
+                {
+                    "id": str(place.id),
+                    "name": place.display_name,
+                    "kind": place.kind,
+                    "depth": place.depth,
+                }
+                for place in places
+            ]
+        )
 
 
 # ---------------------------------------------------------------------------

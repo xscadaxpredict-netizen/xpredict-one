@@ -214,3 +214,95 @@ class TestOnThePlan:
             f"{types['types']}/{old['id']}/", {"is_active": False}, format="json"
         )
         assert _make(types, plan_type_id=old["id"]).status_code == 422
+
+
+def _dealer(name):
+    from core.organizations.models import Territory
+
+    return Territory.objects.get(name=name)
+
+
+def _root():
+    from core.organizations.models import Territory
+
+    return Territory.objects.get(app_id=AppCode.DMS, is_root=True)
+
+
+class TestFiledAtATerritory:
+    """
+    THE OWNER, 2026-12-08: a type is filed at a territory and offered there and
+    below. A dealership's people see their own types and those above them (the
+    organisation's), never a sibling dealership's; they change only their own.
+    """
+
+    def test_a_dealerships_type_is_its_own(self, types):
+        made = _new_type(types)  # planner A, placed at Dealer A, chose no territory
+        assert made.status_code == status.HTTP_201_CREATED, made.json()
+        body = made.json()
+        assert (body["territory_id"], body["territory_name"], body["editable"]) == (
+            str(_dealer("Dealer A").id),
+            "Dealer A",
+            True,
+        )
+        # Dealer B's planner neither lists it nor reaches it.
+        theirs = _as(types["planner_b"]).get(f"{types['types']}/").json()
+        assert "Gold" not in {row["name"] for row in theirs}
+        url = f"{types['types']}/{body['id']}/"
+        assert _as(types["planner_b"]).get(url).status_code == status.HTTP_404_NOT_FOUND
+        assert _as(types["planner_b"]).patch(url, {"name": "x"}, format="json").status_code == 404
+        # ...and may make their own "Gold": names are unique per territory.
+        assert _new_type(types, user=types["planner_b"]).status_code == 201
+
+    def test_the_organisations_types_are_seen_below_and_not_changed_there(self, types):
+        rows = {
+            row["name"]: row
+            for row in _as(types["planner_a"]).get(f"{types['types']}/").json()
+        }
+        root_type = rows["Comprehensive"]
+        assert (root_type["territory_name"], root_type["editable"]) == (
+            _root().display_name,
+            False,
+        )
+        url = f"{types['types']}/{root_type['id']}/"
+        assert _as(types["planner_a"]).get(url).status_code == 200
+        assert _as(types["planner_a"]).patch(url, {"name": "x"}, format="json").status_code == 404
+        assert _as(types["planner_a"]).delete(url).status_code == 404
+        upload = _as(types["planner_a"]).post(
+            f"{url}documents/",
+            {"file": SimpleUploadedFile("t.pdf", b"%PDF"), "title": "T"},
+            format="multipart",
+        )
+        assert upload.status_code == 404
+
+    def test_new_type_is_filed_only_where_the_person_may_file(self, types):
+        planner = types["planner_a"]
+        mine = _new_type(types, territory_id=str(_dealer("Dealer A").id))
+        assert mine.status_code == 201
+        for elsewhere in (_dealer("Dealer B"), _root()):
+            refused = _new_type(types, name=f"At {elsewhere.name}", territory_id=str(elsewhere.id))
+            assert refused.status_code == status.HTTP_404_NOT_FOUND, elsewhere.name
+        offered = _as(planner).get(f"{types['types']}/choices/territory/").json()
+        assert [place["name"] for place in offered] == ["Dealer A"]
+        # The field is for whoever may make a type.
+        assert _as(types["viewer_a"]).get(
+            f"{types['types']}/choices/territory/"
+        ).status_code == status.HTTP_403_FORBIDDEN
+
+    def test_the_plan_form_offers_the_plans_territory_and_above(self, types):
+        _new_type(types, name="Dealer A plan")
+        _new_type(types, user=types["planner_b"], name="Dealer B plan")
+        offered = {
+            row["name"]
+            for row in _as(types["planner_a"]).get(f"{types['amc']}/choices/type/").json()
+        }
+        assert "Dealer A plan" in offered and "Comprehensive" in offered
+        assert "Dealer B plan" not in offered
+        # Edit: the plan's own territory decides, whoever asks.
+        plan = _make(types).json()
+        on_edit = {
+            row["name"]
+            for row in _as(types["planner_a"])
+            .get(f"{types['amc']}/choices/type/", {"plan_id": plan["id"]})
+            .json()
+        }
+        assert on_edit == offered

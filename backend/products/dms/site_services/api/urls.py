@@ -9,6 +9,7 @@ from .views import (
     AmcTypeDocumentDetailView,
     AmcTypeDocumentListView,
     AmcTypeListView,
+    AmcTypeTerritoryChoicesView,
     AppointmentChoicesView,
     AppointmentDetailView,
     AppointmentListView,
@@ -89,6 +90,11 @@ urlpatterns = [
     ),
     # AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
     path("amc-types/", AmcTypeListView.as_view(), name="amc-type-list"),
+    path(
+        "amc-types/choices/territory/",
+        AmcTypeTerritoryChoicesView.as_view(),
+        name="amc-type-territory-choices",
+    ),
     path("amc-types/<uuid:pk>/", AmcTypeDetailView.as_view(), name="amc-type-detail"),
     path(
         "amc-types/<uuid:pk>/documents/",

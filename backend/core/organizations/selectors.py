@@ -150,6 +150,55 @@ def with_subtrees(
     )
 
 
+def with_ancestors(
+    organization_id: uuid.UUID, territories: list[Territory]
+) -> frozenset[uuid.UUID]:
+    """
+    These territories AND EVERY BOX ABOVE THEM, up to the root, as ids --
+    `with_subtrees()` turned upside down, for things a territory INHERITS
+    from above (an AMC type made at the organisation or a region is offered
+    at every dealership under it, 2026-12-08).
+
+    ONE QUERY: a box's ancestors are the boxes whose path is a PREFIX of its
+    own, one step (`Territory.steplen` characters) per level. Filtered by
+    organisation, always (see `with_subtrees()`). None in, nothing out.
+    """
+    if not territories:
+        return frozenset()
+    step = Territory.steplen
+    prefixes = {
+        territory.path[: step * level]
+        for territory in territories
+        for level in range(1, len(territory.path) // step + 1)
+    }
+    return frozenset(
+        Territory.objects.filter(organization_id=organization_id, path__in=prefixes)
+        .values_list("id", flat=True)
+    )
+
+
+def resolve_territories_with_ancestors(
+    membership: Membership, app: str
+) -> frozenset[uuid.UUID] | None:
+    """
+    WHAT A PERSON SEES OF RECORDS THAT ARE INHERITED DOWN THE TREE: their area
+    (`resolve_allowed_territories()`: each place and everything below it) AND
+    every box above their places -- so a dealership's people see the types
+    made at their dealership, their region and the organisation, but never a
+    sibling dealership's (the owner, 2026-12-08, AMC types).
+
+    `None` means everything (the owner; anybody placed at the root), exactly
+    as in `resolve_allowed_territories()`; no grant is an empty set.
+    """
+    allowed = resolve_allowed_territories(membership, app)
+    if allowed is None:
+        return None
+    if not allowed:
+        return allowed
+    above = with_ancestors(membership.organization_id, placements_for(membership, app))
+    return allowed | above
+
+
 def resolve_visible_people(membership: Membership, app: str) -> frozenset[uuid.UUID] | None:
     """
     WHOSE RECORDS this membership sees in this app -- the people test (C72

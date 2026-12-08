@@ -71,6 +71,7 @@ from .models import (
     WorkOrderLineType,
     WorkOrderStatus,
 )
+from .selectors import territory_and_above
 
 
 def _decode_base64_signature(b64_string: str, name_prefix: str) -> ContentFile | None:
@@ -1697,12 +1698,19 @@ def _set_amc_type(plan: AmcPlan, plan_type_id) -> bool:
     THE PLAN'S TYPE (the organisation's own, 2026-12-07): an ACTIVE type when
     picked; a plan may keep an inactive one it already has. Says whether it
     changed (a new type brings its clauses unless clauses are sent).
+
+    ONLY A TYPE FILED AT THE PLAN'S TERRITORY OR ABOVE IT (2026-12-08): a
+    sibling dealership's type looks like one that does not exist.
     """
     if not plan_type_id:
         raise InvalidInputError(message="Choose the AMC type.")
     if plan.plan_type_id and str(plan.plan_type_id) == str(plan_type_id):
         return False
-    plan_type = AmcPlanType.objects.filter(id=plan_type_id).first()
+    plan_type = (
+        AmcPlanType.all_territories.filter(
+            id=plan_type_id, territory_id__in=territory_and_above(plan.territory_id)
+        ).first()
+    )
     if plan_type is None:
         raise InvalidInputError(message="That AMC type no longer exists. Pick it again.")
     if not plan_type.is_active:
@@ -1907,6 +1915,10 @@ def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
 
 
 def _get_amc_type(type_id: uuid.UUID | str) -> AmcPlanType:
+    """
+    A type this person may CHANGE: one filed inside their area (`objects`).
+    A type above their places is read-only to them, and looks missing here.
+    """
     plan_type = AmcPlanType.objects.filter(id=type_id).first()
     if plan_type is None:
         raise not_found("AMC type")
@@ -1914,7 +1926,7 @@ def _get_amc_type(type_id: uuid.UUID | str) -> AmcPlanType:
 
 
 def _set_amc_type_fields(plan_type: AmcPlanType, fields: dict) -> None:
-    """Name (required, unique in the organisation), description, covers parts."""
+    """Name (required, unique at its territory, case ignored), description, covers parts."""
     if "name" in fields:
         plan_type.name = (fields["name"] or "").strip()[:100]
     if "description" in fields:
@@ -1923,11 +1935,13 @@ def _set_amc_type_fields(plan_type: AmcPlanType, fields: dict) -> None:
         plan_type.covers_parts = bool(fields["covers_parts"])
     if not plan_type.name:
         raise InvalidInputError(message="Give the AMC type a name.")
-    taken = AmcPlanType.objects.filter(name__iexact=plan_type.name).exclude(id=plan_type.id)
+    taken = AmcPlanType.all_territories.filter(
+        territory_id=plan_type.territory_id, name__iexact=plan_type.name
+    ).exclude(id=plan_type.id)
     if taken.exists():
         raise ConflictError(
             code="amc_type_name_taken",
-            message=f"There is already an AMC type called {plan_type.name}.",
+            message=f"There is already an AMC type called {plan_type.name} at this territory.",
         )
 
 
@@ -1941,12 +1955,15 @@ def _write_type_clauses(plan_type: AmcPlanType, clauses: list[str], actor_user_i
 
 
 @tenant_atomic
-def create_amc_type(*, actor_user_id: uuid.UUID, clauses=(), **fields) -> AmcPlanType:
+def create_amc_type(
+    *, territory_id: uuid.UUID, actor_user_id: uuid.UUID, clauses=(), **fields
+) -> AmcPlanType:
     """
     NEW AMC TYPE (the owner, 2026-12-07): a name, a description, whether it
     covers parts, and its clauses in order. Documents are added to it after.
+    FILED AT `territory_id` (2026-12-08) -- offered there and below, fixed.
     """
-    plan_type = AmcPlanType(created_by_user_id=actor_user_id)
+    plan_type = AmcPlanType(territory_id=territory_id, created_by_user_id=actor_user_id)
     _set_amc_type_fields(plan_type, fields)
     plan_type.save()
     _write_type_clauses(plan_type, _clean_clauses(clauses), actor_user_id)
@@ -1958,7 +1975,7 @@ def update_amc_type(
     *, type_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
 ) -> AmcPlanType:
     """
-    Edit a type; only the keys given change. `clauses` replaces its list --
+    Edit a type; only the keys given change (never its territory). `clauses` replaces its list --
     PLANS ALREADY MADE KEEP THE CLAUSES THEY WERE MADE WITH. `is_active` makes
     it offered (or not) on new plans; plans already on it keep it.
     """

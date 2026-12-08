@@ -11,6 +11,7 @@ import {
   createAmcType,
   deleteAmcType,
   deleteAmcTypeDocument,
+  fetchAmcTypePlaces,
   fetchAmcTypes,
   updateAmcType,
   uploadAmcTypeDocument,
@@ -19,12 +20,22 @@ import {
 
 export const amcTypeKeys = {
   list: () => ["dms", "amc-types", "list"] as const,
+  places: () => ["dms", "amc-types", "places"] as const,
 };
 
 const AFTER_A_WRITE = [amcTypeKeys.list(), amcPlanKeys.list(), amcPlanKeys.choices("type")];
 
 export function useAmcTypes() {
   return useOrgQuery({ key: amcTypeKeys.list(), queryFn: (orgSlug) => fetchAmcTypes(orgSlug) });
+}
+
+/** Where New AMC Type may file a type (only asked for on New). */
+export function useAmcTypePlaces(enabled: boolean) {
+  return useOrgQuery({
+    key: amcTypeKeys.places(),
+    queryFn: (orgSlug) => fetchAmcTypePlaces(orgSlug),
+    enabled,
+  });
 }
 
 export function useCreateAmcType() {
