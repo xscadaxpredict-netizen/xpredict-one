@@ -795,3 +795,80 @@ def get_complaint(complaint_id: uuid.UUID) -> Complaint:
     if not complaint:
         raise not_found("Complaint")
     return complaint
+
+
+# ---------------------------------------------------------------------------
+# Service reports (Services -> Service Reports, 2026-12-08)
+# ---------------------------------------------------------------------------
+
+
+def _uuid_or_none(value) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value)) if value else None
+    except ValueError:
+        return None
+
+
+def list_appointment_reports(
+    *,
+    search: str = "",
+    status: str = "",
+    appointment_id: uuid.UUID | str | None = None,
+    work_order_id: uuid.UUID | str | None = None,
+) -> QuerySet:
+    """
+    Services -> Service Reports (2026-12-08): the reports the person may see --
+    a report is seen like its appointment (it lives where the appointment
+    lives) -- newest first, with the visit, its lines and photos. `status`
+    narrows (Draft / Signed); `appointment_id` / `work_order_id` ask for one
+    visit's or one job's; `search` matches the number, the appointment's, the
+    work order's, or the customer. An id that is no id at all is nothing.
+    """
+    from .models import (
+        AppointmentReport,
+        AppointmentReportItem,
+        AppointmentReportPhoto,
+        ReportState,
+    )
+
+    qs = (
+        AppointmentReport.objects.select_related("appointment__work_order__customer")
+        .prefetch_related(
+            Prefetch(
+                "items",
+                queryset=AppointmentReportItem.all_territories.order_by("position", "created_at"),
+            ),
+            Prefetch(
+                "photos", queryset=AppointmentReportPhoto.all_territories.order_by("created_at")
+            ),
+            Prefetch(
+                "appointment__work_order__work_order_assets",
+                queryset=WorkOrderAsset.all_territories.select_related("asset__item"),
+            ),
+        )
+        .order_by("-created_at")
+    )
+    if status in ReportState.values:
+        qs = qs.filter(status=status)
+    narrowing = (("appointment_id", appointment_id), ("appointment__work_order_id", work_order_id))
+    for field, value in narrowing:
+        if value:
+            wanted = _uuid_or_none(value)
+            if wanted is None:
+                return qs.none()
+            qs = qs.filter(**{field: wanted})
+    if search:
+        qs = qs.filter(
+            Q(sr_no__icontains=search)
+            | Q(appointment__sa_no__icontains=search)
+            | Q(appointment__work_order__wo_no__icontains=search)
+            | Q(appointment__work_order__customer__name__icontains=search)
+        )
+    return qs
+
+
+def get_appointment_report(*, report_id: uuid.UUID | str):
+    wanted = _uuid_or_none(report_id)
+    if wanted is None:
+        return None
+    return list_appointment_reports().filter(id=wanted).first()

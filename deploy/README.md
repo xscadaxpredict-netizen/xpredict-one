@@ -208,6 +208,20 @@ sudo -u xpredict mkdir -p /srv/xpredict/backend/media && sudo chown xpredict:xpr
 `www-data` has to be able to read it. Group-only would give you files that
 upload fine and 403 on the way back out.
 
+**The PRIVATE folder (Q48, 2026-12-08)** -- service reports' signatures and
+photos. It sits OUTSIDE `backend/media` on purpose: `/media/` is public by
+address, and these files are handed out only after Django has checked who is
+asking. Put `PRIVATE_MEDIA_ROOT=/srv/xpredict/private_media` in `.env`, then:
+
+```bash
+sudo mkdir -p /srv/xpredict/private_media && sudo chown xpredict:www-data /srv/xpredict/private_media && sudo chmod 750 /srv/xpredict/private_media
+```
+
+`750` with the `www-data` GROUP: Nginx sends these files too (through
+`X-Accel-Redirect` to the `internal` `/_private/` location, step 13), so it must
+be able to read them -- but nobody else on the box should. The backup archives
+it as `private_media.tar.gz`.
+
 **`Applying … OK` does not mean tables were created.** Django prints it whether
 it built them or the router refused every operation. Check:
 

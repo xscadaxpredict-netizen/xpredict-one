@@ -13,6 +13,14 @@ from .views import (
     AppointmentChoicesView,
     AppointmentDetailView,
     AppointmentListView,
+    AppointmentReportDetailView,
+    AppointmentReportFileView,
+    AppointmentReportListView,
+    AppointmentReportPhotoDetailView,
+    AppointmentReportPhotoListView,
+    AppointmentReportReopenView,
+    AppointmentReportSignLinkView,
+    AppointmentReportSignView,
     AppointmentStatusView,
     AssetChoicesView,
     AssetDetailView,
@@ -25,6 +33,9 @@ from .views import (
     MaintenanceScheduleListView,
     MaintenanceScheduleStatusView,
     MaintenanceVisitActionView,
+    PublicAppointmentReportFileView,
+    PublicAppointmentReportSignView,
+    PublicAppointmentReportView,
     PublicServiceReportSignView,
     PublicServiceReportView,
     RequestChoicesView,
@@ -132,6 +143,73 @@ urlpatterns = [
         "maintenance-schedules/<uuid:pk>/visits/",
         MaintenanceVisitActionView.as_view(),
         name="maintenance-schedule-visits",
+    ),
+    # Service reports (Services -> Service Reports, 2026-12-08); the old Site
+    # Services reports keep `service-reports/`.
+    path(
+        "appointment-reports/",
+        AppointmentReportListView.as_view(),
+        name="appointment-report-list",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/",
+        AppointmentReportDetailView.as_view(),
+        name="appointment-report-detail",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/photos/",
+        AppointmentReportPhotoListView.as_view(),
+        name="appointment-report-photos",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/photos/<uuid:photo_id>/",
+        AppointmentReportPhotoDetailView.as_view(),
+        name="appointment-report-photo",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/sign/",
+        AppointmentReportSignView.as_view(),
+        name="appointment-report-sign",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/sign-link/",
+        AppointmentReportSignLinkView.as_view(),
+        name="appointment-report-sign-link",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/reopen/",
+        AppointmentReportReopenView.as_view(),
+        name="appointment-report-reopen",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/files/photo/<uuid:photo_id>/",
+        AppointmentReportFileView.as_view(),
+        name="appointment-report-photo-file",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/files/<str:kind>/",
+        AppointmentReportFileView.as_view(),
+        name="appointment-report-file",
+    ),
+    path(
+        "public/appointment-report/<uuid:token>/",
+        PublicAppointmentReportView.as_view(),
+        name="public-appointment-report",
+    ),
+    path(
+        "public/appointment-report/<uuid:token>/sign/",
+        PublicAppointmentReportSignView.as_view(),
+        name="public-appointment-report-sign",
+    ),
+    path(
+        "public/appointment-report/<uuid:token>/files/technician-signature/",
+        PublicAppointmentReportFileView.as_view(),
+        name="public-appointment-report-signature",
+    ),
+    path(
+        "public/appointment-report/<uuid:token>/files/photo/<uuid:photo_id>/",
+        PublicAppointmentReportFileView.as_view(),
+        name="public-appointment-report-photo",
     ),
 
     # Service appointments (Services -> Service Appointments, 2026-12-03)

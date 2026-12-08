@@ -54,7 +54,8 @@ class TestPermissions:
         # 138: Services -> AMC Plans' five (`0038`, 2026-12-04).
         # 143: Services -> Scheduled Maintenance's five (`0039`, 2026-12-07).
         # 147: Masters -> AMC Types' four (`0040`, 2026-12-07).
-        assert Permission.objects.count() == 147
+        # 152: Services -> Service Reports' five (`0041`, 2026-12-08).
+        assert Permission.objects.count() == 152
 
     def test_split_by_app_as_decided(self):
         """
@@ -81,7 +82,8 @@ class TestPermissions:
         # 114: Services -> AMC Plans' five (`0038`, 2026-12-04).
         # 119: Services -> Scheduled Maintenance's five (`0039`, 2026-12-07).
         # 123: Masters -> AMC Types' four (`0040`, 2026-12-07).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 123
+        # 128: Services -> Service Reports' five (`0041`, 2026-12-08).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 128
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):

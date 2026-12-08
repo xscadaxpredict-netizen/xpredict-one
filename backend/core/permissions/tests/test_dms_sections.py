@@ -83,6 +83,12 @@ LINKED = {
     "dms.maintenance_schedule.update": ("maintenance_schedule", "update"),
     "dms.maintenance_schedule.delete": ("maintenance_schedule", "delete"),
     "dms.maintenance_schedule.cancel": ("maintenance_schedule", "cancel"),
+    # Services -> Service Reports (`permissions/0041`, 2026-12-08).
+    "dms.service_report.view": ("service_report", "view"),
+    "dms.service_report.create": ("service_report", "create"),
+    "dms.service_report.update": ("service_report", "update"),
+    "dms.service_report.sign": ("service_report", "sign"),
+    "dms.service_report.reopen": ("service_report", "reopen"),
     "dms.techno_commercial.view": ("techno_commercial", "view"),
     "dms.techno_commercial.create": ("techno_commercial", "create"),
     "dms.techno_commercial.update": ("techno_commercial", "update"),
@@ -129,7 +135,7 @@ OWNER_ONLY = {
     in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "amc_type",
         "asset",
         "request", "work_order", "service_appointment", "amc_plan",
-        "maintenance_schedule"}
+        "maintenance_schedule", "service_report"}
 }
 
 
@@ -178,9 +184,12 @@ class TestTheTree:
             ("sub_module", "work_order", "Work Orders", "services"),
             # Service Appointments, fourth (`permissions/0037`, 2026-12-03).
             ("sub_module", "service_appointment", "Service Appointments", "services"),
-            # AMC Plans, fifth (`permissions/0038`, 2026-12-04).
+            # Service Reports, fifth (`permissions/0041`, 2026-12-08): after the
+            # visits they record; AMC Plans and Scheduled Maintenance move down.
+            ("sub_module", "service_report", "Service Reports", "services"),
+            # AMC Plans, sixth since `permissions/0041` (fifth in `0038`).
             ("sub_module", "amc_plan", "AMC Plans", "services"),
-            # Scheduled Maintenance, sixth (`permissions/0039`, 2026-12-07).
+            # Scheduled Maintenance, seventh since `0041` (sixth in `0039`).
             ("sub_module", "maintenance_schedule", "Scheduled Maintenance", "services"),
             ("module", "users_and_roles", "Users & Roles", None),
             ("sub_module", "user", "Users", "users_and_roles"),

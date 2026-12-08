@@ -8,9 +8,12 @@ from rest_framework.exceptions import NotFound
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from config.private_files import private_file_response
 from core.api import TenantAPIView, home_for
+from core.organizations.models import Organization
 from core.organizations.selectors import (
     dms_people_for_territory,
     dms_people_seeing_territory,
@@ -18,7 +21,12 @@ from core.organizations.selectors import (
     resolve_territories_with_ancestors,
 )
 from products.dms.sales.api.serializers import ProductPresetReadSerializer
-from shared.base_models import allowed_territories, people_scope, territory_scope
+from shared.base_models import (
+    allowed_territories,
+    closed_territories,
+    people_scope,
+    territory_scope,
+)
 from shared.exceptions import ConflictError
 
 from .. import selectors, services
@@ -44,6 +52,12 @@ from .serializers import (
     AmcTypeWriteSerializer,
     AppointmentCreateSerializer,
     AppointmentRecordSerializer,
+    AppointmentReportCreateSerializer,
+    AppointmentReportPhotoSerializer,
+    AppointmentReportRecordSerializer,
+    AppointmentReportReopenSerializer,
+    AppointmentReportSignSerializer,
+    AppointmentReportWriteSerializer,
     AppointmentStatusSerializer,
     AppointmentWorkOrderChoiceSerializer,
     AppointmentWriteSerializer,
@@ -59,6 +73,8 @@ from .serializers import (
     MaintenanceScheduleStatusSerializer,
     MaintenanceScheduleWriteSerializer,
     MaintenanceVisitActionSerializer,
+    PublicAppointmentReportSerializer,
+    PublicSignSerializer,
     RequestAssetChoiceSerializer,
     RequestRecordSerializer,
     RequestStatusSerializer,
@@ -1593,3 +1609,316 @@ class AppointmentChoicesView(TenantAPIView):
         except DjangoValidationError:
             pass  # not an id at all: not found, like any other
         raise NotFound("Work order not found.")
+
+
+# ---------------------------------------------------------------------------
+# Service reports (Services -> Service Reports, 2026-12-08)
+#
+# Under `appointment-reports/`, because the old Site Services reports keep
+# `service-reports/`. Screens say "Service Reports".
+# ---------------------------------------------------------------------------
+
+
+class _AppointmentReportView(TenantAPIView):
+    """
+    Shared by the report endpoints. NO `required_permissions` here: each view
+    names its own (C66 -- a base class never supplies that default).
+    """
+
+    def record(self, pk):
+        record = selectors.get_appointment_report(report_id=pk)
+        if not record:
+            raise NotFound("Service report not found.")
+        return record
+
+    def out(self, request: Request, record) -> dict:
+        return AppointmentReportRecordSerializer(
+            record,
+            context={
+                "files_base": (
+                    f"/api/v1/orgs/{self.organization.slug}/dms/site-services/appointment-reports"
+                ),
+                "org_slug": self.organization.slug,
+                "show_sign_link": "dms.service_report.sign" in permissions_for(self.membership),
+            },
+        ).data
+
+    def fresh(self, request: Request, pk) -> Response:
+        return Response(self.out(request, self.record(pk)))
+
+
+class AppointmentReportListView(_AppointmentReportView):
+    """
+    Services -> Service Reports. GET: the list (`search`, `status`,
+    `appointment_id`, `work_order_id`). POST {appointment_id}: write the
+    report of a visit in progress -- filed where the appointment lives.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.service_report.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_appointment_reports(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            appointment_id=params.get("appointment_id") or None,
+            work_order_id=params.get("work_order_id") or None,
+        )
+        return Response([self.out(request, row) for row in rows])
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = AppointmentReportCreateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_appointment_report(
+            appointment_id=payload.validated_data["appointment_id"],
+            actor_user_id=request.user.id,
+        )
+        return Response(self.out(request, self.record(made.id)), status=status.HTTP_201_CREATED)
+
+
+class AppointmentReportDetailView(_AppointmentReportView):
+    """One report: GET; PATCH a draft (findings, remarks, lines -- what is sent)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["dms.service_report.update"]}
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return self.fresh(request, pk)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        payload = AppointmentReportWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_appointment_report(
+            report_id=pk, actor_user_id=request.user.id, **payload.validated_data
+        )
+        return self.fresh(request, pk)
+
+
+class AppointmentReportPhotoListView(_AppointmentReportView):
+    """POST (multipart `file`, `caption`): a photo on a draft -- `update` beside `view`."""
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.update",
+    ]
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        payload = AppointmentReportPhotoSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.add_report_photo(
+            report_id=pk,
+            actor_user_id=request.user.id,
+            file=payload.validated_data["file"],
+            caption=payload.validated_data.get("caption", ""),
+        )
+        return Response(self.out(request, self.record(pk)), status=status.HTTP_201_CREATED)
+
+
+class AppointmentReportPhotoDetailView(_AppointmentReportView):
+    """DELETE: a photo off a draft, its file with it -- `update` beside `view`."""
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.update",
+    ]
+
+    def delete(self, request: Request, org_slug: str, pk, photo_id) -> Response:
+        self.record(pk)
+        services.delete_report_photo(
+            report_id=pk, photo_id=photo_id, actor_user_id=request.user.id
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AppointmentReportSignView(_AppointmentReportView):
+    """
+    POST {signer, signature, customer_name?}: sign ON THE DEVICE -- the
+    technician first, then the customer, whose signature locks the report and
+    completes the visit. `sign` beside `view`.
+    """
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.sign",
+    ]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        payload = AppointmentReportSignSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        if data["signer"] == "technician":
+            services.sign_as_technician(
+                report_id=pk, actor_user_id=request.user.id, signature=data["signature"]
+            )
+        else:
+            services.sign_as_customer(
+                report_id=pk,
+                actor_user_id=request.user.id,
+                customer_name=data.get("customer_name", ""),
+                signature=data["signature"],
+            )
+        return self.fresh(request, pk)
+
+
+class AppointmentReportSignLinkView(_AppointmentReportView):
+    """
+    POST: a NEW sign link for a customer who was not there (the old one stops
+    working), valid seven days -- `sign` beside `view`. The record carries it
+    (`sign_link`) for whoever may sign, while it is valid.
+    """
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.sign",
+    ]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        services.issue_sign_link(report_id=pk, actor_user_id=request.user.id)
+        return self.fresh(request, pk)
+
+
+class AppointmentReportReopenView(_AppointmentReportView):
+    """POST {reason}: a signed report back to a draft, its visit back in progress."""
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.reopen",
+    ]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        payload = AppointmentReportReopenSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.reopen_appointment_report(
+            report_id=pk, actor_user_id=request.user.id, reason=payload.validated_data["reason"]
+        )
+        return self.fresh(request, pk)
+
+
+_SIGNATURE_FILES = {
+    "technician-signature": "technician_signature",
+    "customer-signature": "customer_signature",
+}
+
+
+class AppointmentReportFileView(_AppointmentReportView):
+    """
+    GET a report's SIGNATURE or PHOTO (Q48, 2026-12-08) -- the ONLY way to see
+    one. The person must hold `view` and see the report (another dealership's
+    is a 404, as if it did not exist); the file must be that report's. Then
+    `private_file_response()` sends it: Django in development, Nginx through
+    `X-Accel-Redirect` in production. No file has an address of its own.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+
+    def get(self, request: Request, org_slug: str, pk, kind: str = "", photo_id=None):
+        record = self.record(pk)
+        if photo_id is not None:
+            photo = next((p for p in record.photos.all() if p.id == photo_id), None)
+            if photo is None:
+                raise NotFound("Photo not found.")
+            return private_file_response(photo.file)
+        field = _SIGNATURE_FILES.get(kind)
+        file = getattr(record, field) if field else None
+        if not file:
+            raise NotFound("File not found.")
+        return private_file_response(file)
+
+
+# ---------------------------------------------------------------------------
+# The SIGN LINK (2026-12-08): the customer, signed in as nobody. THE TOKEN IS
+# THE CREDENTIAL -- valid seven days, single use, replaced by a new one -- and
+# reaches ONE report: to read it, see its photos and the technician's
+# signature, and sign. Slowed per address (`sign_link`, 60 an hour). Anything
+# wrong with the link -- unknown, expired, replaced, used -- is a plain 404.
+# ---------------------------------------------------------------------------
+
+
+class _PublicReportView(APIView):
+    authentication_classes: ClassVar[list] = []
+    permission_classes: ClassVar[list] = []
+    throttle_classes: ClassVar[list] = [ScopedRateThrottle]
+    throttle_scope = "sign_link"
+
+    def run(self, org_slug: str, work):
+        """
+        `work(organization)` for this link's organisation, with nobody's walls
+        (the token is the reach) and its closed territories read only (C63).
+        An organisation that does not exist is the same 404 as a bad link.
+        """
+        organization = Organization.objects.filter(slug=org_slug).first()
+        if organization is None or not organization.is_ready:
+            raise NotFound("Sign link not found.")
+        token = closed_territories.set(services.closed_territory_ids(organization))
+        try:
+            with territory_scope(None), people_scope(None):
+                return work(organization)
+        finally:
+            closed_territories.reset(token)
+
+    def report(self, token):
+        seen = services.report_for_sign_token(token)
+        return selectors.list_appointment_reports().get(id=seen.id)
+
+
+class PublicAppointmentReportView(_PublicReportView):
+    """GET: the report to sign, as the customer sees it."""
+
+    def get(self, request: Request, org_slug: str, token) -> Response:
+        def work(organization):
+            record = self.report(token)
+            return PublicAppointmentReportSerializer(
+                record,
+                context={
+                    "organisation_name": organization.name,
+                    "files_base": (
+                        f"/api/v1/orgs/{org_slug}/dms/site-services/public/"
+                        f"appointment-report/{token}/files"
+                    ),
+                },
+            ).data
+
+        return Response(self.run(org_slug, work))
+
+
+class PublicAppointmentReportSignView(_PublicReportView):
+    """POST {customer_name, signature}: the customer signs; the visit completes; the link dies."""
+
+    def post(self, request: Request, org_slug: str, token) -> Response:
+        payload = PublicSignSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        def work(organization):
+            signed = services.sign_by_link(
+                token=token,
+                customer_name=payload.validated_data["customer_name"],
+                signature=payload.validated_data["signature"],
+            )
+            return {"sr_no": signed.sr_no, "signed": True}
+
+        return Response(self.run(org_slug, work))
+
+
+class PublicAppointmentReportFileView(_PublicReportView):
+    """GET the technician's signature or a photo of the report the link opens -- nothing else."""
+
+    def get(self, request: Request, org_slug: str, token, photo_id=None):
+        def work(organization):
+            record = self.report(token)
+            if photo_id is not None:
+                photo = next((p for p in record.photos.all() if p.id == photo_id), None)
+                if photo is None:
+                    raise NotFound("Photo not found.")
+                return private_file_response(photo.file)
+            if not record.technician_signature:
+                raise NotFound("File not found.")
+            return private_file_response(record.technician_signature)
+
+        return self.run(org_slug, work)

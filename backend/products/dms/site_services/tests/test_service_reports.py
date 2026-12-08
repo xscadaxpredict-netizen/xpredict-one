@@ -56,8 +56,11 @@ from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 
+PNG = b"\x89PNG\r\n\x1a\n-a-signature"
+
+
 def _signature(name="signature.png") -> ContentFile:
-    return ContentFile(b"\x89PNG signature", name=name)
+    return ContentFile(PNG, name=name)
 
 
 def _started(job, lines=("cleaning", "filter")):  # noqa: F811
@@ -368,10 +371,28 @@ class TestPhotos:
             caption="Before",
         )
         assert photo.file.name.startswith(f"{TEST_TENANT_ALIAS}/service-reports/{report.id}/")
-        assert photo.file.name.endswith(".jpg")
+        # The BYTES decide what it is: PNG bytes named .jpg are stored as .png.
+        assert photo.file.name.endswith(".png")
         path = photo.file.path
         services.delete_report_photo(report_id=report.id, photo_id=photo.id, actor_user_id=ME)
         assert not report.photos.exists()
         import os
 
         assert not os.path.exists(path)
+
+    def test_only_a_picture_is_taken_whatever_its_name_says(self, job):  # noqa: F811
+        report = _report(job)
+        page = ContentFile(b"<html><script>alert(1)</script></html>", name="photo.png")
+        with pytest.raises(InvalidInputError, match="must be a picture"):
+            services.add_report_photo(report_id=report.id, actor_user_id=ME, file=page)
+        with pytest.raises(InvalidInputError, match="must be a picture"):
+            services.sign_as_technician(report_id=report.id, actor_user_id=ME, signature=page)
+        jpeg = ContentFile(b"\xff\xd8\xff\xe0-a-photo", name="photo.png")
+        photo = services.add_report_photo(report_id=report.id, actor_user_id=ME, file=jpeg)
+        assert photo.file.name.endswith(".jpg")
+
+    def test_too_large_is_refused(self, job):  # noqa: F811
+        report = _report(job)
+        huge = ContentFile(PNG + b"0" * services.SIGNATURE_MAX_BYTES, name="sig.png")
+        with pytest.raises(InvalidInputError, match="too large"):
+            services.sign_as_technician(report_id=report.id, actor_user_id=ME, signature=huge)

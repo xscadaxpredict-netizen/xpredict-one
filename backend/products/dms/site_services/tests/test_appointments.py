@@ -141,7 +141,7 @@ def _book(job, technician="tech_here", lines=("cleaning",), **overrides) -> Serv
 
 
 def _signature() -> ContentFile:
-    return ContentFile(b"\x89PNG signature", name="signature.png")
+    return ContentFile(b"\x89PNG\r\n\x1a\n-a-signature", name="signature.png")
 
 
 def _move(appointment, status, reason=""):

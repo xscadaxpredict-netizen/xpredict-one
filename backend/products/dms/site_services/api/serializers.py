@@ -14,6 +14,7 @@ from ..models import (
     AmcPlanStatus,
     AmcPlanType,
     AmcTenure,
+    AppointmentReport,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -1440,3 +1441,316 @@ class AppointmentWorkOrderChoiceSerializer(serializers.Serializer):
 
     def get_customer(self, obj) -> dict:
         return {"id": str(obj.customer.id), "name": obj.customer.name}
+
+
+# ---------------------------------------------------------------------------
+# Service reports (Services -> Service Reports, 2026-12-08)
+# ---------------------------------------------------------------------------
+
+
+def _signature_from_data_url(value: str):
+    """
+    A signature pad's PNG / JPEG as a data URL -> a file. Shape only: that it IS
+    a picture, and small enough, is the services' (`_checked_image()`), which
+    read its bytes. SVG and anything else are refused here already.
+    """
+    import base64
+    import binascii
+
+    from django.core.files.base import ContentFile
+
+    for prefix, ext in (("data:image/png;base64,", "png"), ("data:image/jpeg;base64,", "jpg")):
+        if value.startswith(prefix):
+            try:
+                data = base64.b64decode(value[len(prefix):], validate=True)
+            except (binascii.Error, ValueError) as error:
+                raise serializers.ValidationError("The signature could not be read.") from error
+            return ContentFile(data, name=f"signature.{ext}")
+    raise serializers.ValidationError("The signature must be a PNG or JPEG picture.")
+
+
+class SignatureField(serializers.CharField):
+    """A signature, sent as a data URL; read as a file (see `_signature_from_data_url`)."""
+
+    def to_internal_value(self, data):
+        return _signature_from_data_url(super().to_internal_value(data))
+
+
+class AppointmentReportCreateSerializer(serializers.Serializer):
+    appointment_id = serializers.UUIDField()
+
+
+class AppointmentReportLineSerializer(serializers.Serializer):
+    """A line as the form sends it: an item, or a copied line kept by its `id`."""
+
+    id = serializers.UUIDField(required=False, allow_null=True)
+    product_id = serializers.UUIDField(required=False, allow_null=True)
+    quantity = serializers.IntegerField(min_value=0)
+    description = serializers.CharField(max_length=500, required=False, allow_blank=True)
+
+
+class AppointmentReportWriteSerializer(serializers.Serializer):
+    """Edit a draft: findings, remarks, and the lines (`items` replaces them)."""
+
+    findings = serializers.CharField(required=False, allow_blank=True)
+    remarks = serializers.CharField(required=False, allow_blank=True)
+    items = AppointmentReportLineSerializer(many=True, required=False)
+
+
+class AppointmentReportSignSerializer(serializers.Serializer):
+    """
+    Sign ON THE DEVICE: `as` technician (first) or customer (with the name of
+    the person signing for the customer).
+    """
+
+    signer = serializers.ChoiceField(choices=["technician", "customer"])
+    signature = SignatureField()
+    customer_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+
+class AppointmentReportReopenSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AppointmentReportPhotoSerializer(serializers.Serializer):
+    file = serializers.FileField()
+    caption = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+
+class PublicSignSerializer(serializers.Serializer):
+    """The customer signing through the link: their name and signature."""
+
+    customer_name = serializers.CharField(max_length=255)
+    signature = SignatureField()
+
+
+def _report_line(line) -> dict:
+    return {
+        "id": str(line.id),
+        "product_id": str(line.product_id) if line.product_id else None,
+        "item_name": line.item_name,
+        "line_type": line.line_type,
+        "quantity": line.quantity,
+        "description": line.description,
+    }
+
+
+class AppointmentReportRecordSerializer(serializers.ModelSerializer):
+    """
+    A service report on Services -> Service Reports (2026-12-08): the visit it
+    records (appointment, work order, customer, assets, address, technician,
+    when), findings, remarks, lines, photos and the two signatures.
+
+    FILES HAVE NO ADDRESS OF THEIR OWN (Q48): photos and signatures are named by
+    THIS API's checked download (`files_base` in the context), fetched with the
+    person's sign-in -- never a /media/ address. The SIGN LINK itself is shown
+    only to somebody who may sign (`show_sign_link`), while it is valid.
+    """
+
+    appointment = serializers.SerializerMethodField()
+    work_order = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    assets = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+    technician = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
+    photos = serializers.SerializerMethodField()
+    technician_signature = serializers.SerializerMethodField()
+    customer_signature = serializers.SerializerMethodField()
+    sign_link = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AppointmentReport
+        fields = [
+            "id",
+            "sr_no",
+            "status",
+            "appointment",
+            "work_order",
+            "customer",
+            "assets",
+            "address",
+            "technician",
+            "findings",
+            "remarks",
+            "items",
+            "photos",
+            "technician_signature",
+            "customer_name",
+            "customer_signature",
+            "customer_signed_via",
+            "sign_link",
+            "history",
+            "territory_id",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def _files(self, obj) -> str:
+        return f"{self.context['files_base']}/{obj.id}/files"
+
+    def get_appointment(self, obj) -> dict:
+        a = obj.appointment
+        return {
+            "id": str(a.id),
+            "sa_no": a.sa_no,
+            "status": a.status,
+            "scheduled_date": a.scheduled_date,
+            "start_time": a.start_time.strftime("%H:%M") if a.start_time else None,
+            "end_time": a.end_time.strftime("%H:%M") if a.end_time else None,
+            "started_at": a.started_at,
+            "completed_at": a.completed_at,
+        }
+
+    def get_work_order(self, obj) -> dict:
+        wo = obj.appointment.work_order
+        return {"id": str(wo.id), "wo_no": wo.wo_no, "summary": wo.summary, "status": wo.status}
+
+    def get_customer(self, obj) -> dict:
+        customer = obj.appointment.work_order.customer
+        return {"id": str(customer.id), "name": customer.name}
+
+    def get_assets(self, obj) -> list[dict]:
+        return [
+            {
+                "id": str(link.asset.id),
+                "name": link.asset.name,
+                "serial_number": link.asset.serial_number or "",
+                "item_name": link.asset.item.name,
+            }
+            for link in obj.appointment.work_order.work_order_assets.all()
+        ]
+
+    def get_address(self, obj) -> dict:
+        return {part: getattr(obj.appointment.work_order, part) for part in ASSET_ADDRESS_PARTS}
+
+    def get_technician(self, obj) -> dict | None:
+        uid = obj.appointment.technician_user_id
+        if not uid:
+            return None
+        return {"id": str(uid), "name": _user_names(self, [str(uid)]).get(str(uid), "")}
+
+    def get_items(self, obj) -> list[dict]:
+        return [_report_line(line) for line in obj.items.all()]
+
+    def get_photos(self, obj) -> list[dict]:
+        return [
+            {
+                "id": str(photo.id),
+                "caption": photo.caption,
+                "url": f"{self._files(obj)}/photo/{photo.id}/",
+                "created_at": photo.created_at,
+            }
+            for photo in obj.photos.all()
+        ]
+
+    def get_technician_signature(self, obj) -> dict | None:
+        if not obj.technician_signature:
+            return None
+        uid = str(obj.technician_signed_by_user_id or "")
+        return {
+            "url": f"{self._files(obj)}/technician-signature/",
+            "signed_at": obj.technician_signed_at,
+            "signed_by_name": _user_names(self, [uid]).get(uid, "") if uid else "",
+        }
+
+    def get_customer_signature(self, obj) -> dict | None:
+        if not obj.customer_signature:
+            return None
+        return {
+            "url": f"{self._files(obj)}/customer-signature/",
+            "signed_at": obj.customer_signed_at,
+        }
+
+    def get_sign_link(self, obj) -> dict | None:
+        from django.conf import settings
+        from django.utils import timezone
+
+        if not self.context.get("show_sign_link") or not obj.sign_token:
+            return None
+        if not obj.sign_token_expires_at or obj.sign_token_expires_at <= timezone.now():
+            return None
+        base = (settings.FRONTEND_BASE_URL or "").rstrip("/")
+        return {
+            "url": f"{base}/sign/{self.context['org_slug']}/{obj.sign_token}",
+            "expires_at": obj.sign_token_expires_at,
+        }
+
+    def get_history(self, obj) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+
+class PublicAppointmentReportSerializer(serializers.ModelSerializer):
+    """
+    What the SIGN LINK shows the customer (2026-12-08): the report to sign --
+    who, what, where, the lines, the photos and the technician's signature --
+    and nothing internal (no ids but the photos', no history, no territory).
+    Files through the link's own download (`files_base`).
+    """
+
+    organisation = serializers.SerializerMethodField()
+    visit = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
+    photos = serializers.SerializerMethodField()
+    technician_signature = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AppointmentReport
+        fields = [
+            "sr_no",
+            "organisation",
+            "visit",
+            "findings",
+            "remarks",
+            "items",
+            "photos",
+            "technician_signature",
+            "sign_token_expires_at",
+        ]
+        read_only_fields = fields
+
+    def get_organisation(self, obj) -> str:
+        return self.context["organisation_name"]
+
+    def get_visit(self, obj) -> dict:
+        a = obj.appointment
+        wo = a.work_order
+        uid = str(a.technician_user_id or "")
+        return {
+            "customer": wo.customer.name,
+            "summary": wo.summary,
+            "date": a.scheduled_date,
+            "assets": [link.asset.name for link in wo.work_order_assets.all()],
+            "address": {part: getattr(wo, part) for part in ASSET_ADDRESS_PARTS},
+            "technician": _user_names(self, [uid]).get(uid, "") if uid else "",
+        }
+
+    def get_items(self, obj) -> list[dict]:
+        return [
+            {k: v for k, v in _report_line(line).items() if k not in ("id", "product_id")}
+            for line in obj.items.all()
+        ]
+
+    def get_photos(self, obj) -> list[dict]:
+        base = self.context["files_base"]
+        return [
+            {"caption": photo.caption, "url": f"{base}/photo/{photo.id}/"}
+            for photo in obj.photos.all()
+        ]
+
+    def get_technician_signature(self, obj) -> dict | None:
+        if not obj.technician_signature:
+            return None
+        return {
+            "url": f"{self.context['files_base']}/technician-signature/",
+            "signed_at": obj.technician_signed_at,
+        }

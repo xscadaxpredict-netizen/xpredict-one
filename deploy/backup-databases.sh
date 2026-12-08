@@ -137,6 +137,24 @@ if [[ -d "${MEDIA_ROOT}" ]]; then
     fi
 fi
 
+# PRIVATE FILES (Q48, 2026-12-08): service reports' signatures and photos, in
+# their own folder outside MEDIA_ROOT. The same rules: archived when present,
+# said so when empty, never silently skipped.
+PRIVATE_ROOT="${XPREDICT_PRIVATE_MEDIA_ROOT:-/srv/xpredict/private_media}"
+PRIVATE_STATUS="absent"
+PRIVATE_FILES=0
+
+if [[ -d "${PRIVATE_ROOT}" ]]; then
+    PRIVATE_FILES="$(find "${PRIVATE_ROOT}" -type f | wc -l)"
+
+    if [[ "${PRIVATE_FILES}" -gt 0 ]]; then
+        tar -czf "${DEST}/private_media.tar.gz" -C "${PRIVATE_ROOT}" .
+        PRIVATE_STATUS="archived"
+    else
+        PRIVATE_STATUS="empty"
+    fi
+fi
+
 # A manifest, so a restore does not have to guess what a complete backup looks
 # like. A directory with a missing tenant and no manifest looks exactly like a
 # directory with nothing missing.
@@ -145,6 +163,8 @@ fi
     echo "database_count=${#DATABASES[@]}"
     echo "media_status=${MEDIA_STATUS}"
     echo "media_file_count=${MEDIA_FILES}"
+    echo "private_media_status=${PRIVATE_STATUS}"
+    echo "private_media_file_count=${PRIVATE_FILES}"
     printf '%s\n' "${DATABASES[@]}"
 } > "${DEST}/MANIFEST"
 

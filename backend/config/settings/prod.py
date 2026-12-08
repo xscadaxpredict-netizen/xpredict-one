@@ -103,6 +103,15 @@ if _missing:
 CSRF_TRUSTED_ORIGINS = [FRONTEND_BASE_URL.rstrip("/")]
 
 # ---------------------------------------------------------------------------
+# PRIVATE FILES ARE SENT BY NGINX, AFTER DJANGO HAS CHECKED (Q48, 2026-12-08).
+# Django answers an allowed request with `X-Accel-Redirect: /_private/<path>`;
+# `deploy/nginx-xpredict.conf` maps `/_private/` to PRIVATE_MEDIA_ROOT as an
+# `internal` location, which a browser can never ask for itself.
+# ---------------------------------------------------------------------------
+
+PRIVATE_FILES_ACCEL_PREFIX = "/_private/"
+
+# ---------------------------------------------------------------------------
 # Transport security.
 #
 # THE APP CANNOT WORK OVER PLAIN HTTP, by design. `AUTH_COOKIE_SECURE` is True

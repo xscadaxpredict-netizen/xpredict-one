@@ -122,6 +122,8 @@ WHOLE_DMS = [
         sub("request"),
         sub("work_order"),
         sub("service_appointment"),
+        # Service Reports, fifth (`permissions/0041`, 2026-12-08).
+        sub("service_report"),
         sub("amc_plan"),
         sub("maintenance_schedule"),
     ),
@@ -295,7 +297,8 @@ class TestTheOwner:
         # 114: Services -> AMC Plans' five (`permissions/0038`, 2026-12-04).
         # 119: Services -> Scheduled Maintenance's five (`permissions/0039`, 2026-12-07).
         # 123: Masters -> AMC Types' four (`permissions/0040`, 2026-12-07).
-        assert len(dms.permissions) == 123
+        # 128: Services -> Service Reports' five (`permissions/0041`, 2026-12-08).
+        assert len(dms.permissions) == 128
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """

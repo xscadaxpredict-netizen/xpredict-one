@@ -255,6 +255,42 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "Scheduled Maintenance",
         "Cancel a scheduled maintenance",
     ),
+    # Services -> Service Reports (`permissions/0041`, 2026-12-08): owner only at first.
+    (
+        "dms.service_report.view",
+        "dms",
+        "services",
+        "Service Reports",
+        "See service reports and their photos and signatures",
+    ),
+    (
+        "dms.service_report.create",
+        "dms",
+        "services",
+        "Service Reports",
+        "Write a service report for a visit in progress",
+    ),
+    (
+        "dms.service_report.update",
+        "dms",
+        "services",
+        "Service Reports",
+        "Edit a draft service report: findings, lines and photos",
+    ),
+    (
+        "dms.service_report.sign",
+        "dms",
+        "services",
+        "Service Reports",
+        "Sign a service report (technician and customer) and send a sign link",
+    ),
+    (
+        "dms.service_report.reopen",
+        "dms",
+        "services",
+        "Service Reports",
+        "Reopen a signed service report",
+    ),
     # --- DMS on the section tree (`permissions/0029`, 2026-11-28): what the
     # Sales screens do and nothing checked separately before.
     ("dms.dashboard.view", "dms", "home", "Dashboard", "See the dashboard"),
@@ -527,6 +563,11 @@ _OWNER_ONLY = [
     "dms.maintenance_schedule.update",
     "dms.maintenance_schedule.delete",
     "dms.maintenance_schedule.cancel",
+    "dms.service_report.view",
+    "dms.service_report.create",
+    "dms.service_report.update",
+    "dms.service_report.sign",
+    "dms.service_report.reopen",
 ]
 
 _DMS_READS = [

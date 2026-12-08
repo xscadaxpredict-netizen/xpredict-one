@@ -1590,6 +1590,33 @@ def delete_appointment(*, appointment_id: uuid.UUID | str, actor_user_id: uuid.U
 #: How long a sign link works (as an invitation's, C62).
 SIGN_LINK_LIFETIME = datetime.timedelta(days=7)
 REPORT_TEXT_FIELDS = ("findings", "remarks")
+#: The largest signature and photo a report takes.
+SIGNATURE_MAX_BYTES = 1024 * 1024
+PHOTO_MAX_BYTES = 10 * 1024 * 1024
+
+
+def _checked_image(file, *, what: str, max_bytes: int, kinds: tuple[str, ...]):
+    """
+    A SIGNATURE OR PHOTO IS AN IMAGE, KNOWN BY ITS BYTES (2026-12-08): its first
+    bytes must be one of `kinds` (PNG, JPEG, WebP) whatever its name or claimed
+    type say, and it is no bigger than `max_bytes`. It is stored under the type
+    its bytes are, so it is always sent as that -- never as a page.
+    """
+    from config.private_files import image_kind
+
+    size = getattr(file, "size", None)
+    if size is not None and size > max_bytes:
+        raise InvalidInputError(
+            message=f"The {what} is too large (at most {max_bytes // (1024 * 1024)} MB)."
+        )
+    file.seek(0)
+    head = file.read(16)
+    file.seek(0)
+    kind = image_kind(head)
+    if kind not in kinds:
+        raise InvalidInputError(message=f"The {what} must be a picture ({', '.join(kinds)}).")
+    file.name = f"{what.replace(' ', '-')}.{kind}"
+    return file
 
 
 def _get_report(report_id: uuid.UUID | str) -> AppointmentReport:
@@ -1804,6 +1831,9 @@ def add_report_photo(
     _assert_draft(report)
     if not file:
         raise InvalidInputError(message="Choose the photo to upload.")
+    file = _checked_image(
+        file, what="photo", max_bytes=PHOTO_MAX_BYTES, kinds=("png", "jpg", "webp")
+    )
     photo = AppointmentReportPhoto(
         report=report,
         caption=(caption or "").strip()[:255],
@@ -1850,6 +1880,9 @@ def sign_as_technician(
     _assert_has_lines(report)
     if not signature:
         raise InvalidInputError(message="The technician's signature is missing.")
+    signature = _checked_image(
+        signature, what="signature", max_bytes=SIGNATURE_MAX_BYTES, kinds=("png", "jpg")
+    )
     _clear_signature(report, "technician")
     report.technician_signature = signature
     report.technician_signed_at = timezone.now()
@@ -1879,6 +1912,9 @@ def _customer_signs(
         raise InvalidInputError(message="Give the name of the person signing for the customer.")
     if not signature:
         raise InvalidInputError(message="The customer's signature is missing.")
+    signature = _checked_image(
+        signature, what="signature", max_bytes=SIGNATURE_MAX_BYTES, kinds=("png", "jpg")
+    )
     report.customer_name = name[:255]
     report.customer_signature = signature
     report.customer_signed_at = timezone.now()
@@ -3251,6 +3287,22 @@ def undo_skipped_visit(
     return schedule
 
 
+def closed_territory_ids(organization) -> frozenset:
+    """
+    The organisation's CLOSED DMS territories, whose records are read only (C63)
+    -- for code that runs outside `TenantAPIView`, which sets this per request:
+    the daily run, and the public sign link.
+    """
+    from core.organizations.models import Territory, UnitStatus
+    from core.permissions.models import AppCode
+
+    return frozenset(
+        Territory.objects.of(organization, AppCode.DMS)
+        .filter(status=UnitStatus.DISABLED)
+        .values_list("pk", flat=True)
+    )
+
+
 def make_due_maintenance(
     *,
     organization,
@@ -3276,18 +3328,11 @@ def make_due_maintenance(
     `dry_run` lists what would be made (`made` with no work order number) and
     makes nothing.
     """
-    from core.organizations.models import Territory, UnitStatus
-    from core.permissions.models import AppCode
 
     today = today or quote_today()
     up_to = today + datetime.timedelta(days=lead_days)
     report = MaintenanceRun()
-    closed = frozenset(
-        Territory.objects.of(organization, AppCode.DMS)
-        .filter(status=UnitStatus.DISABLED)
-        .values_list("pk", flat=True)
-    )
-    token = closed_territories.set(closed)
+    token = closed_territories.set(closed_territory_ids(organization))
     try:
         with territory_scope(None), people_scope(None):
             schedules = MaintenanceSchedule.all_territories.filter(

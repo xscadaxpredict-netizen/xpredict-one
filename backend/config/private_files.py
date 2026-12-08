@@ -80,3 +80,65 @@ def tenant_file_path(*parts: str, filename: str) -> str:
         )
     ext = os.path.splitext(filename or "")[1].lower()[:10]
     return "/".join([tenant, *parts, f"{uuid.uuid4().hex}{ext}"])
+
+
+# ---------------------------------------------------------------------------
+# What a private file may be, and how a checked one is sent (2026-12-08).
+# ---------------------------------------------------------------------------
+
+#: The images a report holds, known by their first bytes -- never by the name
+#: or the type the browser claimed. No image library: the bytes are enough.
+_IMAGE_SIGNATURES = {
+    b"\x89PNG\r\n\x1a\n": ("png", "image/png"),
+    b"\xff\xd8\xff": ("jpg", "image/jpeg"),
+}
+_CONTENT_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+}
+
+
+def image_kind(head: bytes) -> str | None:
+    """`png` / `jpg` / `webp` when these first bytes are such an image, else None."""
+    for magic, (ext, _type) in _IMAGE_SIGNATURES.items():
+        if head.startswith(magic):
+            return ext
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def private_file_response(field_file):
+    """
+    SEND A PRIVATE FILE THE CALLER HAS ALREADY BEEN ALLOWED TO SEE. Never call
+    this before the check -- it checks nothing itself.
+
+    Development streams it from Django. Production answers with
+    `X-Accel-Redirect` to the internal `PRIVATE_FILES_ACCEL_PREFIX` location and
+    Nginx sends the bytes. Either way: shown inline, never cached by anybody
+    else, never sniffed into another type, and sandboxed if it is ever opened
+    on its own -- a file is a picture, not a page.
+    """
+    from urllib.parse import quote
+
+    from django.http import FileResponse, HttpResponse
+
+    name = field_file.name
+    ext = os.path.splitext(name)[1].lower().lstrip(".")
+    content_type = _CONTENT_TYPES.get(ext, "application/octet-stream")
+    prefix = settings.PRIVATE_FILES_ACCEL_PREFIX
+    if prefix:
+        response = HttpResponse(content_type=content_type)
+        response["X-Accel-Redirect"] = prefix.rstrip("/") + "/" + quote(name)
+    else:
+        response = FileResponse(field_file.open("rb"), content_type=content_type)
+    response["Content-Disposition"] = f'inline; filename="{os.path.basename(name)}"'
+    response["Cache-Control"] = "private, no-store"
+    # `X-Content-Type-Options: nosniff` is NOT set here: Django's
+    # SecurityMiddleware puts it on every response (SECURE_CONTENT_TYPE_NOSNIFF,
+    # on by default), and the Nginx `/_private/` block on what Nginx sends. A line
+    # here would be a check that cannot fail (found by the revert-check).
+    response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return response
