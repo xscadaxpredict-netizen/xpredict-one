@@ -49,11 +49,14 @@ export function useAmcAssetChoices(customerId: string | null) {
   });
 }
 
-/** The active AMC types for the form's picker, with their clauses. */
-export function useAmcTypeChoices() {
+/**
+ * The active AMC types for the form's picker, with their clauses: the plan's
+ * territory's and those above it (`planId` on Edit).
+ */
+export function useAmcTypeChoices(planId: string | null = null) {
   return useOrgQuery({
-    key: amcPlanKeys.choices("type"),
-    queryFn: (orgSlug) => fetchAmcTypeChoices(orgSlug),
+    key: amcPlanKeys.choices("type", planId),
+    queryFn: (orgSlug) => fetchAmcTypeChoices(orgSlug, planId),
   });
 }
 

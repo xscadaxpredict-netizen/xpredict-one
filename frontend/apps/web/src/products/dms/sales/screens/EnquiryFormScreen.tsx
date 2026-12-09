@@ -38,6 +38,7 @@ import type { Customer, Enquiry, NewEnquiry } from "../api/types";
 import { enquiryBack } from "../enquiryFormPath";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import styles from "./Sales.module.css";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 /** What the page edits besides the customer. */
 interface Fields {
@@ -113,6 +114,7 @@ function EnquiryForm({
   onCancel: () => void;
   onSaved: (saved: Enquiry) => void;
 }) {
+  const owner = useOwnerPick("sales", existing?.owner);
   const access = useAccess();
   const canAddCustomer = access.can("dms.customer.create");
   // A WON ENQUIRY KEEPS ITS COMPANY (2026-11-27): its order reads it through
@@ -228,6 +230,7 @@ function EnquiryForm({
         {
           enquiryId: existing.id,
           body: {
+            ...owner.body,
             customer_id: customer.id,
             contact_id: contactId || null,
             remarks: fields.remarks,
@@ -239,6 +242,7 @@ function EnquiryForm({
       );
     } else {
       const body: NewEnquiry = {
+      ...owner.body,
         customer_id: customer.id,
         contact_id: contactId || null,
         remarks: fields.remarks,
@@ -351,6 +355,13 @@ function EnquiryForm({
               </Fact>
             </dl>
           )}
+          <OwnerField
+            module="sales"
+            id="enquiry-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={existing?.owner}
+          />
         </section>
 
         <section className={page.card} aria-labelledby="enq-card-enquiry">

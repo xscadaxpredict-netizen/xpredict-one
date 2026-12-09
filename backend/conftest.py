@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import copy
 
+import pytest
 from django.conf import settings
 
 TEST_TENANT_ALIAS = "xpredict_test_tenant"
@@ -144,3 +145,12 @@ def a_customer(territory_id, name=None):
 def code_for(name: str) -> str:
     """A territory code from a test territory's name: "Delhi Motors" -> DELHIMOTOR."""
     return "".join(ch for ch in name.upper() if ch.isalnum())[:10] or "TEST"
+
+
+@pytest.fixture(autouse=True)
+def private_media(settings, tmp_path):
+    """
+    PRIVATE FILES (service reports' signatures and photos, Q48) land in a
+    throwaway folder for every test -- never the real `private_media/`.
+    """
+    settings.PRIVATE_MEDIA_ROOT = tmp_path / "private"

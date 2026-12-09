@@ -48,6 +48,7 @@ from .views import (
     SalesOrderListView,
     SalesOrderSiteChoicesView,
     SalesOrderVoidView,
+    SalesOwnerChoicesView,
     TechnoCommercialDocumentDetailView,
     TechnoCommercialDocumentListCreateView,
 )
@@ -55,6 +56,7 @@ from .views import (
 app_name = "dms_sales"
 
 urlpatterns = [
+    path("owner-choices/", SalesOwnerChoicesView.as_view(), name="owner-choices"),
     # Enquiries
     path("enquiries/", EnquiryListCreateView.as_view(), name="enquiry-list-create"),
     path("enquiries/<uuid:pk>/", EnquiryDetailView.as_view(), name="enquiry-detail"),

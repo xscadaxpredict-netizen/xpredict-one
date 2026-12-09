@@ -260,6 +260,8 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Work Orders", path: "services/work-orders", icon: "wrench", section: "work_order", search: "work orders" },
           // The visits made for a work order's services (2026-12-03).
           { label: "Service Appointments", path: "services/appointments", icon: "calendar", section: "service_appointment", search: "appointments" },
+          // The signed record of each visit (Zoho FSM's Service Reports, 2026-12-08).
+          { label: "Service Reports", path: "services/service-reports", icon: "file-text", section: "service_report", search: "service reports" },
           // The maintenance contracts (Zoho FSM's Scheduled Maintenance, 2026-12-04).
           { label: "AMC Plans", path: "services/amc-plans", icon: "shield-check", section: "amc_plan", search: "AMC plans" },
           // What each asset under a plan gets, and how often (2026-12-07).

@@ -107,6 +107,7 @@ function DetailsTab({ req }: { req: ServiceRequest }) {
           </span>
         </Fact>
         <Fact label="Raised via">{RAISED_VIA_LABEL[req.raised_via]}</Fact>
+        <Fact label="Owner">{req.owner?.name}</Fact>
         {/* ITS WORK ORDER (2026-12-02): the request follows it. */}
         <Fact label="Work order">
           {req.work_order ? (

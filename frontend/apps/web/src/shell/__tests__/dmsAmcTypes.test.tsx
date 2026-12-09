@@ -4,6 +4,10 @@
  * the list format (Active by default), Delete greyed while a plan is on a type,
  * the panel with Details, Clauses and Documents (Add document needs a file),
  * and New / Edit AMC Type on their own page with an ordered clauses editor.
+ *
+ * FILED AT A TERRITORY (2026-12-08): a Territory column; New's Territory field
+ * (the person's own place first); a type made above this person's places is
+ * listed but its ⋮ and documents are greyed.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +18,7 @@ import type * as authApi from "../api/auth";
 import type * as typesApi from "../../products/dms/settings/amc-types/amcTypes";
 import {
   createAmcType,
+  fetchAmcTypePlaces,
   updateAmcType,
   uploadAmcTypeDocument,
   type AmcTypeRecord,
@@ -32,6 +37,9 @@ vi.mock("../api/auth", async (importOriginal) => ({
 function amcType(overrides: Partial<AmcTypeRecord>): AmcTypeRecord {
   return {
     id: "t1",
+    territory_id: "root",
+    territory_name: "Acme Motors",
+    editable: true,
     name: "Comprehensive",
     description: "Labour and parts are part of the contract.",
     covers_parts: true,
@@ -61,11 +69,26 @@ const TYPES: AmcTypeRecord[] = [
     plan_count: 0,
   }),
   amcType({ id: "t3", name: "Old silver", is_active: false, plan_count: 0 }),
+  // Made at a territory above this person's places: offered, not theirs to change.
+  amcType({
+    id: "t4",
+    name: "Regional gold",
+    territory_id: "north",
+    territory_name: "North",
+    editable: false,
+    plan_count: 0,
+  }),
 ];
 
 vi.mock("../../products/dms/settings/amc-types/amcTypes", async (importOriginal) => ({
   ...(await importOriginal<typeof typesApi>()),
   fetchAmcTypes: vi.fn(() => Promise.resolve(TYPES)),
+  fetchAmcTypePlaces: vi.fn(() =>
+    Promise.resolve([
+      { id: "root", name: "Acme Motors", kind: "organisation", depth: 1 },
+      { id: "north", name: "North", kind: "region", depth: 2 },
+    ]),
+  ),
   createAmcType: vi.fn(() => Promise.resolve({ ...TYPES[1]!, id: "t9" })),
   updateAmcType: vi.fn(() => Promise.resolve(TYPES[0])),
   uploadAmcTypeDocument: vi.fn(() => Promise.resolve(TYPES[0])),
@@ -131,6 +154,7 @@ describe("the AMC Types list", () => {
     expect(rows()).toEqual([
       expect.stringContaining("Comprehensive"),
       expect.stringContaining("Gold"),
+      expect.stringContaining("Regional gold"),
     ]);
     fireEvent.change(screen.getByLabelText("Show"), { target: { value: "inactive" } });
     expect(rows()).toEqual([expect.stringContaining("Old silver")]);
@@ -156,6 +180,30 @@ describe("the AMC Types list", () => {
     expect(within(unused).getByRole("menuitem", { name: "Delete" })).not.toHaveAttribute(
       "aria-disabled",
     );
+  });
+
+  it("greys a type made above this person's places, and says why", async () => {
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+    const row = screen.getByRole("rowheader", { name: /Regional gold/ }).closest("tr")!;
+    expect(within(row).getByText("North")).toBeInTheDocument();
+
+    const menu = await openMenu("Regional gold");
+    for (const name of ["Edit", "Make inactive", "Delete"]) {
+      expect(within(menu).getByRole("menuitem", { name })).toHaveAttribute("aria-disabled", "true");
+    }
+    expect(
+      within(menu).getByText("Made at North. Only people there or above it can change it."),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the documents of a type made above read only", async () => {
+    renderRoute({ path: `${BASE}/t4`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "Regional gold" });
+    expect(within(panel).getByText("North")).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("tab", { name: "Documents (1)" }));
+    expect(within(panel).getByRole("button", { name: "+ Add document" })).toBeDisabled();
+    expect(within(panel).getByRole("button", { name: "Remove Terms" })).toBeDisabled();
   });
 
   it("opens one beside the list: details, clauses in order, documents", async () => {
@@ -202,6 +250,13 @@ describe("New / Edit AMC Type", () => {
     expect(await screen.findByText("Give the AMC type a name.")).toBeInTheDocument();
     expect(createAmcType).not.toHaveBeenCalled();
 
+    // Where it is filed: the person's own place first (the owner's: the
+    // organisation); a region chosen here is offered there and below.
+    const territory = await screen.findByRole("option", { name: "Acme Motors (Organisation)" });
+    expect(territory).toHaveProperty("selected", true);
+    expect(fetchAmcTypePlaces).toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/^Territory/), { target: { value: "north" } });
+
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Gold" } });
     fireEvent.change(screen.getByLabelText("Covers"), { target: { value: "no" } });
     fireEvent.click(screen.getByRole("button", { name: "+ Add clause" }));
@@ -216,6 +271,7 @@ describe("New / Edit AMC Type", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save AMC Type" }));
     await waitFor(() => expect(createAmcType).toHaveBeenCalled());
     expect(vi.mocked(createAmcType).mock.calls[0]![1]).toEqual({
+      territory_id: "north",
       name: "Gold",
       description: "",
       covers_parts: false,
@@ -227,6 +283,9 @@ describe("New / Edit AMC Type", () => {
   it("edits one: its clauses come filled in and a removed one goes", async () => {
     renderRoute({ path: `${BASE}/t1/edit`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "Edit Comprehensive" });
+    // The territory is shown, never changed -- and never sent.
+    expect(screen.getByLabelText("Territory")).toHaveValue("Acme Motors");
+    expect(fetchAmcTypePlaces).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Clause 2")).toHaveValue("Response within 48 hours.");
     fireEvent.click(screen.getByRole("button", { name: "Remove clause 1" }));
     fireEvent.click(screen.getByRole("button", { name: "Save AMC Type" }));
@@ -234,5 +293,15 @@ describe("New / Edit AMC Type", () => {
     const [, typeId, input] = vi.mocked(updateAmcType).mock.calls[0]!;
     expect(typeId).toBe("t1");
     expect(input).toMatchObject({ clauses: ["Response within 48 hours."], covers_parts: true });
+    expect(input).not.toHaveProperty("territory_id");
+  });
+
+  it("will not edit a type made above this person's places", async () => {
+    renderRoute({ path: `${BASE}/t4/edit`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "Edit Regional gold" });
+    expect(
+      screen.getByText("Made at North. Only people there or above it can change it."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save AMC Type" })).toBeDisabled();
   });
 });

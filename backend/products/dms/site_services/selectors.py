@@ -203,24 +203,78 @@ def asset_amc(asset: Asset, today=None) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
-def list_amc_types(*, active_only: bool = False) -> QuerySet[AmcPlanType]:
+def list_amc_types(
+    *, territories: frozenset[uuid.UUID] | None, active_only: bool = False
+) -> QuerySet[AmcPlanType]:
     """
-    The organisation's AMC types, by name, with their clauses and documents and
-    how many plans are on each (`plan_count`, every territory's -- a count, not
-    the plans). `active_only` is the plan form's picker.
+    The AMC types filed at `territories` (None: all of them), by name, with
+    their clauses and documents and how many plans are on each (`plan_count`,
+    every territory's -- a count, not the plans).
+
+    `territories` IS SAID BY THE CALLER, never taken from the request's area:
+    a person sees the types of their area AND of every box above their places
+    (`resolve_territories_with_ancestors()`, 2026-12-08), which the territory
+    manager alone would hide.
     """
     from django.db.models import Count
 
-    qs = AmcPlanType.objects.prefetch_related("clauses", "documents").annotate(
+    qs = AmcPlanType.all_territories.prefetch_related("clauses", "documents").annotate(
         plan_count=Count("plans", distinct=True)
     )
+    if territories is not None:
+        qs = qs.filter(territory_id__in=territories)
     if active_only:
         qs = qs.filter(is_active=True)
     return qs.order_by("name")
 
 
-def get_amc_type(*, type_id: uuid.UUID | str) -> AmcPlanType | None:
-    return list_amc_types().filter(id=type_id).first()
+def get_amc_type(
+    *, type_id: uuid.UUID | str, territories: frozenset[uuid.UUID] | None
+) -> AmcPlanType | None:
+    return list_amc_types(territories=territories).filter(id=type_id).first()
+
+
+def territory_and_above(territory_id) -> frozenset[uuid.UUID]:
+    """A territory and every box above it, up to the root (ids)."""
+    from core.organizations.models import Territory
+    from core.organizations.selectors import with_ancestors
+
+    place = Territory.objects.filter(id=territory_id).first()
+    if place is None:
+        return frozenset()
+    return with_ancestors(place.organization_id, [place])
+
+
+def amc_type_choices(*, territory_id: uuid.UUID | None) -> QuerySet[AmcPlanType]:
+    """
+    The AMC plan form's types: ACTIVE ones filed at the plan's territory or any
+    box above it (2026-12-08). No territory (a person with nowhere to file):
+    none.
+    """
+    if territory_id is None:
+        return AmcPlanType.all_territories.none()
+    return list_amc_types(territories=territory_and_above(territory_id), active_only=True)
+
+
+def amc_type_homes(
+    *, organization, app: str, allowed: frozenset[uuid.UUID] | None
+) -> list:
+    """
+    Where this person may file a new AMC type: the open territories of the
+    kinds a type may live at (`AmcPlanType.home_kinds`) inside their area, in
+    tree order (2026-12-08, New AMC Type's Territory field).
+    """
+    from core.organizations.models import Territory, UnitStatus
+
+    places = (
+        Territory.objects.of(organization, app)
+        .filter(kind__in=AmcPlanType.home_kinds)
+        .exclude(status=UnitStatus.DISABLED)
+        .select_related("organization")
+    )
+    if allowed is not None:
+        places = places.filter(id__in=allowed)
+    return list(places.order_by("path"))
 
 
 # ---------------------------------------------------------------------------
@@ -448,7 +502,7 @@ def list_appointments(
     work order's, and a branch technician still sees what the visit is for.
     """
     qs = (
-        ServiceAppointment.objects.select_related("work_order__customer")
+        ServiceAppointment.objects.select_related("work_order__customer", "report")
         .prefetch_related(
             Prefetch(
                 "lines",
@@ -741,3 +795,80 @@ def get_complaint(complaint_id: uuid.UUID) -> Complaint:
     if not complaint:
         raise not_found("Complaint")
     return complaint
+
+
+# ---------------------------------------------------------------------------
+# Service reports (Services -> Service Reports, 2026-12-08)
+# ---------------------------------------------------------------------------
+
+
+def _uuid_or_none(value) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value)) if value else None
+    except ValueError:
+        return None
+
+
+def list_appointment_reports(
+    *,
+    search: str = "",
+    status: str = "",
+    appointment_id: uuid.UUID | str | None = None,
+    work_order_id: uuid.UUID | str | None = None,
+) -> QuerySet:
+    """
+    Services -> Service Reports (2026-12-08): the reports the person may see --
+    a report is seen like its appointment (it lives where the appointment
+    lives) -- newest first, with the visit, its lines and photos. `status`
+    narrows (Draft / Signed); `appointment_id` / `work_order_id` ask for one
+    visit's or one job's; `search` matches the number, the appointment's, the
+    work order's, or the customer. An id that is no id at all is nothing.
+    """
+    from .models import (
+        AppointmentReport,
+        AppointmentReportItem,
+        AppointmentReportPhoto,
+        ReportState,
+    )
+
+    qs = (
+        AppointmentReport.objects.select_related("appointment__work_order__customer")
+        .prefetch_related(
+            Prefetch(
+                "items",
+                queryset=AppointmentReportItem.all_territories.order_by("position", "created_at"),
+            ),
+            Prefetch(
+                "photos", queryset=AppointmentReportPhoto.all_territories.order_by("created_at")
+            ),
+            Prefetch(
+                "appointment__work_order__work_order_assets",
+                queryset=WorkOrderAsset.all_territories.select_related("asset__item"),
+            ),
+        )
+        .order_by("-created_at")
+    )
+    if status in ReportState.values:
+        qs = qs.filter(status=status)
+    narrowing = (("appointment_id", appointment_id), ("appointment__work_order_id", work_order_id))
+    for field, value in narrowing:
+        if value:
+            wanted = _uuid_or_none(value)
+            if wanted is None:
+                return qs.none()
+            qs = qs.filter(**{field: wanted})
+    if search:
+        qs = qs.filter(
+            Q(sr_no__icontains=search)
+            | Q(appointment__sa_no__icontains=search)
+            | Q(appointment__work_order__wo_no__icontains=search)
+            | Q(appointment__work_order__customer__name__icontains=search)
+        )
+    return qs
+
+
+def get_appointment_report(*, report_id: uuid.UUID | str):
+    wanted = _uuid_or_none(report_id)
+    if wanted is None:
+        return None
+    return list_appointment_reports().filter(id=wanted).first()

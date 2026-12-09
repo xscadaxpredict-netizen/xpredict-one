@@ -7,16 +7,23 @@ from __future__ import annotations
 import base64
 import calendar
 import datetime
+import logging
 import random
 import uuid
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from django.core.files.base import ContentFile
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
-from core.organizations.selectors import dms_people_for_territory, dms_place_within
+from core.organizations.selectors import (
+    dms_people_for_territory,
+    dms_people_seeing_territory,
+    dms_place_within,
+)
 from products.dms.numbering import next_number
+from products.dms.owners import OWNER_FIELD, set_owner
 from products.dms.sales.models import (
     ConfirmedSite,
     Contact,
@@ -26,7 +33,20 @@ from products.dms.sales.models import (
     quote_today,
 )
 from products.dms.sales.selectors import confirmed_amc_quotes
-from shared.exceptions import AuthorizationError, ConflictError, FieldError, InvalidInputError
+from shared.base_models import (
+    NOT_SET,
+    closed_territories,
+    people_scope,
+    territory_scope,
+    visible_people,
+)
+from shared.exceptions import (
+    AuthorizationError,
+    ConflictError,
+    DomainError,
+    FieldError,
+    InvalidInputError,
+)
 
 from .exceptions import AssetSerialTakenError, not_found
 from .models import (
@@ -41,6 +61,9 @@ from .models import (
     AmcPlanTypeClause,
     AmcPlanTypeDocument,
     AmcTenure,
+    AppointmentReport,
+    AppointmentReportItem,
+    AppointmentReportPhoto,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -52,6 +75,7 @@ from .models import (
     PreferredTime,
     RaisedVia,
     ReportAttachment,
+    ReportState,
     ReportStatus,
     RequestAsset,
     RequestPriority,
@@ -63,6 +87,7 @@ from .models import (
     ServiceReport,
     ServiceRequest,
     ServiceSchedule,
+    SignedVia,
     SiteServiceProfile,
     WaterReport,
     WorkOrder,
@@ -71,6 +96,9 @@ from .models import (
     WorkOrderLineType,
     WorkOrderStatus,
 )
+from .selectors import territory_and_above
+
+logger = logging.getLogger(__name__)
 
 
 def _decode_base64_signature(b64_string: str, name_prefix: str) -> ContentFile | None:
@@ -216,6 +244,7 @@ def create_asset(
     (the machine is usually where the goods were shipped); the screen shows
     that address filled in, so the person can change it before saving.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     customer, contact = _asset_party(customer_id, contact_id)
     asset = Asset(
         territory_id=territory_id,
@@ -230,6 +259,7 @@ def create_asset(
         for part in ASSET_ADDRESS_PARTS:
             setattr(asset, part, getattr(customer, f"shipping_{part}"))
     _set_asset_fields(asset, fields)
+    set_owner(asset, owner)
     asset.save()
     return asset
 
@@ -240,6 +270,7 @@ def update_asset(*, asset_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> 
     Edit an asset. Only the keys given change; `customer_id` / `contact_id`
     given together or alone re-check the customer rule against what stays.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     asset = _get_asset(asset_id)
     if "item_id" in fields:
         item_id = fields.pop("item_id")
@@ -254,6 +285,7 @@ def update_asset(*, asset_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> 
         asset.serial_number = _asset_serial(fields.pop("serial_number"), except_id=asset.id)
     _set_asset_fields(asset, fields)
     asset.updated_by_user_id = actor_user_id
+    set_owner(asset, owner)
     asset.save()
     return asset
 
@@ -448,6 +480,7 @@ def create_request(
     New Request, raised by staff for a customer. With no address given it takes
     the first asset's, else the customer's shipping address.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     assets = _request_assets(asset_ids)
     customer, contact = _request_party(customer_id, contact_id, assets)
     service_request = ServiceRequest(
@@ -470,6 +503,7 @@ def create_request(
     _assert_dates(service_request, before=None)
     service_request.request_no = next_number(ServiceRequest, "request_no", "REQ", territory_id)
     service_request.history = [_history_entry(actor_user_id=actor_user_id, to=RequestStatus.NEW)]
+    set_owner(service_request, owner)
     service_request.save()
     _link_assets(service_request, assets, actor_user_id)
     return service_request
@@ -482,6 +516,7 @@ def update_request(*, request_id: uuid.UUID, actor_user_id: uuid.UUID, **fields)
     read only until it is taken back. Only the keys given change; a new
     customer or asset list re-checks that the assets are the customer's.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     service_request = _get_request(request_id)
     if service_request.status not in _OPEN_REQUEST:
         raise ConflictError(
@@ -507,6 +542,7 @@ def update_request(*, request_id: uuid.UUID, actor_user_id: uuid.UUID, **fields)
     _set_request_fields(service_request, fields)
     _assert_dates(service_request, before=dates_before)
     service_request.updated_by_user_id = actor_user_id
+    set_owner(service_request, owner)
     service_request.save()
     return service_request
 
@@ -809,6 +845,7 @@ def create_work_order(
     asset's. With no address given it takes the first asset's, else the
     customer's shipping address.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     assets = _request_assets(asset_ids)
     customer, contact = _request_party(customer_id, contact_id, assets)
     work_order = WorkOrder(
@@ -828,6 +865,7 @@ def create_work_order(
     _assert_dates(work_order, before=None)
     work_order.wo_no = next_number(WorkOrder, "wo_no", "WO", territory_id)
     work_order.history = [_history_entry(actor_user_id=actor_user_id, to=WorkOrderStatus.NEW)]
+    set_owner(work_order, owner)
     work_order.save()
     _link_work_order_assets(work_order, assets, actor_user_id)
     _write_work_order_items(work_order, items, actor_user_id)
@@ -853,6 +891,7 @@ def convert_request_to_work_order(
     the contact person and assets may change within that customer. The
     request's own dates are not re-checked; a date changed here is.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     service_request = (
         ServiceRequest.objects.select_for_update().filter(id=request_id).first()
     )
@@ -916,6 +955,7 @@ def convert_request_to_work_order(
             reason=f"Made from request {service_request.request_no}.",
         )
     ]
+    set_owner(work_order, owner)
     work_order.save()
     _link_work_order_assets(work_order, assets, actor_user_id)
     _write_work_order_items(work_order, items, actor_user_id)
@@ -938,6 +978,7 @@ def update_work_order(
     customer or asset list re-checks that the assets are the customer's. One
     made from a request keeps the request's customer.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     work_order = _get_work_order(work_order_id)
     if work_order.status not in _OPEN_WORK_ORDER:
         raise ConflictError(
@@ -971,6 +1012,7 @@ def update_work_order(
     _set_work_order_fields(work_order, fields)
     _assert_dates(work_order, before=dates_before)
     work_order.updated_by_user_id = actor_user_id
+    set_owner(work_order, owner)
     work_order.save()
     if items is not None:
         _write_work_order_items(work_order, items, actor_user_id)
@@ -1336,6 +1378,7 @@ def create_appointment(
     at the work order's territory while unassigned; numbered
     SA/<code>/<FY>/<NNNN> there.
     """
+    owner = when.pop(OWNER_FIELD, None)
     work_order = _lock_work_order(_get_work_order(work_order_id).id)
     _assert_work_order_open(work_order)
     home = _appointment_home(
@@ -1353,6 +1396,7 @@ def create_appointment(
     appointment.history = [
         _history_entry(actor_user_id=actor_user_id, to=AppointmentStatus.SCHEDULED)
     ]
+    set_owner(appointment, owner)
     appointment.save()
     _book_services(appointment, work_order, line_ids, actor_user_id)
     return appointment
@@ -1369,6 +1413,7 @@ def update_appointment(
     back to the work order's territory -- one in progress keeps somebody),
     notes, and its services (`line_ids`). Only the keys given change.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     appointment = _get_appointment(appointment_id)
     if appointment.status not in _OPEN_APPOINTMENT:
         raise ConflictError(
@@ -1411,6 +1456,7 @@ def update_appointment(
             ),
         ]
     appointment.updated_by_user_id = actor_user_id
+    set_owner(appointment, owner)
     appointment.save()
     # Its services live where it lives.
     ServiceAppointmentLine.all_territories.filter(appointment=appointment).update(
@@ -1428,6 +1474,7 @@ def set_appointment_status(
     actor_user_id: uuid.UUID,
     status: str,
     reason: str = "",
+    by_report: bool = False,
 ) -> ServiceAppointment:
     """
     Move an appointment along `APPOINTMENT_MOVES`, only while its work order is
@@ -1439,6 +1486,11 @@ def set_appointment_status(
       none still open -- COMPLETES the work order (the owner, 2026-12-03);
     - TAKING a completed one BACK reopens a completed work order (the job is
       not done after all) -- the one move allowed on a closed work order.
+
+    A VISIT MUST HAVE A SIGNED SERVICE REPORT (the owner, 2026-12-08): it is
+    COMPLETED only by its report being signed (`by_report`), and a completed
+    one with a signed report is taken back only by REOPENING that report --
+    never by hand, which would leave a signed report on an unfinished visit.
     """
     appointment = _get_appointment(appointment_id)
     current = appointment.status
@@ -1454,6 +1506,19 @@ def set_appointment_status(
     reason = (reason or "").strip()
     if status == AppointmentStatus.CANCELLED and not reason:
         raise InvalidInputError(message="Say why the appointment is cancelled.")
+    if not by_report:
+        report = AppointmentReport.all_territories.filter(appointment=appointment).first()
+        if status == AppointmentStatus.COMPLETED:
+            raise ConflictError(
+                code="report_not_signed",
+                message=f"{appointment.sa_no} is completed by signing its service report.",
+            )
+        if report is not None and report.status == ReportState.SIGNED:
+            raise ConflictError(
+                code="report_signed",
+                message=f"{appointment.sa_no}'s service report {report.sr_no} is signed. "
+                "Reopen the report instead.",
+            )
     # UNASSIGNED (2026-12-07): nobody can start a visit nobody is going on.
     if status == AppointmentStatus.IN_PROGRESS and not appointment.technician_user_id:
         raise ConflictError(
@@ -1532,7 +1597,608 @@ def delete_appointment(*, appointment_id: uuid.UUID | str, actor_user_id: uuid.U
             message=f"{appointment.sa_no} is {appointment.get_status_display()}. "
             "Cancel it instead of deleting it.",
         )
+    # Started once (cancelled, then taken back): it may have a report, which
+    # keeps it -- named, not the database's PROTECT (CLAUDE.md).
+    report = AppointmentReport.all_territories.filter(appointment=appointment).first()
+    if report is not None:
+        raise ConflictError(
+            code="appointment_has_report",
+            message=f"{appointment.sa_no} has service report {report.sr_no}. Cancel it instead.",
+        )
     appointment.delete()
+
+
+# ============================================================================
+# Service reports, after Zoho FSM (the owner, 2026-12-08) -- one per appointment
+# ============================================================================
+
+#: How long a sign link works (as an invitation's, C62).
+SIGN_LINK_LIFETIME = datetime.timedelta(days=7)
+REPORT_TEXT_FIELDS = ("findings", "remarks")
+#: The largest signature and photo a report takes.
+SIGNATURE_MAX_BYTES = 1024 * 1024
+PHOTO_MAX_BYTES = 10 * 1024 * 1024
+
+
+def _checked_image(file, *, what: str, max_bytes: int, kinds: tuple[str, ...]):
+    """
+    A SIGNATURE OR PHOTO IS AN IMAGE, KNOWN BY ITS BYTES (2026-12-08): its first
+    bytes must be one of `kinds` (PNG, JPEG, WebP) whatever its name or claimed
+    type say, and it is no bigger than `max_bytes`. It is stored under the type
+    its bytes are, so it is always sent as that -- never as a page.
+    """
+    from config.private_files import image_kind
+
+    size = getattr(file, "size", None)
+    if size is not None and size > max_bytes:
+        raise InvalidInputError(
+            message=f"The {what} is too large (at most {max_bytes // (1024 * 1024)} MB)."
+        )
+    file.seek(0)
+    head = file.read(16)
+    file.seek(0)
+    kind = image_kind(head)
+    if kind not in kinds:
+        raise InvalidInputError(message=f"The {what} must be a picture ({', '.join(kinds)}).")
+    file.name = f"{what.replace(' ', '-')}.{kind}"
+    return file
+
+
+def _get_report(report_id: uuid.UUID | str) -> AppointmentReport:
+    """A report the person may see: it is seen like its appointment."""
+    report = AppointmentReport.objects.filter(id=report_id).first()
+    if report is None or not ServiceAppointment.objects.filter(id=report.appointment_id).exists():
+        raise not_found("Service report")
+    return report
+
+
+def _lock_report(report_id: uuid.UUID | str) -> AppointmentReport:
+    seen = _get_report(report_id)
+    return (
+        AppointmentReport.all_territories.select_for_update()
+        .select_related("appointment")
+        .get(id=seen.id)
+    )
+
+
+def _report_event(report: AppointmentReport, *, actor_user_id, reason: str, to=None, from_=None):
+    report.history = [
+        *report.history,
+        _history_entry(
+            actor_user_id=actor_user_id, to=to or report.status, from_=from_, reason=reason
+        ),
+    ]
+
+
+def _assert_draft(report: AppointmentReport) -> None:
+    if report.status == ReportState.SIGNED:
+        raise ConflictError(
+            code="report_signed",
+            message=f"{report.sr_no} is signed. Reopen it to change it.",
+        )
+
+
+def _clear_signature(report: AppointmentReport, who: str) -> None:
+    field = getattr(report, f"{who}_signature")
+    if field:
+        field.delete(save=False)
+    setattr(report, f"{who}_signature", "")
+    setattr(report, f"{who}_signed_at", None)
+
+
+def _content_changed(report: AppointmentReport, *, actor_user_id) -> None:
+    """
+    A SIGNATURE VOUCHES FOR WHAT IT SAW: changing a draft clears the
+    technician's signature and kills any sign link, so nobody signs a report
+    that changed underneath them.
+    """
+    if report.technician_signature or report.sign_token:
+        _clear_signature(report, "technician")
+        report.technician_signed_by_user_id = None
+        report.sign_token = None
+        report.sign_token_expires_at = None
+        _report_event(
+            report,
+            actor_user_id=actor_user_id,
+            reason="The report changed: the technician's signature and any sign link were cleared.",
+        )
+
+
+def _report_line_from(item: WorkOrderItem, position: int, actor_user_id) -> AppointmentReportItem:
+    return AppointmentReportItem(
+        product=item.product,
+        item_name=item.item_name or (item.product.name if item.product else "Item"),
+        line_type=item.line_type,
+        quantity=item.quantity,
+        description=item.description,
+        position=position,
+        created_by_user_id=actor_user_id,
+    )
+
+
+@tenant_atomic
+def create_appointment_report(
+    *, appointment_id: uuid.UUID | str, actor_user_id: uuid.UUID
+) -> AppointmentReport:
+    """
+    NEW SERVICE REPORT (the owner, 2026-12-08): for an appointment the person
+    may see that is IN PROGRESS -- the visit has started, so somebody is on it.
+    One per appointment. Its lines start as THE APPOINTMENT'S SERVICES and THE
+    WORK ORDER'S PARTS, which the technician then edits; the work order itself
+    never changes. Filed where the appointment lives; SR/<code>/<FY>/<NNNN>.
+    """
+    appointment = _get_appointment(appointment_id)
+    if appointment.status != AppointmentStatus.IN_PROGRESS:
+        raise ConflictError(
+            code="appointment_not_in_progress",
+            message=f"{appointment.sa_no} is {appointment.get_status_display()}. "
+            "A service report is written for a visit in progress.",
+        )
+    existing = AppointmentReport.all_territories.filter(appointment=appointment).first()
+    if existing is not None:
+        raise ConflictError(
+            code="report_exists",
+            message=f"{appointment.sa_no} already has service report {existing.sr_no}.",
+        )
+    report = AppointmentReport(appointment=appointment, created_by_user_id=actor_user_id)
+    report.sr_no = next_number(AppointmentReport, "sr_no", "SR", appointment.territory_id)
+    report.history = [_history_entry(actor_user_id=actor_user_id, to=ReportState.DRAFT)]
+    report.save()
+
+    services_done = [
+        link.work_order_item
+        for link in ServiceAppointmentLine.all_territories.filter(appointment=appointment)
+        .select_related("work_order_item__product")
+        .order_by("created_at")
+    ]
+    parts = list(
+        WorkOrderItem.all_territories.filter(
+            work_order_id=appointment.work_order_id, line_type=WorkOrderLineType.PART
+        )
+        .select_related("product")
+        .order_by("created_at")
+    )
+    for position, item in enumerate([*services_done, *parts], start=1):
+        line = _report_line_from(item, position, actor_user_id)
+        line.report = report
+        line.save()
+    return report
+
+
+def _write_report_items(report: AppointmentReport, items, actor_user_id) -> None:
+    """
+    The report's lines become exactly `items`. A NEW line is an active item and
+    a quantity of at least 1 (Service or Part as the item says); a line SENT
+    WITH ITS `id` and no item -- one copied from an old work order line that
+    had none -- keeps its name.
+    """
+    existing = {
+        str(line.id): line
+        for line in AppointmentReportItem.all_territories.filter(report=report)
+    }
+    rows = []
+    for index, item in enumerate(items or (), start=1):
+        quantity = int(item.get("quantity") or 0)
+        if quantity < 1:
+            raise InvalidInputError(message=f"Line {index}: the quantity is at least 1.")
+        note = (item.get("description") or "").strip()[:500]
+        if item.get("product_id"):
+            product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+            if product is None:
+                raise InvalidInputError(
+                    message=f"Line {index}: that item no longer exists. Pick it again."
+                )
+            rows.append(
+                AppointmentReportItem(
+                    report=report,
+                    product=product,
+                    item_name=product.name[:255],
+                    line_type=_line_type(product),
+                    quantity=quantity,
+                    description=note,
+                    position=index,
+                    created_by_user_id=actor_user_id,
+                )
+            )
+            continue
+        kept = existing.get(str(item.get("id") or ""))
+        if kept is None:
+            raise InvalidInputError(message=f"Line {index}: pick an item.")
+        rows.append(
+            AppointmentReportItem(
+                report=report,
+                product=kept.product,
+                item_name=kept.item_name,
+                line_type=kept.line_type,
+                quantity=quantity,
+                description=note,
+                position=index,
+                created_by_user_id=actor_user_id,
+            )
+        )
+    AppointmentReportItem.all_territories.filter(report=report).delete()
+    for row in rows:
+        row.save()
+
+
+@tenant_atomic
+def update_appointment_report(
+    *, report_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+) -> AppointmentReport:
+    """
+    Edit a DRAFT report: findings, remarks, and its lines (`items` replaces
+    them). Only the keys given change; any change clears the technician's
+    signature and kills the sign link (`_content_changed()`).
+    """
+    owner = fields.pop(OWNER_FIELD, None)
+    report = _lock_report(report_id)
+    _assert_draft(report)
+    changed = False
+    for key in REPORT_TEXT_FIELDS:
+        if key in fields:
+            setattr(report, key, (fields[key] or "").strip())
+            changed = True
+    if fields.get("items") is not None:
+        _write_report_items(report, fields["items"], actor_user_id)
+        changed = True
+    if changed:
+        _content_changed(report, actor_user_id=actor_user_id)
+    report.updated_by_user_id = actor_user_id
+    set_owner(report, owner)
+    report.save()
+    return report
+
+
+@tenant_atomic
+def add_report_photo(
+    *, report_id: uuid.UUID | str, actor_user_id: uuid.UUID, file, caption: str = ""
+) -> AppointmentReportPhoto:
+    """A photo on a DRAFT report, in the private store. The report changed."""
+    report = _lock_report(report_id)
+    _assert_draft(report)
+    if not file:
+        raise InvalidInputError(message="Choose the photo to upload.")
+    file = _checked_image(
+        file, what="photo", max_bytes=PHOTO_MAX_BYTES, kinds=("png", "jpg", "webp")
+    )
+    photo = AppointmentReportPhoto(
+        report=report,
+        caption=(caption or "").strip()[:255],
+        created_by_user_id=actor_user_id,
+    )
+    photo.file = file
+    photo.save()
+    _content_changed(report, actor_user_id=actor_user_id)
+    report.save()
+    return photo
+
+
+@tenant_atomic
+def delete_report_photo(
+    *, report_id: uuid.UUID | str, photo_id: uuid.UUID | str, actor_user_id: uuid.UUID
+) -> None:
+    """Take a photo off a DRAFT report, and its file with it. The report changed."""
+    report = _lock_report(report_id)
+    _assert_draft(report)
+    photo = AppointmentReportPhoto.all_territories.filter(report=report, id=photo_id).first()
+    if photo is None:
+        raise not_found("Photo")
+    photo.file.delete(save=False)
+    photo.delete()
+    _content_changed(report, actor_user_id=actor_user_id)
+    report.save()
+
+
+def is_the_technician(report: AppointmentReport, user_id) -> bool:
+    """
+    ONLY THE VISIT'S OWN TECHNICIAN signs as the technician, and hands the
+    device to the customer (the owner, 2026-12-09): a signature says "I did
+    this visit". A manager above them reads the report but signs nothing.
+    """
+    technician = report.appointment.technician_user_id
+    return technician is not None and str(technician) == str(user_id)
+
+
+def may_send_sign_link(report: AppointmentReport, user_id) -> bool:
+    """
+    A SIGN LINK is sent by the technician OR anybody above them on the chart
+    (the owner, 2026-12-09) -- a manager may send it to a customer who was not
+    there. "Above them" is the people test: the technician is somebody whose
+    records the sender sees (`visible_people`; everybody's for the owner).
+    """
+    if is_the_technician(report, user_id):
+        return True
+    technician = report.appointment.technician_user_id
+    if technician is None:
+        return False
+    people = visible_people.get()
+    # NOT_SET is nobody having decided: fail closed, never "everybody".
+    return people is None or (people is not NOT_SET and technician in people)
+
+
+def _assert_the_technician(report: AppointmentReport, actor_user_id, *, what: str) -> None:
+    if not is_the_technician(report, actor_user_id):
+        raise AuthorizationError(
+            code="not_the_technician",
+            message=f"Only the technician on {report.appointment.sa_no} {what}.",
+        )
+
+
+def _assert_may_send_link(report: AppointmentReport, actor_user_id) -> None:
+    if not may_send_sign_link(report, actor_user_id):
+        raise AuthorizationError(
+            code="not_above_the_technician",
+            message=f"Only the technician on {report.appointment.sa_no}, or somebody above "
+            "them, sends its sign link.",
+        )
+
+
+def _assert_has_lines(report: AppointmentReport) -> None:
+    if not AppointmentReportItem.all_territories.filter(report=report).exists():
+        raise InvalidInputError(message=f"{report.sr_no} has no services or parts. Add one first.")
+
+
+@tenant_atomic
+def sign_as_technician(
+    *, report_id: uuid.UUID | str, actor_user_id: uuid.UUID, signature
+) -> AppointmentReport:
+    """
+    THE TECHNICIAN SIGNS FIRST (the owner, 2026-12-08): a DRAFT with at least
+    one line. Signing again replaces the signature. Who signed is recorded.
+    """
+    report = _lock_report(report_id)
+    _assert_the_technician(report, actor_user_id, what="signs as the technician")
+    _assert_draft(report)
+    _assert_has_lines(report)
+    if not signature:
+        raise InvalidInputError(message="The technician's signature is missing.")
+    signature = _checked_image(
+        signature, what="signature", max_bytes=SIGNATURE_MAX_BYTES, kinds=("png", "jpg")
+    )
+    _clear_signature(report, "technician")
+    report.technician_signature = signature
+    report.technician_signed_at = timezone.now()
+    report.technician_signed_by_user_id = actor_user_id
+    _report_event(report, actor_user_id=actor_user_id, reason="Signed by the technician.")
+    report.updated_by_user_id = actor_user_id
+    report.save()
+    return report
+
+
+def _customer_signs(
+    report: AppointmentReport, *, customer_name: str, signature, via: str, actor_user_id
+) -> AppointmentReport:
+    """
+    THE CUSTOMER'S SIGNATURE LOCKS THE REPORT AND COMPLETES ITS APPOINTMENT
+    (the owner, 2026-12-08) -- the work order follows, as it always has.
+    """
+    _assert_draft(report)
+    _assert_has_lines(report)
+    if not report.technician_signature:
+        raise ConflictError(
+            code="technician_not_signed",
+            message=f"The technician signs {report.sr_no} first.",
+        )
+    name = (customer_name or "").strip()
+    if not name:
+        raise InvalidInputError(message="Give the name of the person signing for the customer.")
+    if not signature:
+        raise InvalidInputError(message="The customer's signature is missing.")
+    signature = _checked_image(
+        signature, what="signature", max_bytes=SIGNATURE_MAX_BYTES, kinds=("png", "jpg")
+    )
+    report.customer_name = name[:255]
+    report.customer_signature = signature
+    report.customer_signed_at = timezone.now()
+    report.customer_signed_via = via
+    report.sign_token = None
+    report.sign_token_expires_at = None
+    report.status = ReportState.SIGNED
+    how = "through the sign link" if via == SignedVia.LINK else "on the device"
+    _report_event(
+        report,
+        actor_user_id=actor_user_id,
+        to=ReportState.SIGNED,
+        from_=ReportState.DRAFT,
+        reason=f"Signed by {report.customer_name} for the customer, {how}.",
+    )
+    report.save()
+    _drop_unreported_services(report, actor_user_id=actor_user_id)
+    set_appointment_status(
+        appointment_id=report.appointment_id,
+        actor_user_id=actor_user_id,
+        status=AppointmentStatus.COMPLETED,
+        reason=f"Service report {report.sr_no} signed by the customer.",
+        by_report=True,
+    )
+    return report
+
+
+def _drop_unreported_services(report: AppointmentReport, *, actor_user_id) -> None:
+    """
+    A SERVICE NOT ON THE SIGNED REPORT WAS NOT DONE (the owner, 2026-12-09,
+    Q126 (c)): signing takes it OFF THE VISIT, so completing the visit does not
+    count it done and the work order stays open for another visit to do it.
+    The visit's history names what was taken off. The work order's own lines
+    never change (the report is a separate record).
+
+    A booked service is "on the report" when a report line is the SAME ITEM
+    (or, for an old line with no item, the same name) -- one report line
+    answers for one booked line, so two booked "Filter replacement"s need two
+    on the report. Quantities are not compared.
+    """
+    on_report = [
+        (line.product_id, line.item_name)
+        for line in AppointmentReportItem.all_territories.filter(report=report)
+    ]
+    dropped = []
+    for link in (
+        ServiceAppointmentLine.all_territories.filter(appointment_id=report.appointment_id)
+        .select_related("work_order_item")
+        .order_by("created_at")
+    ):
+        booked = link.work_order_item
+        match = next(
+            (
+                index
+                for index, (product_id, name) in enumerate(on_report)
+                if (product_id == booked.product_id if booked.product_id else (
+                    product_id is None and name == booked.item_name
+                ))
+            ),
+            None,
+        )
+        if match is not None:
+            on_report.pop(match)
+            continue
+        dropped.append(booked.item_name)
+        link.delete()
+    if not dropped:
+        return
+    appointment = ServiceAppointment.all_territories.select_for_update().get(
+        id=report.appointment_id
+    )
+    appointment.history = [
+        *appointment.history,
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=appointment.status,
+            from_=appointment.status,
+            reason=f"Taken off, not on signed service report {report.sr_no}: "
+            f"{', '.join(dropped)}. The work order waits for another visit to do "
+            f"{'it' if len(dropped) == 1 else 'them'}.",
+        ),
+    ]
+    appointment.save(update_fields=["history", "updated_at"])
+
+
+@tenant_atomic
+def sign_as_customer(
+    *,
+    report_id: uuid.UUID | str,
+    actor_user_id: uuid.UUID,
+    customer_name: str,
+    signature,
+) -> AppointmentReport:
+    """
+    The customer signs ON THE TECHNICIAN'S DEVICE, after the technician -- the
+    technician's own device, so only they hand it over (2026-12-09).
+    """
+    report = _lock_report(report_id)
+    _assert_the_technician(report, actor_user_id, what="hands the device to the customer")
+    return _customer_signs(
+        report,
+        customer_name=customer_name,
+        signature=signature,
+        via=SignedVia.DEVICE,
+        actor_user_id=actor_user_id,
+    )
+
+
+@tenant_atomic
+def issue_sign_link(*, report_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> AppointmentReport:
+    """
+    A SIGN LINK for a customer who was not there (the owner, 2026-12-08): a new
+    token -- the old one stops working -- valid seven days, single use. Only
+    once the technician has signed: the customer signs what the technician
+    vouched for.
+    """
+    report = _lock_report(report_id)
+    _assert_may_send_link(report, actor_user_id)
+    _assert_draft(report)
+    if not report.technician_signature:
+        raise ConflictError(
+            code="technician_not_signed",
+            message=f"The technician signs {report.sr_no} before a sign link is sent.",
+        )
+    report.sign_token = uuid.uuid4()
+    report.sign_token_expires_at = timezone.now() + SIGN_LINK_LIFETIME
+    _report_event(report, actor_user_id=actor_user_id, reason="Sign link made for the customer.")
+    report.save()
+    return report
+
+
+def report_for_sign_token(token: uuid.UUID | str) -> AppointmentReport:
+    """
+    The report a sign link opens -- a draft whose link has not expired. Anything
+    else (unknown, expired, replaced, already signed) is NOT FOUND, never why.
+    """
+    try:
+        token = uuid.UUID(str(token))
+    except ValueError as error:
+        raise not_found("Sign link") from error
+    report = AppointmentReport.all_territories.filter(
+        sign_token=token, status=ReportState.DRAFT
+    ).first()
+    if report is None or not report.sign_token_expires_at or (
+        report.sign_token_expires_at <= timezone.now()
+    ):
+        raise not_found("Sign link")
+    return report
+
+
+@tenant_atomic
+def sign_by_link(*, token: uuid.UUID | str, customer_name: str, signature) -> AppointmentReport:
+    """
+    THE CUSTOMER SIGNS THROUGH THE LINK, signed in as nobody: recorded as by
+    the technician who signed (the visit's own person), saying it came by link.
+    The link dies with it.
+    """
+    seen = report_for_sign_token(token)
+    report = (
+        AppointmentReport.all_territories.select_for_update()
+        .select_related("appointment")
+        .get(id=seen.id)
+    )
+    return _customer_signs(
+        report,
+        customer_name=customer_name,
+        signature=signature,
+        via=SignedVia.LINK,
+        actor_user_id=report.technician_signed_by_user_id,
+    )
+
+
+@tenant_atomic
+def reopen_appointment_report(
+    *, report_id: uuid.UUID | str, actor_user_id: uuid.UUID, reason: str
+) -> AppointmentReport:
+    """
+    REOPEN A SIGNED REPORT, with why: back to Draft with BOTH signatures
+    cleared (they vouched for the report as it was), and its appointment back
+    to In Progress -- which reopens a completed work order, as taking a
+    completed appointment back always has.
+    """
+    report = _lock_report(report_id)
+    if report.status != ReportState.SIGNED:
+        raise ConflictError(code="report_not_signed", message=f"{report.sr_no} is a draft.")
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the service report is reopened.")
+    _clear_signature(report, "technician")
+    _clear_signature(report, "customer")
+    report.technician_signed_by_user_id = None
+    report.customer_name = ""
+    report.customer_signed_via = ""
+    report.status = ReportState.DRAFT
+    _report_event(
+        report,
+        actor_user_id=actor_user_id,
+        to=ReportState.DRAFT,
+        from_=ReportState.SIGNED,
+        reason=reason,
+    )
+    report.updated_by_user_id = actor_user_id
+    report.save()
+    if report.appointment.status == AppointmentStatus.COMPLETED:
+        set_appointment_status(
+            appointment_id=report.appointment_id,
+            actor_user_id=actor_user_id,
+            status=AppointmentStatus.IN_PROGRESS,
+            reason=f"Service report {report.sr_no} reopened: {reason}",
+            by_report=True,
+        )
+    return report
 
 # ============================================================================
 # AMC plans -- THE CONTRACT ONLY (the owner, 2026-12-04; split 2026-12-07)
@@ -1697,12 +2363,19 @@ def _set_amc_type(plan: AmcPlan, plan_type_id) -> bool:
     THE PLAN'S TYPE (the organisation's own, 2026-12-07): an ACTIVE type when
     picked; a plan may keep an inactive one it already has. Says whether it
     changed (a new type brings its clauses unless clauses are sent).
+
+    ONLY A TYPE FILED AT THE PLAN'S TERRITORY OR ABOVE IT (2026-12-08): a
+    sibling dealership's type looks like one that does not exist.
     """
     if not plan_type_id:
         raise InvalidInputError(message="Choose the AMC type.")
     if plan.plan_type_id and str(plan.plan_type_id) == str(plan_type_id):
         return False
-    plan_type = AmcPlanType.objects.filter(id=plan_type_id).first()
+    plan_type = (
+        AmcPlanType.all_territories.filter(
+            id=plan_type_id, territory_id__in=territory_and_above(plan.territory_id)
+        ).first()
+    )
     if plan_type is None:
         raise InvalidInputError(message="That AMC type no longer exists. Pick it again.")
     if not plan_type.is_active:
@@ -1734,6 +2407,7 @@ def create_amc_plan(
     assets is under another live plan for part of the period. How often each
     asset is serviced is SCHEDULED MAINTENANCE's.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     customer, _ = _asset_party(customer_id, None, missing="Choose the customer the AMC is with.")
     assets = _amc_assets(customer, asset_ids)
     plan = AmcPlan(territory_id=territory_id, customer=customer, created_by_user_id=actor_user_id)
@@ -1742,6 +2416,7 @@ def create_amc_plan(
     _assert_no_double_cover(assets, plan.start_date, plan.end_date)
     plan.amc_no = next_number(AmcPlan, "amc_no", "AMC", territory_id)
     plan.history = [_history_entry(actor_user_id=actor_user_id, to=AmcPlanStatus.ACTIVE)]
+    set_owner(plan, owner)
     plan.save()
     for asset in assets:
         AmcPlanAsset.objects.create(plan=plan, asset=asset, created_by_user_id=actor_user_id)
@@ -1790,6 +2465,7 @@ def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fie
     given change. THE CUSTOMER IS FIXED once the plan is made (409
     `customer_locked`). A new period or asset list re-checks double cover.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     plan = _get_amc_plan(plan_id)
     if plan.status == AmcPlanStatus.CANCELLED:
         raise ConflictError(
@@ -1812,6 +2488,7 @@ def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fie
     _assert_no_double_cover(assets, plan.start_date, plan.end_date, exclude_plan_id=plan.id)
     _assert_schedules_still_fit(plan, assets)
     plan.updated_by_user_id = actor_user_id
+    set_owner(plan, owner)
     plan.save()
     if "asset_ids" in fields:
         keep = {asset.id for asset in assets}
@@ -1907,6 +2584,10 @@ def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
 
 
 def _get_amc_type(type_id: uuid.UUID | str) -> AmcPlanType:
+    """
+    A type this person may CHANGE: one filed inside their area (`objects`).
+    A type above their places is read-only to them, and looks missing here.
+    """
     plan_type = AmcPlanType.objects.filter(id=type_id).first()
     if plan_type is None:
         raise not_found("AMC type")
@@ -1914,7 +2595,7 @@ def _get_amc_type(type_id: uuid.UUID | str) -> AmcPlanType:
 
 
 def _set_amc_type_fields(plan_type: AmcPlanType, fields: dict) -> None:
-    """Name (required, unique in the organisation), description, covers parts."""
+    """Name (required, unique at its territory, case ignored), description, covers parts."""
     if "name" in fields:
         plan_type.name = (fields["name"] or "").strip()[:100]
     if "description" in fields:
@@ -1923,11 +2604,13 @@ def _set_amc_type_fields(plan_type: AmcPlanType, fields: dict) -> None:
         plan_type.covers_parts = bool(fields["covers_parts"])
     if not plan_type.name:
         raise InvalidInputError(message="Give the AMC type a name.")
-    taken = AmcPlanType.objects.filter(name__iexact=plan_type.name).exclude(id=plan_type.id)
+    taken = AmcPlanType.all_territories.filter(
+        territory_id=plan_type.territory_id, name__iexact=plan_type.name
+    ).exclude(id=plan_type.id)
     if taken.exists():
         raise ConflictError(
             code="amc_type_name_taken",
-            message=f"There is already an AMC type called {plan_type.name}.",
+            message=f"There is already an AMC type called {plan_type.name} at this territory.",
         )
 
 
@@ -1941,12 +2624,15 @@ def _write_type_clauses(plan_type: AmcPlanType, clauses: list[str], actor_user_i
 
 
 @tenant_atomic
-def create_amc_type(*, actor_user_id: uuid.UUID, clauses=(), **fields) -> AmcPlanType:
+def create_amc_type(
+    *, territory_id: uuid.UUID, actor_user_id: uuid.UUID, clauses=(), **fields
+) -> AmcPlanType:
     """
     NEW AMC TYPE (the owner, 2026-12-07): a name, a description, whether it
     covers parts, and its clauses in order. Documents are added to it after.
+    FILED AT `territory_id` (2026-12-08) -- offered there and below, fixed.
     """
-    plan_type = AmcPlanType(created_by_user_id=actor_user_id)
+    plan_type = AmcPlanType(territory_id=territory_id, created_by_user_id=actor_user_id)
     _set_amc_type_fields(plan_type, fields)
     plan_type.save()
     _write_type_clauses(plan_type, _clean_clauses(clauses), actor_user_id)
@@ -1958,7 +2644,7 @@ def update_amc_type(
     *, type_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
 ) -> AmcPlanType:
     """
-    Edit a type; only the keys given change. `clauses` replaces its list --
+    Edit a type; only the keys given change (never its territory). `clauses` replaces its list --
     PLANS ALREADY MADE KEEP THE CLAUSES THEY WERE MADE WITH. `is_active` makes
     it offered (or not) on new plans; plans already on it keep it.
     """
@@ -2154,6 +2840,27 @@ def _set_schedule_fields(schedule: MaintenanceSchedule, fields: dict) -> None:
         raise InvalidInputError(message="The appointment ends after it starts.")
 
 
+def _set_owner(
+    schedule: MaintenanceSchedule, *, organization, user_id, territory_id
+) -> None:
+    """
+    THE OWNER (the owner, 2026-12-08): the daily run makes each
+    visit's work order and appointment in their name, so they must be able to
+    SEE what is filed at the schedule's territory -- placed there or above it,
+    with an active DMS grant, or the owner (`dms_people_seeing_territory()`).
+    Anybody else is refused by name, never quietly accepted.
+    """
+    if not user_id:
+        raise InvalidInputError(message="Choose the owner.")
+    people = dms_people_seeing_territory(organization=organization, territory_id=territory_id)
+    if not any(str(person.user_id) == str(user_id) for person in people):
+        raise InvalidInputError(
+            message="The owner must be able to see this schedule's work orders: "
+            "somebody placed at its territory or above it."
+        )
+    schedule.owner_user_id = user_id
+
+
 def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -> None:
     """
     The work order template's lines become exactly `items` -- THE WORK ORDER'S
@@ -2197,9 +2904,11 @@ def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -
 @tenant_atomic
 def create_maintenance_schedule(
     *,
+    organization,
     actor_user_id: uuid.UUID,
     plan_id: uuid.UUID | str | None = None,
     asset_id: uuid.UUID | str | None = None,
+    owner_user_id: uuid.UUID | str | None = None,
     items=(),
     **fields,
 ) -> MaintenanceSchedule:
@@ -2207,6 +2916,8 @@ def create_maintenance_schedule(
     NEW SCHEDULED MAINTENANCE (the owner, 2026-12-07): a LIVE AMC plan the
     person may see, ONE of its assets, how often, the first visit date, and the
     work order and appointment templates. It lives where its plan lives.
+    THE OWNER is whoever makes it unless another is named
+    (2026-12-08, `_set_owner()`).
     """
     if not plan_id:
         raise InvalidInputError(message="Choose the AMC plan.")
@@ -2222,6 +2933,12 @@ def create_maintenance_schedule(
         raise InvalidInputError(message=f"Pick one of the assets {plan.amc_no} covers.")
     schedule = MaintenanceSchedule(plan=plan, asset=link.asset, created_by_user_id=actor_user_id)
     _set_schedule_fields(schedule, fields)
+    _set_owner(
+        schedule,
+        organization=organization,
+        user_id=owner_user_id or actor_user_id,
+        territory_id=plan.territory_id,
+    )
     schedule.sm_no = next_number(MaintenanceSchedule, "sm_no", "SM", plan.territory_id)
     schedule.history = [
         _history_entry(actor_user_id=actor_user_id, to=MaintenanceScheduleStatus.ACTIVE)
@@ -2233,12 +2950,18 @@ def create_maintenance_schedule(
 
 @tenant_atomic
 def update_maintenance_schedule(
-    *, schedule_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
+    *,
+    schedule_id: uuid.UUID | str,
+    actor_user_id: uuid.UUID,
+    organization=None,
+    **fields,
 ) -> MaintenanceSchedule:
     """
     Edit an Active schedule; a cancelled one is read only until restored. Only
     the keys given change. THE PLAN AND THE ASSET ARE FIXED once made (409
-    `plan_locked` / `asset_locked`). Its dates are simply worked out again.
+    `plan_locked` / `asset_locked`). Its dates are simply worked out again. A
+    new OWNER makes every LATER visit in their name; work orders
+    already made keep theirs.
     """
     schedule = _get_schedule(schedule_id)
     if schedule.status == MaintenanceScheduleStatus.CANCELLED:
@@ -2257,6 +2980,17 @@ def update_maintenance_schedule(
             message=f"{schedule.sm_no} is for {schedule.asset.name}; its asset cannot change.",
         )
     _set_schedule_fields(schedule, fields)
+    if "owner_user_id" in fields and str(fields["owner_user_id"]) != str(
+        schedule.owner_user_id
+    ):
+        if organization is None:
+            raise TypeError("A new owner is checked against the organisation.")
+        _set_owner(
+            schedule,
+            organization=organization,
+            user_id=fields["owner_user_id"],
+            territory_id=schedule.territory_id,
+        )
     schedule.updated_by_user_id = actor_user_id
     schedule.save()
     if "items" in fields:
@@ -2336,6 +3070,446 @@ def delete_maintenance_schedule(*, schedule_id: uuid.UUID | str) -> None:
             message=f"{schedule.sm_no} has made work orders. Cancel it instead of deleting it.",
         )
     schedule.delete()
+
+
+# ----------------------------------------------------------------------------
+# THE DAILY RUN (the owner, 2026-12-08: step F, answering Q121): a Linux
+# (systemd) timer starts `manage.py make_due_maintenance` at 00:30 India time.
+# ----------------------------------------------------------------------------
+
+#: A visit's work order and appointment are made this many days BEFORE its
+#: date (the owner, 2026-12-08: "2 days prior to the visit date").
+MAINTENANCE_LEAD_DAYS = 2
+
+
+@dataclass
+class MaintenanceRun:
+    """What one organisation's run did: visits made, and visits it could not make."""
+
+    made: list[tuple[str, datetime.date, str]] = field(default_factory=list)
+    skipped: list[tuple[str, datetime.date, str]] = field(default_factory=list)
+
+
+def _service_line_ids(work_order: WorkOrder) -> list[str]:
+    return [
+        str(line_id)
+        for line_id in WorkOrderItem.all_territories.filter(
+            work_order=work_order, line_type=WorkOrderLineType.SERVICE
+        ).values_list("id", flat=True)
+    ]
+
+
+@tenant_atomic
+def make_maintenance_visit(
+    *,
+    organization,
+    schedule_id: uuid.UUID | str,
+    visit_date: datetime.date,
+    today: datetime.date | None = None,
+) -> WorkOrder:
+    """
+    ONE VISIT BECOMES REAL (Scheduled Maintenance, step E/F): its WORK ORDER,
+    from the template -- the plan's customer, the schedule's asset (and its
+    address), summary, type, priority, description and lines (priced from the
+    catalogue NOW), preferred and due date the visit's -- and an UNASSIGNED
+    APPOINTMENT on the visit's date at the template's times, booking every
+    service line. Filed where the schedule lives, IN THE OWNER'S
+    NAME (2026-12-08), so they and everybody above them on the chart see it.
+
+    Refused (and so skipped by the run, never half made -- one transaction):
+    a date not due (made already, or not one of its dates); a date in the PAST
+    (missed: a person decides, Q122); a schedule with nobody responsible, or
+    whose owner can no longer see its territory (they left or
+    moved: Edit names another); and whatever the work order's own rules refuse
+    (an item made inactive, a closed territory).
+
+    No appointment when the template cannot make one -- no times, or no
+    service line -- and the work order's history says why.
+    """
+    today = today or quote_today()
+    schedule = (
+        MaintenanceSchedule.all_territories.select_for_update()
+        .select_related("plan", "asset")
+        .get(id=schedule_id)
+    )
+    if visit_date < today:
+        raise ConflictError(
+            code="visit_missed",
+            message=f"{schedule.sm_no}'s visit on {visit_date:%d %b %Y} has passed; "
+            "it is not made automatically.",
+        )
+    if visit_date not in due_maintenance_dates(schedule, up_to=visit_date, today=today):
+        raise ConflictError(
+            code="visit_not_due",
+            message=f"{schedule.sm_no} has no visit to make on {visit_date:%d %b %Y}.",
+        )
+    return _make_visit(
+        organization=organization,
+        schedule=schedule,
+        visit_date=visit_date,
+        on_date=visit_date,
+        reason=f"Made automatically by {schedule.sm_no} for the visit on {visit_date:%d %b %Y}.",
+        recorded_by=None,
+    )
+
+
+def _make_visit(
+    *,
+    organization,
+    schedule: MaintenanceSchedule,
+    visit_date: datetime.date,
+    on_date: datetime.date,
+    reason: str,
+    recorded_by,
+) -> WorkOrder:
+    """
+    THE MAKING, shared by the daily run and "Make it now" (2026-12-08): the
+    work order for `visit_date` (which visit it is) dated `on_date` (when it
+    happens -- the same date for the run, the date picked for a missed one),
+    and its unassigned appointment on `on_date`, both IN THE RESPONSIBLE
+    PERSON'S NAME. Their first history line says `reason`, recorded as by
+    `recorded_by` (whoever clicked; the owner for the run).
+    """
+    actor = schedule.owner_user_id
+    seeing = dms_people_seeing_territory(
+        organization=organization, territory_id=schedule.territory_id
+    )
+    if not actor or not any(str(p.user_id) == str(actor) for p in seeing):
+        raise ConflictError(
+            code="owner_cannot_see",
+            message=f"{schedule.sm_no}'s owner can no longer see its work orders. "
+            "Edit the schedule and name another.",
+        )
+
+    lines = [
+        {
+            "product_id": line.product_id,
+            "quantity": line.quantity,
+            "description": line.description,
+            "hsn": line.hsn_code,
+            "unit": line.unit,
+            "margin": line.margin,
+            "gst_rate": line.gst_rate,
+        }
+        for line in MaintenanceScheduleItem.all_territories.filter(schedule=schedule)
+    ]
+    work_order = create_work_order(
+        territory_id=schedule.territory_id,
+        actor_user_id=actor,
+        customer_id=schedule.plan.customer_id,
+        asset_ids=[schedule.asset_id],
+        items=lines,
+        summary=schedule.summary,
+        description=schedule.description,
+        work_type=schedule.work_type,
+        priority=schedule.priority,
+        preferred_date=on_date,
+        due_date=on_date,
+    )
+    by = recorded_by or actor
+    work_order.schedule = schedule
+    work_order.scheduled_for = visit_date
+    work_order.history = [_history_entry(actor_user_id=by, to=WorkOrderStatus.NEW, reason=reason)]
+
+    services_booked = _service_line_ids(work_order)
+    if not (schedule.start_time and schedule.end_time):
+        why = "the schedule's appointment template has no start and end time"
+    elif not services_booked:
+        why = "the work order has no service to book (parts only)"
+    else:
+        why = ""
+    if why:
+        work_order.history = [
+            *work_order.history,
+            _history_entry(
+                actor_user_id=actor,
+                to=WorkOrderStatus.NEW,
+                from_=WorkOrderStatus.NEW,
+                reason=f"No appointment made: {why}.",
+            ),
+        ]
+    work_order.save()
+
+    if not why:
+        appointment = create_appointment(
+            organization=organization,
+            work_order_id=work_order.id,
+            actor_user_id=actor,
+            technician_user_id=None,
+            line_ids=services_booked,
+            notes=schedule.appointment_notes,
+            scheduled_date=on_date,
+            start_time=schedule.start_time,
+            end_time=schedule.end_time,
+        )
+        appointment.history = [
+            _history_entry(actor_user_id=by, to=AppointmentStatus.SCHEDULED, reason=reason)
+        ]
+        appointment.save(update_fields=["history"])
+    return work_order
+
+
+# ----------------------------------------------------------------------------
+# MISSED VISITS: MAKE IT NOW, SKIP, UNDO SKIP (the owner, 2026-12-08, Q122)
+# ----------------------------------------------------------------------------
+
+
+def skipped_dates(schedule: MaintenanceSchedule) -> set[datetime.date]:
+    """The dates skipped on purpose."""
+    return {datetime.date.fromisoformat(entry["date"]) for entry in schedule.skipped_visits}
+
+
+def missed_maintenance_dates(
+    schedule: MaintenanceSchedule, today: datetime.date | None = None
+) -> list[datetime.date]:
+    """
+    THE MISSED VISITS: dates that have PASSED with no work order and were not
+    skipped, while the schedule makes visits (Active, plan live). The daily
+    run never makes these; a person makes one late or skips it.
+    """
+    today = today or quote_today()
+    if not schedule_makes_visits(schedule, today):
+        return []
+    made = _made_dates(schedule)
+    skipped = skipped_dates(schedule)
+    return [
+        due
+        for due in maintenance_dates(schedule)
+        if due < today and due not in made and due not in skipped
+    ]
+
+
+def _locked_schedule(schedule_id) -> MaintenanceSchedule:
+    """A schedule the person may see, locked for a change to its visits."""
+    seen = _get_schedule(schedule_id)
+    return (
+        MaintenanceSchedule.all_territories.select_for_update()
+        .select_related("plan", "asset")
+        .get(id=seen.id)
+    )
+
+
+def _assert_missed(schedule: MaintenanceSchedule, visit_date: datetime.date) -> None:
+    if schedule.status == MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(
+            code="schedule_cancelled",
+            message=f"{schedule.sm_no} is cancelled. Restore it first.",
+        )
+    if visit_date not in missed_maintenance_dates(schedule):
+        raise ConflictError(
+            code="visit_not_missed",
+            message=f"{schedule.sm_no} has no missed visit on {visit_date:%d %b %Y}.",
+        )
+
+
+def _visit_event(
+    schedule: MaintenanceSchedule, *, actor_user_id, event: str, reason: str
+) -> None:
+    """A line in the schedule's history about one of its visits (its status unchanged)."""
+    entry = _history_entry(
+        actor_user_id=actor_user_id, to=schedule.status, from_=schedule.status, reason=reason
+    )
+    entry["event"] = event
+    schedule.history = [*schedule.history, entry]
+
+
+@tenant_atomic
+def make_missed_visit(
+    *,
+    organization,
+    schedule_id: uuid.UUID | str,
+    visit_date: datetime.date,
+    on_date: datetime.date | None,
+    actor_user_id: uuid.UUID,
+) -> WorkOrder:
+    """
+    MAKE IT NOW (the owner, 2026-12-08): a MISSED visit gets its work order and
+    unassigned appointment late, dated `on_date` -- today or later, picked by
+    the person -- still counted as the visit of `visit_date`. In the
+    OWNER'S name, like every visit of the schedule (the owner's
+    choice); the history records who clicked. Refused for a date that is not
+    missed (made, skipped, not passed, not one of its dates), a cancelled
+    schedule, and whatever the daily run refuses (its owner can no
+    longer see it, an inactive item, a closed territory).
+    """
+    schedule = _locked_schedule(schedule_id)
+    _assert_missed(schedule, visit_date)
+    if on_date is None or on_date < quote_today():
+        raise InvalidInputError(message="Pick when the visit will happen: today or later.")
+    work_order = _make_visit(
+        organization=organization,
+        schedule=schedule,
+        visit_date=visit_date,
+        on_date=on_date,
+        reason=f"Made late for {schedule.sm_no}'s missed visit of {visit_date:%d %b %Y}.",
+        recorded_by=actor_user_id,
+    )
+    _visit_event(
+        schedule,
+        actor_user_id=actor_user_id,
+        event="visit_made_late",
+        reason=f"Missed visit of {visit_date:%d %b %Y} made for {on_date:%d %b %Y}: "
+        f"{work_order.wo_no}.",
+    )
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save(update_fields=["history", "updated_by_user_id", "updated_at"])
+    return work_order
+
+
+@tenant_atomic
+def skip_missed_visit(
+    *,
+    schedule_id: uuid.UUID | str,
+    visit_date: datetime.date,
+    reason: str,
+    actor_user_id: uuid.UUID,
+) -> MaintenanceSchedule:
+    """
+    SKIP (the owner, 2026-12-08): a MISSED visit will not happen -- WHY is
+    required. Nothing is made; the date is never missed again. Undo skip takes
+    it back.
+    """
+    schedule = _locked_schedule(schedule_id)
+    _assert_missed(schedule, visit_date)
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the visit is skipped.")
+    schedule.skipped_visits = [
+        *schedule.skipped_visits,
+        {
+            "date": visit_date.isoformat(),
+            "reason": reason,
+            "by": str(actor_user_id),
+            "at": timezone.now().isoformat(),
+        },
+    ]
+    _visit_event(
+        schedule,
+        actor_user_id=actor_user_id,
+        event="visit_skipped",
+        reason=f"Visit of {visit_date:%d %b %Y} skipped: {reason}",
+    )
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save(update_fields=["skipped_visits", "history", "updated_by_user_id", "updated_at"])
+    return schedule
+
+
+@tenant_atomic
+def undo_skipped_visit(
+    *,
+    schedule_id: uuid.UUID | str,
+    visit_date: datetime.date,
+    actor_user_id: uuid.UUID,
+) -> MaintenanceSchedule:
+    """UNDO SKIP (the owner, 2026-12-08): a skipped visit is missed again."""
+    schedule = _locked_schedule(schedule_id)
+    if schedule.status == MaintenanceScheduleStatus.CANCELLED:
+        raise ConflictError(
+            code="schedule_cancelled",
+            message=f"{schedule.sm_no} is cancelled. Restore it first.",
+        )
+    if visit_date not in skipped_dates(schedule):
+        raise ConflictError(
+            code="visit_not_skipped",
+            message=f"{schedule.sm_no}'s visit of {visit_date:%d %b %Y} is not skipped.",
+        )
+    schedule.skipped_visits = [
+        entry for entry in schedule.skipped_visits if entry["date"] != visit_date.isoformat()
+    ]
+    _visit_event(
+        schedule,
+        actor_user_id=actor_user_id,
+        event="skip_undone",
+        reason=f"Skip of the visit of {visit_date:%d %b %Y} taken back; it is missed again.",
+    )
+    schedule.updated_by_user_id = actor_user_id
+    schedule.save(update_fields=["skipped_visits", "history", "updated_by_user_id", "updated_at"])
+    return schedule
+
+
+def closed_territory_ids(organization) -> frozenset:
+    """
+    The organisation's CLOSED DMS territories, whose records are read only (C63)
+    -- for code that runs outside `TenantAPIView`, which sets this per request:
+    the daily run, and the public sign link.
+    """
+    from core.organizations.models import Territory, UnitStatus
+    from core.permissions.models import AppCode
+
+    return frozenset(
+        Territory.objects.of(organization, AppCode.DMS)
+        .filter(status=UnitStatus.DISABLED)
+        .values_list("pk", flat=True)
+    )
+
+
+def make_due_maintenance(
+    *,
+    organization,
+    today: datetime.date | None = None,
+    lead_days: int = MAINTENANCE_LEAD_DAYS,
+    dry_run: bool = False,
+) -> MaintenanceRun:
+    """
+    THE DAILY RUN for one organisation (the owner, 2026-12-08): every visit of
+    every live schedule dated from TODAY to `lead_days` ahead that has no work
+    order yet is made (`make_maintenance_visit()`) -- so a visit on the 10th is
+    made on the 8th, and a run that missed a day catches up while the date is
+    still ahead. A date already PASSED is never made here: it is MISSED and a
+    person decides (Q122).
+
+    EACH VISIT ON ITS OWN: one that cannot be made is SKIPPED, logged with why,
+    and the rest still run; the next day's run tries again while the date is
+    ahead. Safe to run twice -- a made date is never offered again.
+
+    A SYSTEM RUN, so it sees every territory and every person's records, on
+    purpose; and a CLOSED territory's records stay read only here too (C63).
+    The caller binds the organisation's database (`current_tenant_db`).
+    `dry_run` lists what would be made (`made` with no work order number) and
+    makes nothing.
+    """
+
+    today = today or quote_today()
+    up_to = today + datetime.timedelta(days=lead_days)
+    report = MaintenanceRun()
+    token = closed_territories.set(closed_territory_ids(organization))
+    try:
+        with territory_scope(None), people_scope(None):
+            schedules = MaintenanceSchedule.all_territories.filter(
+                status=MaintenanceScheduleStatus.ACTIVE
+            ).select_related("plan")
+            for schedule in schedules:
+                for visit in due_maintenance_dates(schedule, up_to=up_to, today=today):
+                    if visit < today:
+                        continue  # missed: shown on the schedule, a person decides
+                    if dry_run:
+                        report.made.append((schedule.sm_no, visit, ""))
+                        continue
+                    try:
+                        work_order = make_maintenance_visit(
+                            organization=organization,
+                            schedule_id=schedule.id,
+                            visit_date=visit,
+                            today=today,
+                        )
+                    except Exception as error:  # one visit never stops the rest
+                        reason = getattr(error, "message", "") or str(error) or type(error).__name__
+                        report.skipped.append((schedule.sm_no, visit, reason))
+                        logger.warning(
+                            "maintenance_visit_skipped",
+                            extra={
+                                "organization": organization.slug,
+                                "schedule": schedule.sm_no,
+                                "visit_date": visit.isoformat(),
+                                "reason": reason,
+                            },
+                            exc_info=not isinstance(error, DomainError),
+                        )
+                        continue
+                    report.made.append((schedule.sm_no, visit, work_order.wo_no))
+    finally:
+        closed_territories.reset(token)
+    return report
 
 
 @tenant_atomic

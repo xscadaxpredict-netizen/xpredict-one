@@ -25,6 +25,8 @@ import { useAccess } from "../../../../shell/access";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { formatDate } from "../../shared/format/date";
+import { useCreateServiceReport } from "../service-reports/hooks/useServiceReports";
+import { serviceReportFormPath, serviceReportsPath } from "../service-reports/serviceReportWords";
 import type { Appointment } from "./api/appointments";
 import {
   useAppointments,
@@ -102,6 +104,9 @@ export function AppointmentsScreen() {
   const canUpdate = access.can("dms.service_appointment.update");
   const canDelete = access.can("dms.service_appointment.delete");
   const canCancel = access.can("dms.service_appointment.cancel");
+  const canSeeReports = access.can("dms.service_report.view");
+  const canWriteReport = access.can("dms.service_report.create");
+  const writeReport = useCreateServiceReport();
 
   const { data: appointments, isPending, isError, error, refetch } = useAppointments();
   // The TOPBAR's box searches this page ("Search appointments", `NavItem.search`).
@@ -137,6 +142,43 @@ export function AppointmentsScreen() {
     );
   };
 
+  /**
+   * A VISIT IS COMPLETED BY SIGNING ITS SERVICE REPORT (2026-12-08): write it
+   * (a visit in progress) and open its form, or open the one there is.
+   */
+  const reportItem = (a: Appointment) => {
+    if (a.report) {
+      const report = a.report;
+      return [
+        {
+          label: report.status === "SIGNED" ? "Open signed service report" : "Open service report",
+          disabled: !canSeeReports,
+          onSelect: () => void navigate(`${serviceReportsPath(membership.org_slug)}/${report.id}`),
+        },
+      ];
+    }
+    if (a.status !== "IN_PROGRESS") return [];
+    return [
+      {
+        label: "Write service report",
+        disabled: !canWriteReport || writeReport.isPending,
+        onSelect: () =>
+          writeReport.mutate(a.id, {
+            onSuccess: (report) =>
+              void navigate(
+                serviceReportFormPath({
+                  orgSlug: membership.org_slug,
+                  reportId: report.id,
+                  back: `${serviceReportsPath(membership.org_slug)}/${report.id}`,
+                }),
+              ),
+            onError: (err) =>
+              setFailure(apiErrorMessage(err, "The service report was not written.")),
+          }),
+      },
+    ];
+  };
+
   const confirmDelete = () => {
     if (!deleting) return;
     const gone = deleting;
@@ -162,6 +204,7 @@ export function AppointmentsScreen() {
           disabled: !canUpdate || !isOpenAppointment(a.status),
           onSelect: () => openForm(a.id),
         },
+        ...reportItem(a),
         ...APPOINTMENT_MOVES[a.status].map((step) => ({
           label: step.label,
           disabled:
@@ -179,9 +222,13 @@ export function AppointmentsScreen() {
       ]}
       note={
         canUpdate || canCancel || canDelete
-          ? isOpenAppointment(a.status)
-            ? undefined
-            : "Reopen or restore it to change it."
+          ? a.status === "IN_PROGRESS"
+            ? "The visit is completed by signing its service report."
+            : a.status === "COMPLETED"
+              ? "To change it, reopen its service report."
+              : isOpenAppointment(a.status)
+                ? undefined
+                : "Restore it to change it."
           : "You can view appointments but not change them."
       }
     />

@@ -45,6 +45,13 @@ export function timeWindow(schedule: Pick<MaintenanceSchedule, "start_time" | "e
   return `${schedule.start_time ?? "…"} – ${schedule.end_time ?? "…"}`;
 }
 
+/** Today as `YYYY-MM-DD`, the person's own day. */
+export function todayIso(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 /** A visit could be deleted only while none is made. */
 export const hasMadeVisits = (schedule: MaintenanceSchedule) =>
   schedule.visits.some((visit) => visit.made);

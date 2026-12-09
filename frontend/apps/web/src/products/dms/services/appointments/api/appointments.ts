@@ -41,6 +41,7 @@ export interface AppointmentService {
 }
 
 export interface Appointment {
+  owner?: { id: string; name: string } | null;
   id: string;
   sa_no: string;
   work_order: { id: string; wo_no: string; summary: string; status: WorkOrderStatus };
@@ -63,6 +64,11 @@ export interface Appointment {
   cancelled_at: string | null;
   cancel_reason: string;
   history: AppointmentHistoryEntry[];
+  /**
+   * ITS SERVICE REPORT, once written (2026-12-08). A visit is COMPLETED by
+   * signing it, and taken back by reopening it -- never by hand.
+   */
+  report: { id: string; sr_no: string; status: "DRAFT" | "SIGNED" } | null;
   territory_id: string;
   created_by_name: string;
   created_at: string;
@@ -71,6 +77,7 @@ export interface Appointment {
 
 /** What New / Edit Appointment sends. `line_ids` replaces its services. */
 export interface AppointmentInput {
+  owner_user_id?: string | null;
   /** Null leaves it unassigned (or unassigns a Scheduled one). */
   technician_user_id: string | null;
   line_ids: string[];

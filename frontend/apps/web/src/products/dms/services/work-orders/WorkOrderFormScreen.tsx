@@ -61,6 +61,7 @@ import {
 import { PREFERRED_TIME_LABEL, PRIORITY_LABEL, REQUEST_TYPE_LABEL } from "../requests/requestWords";
 import { isOpenWorkOrder, workOrderBack, workOrdersPath } from "./workOrderWords";
 import styles from "../requests/Requests.module.css";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 type Errors = Partial<Record<"summary" | "party" | "lines" | "dates" | "form", string>>;
 
@@ -216,6 +217,7 @@ function WorkOrderForm({
   onCancel: () => void;
   onSaved: (saved: WorkOrder) => void;
 }) {
+  const owner = useOwnerPick("site-services", existing?.owner);
   const access = useAccess();
   const { membership } = useShellContext();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
@@ -350,6 +352,7 @@ function WorkOrderForm({
       return;
     }
     const input: WorkOrderInput = {
+      ...owner.body,
       ...fields,
       summary: fields.summary.trim(),
       customer_id: customer?.id ?? null,
@@ -492,6 +495,13 @@ function WorkOrderForm({
               />
             </div>
           </div>
+          <OwnerField
+            module="site-services"
+            id="wo-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={existing?.owner}
+          />
         </section>
 
         {/* ---- Who asked: pick one thing, the rest fills ---- */}

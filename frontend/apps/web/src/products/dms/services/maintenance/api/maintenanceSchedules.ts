@@ -6,8 +6,12 @@
  *
  * ITS VISITS ARE WORKED OUT BY THE SERVER ON EVERY READ, never stored: each
  * date, and the work order made for it when there is one (named only for
- * somebody who may see that work order). Nothing makes those work orders yet --
- * that is the next step.
+ * somebody who may see that work order).
+ *
+ * THE DAILY RUN (the owner, 2026-12-08): a Linux timer at 00:30 India time makes
+ * each visit's work order and an unassigned appointment TWO DAYS BEFORE its
+ * date, in the OWNER's name. A date that passed with nothing made
+ * is MISSED (`missed`): never made automatically, a person decides.
  *
  *   GET    site-services/maintenance-schedules/              the list (view)
  *   POST   site-services/maintenance-schedules/              a new one (create)
@@ -16,7 +20,13 @@
  *   DELETE site-services/maintenance-schedules/<id>/         Delete (delete), none made yet
  *   POST   site-services/maintenance-schedules/<id>/status/  CANCELLED (cancel, a reason)
  *                                                            or ACTIVE = take back (update)
+ *   POST   site-services/maintenance-schedules/<id>/visits/  a MISSED visit (update):
+ *                                                            {date, action: make (on_date) |
+ *                                                            skip (reason) | undo_skip}
  *   GET    site-services/maintenance-schedules/choices/<customer|plan|asset|item>/
+ *   GET    site-services/maintenance-schedules/choices/owner/?plan_id=   who may be
+ *                                                            responsible: placed at the
+ *                                                            plan's territory or above
  */
 
 import { request } from "../../../shared/api/request";
@@ -40,6 +50,8 @@ export interface MaintenanceHistoryEntry {
   to: MaintenanceScheduleStatus;
   from?: MaintenanceScheduleStatus;
   reason?: string;
+  /** Something that happened to one of its visits (2026-12-08); the status did not change. */
+  event?: "visit_made_late" | "visit_skipped" | "skip_undone";
 }
 
 /**
@@ -58,6 +70,10 @@ export interface MaintenanceLine extends QuotationItem {
 export interface MaintenanceVisit {
   date: string;
   made: boolean;
+  /** Its date has passed with no work order made: a person decides (Q122). */
+  missed: boolean;
+  /** Skipped on purpose (2026-12-08): why, who, when. Undo skip takes it back. */
+  skipped: { reason: string; by_name: string; at: string } | null;
   /** Null when none is made, or when the person may not see the one that is. */
   work_order: { id: string; wo_no: string; status: WorkOrderStatus } | null;
 }
@@ -97,6 +113,8 @@ export interface MaintenanceSchedule {
   cancel_reason: string;
   history: MaintenanceHistoryEntry[];
   territory_id: string;
+  /** The daily run makes each visit's work order in their name. */
+  owner: { id: string; name: string } | null;
   created_by_name: string;
   created_at: string;
   updated_at: string;
@@ -128,6 +146,15 @@ export interface MaintenanceScheduleInput {
   end_time: string | null;
   appointment_notes: string;
   items: MaintenanceLineInput[];
+  /** Left out: whoever saves it. */
+  owner_user_id?: string;
+}
+
+/** Somebody who may be a schedule's owner. */
+export interface OwnerChoice {
+  user_id: string;
+  name: string;
+  email: string;
 }
 
 /** A live plan the form offers. */
@@ -183,6 +210,23 @@ export function setMaintenanceScheduleStatus(
   });
 }
 
+/** What a missed visit's action sends (2026-12-08). */
+export type MissedVisitAction =
+  | { date: string; action: "make"; on_date: string }
+  | { date: string; action: "skip"; reason: string }
+  | { date: string; action: "undo_skip" };
+
+export function actOnMissedVisit(
+  orgSlug: string,
+  scheduleId: string,
+  body: MissedVisitAction,
+): Promise<MaintenanceSchedule> {
+  return request<MaintenanceSchedule>(`${base(orgSlug)}/${scheduleId}/visits/`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 export function fetchMaintenanceCustomerChoices(
   orgSlug: string,
   search: string,
@@ -207,6 +251,17 @@ export function fetchMaintenanceAssetChoices(
 ): Promise<RequestAssetChoice[]> {
   const query = new URLSearchParams({ plan_id: planId });
   return request<RequestAssetChoice[]>(`${base(orgSlug)}/choices/asset/?${query.toString()}`);
+}
+
+/** Who may be responsible for a schedule under this plan. */
+export function fetchMaintenanceOwnerChoices(
+  orgSlug: string,
+  planId: string,
+): Promise<OwnerChoice[]> {
+  const query = new URLSearchParams({ plan_id: planId });
+  return request<OwnerChoice[]>(
+    `${base(orgSlug)}/choices/owner/?${query.toString()}`,
+  );
 }
 
 export function fetchMaintenanceItemChoices(orgSlug: string): Promise<ProductPreset[]> {

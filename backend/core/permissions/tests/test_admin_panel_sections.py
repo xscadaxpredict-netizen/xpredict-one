@@ -94,6 +94,9 @@ class TestTheActions:
             ("void", ActionKind.SPECIAL),
             # Services -> Requests (`permissions/0033`, 2026-12-01).
             ("cancel", ActionKind.SPECIAL),
+            # Services -> Service Reports (`permissions/0041`, 2026-12-08).
+            ("sign", ActionKind.SPECIAL),
+            ("reopen", ActionKind.SPECIAL),
         ]
 
 

@@ -45,6 +45,7 @@ export interface ContactPersonInput {
  * required. `contact_persons` is the WHOLE list: a person left out is removed.
  */
 export interface CustomerInput {
+  owner_user_id?: string | null;
   customer_type: Customer["customer_type"];
   name: string;
   company_name: string;

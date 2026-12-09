@@ -150,6 +150,55 @@ def with_subtrees(
     )
 
 
+def with_ancestors(
+    organization_id: uuid.UUID, territories: list[Territory]
+) -> frozenset[uuid.UUID]:
+    """
+    These territories AND EVERY BOX ABOVE THEM, up to the root, as ids --
+    `with_subtrees()` turned upside down, for things a territory INHERITS
+    from above (an AMC type made at the organisation or a region is offered
+    at every dealership under it, 2026-12-08).
+
+    ONE QUERY: a box's ancestors are the boxes whose path is a PREFIX of its
+    own, one step (`Territory.steplen` characters) per level. Filtered by
+    organisation, always (see `with_subtrees()`). None in, nothing out.
+    """
+    if not territories:
+        return frozenset()
+    step = Territory.steplen
+    prefixes = {
+        territory.path[: step * level]
+        for territory in territories
+        for level in range(1, len(territory.path) // step + 1)
+    }
+    return frozenset(
+        Territory.objects.filter(organization_id=organization_id, path__in=prefixes)
+        .values_list("id", flat=True)
+    )
+
+
+def resolve_territories_with_ancestors(
+    membership: Membership, app: str
+) -> frozenset[uuid.UUID] | None:
+    """
+    WHAT A PERSON SEES OF RECORDS THAT ARE INHERITED DOWN THE TREE: their area
+    (`resolve_allowed_territories()`: each place and everything below it) AND
+    every box above their places -- so a dealership's people see the types
+    made at their dealership, their region and the organisation, but never a
+    sibling dealership's (the owner, 2026-12-08, AMC types).
+
+    `None` means everything (the owner; anybody placed at the root), exactly
+    as in `resolve_allowed_territories()`; no grant is an empty set.
+    """
+    allowed = resolve_allowed_territories(membership, app)
+    if allowed is None:
+        return None
+    if not allowed:
+        return allowed
+    above = with_ancestors(membership.organization_id, placements_for(membership, app))
+    return allowed | above
+
+
 def resolve_visible_people(membership: Membership, app: str) -> frozenset[uuid.UUID] | None:
     """
     WHOSE RECORDS this membership sees in this app -- the people test (C72
@@ -2649,6 +2698,79 @@ def dms_people_for_territory(
         if owner is not None:
             members.append(owner)
 
+    people = {
+        m.user_id: UnitPerson(
+            user_id=m.user_id,
+            name=f"{m.user.first_name} {m.user.last_name}".strip() or m.user.email,
+            email=m.user.email,
+        )
+        for m in members
+    }
+    return sorted(people.values(), key=lambda p: p.name.lower())
+
+
+def dms_people(*, organization: Organization) -> list[UnitPerson]:
+    """
+    WHO MAY OWN A DMS RECORD (the owner, 2026-12-09, for now): everybody whose
+    ACTIVE DMS grant places them anywhere in DMS's tree (open territories), and
+    the owner, who holds DMS by rule. By name. No territory rule yet -- the owner
+    is to decide who may own what.
+    """
+    root = Territory.objects.root_for(organization, AppCode.DMS)
+    return dms_people_for_territory(
+        organization=organization, territory_id=root.id, include_below=True
+    )
+
+
+def dms_people_seeing_territory(
+    *, organization: Organization, territory_id: uuid.UUID | None
+) -> list[UnitPerson]:
+    """
+    WHO MAY BE RESPONSIBLE FOR A RECORD FILED AT `territory_id` (Scheduled
+    Maintenance's owner, the owner, 2026-12-08): the people whose
+    ACTIVE DMS grant places them THERE OR ANYWHERE ABOVE IT (open territories
+    only) -- so the territory wall lets them see what is filed there -- and the
+    owner, who sees everything. By name.
+
+    The opposite direction from `dms_people_for_territory(include_below=True)`
+    (who can be SENT to do the work): this is who can SEE it.
+    """
+    if territory_id is None:
+        return []
+    try:
+        territory = (
+            Territory.objects.of(organization, AppCode.DMS).filter(id=territory_id).first()
+        )
+    except (DjangoValidationError, ValueError):
+        return []
+    if territory is None:
+        return []
+    above = with_ancestors(organization.id, [territory])
+    members = list(
+        Membership.objects.filter(
+            organization=organization,
+            status=MembershipStatus.ACTIVE,
+            user__is_active=True,
+            grants__app_id=AppCode.DMS,
+            grants__status=GrantStatus.ACTIVE,
+            grants__territories__territory__in=above,
+            grants__territories__territory__status=UnitStatus.ACTIVE,
+        )
+        .distinct()
+        .select_related("user")
+    )
+    owner = (
+        Membership.objects.filter(
+            organization=organization,
+            is_owner=True,
+            status=MembershipStatus.ACTIVE,
+            user__is_active=True,
+        )
+        .select_related("user")
+        .first()
+    )
+    if owner is not None:
+        members.append(owner)
     people = {
         m.user_id: UnitPerson(
             user_id=m.user_id,

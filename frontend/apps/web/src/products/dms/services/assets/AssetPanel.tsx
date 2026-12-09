@@ -117,6 +117,7 @@ export function AssetPanel({ asset, menu, onClose }: AssetPanelProps) {
                     : asset.item.name}
                 </Fact>
                 <Fact label="Serial number">{asset.serial_number}</Fact>
+                <Fact label="Owner">{asset.owner?.name}</Fact>
                 <Fact label="Status">
                   <span className={styles.status} data-status={asset.status}>
                     {ASSET_STATUS_LABEL[asset.status]}

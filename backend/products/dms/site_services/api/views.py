@@ -1,4 +1,5 @@
 
+import uuid
 from typing import ClassVar
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -7,17 +8,33 @@ from rest_framework.exceptions import NotFound
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from core.api import TenantAPIView
-from core.organizations.selectors import dms_people_for_territory, permissions_for
+from config.private_files import private_file_response
+from core.api import TenantAPIView, home_for
+from core.organizations.models import Organization
+from core.organizations.selectors import (
+    dms_people_for_territory,
+    dms_people_seeing_territory,
+    permissions_for,
+    resolve_territories_with_ancestors,
+)
+from products.dms.owners import owner_choices, with_checked_owner
 from products.dms.sales.api.serializers import ProductPresetReadSerializer
-from shared.base_models import people_scope, territory_scope
+from shared.base_models import (
+    allowed_territories,
+    closed_territories,
+    people_scope,
+    territory_scope,
+)
+from shared.exceptions import ConflictError
 
 from .. import selectors, services
 from ..models import (
     AmcPlan,
     AmcPlanStatus,
+    AmcPlanType,
     AppointmentStatus,
     Asset,
     MaintenanceScheduleStatus,
@@ -36,6 +53,12 @@ from .serializers import (
     AmcTypeWriteSerializer,
     AppointmentCreateSerializer,
     AppointmentRecordSerializer,
+    AppointmentReportCreateSerializer,
+    AppointmentReportPhotoSerializer,
+    AppointmentReportRecordSerializer,
+    AppointmentReportReopenSerializer,
+    AppointmentReportSignSerializer,
+    AppointmentReportWriteSerializer,
     AppointmentStatusSerializer,
     AppointmentWorkOrderChoiceSerializer,
     AppointmentWriteSerializer,
@@ -50,6 +73,9 @@ from .serializers import (
     MaintenanceScheduleRecordSerializer,
     MaintenanceScheduleStatusSerializer,
     MaintenanceScheduleWriteSerializer,
+    MaintenanceVisitActionSerializer,
+    PublicAppointmentReportSerializer,
+    PublicSignSerializer,
     RequestAssetChoiceSerializer,
     RequestRecordSerializer,
     RequestStatusSerializer,
@@ -557,7 +583,7 @@ class AssetListView(TenantAPIView):
         asset = services.create_asset(
             territory_id=self.home_for(Asset),
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(self.organization, payload.validated_data),
         )
         record = selectors.get_asset(asset_id=asset.id)
         return Response(AssetRecordSerializer(record).data, status=status.HTTP_201_CREATED)
@@ -585,7 +611,11 @@ class AssetDetailView(TenantAPIView):
         self._record(pk)
         payload = AssetWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
-        services.update_asset(asset_id=pk, actor_user_id=request.user.id, **payload.validated_data)
+        services.update_asset(
+            asset_id=pk,
+            actor_user_id=request.user.id,
+            **with_checked_owner(self.organization, payload.validated_data),
+        )
         return Response(AssetRecordSerializer(self._record(pk)).data)
 
     def delete(self, request: Request, org_slug: str, pk) -> Response:
@@ -653,7 +683,7 @@ class RequestListView(TenantAPIView):
         made = services.create_request(
             territory_id=self.home_for(ServiceRequest),
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(self.organization, payload.validated_data),
         )
         record = selectors.get_request(request_id=made.id)
         return Response(RequestRecordSerializer(record).data, status=status.HTTP_201_CREATED)
@@ -682,7 +712,9 @@ class RequestDetailView(TenantAPIView):
         payload = RequestWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
         services.update_request(
-            request_id=pk, actor_user_id=request.user.id, **payload.validated_data
+            request_id=pk,
+            actor_user_id=request.user.id,
+            **with_checked_owner(self.organization, payload.validated_data)
         )
         return Response(RequestRecordSerializer(self._record(pk)).data)
 
@@ -781,7 +813,7 @@ class WorkOrderListView(TenantAPIView):
         made = services.create_work_order(
             territory_id=self.home_for(WorkOrder),
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(self.organization, payload.validated_data),
         )
         record = selectors.get_work_order(work_order_id=made.id)
         return Response(WorkOrderRecordSerializer(record).data, status=status.HTTP_201_CREATED)
@@ -810,7 +842,9 @@ class WorkOrderDetailView(TenantAPIView):
         payload = WorkOrderWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
         services.update_work_order(
-            work_order_id=pk, actor_user_id=request.user.id, **payload.validated_data
+            work_order_id=pk,
+            actor_user_id=request.user.id,
+            **with_checked_owner(self.organization, payload.validated_data)
         )
         return Response(WorkOrderRecordSerializer(self._record(pk)).data)
 
@@ -869,7 +903,9 @@ class RequestConvertView(TenantAPIView):
         payload = WorkOrderWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
         made = services.convert_request_to_work_order(
-            request_id=pk, actor_user_id=request.user.id, **payload.validated_data
+            request_id=pk,
+            actor_user_id=request.user.id,
+            **with_checked_owner(self.organization, payload.validated_data)
         )
         record = selectors.get_work_order(work_order_id=made.id)
         return Response(WorkOrderRecordSerializer(record).data, status=status.HTTP_201_CREATED)
@@ -944,7 +980,7 @@ class AmcPlanListView(TenantAPIView):
         made = services.create_amc_plan(
             territory_id=self.home_for(AmcPlan),
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(self.organization, payload.validated_data),
         )
         record = selectors.get_amc_plan(plan_id=made.id)
         return Response(_plan_out(request, record), status=status.HTTP_201_CREATED)
@@ -973,7 +1009,9 @@ class AmcPlanDetailView(TenantAPIView):
         payload = AmcPlanWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
         services.update_amc_plan(
-            plan_id=pk, actor_user_id=request.user.id, **payload.validated_data
+            plan_id=pk,
+            actor_user_id=request.user.id,
+            **with_checked_owner(self.organization, payload.validated_data)
         )
         return Response(_plan_out(request, self._record(pk)))
 
@@ -1028,10 +1066,7 @@ class AmcPlanChoicesView(TenantAPIView):
 
     def get(self, request: Request, org_slug: str, kind: str) -> Response:
         if kind == "type":
-            rows = selectors.list_amc_types(active_only=True)
-            return Response(
-                _type_out(request, rows, many=True)
-            )
+            return Response(_type_out(request, self._types_for_plan(request), many=True))
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer = self.PICKERS[kind]
@@ -1043,34 +1078,91 @@ class AmcPlanChoicesView(TenantAPIView):
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
+    def _types_for_plan(self, request: Request):
+        """
+        ACTIVE types filed at the plan's territory or above it (2026-12-08):
+        an existing plan's (`plan_id`, Edit), else where a new plan from this
+        person is filed (`home_for`). Nowhere to file: none.
+        """
+        plan_id = request.query_params.get("plan_id")
+        if plan_id:
+            plan = selectors.get_amc_plan(plan_id=plan_id)
+            if not plan:
+                raise NotFound("AMC plan not found.")
+            return selectors.amc_type_choices(territory_id=plan.territory_id)
+        try:
+            home = self.home_for(AmcPlan)
+        except ConflictError:
+            home = None
+        return selectors.amc_type_choices(territory_id=home)
+
 
 # ---------------------------------------------------------------------------
 # AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
+#
+# FILED AT A TERRITORY (2026-12-08): a person sees the types of their area and
+# of every box above their places, and changes only those in their area.
 # ---------------------------------------------------------------------------
 
 
-class AmcTypeListView(TenantAPIView):
-    """Masters -> AMC Types. GET: every type, active or not. POST: a new one."""
+class _AmcTypeView(TenantAPIView):
+    def seen(self) -> frozenset | None:
+        return resolve_territories_with_ancestors(self.membership, self.app_code)
+
+    def record(self, pk):
+        record = selectors.get_amc_type(type_id=pk, territories=self.seen())
+        if not record:
+            raise NotFound("AMC type not found.")
+        return record
+
+    def new_type_home(self, wanted):
+        """
+        Where a NEW type is filed: the territory the form chose, if it is a
+        place this person may file a type at -- anything else is a 404, as a
+        territory they cannot see must be. Nothing chosen: their own place
+        (the root for the owner).
+        """
+        home = home_for(
+            AmcPlanType,
+            membership=self.membership,
+            organization=self.organization,
+            requested=str(wanted) if wanted else None,
+            app=self.app_code,
+        )
+        if wanted and home != wanted:
+            raise NotFound("Territory not found.")
+        return home
+
+
+class AmcTypeListView(_AmcTypeView):
+    """
+    Masters -> AMC Types. GET: the types this person sees, active or not.
+    POST: a new one, at the territory chosen (`territory_id`) or their own.
+    """
 
     required_permissions: ClassVar[list[str]] = ["dms.amc_type.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.amc_type.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        rows = selectors.list_amc_types()
+        rows = selectors.list_amc_types(territories=self.seen())
         return Response(_type_out(request, rows, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = AmcTypeWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        made = services.create_amc_type(actor_user_id=request.user.id, **payload.validated_data)
-        record = selectors.get_amc_type(type_id=made.id)
+        data = dict(payload.validated_data)
+        territory_id = self.new_type_home(data.pop("territory_id", None))
+        made = services.create_amc_type(
+            territory_id=territory_id, actor_user_id=request.user.id, **data
+        )
+        record = self.record(made.id)
         return Response(
             _type_out(request, record),
             status=status.HTTP_201_CREATED,
         )
 
 
-class AmcTypeDetailView(TenantAPIView):
+class AmcTypeDetailView(_AmcTypeView):
     """
     One type: GET; PATCH (name, description, covers parts, active, clauses --
     what is sent); DELETE (refused while a plan is on it).
@@ -1082,31 +1174,25 @@ class AmcTypeDetailView(TenantAPIView):
         "DELETE": ["dms.amc_type.delete"],
     }
 
-    def _record(self, pk):
-        record = selectors.get_amc_type(type_id=pk)
-        if not record:
-            raise NotFound("AMC type not found.")
-        return record
-
     def get(self, request: Request, org_slug: str, pk) -> Response:
-        return Response(_type_out(request, self._record(pk)))
+        return Response(_type_out(request, self.record(pk)))
 
     def patch(self, request: Request, org_slug: str, pk) -> Response:
-        self._record(pk)
+        self.record(pk)
         payload = AmcTypeWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
-        services.update_amc_type(
-            type_id=pk, actor_user_id=request.user.id, **payload.validated_data
-        )
-        return Response(_type_out(request, self._record(pk)))
+        data = dict(payload.validated_data)
+        data.pop("territory_id", None)  # a type never moves
+        services.update_amc_type(type_id=pk, actor_user_id=request.user.id, **data)
+        return Response(_type_out(request, self.record(pk)))
 
     def delete(self, request: Request, org_slug: str, pk) -> Response:
-        self._record(pk)
+        self.record(pk)
         services.delete_amc_type(type_id=pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class AmcTypeDocumentListView(TenantAPIView):
+class AmcTypeDocumentListView(_AmcTypeView):
     """
     POST (multipart: `file`, optional `title`): add a document to a type --
     changing the type, so `dms.amc_type.update` beside the page's `view` (C81).
@@ -1116,30 +1202,57 @@ class AmcTypeDocumentListView(TenantAPIView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
-        if not selectors.get_amc_type(type_id=pk):
-            raise NotFound("AMC type not found.")
+        self.record(pk)
         payload = AmcTypeDocumentWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         services.add_amc_type_document(
             type_id=pk, actor_user_id=request.user.id, **payload.validated_data
         )
-        record = selectors.get_amc_type(type_id=pk)
+        record = self.record(pk)
         return Response(
             _type_out(request, record),
             status=status.HTTP_201_CREATED,
         )
 
 
-class AmcTypeDocumentDetailView(TenantAPIView):
+class AmcTypeDocumentDetailView(_AmcTypeView):
     """DELETE: take a document (and its file) off a type -- `update`, beside `view`."""
 
     required_permissions: ClassVar[list[str]] = ["dms.amc_type.view", "dms.amc_type.update"]
 
     def delete(self, request: Request, org_slug: str, pk, document_id) -> Response:
-        if not selectors.get_amc_type(type_id=pk):
-            raise NotFound("AMC type not found.")
+        self.record(pk)
         services.delete_amc_type_document(type_id=pk, document_id=document_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AmcTypeTerritoryChoicesView(TenantAPIView):
+    """
+    New AMC Type's Territory field (2026-12-08): the open places this person
+    may file a type at, in tree order -- `{id, name, kind, depth}`, the root
+    named after the organisation. On `dms.amc_type.create`: only who may make
+    a type needs it.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.amc_type.create"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        places = selectors.amc_type_homes(
+            organization=self.organization,
+            app=self.app_code,
+            allowed=allowed_territories.get(),
+        )
+        return Response(
+            [
+                {
+                    "id": str(place.id),
+                    "name": place.display_name,
+                    "kind": place.kind,
+                    "depth": place.depth,
+                }
+                for place in places
+            ]
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1175,7 +1288,7 @@ class MaintenanceScheduleListView(TenantAPIView):
         payload = MaintenanceScheduleWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         made = services.create_maintenance_schedule(
-            actor_user_id=request.user.id, **payload.validated_data
+            organization=self.organization, actor_user_id=request.user.id, **payload.validated_data
         )
         record = selectors.get_maintenance_schedule(schedule_id=made.id)
         return Response(
@@ -1206,7 +1319,10 @@ class MaintenanceScheduleDetailView(TenantAPIView):
         payload = MaintenanceScheduleWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
         services.update_maintenance_schedule(
-            schedule_id=pk, actor_user_id=request.user.id, **payload.validated_data
+            organization=self.organization,
+            schedule_id=pk,
+            actor_user_id=request.user.id,
+            **payload.validated_data,
         )
         return Response(MaintenanceScheduleRecordSerializer(self._record(pk)).data)
 
@@ -1245,13 +1361,59 @@ class MaintenanceScheduleStatusView(TenantAPIView):
         return Response(MaintenanceScheduleRecordSerializer(record).data)
 
 
+class MaintenanceVisitActionView(TenantAPIView):
+    """
+    POST {date, action, on_date?, reason?} -- a MISSED visit (the owner,
+    2026-12-08): `make` makes its work order and unassigned appointment late,
+    dated `on_date`, in the owner's name; `skip` records that it
+    will not happen, with a reason; `undo_skip` makes a skipped one missed
+    again. All three change the schedule: `dms.maintenance_schedule.update`
+    beside the page's `view` (C81). Answers with the schedule.
+    """
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.maintenance_schedule.view",
+        "dms.maintenance_schedule.update",
+    ]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        if not selectors.get_maintenance_schedule(schedule_id=pk):
+            raise NotFound("Scheduled maintenance not found.")
+        payload = MaintenanceVisitActionSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        if data["action"] == "make":
+            services.make_missed_visit(
+                organization=self.organization,
+                schedule_id=pk,
+                visit_date=data["date"],
+                on_date=data.get("on_date"),
+                actor_user_id=request.user.id,
+            )
+        elif data["action"] == "skip":
+            services.skip_missed_visit(
+                schedule_id=pk,
+                visit_date=data["date"],
+                reason=data["reason"],
+                actor_user_id=request.user.id,
+            )
+        else:
+            services.undo_skipped_visit(
+                schedule_id=pk, visit_date=data["date"], actor_user_id=request.user.id
+            )
+        record = selectors.get_maintenance_schedule(schedule_id=pk)
+        return Response(MaintenanceScheduleRecordSerializer(record).data)
+
+
 class MaintenanceScheduleChoicesView(TenantAPIView):
     """
     The schedule form's pickers, on `dms.maintenance_schedule.view` (whoever
     makes schedules may not hold the plan, asset or item permissions), in the
     form's order: `customer`; `plan` -- that customer's LIVE plans
     (`customer_id`); `asset` -- the picked plan's assets (`plan_id`); `item`
-    -- the template's lines. `search` narrows each.
+    -- the template's lines. `search` narrows each. `owner` (2026-12-08)
+    -- who may be the owner for the picked plan (`plan_id`): the
+    people placed at its territory or above it, and the owner.
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.maintenance_schedule.view"]
@@ -1266,6 +1428,20 @@ class MaintenanceScheduleChoicesView(TenantAPIView):
     }
 
     def get(self, request: Request, org_slug: str, kind: str) -> Response:
+        if kind == "owner":
+            try:
+                plan_id = uuid.UUID(request.query_params.get("plan_id") or "")
+            except ValueError:
+                return Response([])
+            plan = AmcPlan.objects.filter(id=plan_id).first()
+            if plan is None:
+                return Response([])
+            people = dms_people_seeing_territory(
+                organization=self.organization, territory_id=plan.territory_id
+            )
+            return Response(
+                [{"user_id": str(p.user_id), "name": p.name, "email": p.email} for p in people]
+            )
         if kind not in self.PICKERS:
             raise NotFound("No such picker.")
         choose, serializer, narrowed_by = self.PICKERS[kind]
@@ -1311,7 +1487,7 @@ class AppointmentListView(TenantAPIView):
         made = services.create_appointment(
             organization=self.organization,
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(self.organization, payload.validated_data),
         )
         record = selectors.get_appointment(appointment_id=made.id) or made
         return Response(
@@ -1345,7 +1521,7 @@ class AppointmentDetailView(TenantAPIView):
             organization=self.organization,
             appointment_id=pk,
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(self.organization, payload.validated_data),
         )
         # A new technician may move it out of this person's sight; they still
         # see what they just saved.
@@ -1446,3 +1622,404 @@ class AppointmentChoicesView(TenantAPIView):
         except DjangoValidationError:
             pass  # not an id at all: not found, like any other
         raise NotFound("Work order not found.")
+
+
+# ---------------------------------------------------------------------------
+# Service reports (Services -> Service Reports, 2026-12-08)
+#
+# Under `appointment-reports/`, because the old Site Services reports keep
+# `service-reports/`. Screens say "Service Reports".
+# ---------------------------------------------------------------------------
+
+
+class _AppointmentReportView(TenantAPIView):
+    """
+    Shared by the report endpoints. NO `required_permissions` here: each view
+    names its own (C66 -- a base class never supplies that default).
+    """
+
+    def record(self, pk):
+        record = selectors.get_appointment_report(report_id=pk)
+        if not record:
+            raise NotFound("Service report not found.")
+        return record
+
+    def out(self, request: Request, record) -> dict:
+        return AppointmentReportRecordSerializer(
+            record,
+            context={
+                "files_base": (
+                    f"/api/v1/orgs/{self.organization.slug}/dms/site-services/appointment-reports"
+                ),
+                "org_slug": self.organization.slug,
+                "may_sign": "dms.service_report.sign" in permissions_for(self.membership),
+                "user_id": request.user.id,
+            },
+        ).data
+
+    def fresh(self, request: Request, pk) -> Response:
+        return Response(self.out(request, self.record(pk)))
+
+
+class AppointmentReportListView(_AppointmentReportView):
+    """
+    Services -> Service Reports. GET: the list (`search`, `status`,
+    `appointment_id`, `work_order_id`). POST {appointment_id}: write the
+    report of a visit in progress -- filed where the appointment lives.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.service_report.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        params = request.query_params
+        rows = selectors.list_appointment_reports(
+            search=params.get("search", "").strip(),
+            status=params.get("status", ""),
+            appointment_id=params.get("appointment_id") or None,
+            work_order_id=params.get("work_order_id") or None,
+        )
+        return Response([self.out(request, row) for row in rows])
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = AppointmentReportCreateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        made = services.create_appointment_report(
+            appointment_id=payload.validated_data["appointment_id"],
+            actor_user_id=request.user.id,
+        )
+        return Response(self.out(request, self.record(made.id)), status=status.HTTP_201_CREATED)
+
+
+class AppointmentReportDetailView(_AppointmentReportView):
+    """One report: GET; PATCH a draft (findings, remarks, lines -- what is sent)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["dms.service_report.update"]}
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return self.fresh(request, pk)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        payload = AppointmentReportWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        services.update_appointment_report(
+            report_id=pk,
+            actor_user_id=request.user.id,
+            **with_checked_owner(self.organization, payload.validated_data)
+        )
+        return self.fresh(request, pk)
+
+
+class AppointmentReportItemChoicesView(TenantAPIView):
+    """
+    GET: the items a report line may be (`search`) -- active items, as a work
+    order's lines -- on `dms.service_report.view`: whoever writes reports may
+    not hold the work order or item permissions.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        rows = selectors.work_order_item_choices(
+            search=request.query_params.get("search", "").strip()
+        )
+        return Response(ProductPresetReadSerializer(rows, many=True).data)
+
+
+class AppointmentReportPhotoListView(_AppointmentReportView):
+    """POST (multipart `file`, `caption`): a photo on a draft -- `update` beside `view`."""
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.update",
+    ]
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        payload = AppointmentReportPhotoSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.add_report_photo(
+            report_id=pk,
+            actor_user_id=request.user.id,
+            file=payload.validated_data["file"],
+            caption=payload.validated_data.get("caption", ""),
+        )
+        return Response(self.out(request, self.record(pk)), status=status.HTTP_201_CREATED)
+
+
+class AppointmentReportPhotoDetailView(_AppointmentReportView):
+    """DELETE: a photo off a draft, its file with it -- `update` beside `view`."""
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.update",
+    ]
+
+    def delete(self, request: Request, org_slug: str, pk, photo_id) -> Response:
+        self.record(pk)
+        services.delete_report_photo(
+            report_id=pk, photo_id=photo_id, actor_user_id=request.user.id
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AppointmentReportSignView(_AppointmentReportView):
+    """
+    POST {signer, signature, customer_name?}: sign ON THE DEVICE -- the
+    technician first, then the customer, whose signature locks the report and
+    completes the visit. `sign` beside `view`.
+    """
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.sign",
+    ]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        payload = AppointmentReportSignSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = payload.validated_data
+        if data["signer"] == "technician":
+            services.sign_as_technician(
+                report_id=pk, actor_user_id=request.user.id, signature=data["signature"]
+            )
+        else:
+            services.sign_as_customer(
+                report_id=pk,
+                actor_user_id=request.user.id,
+                customer_name=data.get("customer_name", ""),
+                signature=data["signature"],
+            )
+        return self.fresh(request, pk)
+
+
+class AppointmentReportSignLinkView(_AppointmentReportView):
+    """
+    POST: a NEW sign link for a customer who was not there (the old one stops
+    working), valid seven days -- `sign` beside `view`. The record carries it
+    (`sign_link`) for whoever may sign, while it is valid.
+    """
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.sign",
+    ]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        services.issue_sign_link(report_id=pk, actor_user_id=request.user.id)
+        return self.fresh(request, pk)
+
+
+class AppointmentReportReopenView(_AppointmentReportView):
+    """POST {reason}: a signed report back to a draft, its visit back in progress."""
+
+    required_permissions: ClassVar[list[str]] = [
+        "dms.service_report.view",
+        "dms.service_report.reopen",
+    ]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        self.record(pk)
+        payload = AppointmentReportReopenSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.reopen_appointment_report(
+            report_id=pk, actor_user_id=request.user.id, reason=payload.validated_data["reason"]
+        )
+        return self.fresh(request, pk)
+
+
+_SIGNATURE_FILES = {
+    "technician-signature": "technician_signature",
+    "customer-signature": "customer_signature",
+}
+
+
+class AppointmentReportFileView(_AppointmentReportView):
+    """
+    GET a report's SIGNATURE or PHOTO (Q48, 2026-12-08) -- the ONLY way to see
+    one. The person must hold `view` and see the report (another dealership's
+    is a 404, as if it did not exist); the file must be that report's. Then
+    `private_file_response()` sends it: Django in development, Nginx through
+    `X-Accel-Redirect` in production. No file has an address of its own.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+
+    def get(self, request: Request, org_slug: str, pk, kind: str = "", photo_id=None):
+        record = self.record(pk)
+        if photo_id is not None:
+            photo = next((p for p in record.photos.all() if p.id == photo_id), None)
+            if photo is None:
+                raise NotFound("Photo not found.")
+            return private_file_response(photo.file)
+        field = _SIGNATURE_FILES.get(kind)
+        file = getattr(record, field) if field else None
+        if not file:
+            raise NotFound("File not found.")
+        return private_file_response(file)
+
+
+class AppointmentReportPdfView(_AppointmentReportView):
+    """
+    GET the report AS A PDF (the owner, 2026-12-09) -- for View PDF (the
+    preview) and Download PDF. The same checks as its files: `view`, and the
+    report visible (the territory wall and the visit's people; anybody else gets
+    a 404). BUILT IN MEMORY ON EACH REQUEST and never saved (the owner: "create
+    pdf at the time of download, without saving any pdf in my server"); sent
+    as an attachment, never cached, sandboxed if opened on its own.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+
+    def get(self, request: Request, org_slug: str, pk):
+        from django.http import HttpResponse
+
+        from core.accounts.models import User
+
+        from ..report_pdf import build_report_pdf
+
+        record = self.record(pk)
+        wanted = {
+            str(uid)
+            for uid in (
+                record.appointment.technician_user_id,
+                record.technician_signed_by_user_id,
+            )
+            if uid
+        }
+        names = {
+            str(user.id): f"{user.first_name} {user.last_name}".strip() or user.email
+            for user in User.objects.using("default").filter(id__in=wanted)
+        }
+        pdf = build_report_pdf(record, organisation_name=self.organization.name, names=names)
+        response = HttpResponse(pdf, content_type="application/pdf")
+        filename = record.sr_no.replace("/", "-") + ".pdf"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Cache-Control"] = "private, no-store"
+        response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        return response
+
+
+# ---------------------------------------------------------------------------
+# The SIGN LINK (2026-12-08): the customer, signed in as nobody. THE TOKEN IS
+# THE CREDENTIAL -- valid seven days, single use, replaced by a new one -- and
+# reaches ONE report: to read it, see its photos and the technician's
+# signature, and sign. Slowed per address (`sign_link`, 60 an hour). Anything
+# wrong with the link -- unknown, expired, replaced, used -- is a plain 404.
+# ---------------------------------------------------------------------------
+
+
+class _PublicReportView(APIView):
+    authentication_classes: ClassVar[list] = []
+    permission_classes: ClassVar[list] = []
+    throttle_classes: ClassVar[list] = [ScopedRateThrottle]
+    throttle_scope = "sign_link"
+
+    def run(self, org_slug: str, work):
+        """
+        `work(organization)` for this link's organisation, with nobody's walls
+        (the token is the reach) and its closed territories read only (C63).
+        An organisation that does not exist is the same 404 as a bad link.
+        """
+        organization = Organization.objects.filter(slug=org_slug).first()
+        if organization is None or not organization.is_ready:
+            raise NotFound("Sign link not found.")
+        token = closed_territories.set(services.closed_territory_ids(organization))
+        try:
+            with territory_scope(None), people_scope(None):
+                return work(organization)
+        finally:
+            closed_territories.reset(token)
+
+    def report(self, token):
+        seen = services.report_for_sign_token(token)
+        return selectors.list_appointment_reports().get(id=seen.id)
+
+
+class PublicAppointmentReportView(_PublicReportView):
+    """GET: the report to sign, as the customer sees it."""
+
+    def get(self, request: Request, org_slug: str, token) -> Response:
+        def work(organization):
+            record = self.report(token)
+            return PublicAppointmentReportSerializer(
+                record,
+                context={
+                    "organisation_name": organization.name,
+                    "files_base": (
+                        f"/api/v1/orgs/{org_slug}/dms/site-services/public/"
+                        f"appointment-report/{token}/files"
+                    ),
+                },
+            ).data
+
+        return Response(self.run(org_slug, work))
+
+
+class PublicAppointmentReportSignView(_PublicReportView):
+    """POST {customer_name, signature}: the customer signs; the visit completes; the link dies."""
+
+    def post(self, request: Request, org_slug: str, token) -> Response:
+        payload = PublicSignSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        def work(organization):
+            signed = services.sign_by_link(
+                token=token,
+                customer_name=payload.validated_data["customer_name"],
+                signature=payload.validated_data["signature"],
+            )
+            return {"sr_no": signed.sr_no, "signed": True}
+
+        return Response(self.run(org_slug, work))
+
+
+class PublicAppointmentReportFileView(_PublicReportView):
+    """GET the technician's signature or a photo of the report the link opens -- nothing else."""
+
+    def get(self, request: Request, org_slug: str, token, photo_id=None):
+        def work(organization):
+            record = self.report(token)
+            if photo_id is not None:
+                photo = next((p for p in record.photos.all() if p.id == photo_id), None)
+                if photo is None:
+                    raise NotFound("Photo not found.")
+                return private_file_response(photo.file)
+            if not record.technician_signature:
+                raise NotFound("File not found.")
+            return private_file_response(record.technician_signature)
+
+        return self.run(org_slug, work)
+
+
+class ServicesOwnerChoicesView(TenantAPIView):
+    """
+    GET: who a Services form's OWNER picker offers (the owner, 2026-12-09) --
+    the organisation's DMS people, by name. For anybody who may make or change
+    a Services record. (Scheduled Maintenance's owner has its own choices:
+    somebody who can see the schedule's territory, as before.)
+    """
+
+    # Nothing required on its own: any one of the Services writes below opens it.
+    required_permissions: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.asset.create",
+        "dms.asset.update",
+        "dms.request.create",
+        "dms.request.update",
+        "dms.work_order.create",
+        "dms.work_order.update",
+        "dms.service_appointment.create",
+        "dms.service_appointment.update",
+        "dms.service_report.update",
+        "dms.amc_plan.create",
+        "dms.amc_plan.update",
+    ]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(owner_choices(self.organization))

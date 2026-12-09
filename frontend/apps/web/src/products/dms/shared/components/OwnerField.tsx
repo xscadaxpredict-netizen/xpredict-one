@@ -1,0 +1,117 @@
+/**
+ * THE OWNER PICKER (the owner, 2026-12-09) -- one field on the New / Edit
+ * form of every main Sales and Services record. A record's owner is whoever
+ * made it unless the form names somebody else, and it is changed by EDITING
+ * the record (there is no separate "Change owner"). FOR NOW IT IS A FIELD ONLY:
+ * it decides nothing about who sees a record.
+ *
+ * Offers the organisation's DMS people (`<module>/owner-choices/`). On a NEW
+ * record it starts on the person filling it in; on Edit, on the record's owner
+ * -- who is kept, marked, even if they are no longer one of the DMS people.
+ */
+
+import { useState } from "react";
+import { formPageStyles as page } from "@xpredict/ui";
+import { useOrgQuery } from "@xpredict/api-client";
+
+import { useShellContext } from "../../../../shell/context";
+import { request } from "../api/request";
+
+export interface OwnerChoice {
+  id: string;
+  name: string;
+}
+
+/** Whose choices: Sales' forms ask Sales, Services' forms ask Site Services. */
+export type OwnerModule = "sales" | "site-services";
+
+function fetchOwnerChoices(orgSlug: string, module: OwnerModule): Promise<OwnerChoice[]> {
+  return request<OwnerChoice[]>(`/api/v1/orgs/${orgSlug}/dms/${module}/owner-choices/`);
+}
+
+export function useOwnerChoices(module: OwnerModule) {
+  return useOrgQuery({
+    key: ["dms", module, "owner-choices"],
+    queryFn: (orgSlug) => fetchOwnerChoices(orgSlug, module),
+    staleTime: 60_000,
+  });
+}
+
+interface OwnerFieldProps {
+  module: OwnerModule;
+  id: string;
+  /** The chosen owner's id; "" until one is chosen (the form saves its default). */
+  value: string;
+  onChange: (ownerId: string) => void;
+  /** The record's owner when editing, so a former DMS person still shows. */
+  current?: OwnerChoice | null;
+  disabled?: boolean;
+  /** The form's own class names, when it is not a page form (a dialog). */
+  classes?: { field?: string; label?: string; select?: string };
+}
+
+export function OwnerField({
+  module,
+  id,
+  value,
+  onChange,
+  current,
+  disabled,
+  classes,
+}: OwnerFieldProps) {
+  const { data: choices, isPending } = useOwnerChoices(module);
+  const missing = current && !choices?.some((choice) => choice.id === current.id) ? current : null;
+  return (
+    <div className={classes?.field ?? page.field}>
+      <label className={classes?.label ?? page.label} htmlFor={id}>
+        Owner
+      </label>
+      <select
+        id={id}
+        className={classes?.select ?? page.select}
+        value={value}
+        disabled={disabled || isPending}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {!value && <option value="">{isPending ? "Loading…" : "Choose the owner"}</option>}
+        {missing && <option value={missing.id}>{`${missing.name} (no longer in DMS)`}</option>}
+        {choices?.map((choice) => (
+          <option key={choice.id} value={choice.id}>
+            {choice.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/**
+ * The owner a form starts on: the record's owner when editing, else the
+ * person filling it in -- once they are known to be one of the DMS people
+ * (until then "", and the server makes the creator the owner anyway).
+ */
+export function initialOwnerId(
+  recordOwner: OwnerChoice | null | undefined,
+  meId: string,
+  choices: OwnerChoice[] | undefined,
+): string {
+  if (recordOwner) return recordOwner.id;
+  return choices?.some((choice) => choice.id === meId) ? meId : "";
+}
+
+/**
+ * A form's owner: what it shows and what it sends. `value` is the owner chosen,
+ * else the starting one (`initialOwnerId`); `body` is `{ owner_user_id }` to
+ * spread into the save, or `{}` while nobody is known yet.
+ */
+export function useOwnerPick(module: OwnerModule, recordOwner?: OwnerChoice | null) {
+  const { me } = useShellContext();
+  const { data: choices } = useOwnerChoices(module);
+  const [picked, setPicked] = useState("");
+  const value = picked || initialOwnerId(recordOwner, me.id, choices);
+  return {
+    value,
+    setValue: setPicked,
+    body: value ? { owner_user_id: value } : {},
+  };
+}

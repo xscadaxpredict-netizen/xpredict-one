@@ -37,6 +37,7 @@ export interface RequestHistoryEntry {
 }
 
 export interface ServiceRequest {
+  owner?: { id: string; name: string } | null;
   id: string;
   request_no: string;
   summary: string;
@@ -70,6 +71,7 @@ export interface ServiceRequest {
 
 /** What New Request / Edit sends. Dates are `YYYY-MM-DD` or null. */
 export interface RequestInput extends Address {
+  owner_user_id?: string | null;
   summary: string;
   description: string;
   request_type: RequestType;

@@ -4,6 +4,7 @@ Serializers for Site Services.
 
 from rest_framework import serializers
 
+from products.dms.owners import owner_of
 from products.dms.sales.api.serializers import FollowupReadSerializer, QuotationReadSerializer
 from products.dms.sales.models import ConfirmedSite, quote_today
 
@@ -14,6 +15,7 @@ from ..models import (
     AmcPlanStatus,
     AmcPlanType,
     AmcTenure,
+    AppointmentReport,
     AppointmentStatus,
     Asset,
     AssetStatus,
@@ -318,6 +320,7 @@ class AssetWriteSerializer(serializers.Serializer):
     services' rules. The address comes back FLAT (`street1`, ...).
     """
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     name = serializers.CharField(max_length=255, allow_blank=True)
     item_id = serializers.UUIDField(allow_null=True)
     serial_number = serializers.CharField(
@@ -344,6 +347,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
     India's today (true / false; null when no expiry is recorded), never stored.
     """
 
+    owner = serializers.SerializerMethodField()
     item = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
@@ -372,6 +376,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
             "territory_id",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -417,6 +422,9 @@ class AssetRecordSerializer(serializers.ModelSerializer):
         if obj.warranty_expires_on is None:
             return None
         return quote_today() <= obj.warranty_expires_on
+
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
 
 
 class AssetItemChoiceSerializer(serializers.Serializer):
@@ -466,6 +474,7 @@ class RequestWriteSerializer(serializers.Serializer):
     address comes back FLAT (`street1`, ...). `asset_ids` replaces the list.
     """
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     summary = serializers.CharField(max_length=255, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
     request_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
@@ -524,6 +533,22 @@ def _visible_amc_plans(serializer, plan_ids) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
+def territory_name(serializer, territory_id) -> str:
+    """
+    A territory's name, looked up once per territory per response (cached on
+    the root serializer): the root shows the organisation's name.
+    """
+    from core.organizations.models import Territory
+
+    cache = serializer.root.__dict__.setdefault("_territory_names", {})
+    if territory_id not in cache:
+        place = (
+            Territory.objects.select_related("organization").filter(id=territory_id).first()
+        )
+        cache[territory_id] = place.display_name if place else ""
+    return cache[territory_id]
+
+
 def amc_type_documents(serializer, plan_type: AmcPlanType) -> list[dict]:
     """A type's documents with their addresses (Q48: public to whoever has one)."""
     request = serializer.context.get("request")
@@ -539,8 +564,13 @@ def amc_type_documents(serializer, plan_type: AmcPlanType) -> list[dict]:
 
 
 class AmcTypeWriteSerializer(serializers.Serializer):
-    """New / Edit AMC Type. Name unique and required: the services' rules."""
+    """
+    New / Edit AMC Type. Name unique and required: the services' rules.
+    `territory_id` is New only (where it is filed; the view checks it is a
+    place this person may file at) and IGNORED on Edit: a type never moves.
+    """
 
+    territory_id = serializers.UUIDField(required=False, allow_null=True)
     name = serializers.CharField(max_length=100, required=False, allow_blank=True)
     description = serializers.CharField(max_length=255, required=False, allow_blank=True)
     covers_parts = serializers.BooleanField(required=False)
@@ -559,8 +589,14 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
     """
     An AMC type on Masters -> AMC Types: its clauses in order, its documents,
     and how many plans are on it (a type in use is made inactive, not deleted).
+
+    WHERE IT IS FILED (2026-12-08): `territory_id`, `territory_name` (the
+    organisation's name for the root) and `editable` -- False for a type above
+    this person's places, which they see and may not change.
     """
 
+    territory_name = serializers.SerializerMethodField()
+    editable = serializers.SerializerMethodField()
     clauses = serializers.SerializerMethodField()
     documents = serializers.SerializerMethodField()
     plan_count = serializers.IntegerField(read_only=True, default=0)
@@ -569,6 +605,9 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
         model = AmcPlanType
         fields = [
             "id",
+            "territory_id",
+            "territory_name",
+            "editable",
             "name",
             "description",
             "covers_parts",
@@ -580,6 +619,17 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_territory_name(self, obj: AmcPlanType) -> str:
+        return territory_name(self, obj.territory_id)
+
+    def get_editable(self, obj: AmcPlanType) -> bool:
+        from shared.base_models import NOT_SET, allowed_territories
+
+        allowed = allowed_territories.get()
+        if allowed is NOT_SET:
+            return False
+        return allowed is None or obj.territory_id in allowed
 
     def get_clauses(self, obj: AmcPlanType) -> list[dict]:
         return [{"id": str(c.id), "text": c.text} for c in obj.clauses.all()]
@@ -600,6 +650,7 @@ class AmcPlanWriteSerializer(serializers.Serializer):
     rules are the services'. `asset_ids` replaces the list.
     """
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     customer_id = serializers.UUIDField(required=False, allow_null=True)
     asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     # The organisation's own type (2026-12-07); its clauses come with it unless
@@ -628,6 +679,7 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
     out on every read, on India's date.
     """
 
+    owner = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     party_name = serializers.CharField(read_only=True)
     assets = serializers.SerializerMethodField()
@@ -662,6 +714,7 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
             "created_by_name",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -708,6 +761,9 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class WorkOrderLineSerializer(serializers.Serializer):
     """
@@ -751,9 +807,13 @@ class MaintenanceScheduleWriteSerializer(serializers.Serializer):
     asset", "the first visit inside the period", "plan and asset fixed" and
     "every line an active item" are the services'. `items` replaces the lines.
     There is no technician field: the appointment template has none.
+    `owner_user_id` (2026-12-08): who the daily run makes each visit's
+    work order in the name of -- the creator when not sent; "can see this
+    territory" is the services'.
     """
 
     plan_id = serializers.UUIDField(required=False, allow_null=True)
+    owner_user_id = serializers.UUIDField(required=False)
     asset_id = serializers.UUIDField(required=False, allow_null=True)
     frequency = serializers.ChoiceField(choices=AmcFrequency.choices, required=False)
     first_visit_date = serializers.DateField(required=False, allow_null=True)
@@ -765,6 +825,19 @@ class MaintenanceScheduleWriteSerializer(serializers.Serializer):
     end_time = serializers.TimeField(required=False, allow_null=True)
     appointment_notes = serializers.CharField(required=False, allow_blank=True)
     items = MaintenanceScheduleLineSerializer(many=True, required=False)
+
+
+class MaintenanceVisitActionSerializer(serializers.Serializer):
+    """
+    A missed visit's action (the owner, 2026-12-08): `make` (with `on_date`,
+    when it will happen), `skip` (with a `reason`) or `undo_skip`. Which date is
+    missed, and the rest, are the services' rules.
+    """
+
+    date = serializers.DateField()
+    action = serializers.ChoiceField(choices=["make", "skip", "undo_skip"])
+    on_date = serializers.DateField(required=False, allow_null=True)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class MaintenanceScheduleStatusSerializer(serializers.Serializer):
@@ -795,6 +868,11 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
     `made` says it exists either way). `makes_visits` is false while it or its
     plan is cancelled or the plan has expired; `next_visit` is the next date,
     today or later, with no work order yet.
+
+    A visit is MISSED (Q122, the owner 2026-12-08) when its date has passed
+    with no work order while the schedule makes visits: the daily run never
+    makes one dated in the past, so a person decides. `owner` is who the
+    run makes each work order in the name of.
     """
 
     plan = serializers.SerializerMethodField()
@@ -809,6 +887,7 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
     visits = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
+    owner = serializers.SerializerMethodField()
 
     class Meta:
         model = MaintenanceSchedule
@@ -837,11 +916,18 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
             "cancel_reason",
             "history",
             "territory_id",
+            "owner",
             "created_by_name",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_owner(self, obj: MaintenanceSchedule) -> dict | None:
+        uid = obj.owner_user_id
+        if not uid:
+            return None
+        return {"id": str(uid), "name": _user_names(self, [uid]).get(str(uid), "")}
 
     def get_plan(self, obj: MaintenanceSchedule) -> dict:
         from ..services import amc_plan_state
@@ -902,18 +988,35 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
         return next_maintenance_date(obj)
 
     def get_visits(self, obj: MaintenanceSchedule) -> list[dict]:
-        from ..services import maintenance_dates
+        from products.dms.sales.models import quote_today
 
+        from ..services import maintenance_dates, schedule_makes_visits
+
+        today = quote_today()
+        live = schedule_makes_visits(obj, today)
         made = {wo.scheduled_for: wo for wo in obj.work_orders.all()}
+        skipped = {entry["date"]: entry for entry in obj.skipped_visits}
+        skip_names = _user_names(self, [entry.get("by") for entry in obj.skipped_visits])
         visible = _visible_work_orders(self, [wo.id for wo in made.values()])
         visits = []
         for due in maintenance_dates(obj):
             work_order = made.get(due)
             shown = work_order is not None and str(work_order.id) in visible
+            skip = skipped.get(due.isoformat())
             visits.append(
                 {
                     "date": due,
                     "made": work_order is not None,
+                    "missed": live and work_order is None and skip is None and due < today,
+                    "skipped": (
+                        {
+                            "reason": skip["reason"],
+                            "by_name": skip_names.get(skip.get("by"), ""),
+                            "at": skip["at"],
+                        }
+                        if skip
+                        else None
+                    ),
                     "work_order": (
                         {
                             "id": str(work_order.id),
@@ -956,6 +1059,7 @@ class RequestRecordSerializer(serializers.ModelSerializer):
     names who made each move.
     """
 
+    owner = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
     party_name = serializers.CharField(read_only=True)
@@ -996,6 +1100,7 @@ class RequestRecordSerializer(serializers.ModelSerializer):
             "created_by_name",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -1040,6 +1145,9 @@ class RequestRecordSerializer(serializers.ModelSerializer):
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class WorkOrderWriteSerializer(serializers.Serializer):
     """
@@ -1049,6 +1157,7 @@ class WorkOrderWriteSerializer(serializers.Serializer):
     their lists.
     """
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     summary = serializers.CharField(max_length=255, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
     work_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
@@ -1083,6 +1192,7 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
     on India's date).
     """
 
+    owner = serializers.SerializerMethodField()
     request = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
@@ -1125,6 +1235,7 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
             "created_by_name",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -1187,6 +1298,9 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class RequestAssetChoiceSerializer(serializers.Serializer):
     """An asset the request form offers, with whose it is and where it stands."""
@@ -1228,6 +1342,7 @@ class AppointmentWriteSerializer(serializers.Serializer):
     """
 
     # Null: UNASSIGNED (2026-12-07), filled in later.
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     technician_user_id = serializers.UUIDField(required=False, allow_null=True)
     line_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     scheduled_date = serializers.DateField(required=False)
@@ -1258,6 +1373,7 @@ class AppointmentRecordSerializer(serializers.Serializer):
     is worked out on every read.
     """
 
+    owner = serializers.SerializerMethodField()
     id = serializers.UUIDField()
     sa_no = serializers.CharField()
     work_order = serializers.SerializerMethodField()
@@ -1277,10 +1393,23 @@ class AppointmentRecordSerializer(serializers.Serializer):
     cancelled_at = serializers.DateTimeField(allow_null=True)
     cancel_reason = serializers.CharField()
     history = serializers.SerializerMethodField()
+    report = serializers.SerializerMethodField()
     territory_id = serializers.UUIDField()
     created_by_name = serializers.SerializerMethodField()
     created_at = serializers.DateTimeField()
     updated_at = serializers.DateTimeField()
+
+    def get_report(self, obj: ServiceAppointment) -> dict | None:
+        """
+        ITS SERVICE REPORT, if written (2026-12-08): a visit is completed by
+        signing it, so the appointment's screens open it from here. A report is
+        seen like its appointment.
+        """
+        try:
+            report = obj.report
+        except AppointmentReport.DoesNotExist:
+            return None
+        return {"id": str(report.id), "sr_no": report.sr_no, "status": report.status}
 
     def get_work_order(self, obj: ServiceAppointment) -> dict:
         work_order = obj.work_order
@@ -1340,6 +1469,9 @@ class AppointmentRecordSerializer(serializers.Serializer):
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class AppointmentWorkOrderChoiceSerializer(serializers.Serializer):
     """An open work order the appointment form offers."""
@@ -1352,3 +1484,344 @@ class AppointmentWorkOrderChoiceSerializer(serializers.Serializer):
 
     def get_customer(self, obj) -> dict:
         return {"id": str(obj.customer.id), "name": obj.customer.name}
+
+
+# ---------------------------------------------------------------------------
+# Service reports (Services -> Service Reports, 2026-12-08)
+# ---------------------------------------------------------------------------
+
+
+def _signature_from_data_url(value: str):
+    """
+    A signature pad's PNG / JPEG as a data URL -> a file. Shape only: that it IS
+    a picture, and small enough, is the services' (`_checked_image()`), which
+    read its bytes. SVG and anything else are refused here already.
+    """
+    import base64
+    import binascii
+
+    from django.core.files.base import ContentFile
+
+    for prefix, ext in (("data:image/png;base64,", "png"), ("data:image/jpeg;base64,", "jpg")):
+        if value.startswith(prefix):
+            try:
+                data = base64.b64decode(value[len(prefix):], validate=True)
+            except (binascii.Error, ValueError) as error:
+                raise serializers.ValidationError("The signature could not be read.") from error
+            return ContentFile(data, name=f"signature.{ext}")
+    raise serializers.ValidationError("The signature must be a PNG or JPEG picture.")
+
+
+class SignatureField(serializers.CharField):
+    """A signature, sent as a data URL; read as a file (see `_signature_from_data_url`)."""
+
+    def to_internal_value(self, data):
+        return _signature_from_data_url(super().to_internal_value(data))
+
+
+class AppointmentReportCreateSerializer(serializers.Serializer):
+    appointment_id = serializers.UUIDField()
+
+
+class AppointmentReportLineSerializer(serializers.Serializer):
+    """A line as the form sends it: an item, or a copied line kept by its `id`."""
+
+    id = serializers.UUIDField(required=False, allow_null=True)
+    product_id = serializers.UUIDField(required=False, allow_null=True)
+    quantity = serializers.IntegerField(min_value=0)
+    description = serializers.CharField(max_length=500, required=False, allow_blank=True)
+
+
+class AppointmentReportWriteSerializer(serializers.Serializer):
+    """Edit a draft: findings, remarks, and the lines (`items` replaces them)."""
+
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
+    findings = serializers.CharField(required=False, allow_blank=True)
+    remarks = serializers.CharField(required=False, allow_blank=True)
+    items = AppointmentReportLineSerializer(many=True, required=False)
+
+
+class AppointmentReportSignSerializer(serializers.Serializer):
+    """
+    Sign ON THE DEVICE: `as` technician (first) or customer (with the name of
+    the person signing for the customer).
+    """
+
+    signer = serializers.ChoiceField(choices=["technician", "customer"])
+    signature = SignatureField()
+    customer_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+
+class AppointmentReportReopenSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AppointmentReportPhotoSerializer(serializers.Serializer):
+    file = serializers.FileField()
+    caption = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+
+class PublicSignSerializer(serializers.Serializer):
+    """The customer signing through the link: their name and signature."""
+
+    customer_name = serializers.CharField(max_length=255)
+    signature = SignatureField()
+
+
+def _report_line(line) -> dict:
+    return {
+        "id": str(line.id),
+        "product_id": str(line.product_id) if line.product_id else None,
+        "item_name": line.item_name,
+        "line_type": line.line_type,
+        "quantity": line.quantity,
+        "description": line.description,
+    }
+
+
+class AppointmentReportRecordSerializer(serializers.ModelSerializer):
+    """
+    A service report on Services -> Service Reports (2026-12-08): the visit it
+    records (appointment, work order, customer, assets, address, technician,
+    when), findings, remarks, lines, photos and the two signatures.
+
+    FILES HAVE NO ADDRESS OF THEIR OWN (Q48): photos and signatures are named by
+    THIS API's checked download (`files_base` in the context), fetched with the
+    person's sign-in -- never a /media/ address. The SIGN LINK itself is shown
+    only to somebody who may send it (`you.send_sign_link`), while it is valid.
+    """
+
+    owner = serializers.SerializerMethodField()
+    appointment = serializers.SerializerMethodField()
+    work_order = serializers.SerializerMethodField()
+    customer = serializers.SerializerMethodField()
+    assets = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+    technician = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
+    photos = serializers.SerializerMethodField()
+    technician_signature = serializers.SerializerMethodField()
+    customer_signature = serializers.SerializerMethodField()
+    sign_link = serializers.SerializerMethodField()
+    you = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AppointmentReport
+        fields = [
+            "id",
+            "sr_no",
+            "status",
+            "appointment",
+            "work_order",
+            "customer",
+            "assets",
+            "address",
+            "technician",
+            "findings",
+            "remarks",
+            "items",
+            "photos",
+            "technician_signature",
+            "customer_name",
+            "customer_signature",
+            "customer_signed_via",
+            "sign_link",
+            "you",
+            "history",
+            "territory_id",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+            "owner",
+        ]
+        read_only_fields = fields
+
+    def _files(self, obj) -> str:
+        return f"{self.context['files_base']}/{obj.id}/files"
+
+    def get_appointment(self, obj) -> dict:
+        a = obj.appointment
+        return {
+            "id": str(a.id),
+            "sa_no": a.sa_no,
+            "status": a.status,
+            "scheduled_date": a.scheduled_date,
+            "start_time": a.start_time.strftime("%H:%M") if a.start_time else None,
+            "end_time": a.end_time.strftime("%H:%M") if a.end_time else None,
+            "started_at": a.started_at,
+            "completed_at": a.completed_at,
+        }
+
+    def get_work_order(self, obj) -> dict:
+        wo = obj.appointment.work_order
+        return {"id": str(wo.id), "wo_no": wo.wo_no, "summary": wo.summary, "status": wo.status}
+
+    def get_customer(self, obj) -> dict:
+        customer = obj.appointment.work_order.customer
+        return {"id": str(customer.id), "name": customer.name}
+
+    def get_assets(self, obj) -> list[dict]:
+        return [
+            {
+                "id": str(link.asset.id),
+                "name": link.asset.name,
+                "serial_number": link.asset.serial_number or "",
+                "item_name": link.asset.item.name,
+            }
+            for link in obj.appointment.work_order.work_order_assets.all()
+        ]
+
+    def get_address(self, obj) -> dict:
+        return {part: getattr(obj.appointment.work_order, part) for part in ASSET_ADDRESS_PARTS}
+
+    def get_technician(self, obj) -> dict | None:
+        uid = obj.appointment.technician_user_id
+        if not uid:
+            return None
+        return {"id": str(uid), "name": _user_names(self, [str(uid)]).get(str(uid), "")}
+
+    def get_items(self, obj) -> list[dict]:
+        return [_report_line(line) for line in obj.items.all()]
+
+    def get_photos(self, obj) -> list[dict]:
+        return [
+            {
+                "id": str(photo.id),
+                "caption": photo.caption,
+                "url": f"{self._files(obj)}/photo/{photo.id}/",
+                "created_at": photo.created_at,
+            }
+            for photo in obj.photos.all()
+        ]
+
+    def get_technician_signature(self, obj) -> dict | None:
+        if not obj.technician_signature:
+            return None
+        uid = str(obj.technician_signed_by_user_id or "")
+        return {
+            "url": f"{self._files(obj)}/technician-signature/",
+            "signed_at": obj.technician_signed_at,
+            "signed_by_name": _user_names(self, [uid]).get(uid, "") if uid else "",
+        }
+
+    def get_customer_signature(self, obj) -> dict | None:
+        if not obj.customer_signature:
+            return None
+        return {
+            "url": f"{self._files(obj)}/customer-signature/",
+            "signed_at": obj.customer_signed_at,
+        }
+
+    def get_sign_link(self, obj) -> dict | None:
+        from django.conf import settings
+        from django.utils import timezone
+
+        if not self._you(obj)["send_sign_link"] or not obj.sign_token:
+            return None
+        if not obj.sign_token_expires_at or obj.sign_token_expires_at <= timezone.now():
+            return None
+        base = (settings.FRONTEND_BASE_URL or "").rstrip("/")
+        return {
+            "url": f"{base}/sign/{self.context['org_slug']}/{obj.sign_token}",
+            "expires_at": obj.sign_token_expires_at,
+        }
+
+    def _you(self, obj) -> dict:
+        """
+        WHAT THE PERSON ASKING MAY DO TO THIS REPORT (2026-12-09), so a screen
+        greys the rest: sign (as the technician, or hand the device to the
+        customer) only on THEIR OWN visit; send the sign link on their own or on
+        the visit of somebody below them. The `sign` permission is needed for
+        both. The services check the same rules.
+        """
+        from products.dms.site_services import services
+
+        may_sign = bool(self.context.get("may_sign"))
+        user_id = self.context.get("user_id")
+        return {
+            "sign": may_sign and services.is_the_technician(obj, user_id),
+            "send_sign_link": may_sign and services.may_send_sign_link(obj, user_id),
+        }
+
+    def get_you(self, obj) -> dict:
+        return self._you(obj)
+
+    def get_history(self, obj) -> list[dict]:
+        names = _user_names(self, [entry.get("by") for entry in obj.history])
+        return [{**entry, "by_name": names.get(entry.get("by"), "")} for entry in obj.history]
+
+    def get_created_by_name(self, obj) -> str:
+        uid = obj.created_by_user_id
+        return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
+
+class PublicAppointmentReportSerializer(serializers.ModelSerializer):
+    """
+    What the SIGN LINK shows the customer (2026-12-08): the report to sign --
+    who, what, where, the lines, the photos and the technician's signature --
+    and nothing internal (no ids but the photos', no history, no territory).
+    Files through the link's own download (`files_base`).
+    """
+
+    organisation = serializers.SerializerMethodField()
+    visit = serializers.SerializerMethodField()
+    items = serializers.SerializerMethodField()
+    photos = serializers.SerializerMethodField()
+    technician_signature = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AppointmentReport
+        fields = [
+            "sr_no",
+            "organisation",
+            "visit",
+            "findings",
+            "remarks",
+            "items",
+            "photos",
+            "technician_signature",
+            "sign_token_expires_at",
+        ]
+        read_only_fields = fields
+
+    def get_organisation(self, obj) -> str:
+        return self.context["organisation_name"]
+
+    def get_visit(self, obj) -> dict:
+        a = obj.appointment
+        wo = a.work_order
+        uid = str(a.technician_user_id or "")
+        return {
+            "customer": wo.customer.name,
+            "summary": wo.summary,
+            "date": a.scheduled_date,
+            "assets": [link.asset.name for link in wo.work_order_assets.all()],
+            "address": {part: getattr(wo, part) for part in ASSET_ADDRESS_PARTS},
+            "technician": _user_names(self, [uid]).get(uid, "") if uid else "",
+        }
+
+    def get_items(self, obj) -> list[dict]:
+        return [
+            {k: v for k, v in _report_line(line).items() if k not in ("id", "product_id")}
+            for line in obj.items.all()
+        ]
+
+    def get_photos(self, obj) -> list[dict]:
+        base = self.context["files_base"]
+        return [
+            {"caption": photo.caption, "url": f"{base}/photo/{photo.id}/"}
+            for photo in obj.photos.all()
+        ]
+
+    def get_technician_signature(self, obj) -> dict | None:
+        if not obj.technician_signature:
+            return None
+        return {
+            "url": f"{self.context['files_base']}/technician-signature/",
+            "signed_at": obj.technician_signed_at,
+        }

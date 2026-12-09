@@ -20,7 +20,7 @@ from decimal import Decimal
 from django.db import models
 
 from products.dms.homes import DEALERSHIP_RECORD
-from shared.base_models import BaseModel, PeopleScopedManager, TerritoryScopedModel
+from shared.base_models import BaseModel, OwnedRecord, PeopleScopedManager, TerritoryScopedModel
 
 # ============================================================================
 # Asset -- one installed machine (Services, 2026-12-01)
@@ -37,7 +37,7 @@ class AssetStatus(models.TextChoices):
     INACTIVE = "INACTIVE", "Inactive"
 
 
-class Asset(TerritoryScopedModel):
+class Asset(TerritoryScopedModel, OwnedRecord):
     """
     AN ASSET IS ONE INSTALLED MACHINE (the owner, 2026-12-01). Its `item` says
     WHICH PRODUCT it is -- the car's model, while the asset is the car with its
@@ -177,7 +177,7 @@ class RequestStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class ServiceRequest(TerritoryScopedModel):
+class ServiceRequest(TerritoryScopedModel, OwnedRecord):
     """
     A REQUEST (Zoho FSM's first step; the owner, 2026-12-01): the customer
     asked for service. Replaces Site Services' complaints once it is in use.
@@ -311,7 +311,7 @@ class WorkOrderStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class WorkOrder(TerritoryScopedModel):
+class WorkOrder(TerritoryScopedModel, OwnedRecord):
     """
     A WORK ORDER (Zoho FSM's job; the owner, 2026-12-02): WHAT is to be done,
     for which customer, on which of their machines, and where. WHEN and WHO go
@@ -539,7 +539,7 @@ class AppointmentStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class ServiceAppointment(TerritoryScopedModel):
+class ServiceAppointment(TerritoryScopedModel, OwnedRecord):
     """
     A SERVICE APPOINTMENT (Zoho FSM's; the owner, 2026-12-03): ONE VISIT by
     one technician, on a date between two times, to do SOME OR ALL OF ONE WORK
@@ -643,18 +643,203 @@ class ServiceAppointmentLine(TerritoryScopedModel):
 
 
 # ============================================================================
+# Service reports, after Zoho FSM (the owner, 2026-12-08) -- one per appointment
+# ============================================================================
+
+
+class ReportState(models.TextChoices):
+    DRAFT = "DRAFT", "Draft"
+    SIGNED = "SIGNED", "Signed"
+
+
+class SignedVia(models.TextChoices):
+    """Where the customer signed: on the technician's device, or through a sign link."""
+
+    DEVICE = "DEVICE", "On the device"
+    LINK = "LINK", "By sign link"
+
+
+#: A report file's stored path: `<tenant>/service-reports/<report id>/<32 hex>.<ext>`
+#: -- up to about 155 characters with the longest tenant name (64). Django's
+#: default of 100 is too short: an organisation with a long name could not
+#: store a signature (found in the browser, 2026-12-08; the test tenant's name
+#: is short, so no test saw it).
+REPORT_FILE_PATH_MAX = 255
+
+
+def _report_file_path(instance, filename: str) -> str:
+    """`<tenant>/service-reports/<report id>/<random><ext>` in the PRIVATE store."""
+    from config.private_files import tenant_file_path
+
+    report_id = getattr(instance, "report_id", None) or instance.id
+    return tenant_file_path("service-reports", str(report_id), filename=filename)
+
+
+def _private_storage():
+    from config.private_files import private_storage
+
+    return private_storage()
+
+
+class AppointmentReport(TerritoryScopedModel, OwnedRecord):
+    """
+    A SERVICE REPORT (Zoho FSM's; the owner, 2026-12-08): the signed record of
+    ONE visit -- what was found, what was done, what was used -- signed by the
+    technician and the customer. Screens say "Service Report"; the model has its
+    own name because the old Site Services `ServiceReport` (on the old site and
+    visit) keeps that one.
+
+    - `sr_no` SR/<code>/<FY>/<NNNN>; ONE PER SERVICE APPOINTMENT, made from an
+      appointment IN PROGRESS, filed where the appointment lives; the customer,
+      asset, address, work order and technician are READ THROUGH the
+      appointment, never copied;
+    - findings and remarks; LINES (`AppointmentReportItem`): they start as the
+      appointment's services and the work order's parts and the technician
+      adds or deletes them. A SEPARATE RECORD (the owner's choice): the work
+      order's own lines are never changed by the report;
+    - photos (`AppointmentReportPhoto`); no readings for now (the owner);
+    - SIGNATURES, in the PRIVATE store (Q48 -- never a public address): the
+      technician's first, then the customer's name and signature, on the
+      DEVICE or through a SIGN LINK (`sign_token`, seven days, single use).
+      Changing the report clears the technician's signature and kills the link
+      -- a signature vouches for what it saw;
+    - DRAFT -> SIGNED: the customer's signature LOCKS it and COMPLETES ITS
+      APPOINTMENT (the owner: a visit must have a signed report); REOPEN, with a
+      reason, takes both back. A history.
+    """
+
+    home_follows = ("appointment",)
+
+    sr_no = models.CharField(max_length=50, unique=True)
+    appointment = models.OneToOneField(
+        "ServiceAppointment", on_delete=models.PROTECT, related_name="report"
+    )
+    findings = models.TextField(blank=True, default="")
+    remarks = models.TextField(blank=True, default="")
+    status = models.CharField(
+        max_length=10, choices=ReportState.choices, default=ReportState.DRAFT
+    )
+
+    technician_signature = models.FileField(
+        upload_to=_report_file_path,
+        storage=_private_storage,
+        max_length=REPORT_FILE_PATH_MAX,
+        blank=True,
+        default="",
+    )
+    technician_signed_at = models.DateTimeField(null=True, blank=True)
+    technician_signed_by_user_id = models.UUIDField(null=True, blank=True)
+
+    customer_name = models.CharField(max_length=255, blank=True, default="")
+    customer_signature = models.FileField(
+        upload_to=_report_file_path,
+        storage=_private_storage,
+        max_length=REPORT_FILE_PATH_MAX,
+        blank=True,
+        default="",
+    )
+    customer_signed_at = models.DateTimeField(null=True, blank=True)
+    customer_signed_via = models.CharField(
+        max_length=10, choices=SignedVia.choices, blank=True, default=""
+    )
+
+    # THE SIGN LINK: the token in it IS the credential, so it is single use,
+    # expires, and a new one kills the old one.
+    sign_token = models.UUIDField(null=True, blank=True, unique=True)
+    sign_token_expires_at = models.DateTimeField(null=True, blank=True)
+
+    history = models.JSONField(default=list, blank=True)
+
+    # SEEN LIKE ITS VISIT (the owner, 2026-12-09): a report is the record of
+    # one appointment, so its people ARE the appointment's -- who booked it and
+    # its technician, and everybody above either. Another technician at the
+    # same territory does not see it (or its photos and signatures).
+    people_fields = ("appointment__created_by_user_id", "appointment__technician_user_id")
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
+
+    class Meta:
+        indexes = [models.Index(fields=["territory_id", "status"])]
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return self.sr_no
+
+
+class AppointmentReportItem(TerritoryScopedModel):
+    """
+    One line of a service report: an item (a Service or a Part, as the item
+    says), how many, a note. No prices -- it records what was done. A line
+    copied from an old work order line with no item keeps its name.
+    """
+
+    home_follows = ("report",)
+
+    report = models.ForeignKey(
+        AppointmentReport, on_delete=models.CASCADE, related_name="items"
+    )
+    product = models.ForeignKey(
+        "dms_sales.ProductCatalog",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="appointment_report_items",
+    )
+    item_name = models.CharField(max_length=255)
+    line_type = models.CharField(max_length=10, choices=WorkOrderLineType.choices)
+    quantity = models.PositiveIntegerField(default=1)
+    description = models.CharField(max_length=500, blank=True, default="")
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.report_id} {self.item_name} x{self.quantity}"
+
+
+class AppointmentReportPhoto(TerritoryScopedModel):
+    """A photo on a service report, in the PRIVATE store (Q48)."""
+
+    home_follows = ("report",)
+
+    report = models.ForeignKey(
+        AppointmentReport, on_delete=models.CASCADE, related_name="photos"
+    )
+    file = models.FileField(
+        upload_to=_report_file_path, storage=_private_storage, max_length=REPORT_FILE_PATH_MAX
+    )
+    caption = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.report_id} photo"
+
+
+# ============================================================================
 # AMC plans -- THE CONTRACT ONLY (the owner, 2026-12-04; split 2026-12-07)
 # ============================================================================
 
 
-class AmcPlanType(BaseModel):
+class AmcPlanType(TerritoryScopedModel):
     """
     AN AMC TYPE -- THE ORGANISATION'S OWN (the owner, 2026-12-07: "what if users
     want a new type with defined clauses and documents?"), managed in DMS
-    settings -> Masters -> AMC Types. One copy per organisation, read by every
-    territory (a `BaseModel`, like the other masters).
+    settings -> Masters -> AMC Types.
 
-    - a name (unique) and a short description;
+    FILED AT A TERRITORY (the owner, 2026-12-08: "the types created by the
+    territory are shown only to its own territory"): a type made at the
+    organisation (the root) is offered everywhere; one made at a region,
+    dealership or branch is offered there and everywhere BELOW it -- never at
+    a sibling. A plan may only be on a type filed at its own territory or one
+    above it (`services._set_amc_type()`); people see the types of their area
+    and of every box above their places
+    (`resolve_territories_with_ancestors()`). The territory is fixed once made.
+
+    - a name (unique at its territory, case ignored) and a short description;
     - COVERS PARTS: what "Comprehensive" really means -- whether a visit's
       parts are part of the contract (later billing reads it);
     - CLAUSES (`AmcPlanTypeClause`, in order): COPIED onto each plan when it is
@@ -668,6 +853,8 @@ class AmcPlanType(BaseModel):
     Non-Comprehensive (does not) -- the two fixed choices this replaces.
     """
 
+    home_kinds = DEALERSHIP_RECORD
+
     name = models.CharField(max_length=100)
     description = models.CharField(max_length=255, blank=True, default="")
     covers_parts = models.BooleanField(default=True)
@@ -676,7 +863,11 @@ class AmcPlanType(BaseModel):
     class Meta:
         ordering = ["name"]
         constraints = [
-            models.UniqueConstraint(fields=["name"], name="uq_amc_plan_type_name"),
+            # Unique PER TERRITORY: North and South may each have their own
+            # "Gold" (case is ignored by the services, which say so by name).
+            models.UniqueConstraint(
+                fields=["territory_id", "name"], name="uq_amc_plan_type_territory_name"
+            ),
         ]
 
     def __str__(self) -> str:
@@ -684,7 +875,12 @@ class AmcPlanType(BaseModel):
 
 
 class AmcPlanTypeClause(BaseModel):
-    """One clause of an AMC type, in order (`position`)."""
+    """
+    One clause of an AMC type, in order (`position`). NOT territory-scoped on
+    purpose: it is only ever reached through its type, which is the gate -- a
+    territory filter here would hand a dealership a root type with its clauses
+    missing.
+    """
 
     plan_type = models.ForeignKey(
         AmcPlanType, on_delete=models.CASCADE, related_name="clauses"
@@ -701,8 +897,9 @@ class AmcPlanTypeClause(BaseModel):
 
 class AmcPlanTypeDocument(BaseModel):
     """
-    A document of an AMC type: a title and the file. NOTE (Q48, open): an
-    uploaded file can be opened by anybody who has its address today.
+    A document of an AMC type: a title and the file. Reached only through its
+    type, like the clauses. NOTE (Q48, open): an uploaded file can be opened by
+    anybody who has its address today.
     """
 
     plan_type = models.ForeignKey(
@@ -772,7 +969,7 @@ class AmcPlanStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class AmcPlan(TerritoryScopedModel):
+class AmcPlan(TerritoryScopedModel, OwnedRecord):
     """
     AN AMC PLAN = THE CONTRACT ONLY (the owner, 2026-12-04; SPLIT 2026-12-07):
     one maintenance contract with a customer, so an ASSET can say whether it is
@@ -954,6 +1151,16 @@ class MaintenanceSchedule(TerritoryScopedModel):
         max_length=10, choices=RequestPriority.choices, default=RequestPriority.MEDIUM
     )
 
+    # THE OWNER (the owner, 2026-12-08): every work order and
+    # appointment the daily run makes for this schedule is made IN THEIR NAME
+    # -- a work order is seen by its creator and everybody above them on the
+    # chart, so a work order made by "nobody" would be seen by the owner alone.
+    # The creator unless changed; somebody placed at the schedule's territory or
+    # above it (or the owner). When they leave, Edit names another and every
+    # LATER work order follows; ones already made keep theirs. A control-plane
+    # user id, as `created_by_user_id`. Nullable only for the backfill.
+    owner_user_id = models.UUIDField(null=True, blank=True)
+
     # The appointment template -- no technician.
     start_time = models.TimeField(null=True, blank=True)
     end_time = models.TimeField(null=True, blank=True)
@@ -968,6 +1175,12 @@ class MaintenanceSchedule(TerritoryScopedModel):
     cancel_reason = models.TextField(blank=True, default="")
     # WHAT HAPPENED TO IT, oldest first, as on a plan. Written only by services.
     history = models.JSONField(default=list, blank=True)
+    # MISSED VISITS SKIPPED ON PURPOSE (the owner, 2026-12-08): a visit whose
+    # date passed with nothing made is MISSED until somebody makes it late or
+    # SKIPS it with a reason -- `{"date", "reason", "by", "at"}`, oldest first.
+    # Undo skip takes an entry out again. Written only by services. Nothing is
+    # made for a skipped date, so no work order number is used up.
+    skipped_visits = models.JSONField(default=list, blank=True)
 
     class Meta:
         indexes = [

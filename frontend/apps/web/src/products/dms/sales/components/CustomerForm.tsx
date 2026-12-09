@@ -45,6 +45,7 @@ import {
   SALUTATIONS,
 } from "./customerWords";
 import styles from "../screens/CustomerForm.module.css";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 type Tab = "other" | "address" | "people";
 type AddressKind = "billing_address" | "shipping_address";
@@ -170,6 +171,7 @@ export function CustomerForm({
   /** The page's frame (back arrow, fixed footer) or a dialog's (title bar, close). */
   variant?: "page" | "dialog";
 }) {
+  const owner = useOwnerPick("sales", existing?.owner);
   const formId = variant === "dialog" ? "customer-form-dialog" : "customer-form";
   const access = useAccess();
   const allowed = access.can(existing ? "dms.customer.update" : "dms.customer.create");
@@ -257,6 +259,7 @@ export function CustomerForm({
       return;
     }
     const body: CustomerInput = {
+      ...owner.body,
       ...values,
       company_name: isBusiness ? values.company_name : "",
     };
@@ -471,6 +474,13 @@ export function CustomerForm({
             })}
           </div>,
         )}
+          <OwnerField
+            module="sales"
+            id="customer-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={existing?.owner}
+          />
       </section>
 
       <section className={page.card} aria-label="More about the customer">

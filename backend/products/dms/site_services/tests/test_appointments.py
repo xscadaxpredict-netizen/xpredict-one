@@ -19,6 +19,7 @@ import datetime
 from decimal import Decimal
 
 import pytest
+from django.core.files.base import ContentFile
 
 from conftest import TEST_TENANT_ALIAS
 from core.accounts.models import User
@@ -34,6 +35,7 @@ from core.permissions.models import AppCode, Role
 from products.dms.sales.models import ItemType, ProductCatalog, quote_today
 from products.dms.site_services import services
 from products.dms.site_services.models import (
+    AppointmentReport,
     AppointmentStatus,
     ServiceAppointment,
     WorkOrderStatus,
@@ -138,7 +140,41 @@ def _book(job, technician="tech_here", lines=("cleaning",), **overrides) -> Serv
     return services.create_appointment(**data)
 
 
+def _signature() -> ContentFile:
+    return ContentFile(b"\x89PNG\r\n\x1a\n-a-signature", name="signature.png")
+
+
 def _move(appointment, status, reason=""):
+    """
+    Move an appointment as a person would. A VISIT IS COMPLETED BY SIGNING ITS
+    SERVICE REPORT (the owner, 2026-12-08), so "complete" writes and signs the
+    report, and taking a completed one back REOPENS that report.
+    """
+    current = ServiceAppointment.all_territories.get(id=appointment.id)
+    if status == AppointmentStatus.COMPLETED:
+        report = AppointmentReport.all_territories.filter(appointment=current).first()
+        if report is None:
+            report = services.create_appointment_report(
+                appointment_id=current.id, actor_user_id=ME
+            )
+        # Only the visit's own technician signs (2026-12-09).
+        technician = current.technician_user_id
+        services.sign_as_technician(
+            report_id=report.id, actor_user_id=technician, signature=_signature()
+        )
+        services.sign_as_customer(
+            report_id=report.id,
+            actor_user_id=technician,
+            customer_name="Narang",
+            signature=_signature(),
+        )
+        return ServiceAppointment.all_territories.get(id=current.id)
+    if status == AppointmentStatus.IN_PROGRESS and current.status == AppointmentStatus.COMPLETED:
+        report = AppointmentReport.all_territories.get(appointment=current)
+        services.reopen_appointment_report(
+            report_id=report.id, actor_user_id=ME, reason=reason or "Taken back"
+        )
+        return ServiceAppointment.all_territories.get(id=current.id)
     return services.set_appointment_status(
         appointment_id=appointment.id, actor_user_id=ME, status=status, reason=reason
     )

@@ -9,9 +9,20 @@ from .views import (
     AmcTypeDocumentDetailView,
     AmcTypeDocumentListView,
     AmcTypeListView,
+    AmcTypeTerritoryChoicesView,
     AppointmentChoicesView,
     AppointmentDetailView,
     AppointmentListView,
+    AppointmentReportDetailView,
+    AppointmentReportFileView,
+    AppointmentReportItemChoicesView,
+    AppointmentReportListView,
+    AppointmentReportPdfView,
+    AppointmentReportPhotoDetailView,
+    AppointmentReportPhotoListView,
+    AppointmentReportReopenView,
+    AppointmentReportSignLinkView,
+    AppointmentReportSignView,
     AppointmentStatusView,
     AssetChoicesView,
     AssetDetailView,
@@ -23,6 +34,10 @@ from .views import (
     MaintenanceScheduleDetailView,
     MaintenanceScheduleListView,
     MaintenanceScheduleStatusView,
+    MaintenanceVisitActionView,
+    PublicAppointmentReportFileView,
+    PublicAppointmentReportSignView,
+    PublicAppointmentReportView,
     PublicServiceReportSignView,
     PublicServiceReportView,
     RequestChoicesView,
@@ -35,6 +50,7 @@ from .views import (
     ScheduleListCreateView,
     ServiceReportDetailView,
     ServiceReportListCreateView,
+    ServicesOwnerChoicesView,
     SiteListView,
     SitePeopleView,
     SiteProfileUpdateView,
@@ -51,6 +67,7 @@ from .views import (
 app_name = "dms_site_services"
 
 urlpatterns = [
+    path("owner-choices/", ServicesOwnerChoicesView.as_view(), name="owner-choices"),
     # Assets (Services -> Assets, 2026-12-01)
     path("assets/", AssetListView.as_view(), name="asset-list"),
     path("assets/choices/<str:kind>/", AssetChoicesView.as_view(), name="asset-choices"),
@@ -89,6 +106,11 @@ urlpatterns = [
     ),
     # AMC types (DMS settings -> Masters -> AMC Types, 2026-12-07)
     path("amc-types/", AmcTypeListView.as_view(), name="amc-type-list"),
+    path(
+        "amc-types/choices/territory/",
+        AmcTypeTerritoryChoicesView.as_view(),
+        name="amc-type-territory-choices",
+    ),
     path("amc-types/<uuid:pk>/", AmcTypeDetailView.as_view(), name="amc-type-detail"),
     path(
         "amc-types/<uuid:pk>/documents/",
@@ -120,6 +142,88 @@ urlpatterns = [
         "maintenance-schedules/<uuid:pk>/status/",
         MaintenanceScheduleStatusView.as_view(),
         name="maintenance-schedule-status",
+    ),
+    path(
+        "maintenance-schedules/<uuid:pk>/visits/",
+        MaintenanceVisitActionView.as_view(),
+        name="maintenance-schedule-visits",
+    ),
+    # Service reports (Services -> Service Reports, 2026-12-08); the old Site
+    # Services reports keep `service-reports/`.
+    path(
+        "appointment-reports/",
+        AppointmentReportListView.as_view(),
+        name="appointment-report-list",
+    ),
+    path(
+        "appointment-reports/choices/item/",
+        AppointmentReportItemChoicesView.as_view(),
+        name="appointment-report-item-choices",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/",
+        AppointmentReportDetailView.as_view(),
+        name="appointment-report-detail",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/photos/",
+        AppointmentReportPhotoListView.as_view(),
+        name="appointment-report-photos",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/photos/<uuid:photo_id>/",
+        AppointmentReportPhotoDetailView.as_view(),
+        name="appointment-report-photo",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/sign/",
+        AppointmentReportSignView.as_view(),
+        name="appointment-report-sign",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/sign-link/",
+        AppointmentReportSignLinkView.as_view(),
+        name="appointment-report-sign-link",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/reopen/",
+        AppointmentReportReopenView.as_view(),
+        name="appointment-report-reopen",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/pdf/",
+        AppointmentReportPdfView.as_view(),
+        name="appointment-report-pdf",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/files/photo/<uuid:photo_id>/",
+        AppointmentReportFileView.as_view(),
+        name="appointment-report-photo-file",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/files/<str:kind>/",
+        AppointmentReportFileView.as_view(),
+        name="appointment-report-file",
+    ),
+    path(
+        "public/appointment-report/<uuid:token>/",
+        PublicAppointmentReportView.as_view(),
+        name="public-appointment-report",
+    ),
+    path(
+        "public/appointment-report/<uuid:token>/sign/",
+        PublicAppointmentReportSignView.as_view(),
+        name="public-appointment-report-sign",
+    ),
+    path(
+        "public/appointment-report/<uuid:token>/files/technician-signature/",
+        PublicAppointmentReportFileView.as_view(),
+        name="public-appointment-report-signature",
+    ),
+    path(
+        "public/appointment-report/<uuid:token>/files/photo/<uuid:photo_id>/",
+        PublicAppointmentReportFileView.as_view(),
+        name="public-appointment-report-photo",
     ),
 
     # Service appointments (Services -> Service Appointments, 2026-12-03)

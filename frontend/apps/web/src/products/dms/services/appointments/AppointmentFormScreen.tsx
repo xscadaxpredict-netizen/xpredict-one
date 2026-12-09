@@ -42,6 +42,7 @@ import {
 } from "./hooks/useAppointments";
 import { appointmentBack, appointmentsPath, isOpenAppointment } from "./appointmentWords";
 import styles from "../requests/Requests.module.css";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 type Errors = Partial<
   Record<"work_order" | "when" | "services" | "form", string>
@@ -117,6 +118,7 @@ function AppointmentForm({
   onCancel: () => void;
   onSaved: (saved: Appointment) => void;
 }) {
+  const owner = useOwnerPick("site-services", existing?.owner);
   const access = useAccess();
   const closed = existing ? !isOpenAppointment(existing.status) : false;
   const allowed =
@@ -196,6 +198,7 @@ function AppointmentForm({
     if (Object.keys(found).length > 0 || !workOrder) return;
 
     const input: AppointmentInput = {
+      ...owner.body,
       technician_user_id: technicianId || null,
       line_ids: lineIds,
       scheduled_date: fields.scheduled_date,
@@ -294,6 +297,13 @@ function AppointmentForm({
               </div>
             )}
           </div>
+          <OwnerField
+            module="site-services"
+            id="sa-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={existing?.owner}
+          />
         </section>
 
         {/* ---- The visit ---- */}

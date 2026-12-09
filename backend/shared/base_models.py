@@ -170,6 +170,32 @@ class AuditMixin(models.Model):
         abstract = True
 
 
+class OwnedRecord(models.Model):
+    """
+    A RECORD'S OWNER (the owner, 2026-12-09): the person a record belongs to,
+    beside who created it. Set to the creator when the record is first saved
+    unless a form named somebody else, and changed by editing the record.
+
+    A plain UUID, as `created_by_user_id`: the User table is in the control
+    database. FOR NOW IT IS A FIELD ONLY -- it decides nothing about who sees a
+    record (the owner is to set those rules later); the people test still reads
+    each model's `people_fields`.
+
+    Listed AFTER the record's base (`class Customer(TerritoryScopedModel,
+    OwnedRecord)`), so the base's Meta and managers stay the record's.
+    """
+
+    owner_user_id = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        abstract = True
+
+    def save(self, *args, **kwargs):
+        if self.owner_user_id is None and self.created_by_user_id:
+            self.owner_user_id = self.created_by_user_id
+        super().save(*args, **kwargs)
+
+
 class BaseModel(TimestampMixin, AuditMixin, models.Model):
     """Default base for every model in the project."""
 

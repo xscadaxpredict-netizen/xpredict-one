@@ -208,6 +208,20 @@ sudo -u xpredict mkdir -p /srv/xpredict/backend/media && sudo chown xpredict:xpr
 `www-data` has to be able to read it. Group-only would give you files that
 upload fine and 403 on the way back out.
 
+**The PRIVATE folder (Q48, 2026-12-08)** -- service reports' signatures and
+photos. It sits OUTSIDE `backend/media` on purpose: `/media/` is public by
+address, and these files are handed out only after Django has checked who is
+asking. Put `PRIVATE_MEDIA_ROOT=/srv/xpredict/private_media` in `.env`, then:
+
+```bash
+sudo mkdir -p /srv/xpredict/private_media && sudo chown xpredict:www-data /srv/xpredict/private_media && sudo chmod 750 /srv/xpredict/private_media
+```
+
+`750` with the `www-data` GROUP: Nginx sends these files too (through
+`X-Accel-Redirect` to the `internal` `/_private/` location, step 13), so it must
+be able to read them -- but nobody else on the box should. The backup archives
+it as `private_media.tar.gz`.
+
 **`Applying … OK` does not mean tables were created.** Django prints it whether
 it built them or the router refused every operation. Check:
 
@@ -423,6 +437,38 @@ organisation once any exist.
 > against a bad migration and nothing else — not instance failure, not a
 > deleted volume. Shipping them to S3 is the next step and needs an IAM role
 > and a bucket decision, so it is deliberately not scripted here.
+
+## 14b. The scheduled maintenance run
+
+Once a day at **00:30 India time** a timer makes the work order and an
+unassigned appointment of every Scheduled Maintenance visit due in the next two
+days, for every organisation (the owner, 2026-12-08). Rehearse it first -- it
+makes nothing with `--plan`:
+
+```bash
+cd /srv/xpredict/backend && sudo -u xpredict .venv/bin/python manage.py make_due_maintenance --plan --settings=config.settings.prod
+```
+
+```bash
+sudo cp /srv/xpredict/deploy/xpredict-maintenance.service /srv/xpredict/deploy/xpredict-maintenance.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now xpredict-maintenance.timer
+```
+
+Check that systemd read the India time zone, and when it runs next:
+
+```bash
+systemd-analyze calendar "*-*-* 00:30:00 Asia/Kolkata" && systemctl list-timers xpredict-maintenance.timer
+```
+
+What a run made, and what it skipped and why:
+
+```bash
+journalctl -u xpredict-maintenance.service --since today
+```
+
+> **A skipped visit is not a failure** -- an item made inactive, a closed
+> territory, a responsible person who left. It is printed with the reason and
+> tried again the next day while its date is still ahead; once the date has
+> passed the schedule shows it as **Missed**.
 
 ## 15. First real use
 

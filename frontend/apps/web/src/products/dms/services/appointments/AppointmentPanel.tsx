@@ -17,6 +17,7 @@ import { formatDate, formatDateTime } from "../../shared/format/date";
 import { formatAddress } from "../../sales/components/salesWords";
 import { useShellContext } from "../../../../shell/context";
 import { workOrdersPath } from "../work-orders/workOrderWords";
+import { REPORT_STATUS_LABEL, serviceReportsPath } from "../service-reports/serviceReportWords";
 import type { Appointment } from "./api/appointments";
 import { APPOINTMENT_STATUS_LABEL, timeRange } from "./appointmentWords";
 import styles from "../requests/Requests.module.css";
@@ -110,6 +111,19 @@ function DetailsTab({ a }: { a: Appointment }) {
             {a.work_order.wo_no}
           </Link>
         </Fact>
+        <Fact label="Service report">
+          {a.report ? (
+            <>
+              <Link to={`${serviceReportsPath(membership.org_slug)}/${a.report.id}`}>
+                {a.report.sr_no}
+              </Link>{" "}
+              ({REPORT_STATUS_LABEL[a.report.status]})
+            </>
+          ) : a.status === "IN_PROGRESS" ? (
+            "Not written yet. The visit completes when it is signed."
+          ) : null}
+        </Fact>
+        <Fact label="Owner">{a.owner?.name}</Fact>
         <Fact label="Made by">
           {[a.created_by_name, formatDateTime(a.created_at)].filter(Boolean).join(", ")}
         </Fact>

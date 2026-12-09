@@ -1,6 +1,7 @@
 import { request } from "../../shared/api/request";
 
 export interface TechnoCommercialDocument {
+  owner?: { id: string; name: string } | null;
   id: string;
   title: string;
   file_url: string;

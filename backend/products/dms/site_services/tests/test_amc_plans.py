@@ -45,13 +45,27 @@ pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 D = datetime.date
 
 
-def amc_type(name: str = "Comprehensive", **fields) -> AmcPlanType:
+def dms_root():
+    """The test's one organisation's DMS root (the head office)."""
+    from core.organizations.models import Territory
+    from core.permissions.models import AppCode
+
+    roots = list(Territory.objects.filter(app_id=AppCode.DMS, is_root=True))
+    assert len(roots) == 1, "amc_type() needs exactly one organisation; pass `territory`."
+    return roots[0]
+
+
+def amc_type(name: str = "Comprehensive", territory=None, **fields) -> AmcPlanType:
     """
     One of the organisation's AMC types (2026-12-07), made if missing. Every
-    organisation starts with Comprehensive and Non-Comprehensive (`0030`).
+    organisation starts with Comprehensive and Non-Comprehensive (`0030`),
+    FILED AT THE DMS ROOT (`0032`) -- offered everywhere -- unless `territory`
+    is given (2026-12-08).
     """
-    plan_type, _ = AmcPlanType.objects.get_or_create(
-        name=name, defaults={"covers_parts": name == "Comprehensive", **fields}
+    plan_type, _ = AmcPlanType.all_territories.get_or_create(
+        territory_id=(territory or dms_root()).id,
+        name=name,
+        defaults={"covers_parts": name == "Comprehensive", **fields},
     )
     return plan_type
 

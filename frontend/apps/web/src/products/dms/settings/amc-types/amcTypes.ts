@@ -10,6 +10,13 @@
  *   POST   site-services/amc-types/<id>/documents/           upload (amc_type.update)
  *   DELETE site-services/amc-types/<id>/documents/<doc>/     remove (amc_type.update)
  *
+ *   GET    site-services/amc-types/choices/territory/       New's Territory field (amc_type.create)
+ *
+ * FILED AT A TERRITORY (the owner, 2026-12-08): a type is offered on AMC plans
+ * at its territory and every territory under it, never at a sibling. People
+ * see their area's types and those above them; they change only their area's
+ * (`editable`). The territory is chosen on New and never changes.
+ *
  * NOTE (Q48, open): an uploaded document can be opened by anybody who has its
  * address.
  */
@@ -30,6 +37,12 @@ export interface AmcTypeDocument {
 
 export interface AmcTypeRecord {
   id: string;
+  /** Where it is filed: offered there and below. */
+  territory_id: string;
+  /** The territory's name; the organisation's for the root. */
+  territory_name: string;
+  /** False for a type above this person's places: seen, not changed. */
+  editable: boolean;
   name: string;
   description: string;
   covers_parts: boolean;
@@ -43,6 +56,8 @@ export interface AmcTypeRecord {
 }
 
 export interface AmcTypeInput {
+  /** New only: where it is filed (blank: the person's own place). */
+  territory_id?: string;
   name: string;
   description: string;
   covers_parts: boolean;
@@ -54,6 +69,18 @@ const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/amc
 
 export function fetchAmcTypes(orgSlug: string): Promise<AmcTypeRecord[]> {
   return request<AmcTypeRecord[]>(`${base(orgSlug)}/`);
+}
+
+/** A place New AMC Type may file a type at, in tree order. */
+export interface AmcTypePlace {
+  id: string;
+  name: string;
+  kind: "organisation" | "region" | "dealer" | "branch" | "warehouse";
+  depth: number;
+}
+
+export function fetchAmcTypePlaces(orgSlug: string): Promise<AmcTypePlace[]> {
+  return request<AmcTypePlace[]>(`${base(orgSlug)}/choices/territory/`);
 }
 
 export function createAmcType(orgSlug: string, input: AmcTypeInput): Promise<AmcTypeRecord> {

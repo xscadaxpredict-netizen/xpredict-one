@@ -95,6 +95,7 @@ export function TechnoCommercialPanel({ doc, menu, onView, onClose }: TechnoComm
             <Fact label="File" wide>
               {doc.file_name}
             </Fact>
+            <Fact label="Owner">{doc.owner?.name}</Fact>
             <Fact label="Uploaded">{formatDate(doc.created_at)}</Fact>
             <Fact label="Last changed">{formatDate(doc.updated_at)}</Fact>
             <Fact label="Notes" wide>

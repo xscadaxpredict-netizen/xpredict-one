@@ -83,6 +83,7 @@ function sa(overrides: Partial<Appointment>): Appointment {
         reason: "Rescheduled from 03 Dec 2026 09:00-11:00.",
       },
     ],
+    report: null,
     territory_id: "t2",
     created_by_name: "Meena",
     created_at: "2026-12-01T10:00:00Z",

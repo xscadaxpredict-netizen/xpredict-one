@@ -11,6 +11,7 @@ from __future__ import annotations
 from rest_framework import serializers
 
 from core.organizations.identifiers import is_valid_gstin
+from products.dms.owners import owner_of
 
 from .. import services
 from ..models import (
@@ -155,6 +156,7 @@ class CustomerSerializer(serializers.ModelSerializer):
 class CustomerRecordSerializer(CustomerSerializer):
     """A customer on Sales -> Customers: the details, and what points at it."""
 
+    owner = serializers.SerializerMethodField()
     enquiry_count = serializers.IntegerField(read_only=True, default=0)
     # Every sales order of its enquiries, any status (2026-11-30: the panel's
     # Sales Orders tab lists them all, so the count matches it).
@@ -171,11 +173,15 @@ class CustomerRecordSerializer(CustomerSerializer):
             "enquiry_count",
             "order_count",
             "territory_name",
+            "owner",
         ]
 
     def get_territory_name(self, obj: Customer) -> str:
         names = self.context.get("territory_names", {})
         return names.get(obj.territory_id) or self.context.get("organisation_name", "")
+
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
 
 
 class ContactPickerSerializer(serializers.ModelSerializer):
@@ -228,6 +234,7 @@ class CustomerWriteSerializer(serializers.Serializer):
     as the services take them. `contact_persons`, when sent, is the whole list.
     """
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     customer_type = serializers.CharField(max_length=10, required=False)
     name = serializers.CharField(max_length=255, allow_blank=True)
     company_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
@@ -292,6 +299,7 @@ class QuotationItemReadSerializer(serializers.ModelSerializer):
 
 
 class QuotationReadSerializer(serializers.ModelSerializer):
+    owner = serializers.SerializerMethodField()
     items = QuotationItemReadSerializer(many=True)
     from_details = serializers.SerializerMethodField()
     to_details = serializers.SerializerMethodField()
@@ -363,6 +371,7 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "balance_amount",
             "payouts",
             "created_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -437,8 +446,12 @@ class QuotationReadSerializer(serializers.ModelSerializer):
     def get_amount(self, obj: Quotation) -> float:
         return float(sum((item.total_amount for item in obj.items.all()), 0))
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class EnquiryReadSerializer(serializers.ModelSerializer):
+    owner = serializers.SerializerMethodField()
     def get_confirmed_quote_id(self, obj: Enquiry) -> str | None:
         quote = obj.confirmed_quote
         return str(quote.id) if quote else None
@@ -498,8 +511,12 @@ class EnquiryReadSerializer(serializers.ModelSerializer):
             "quotes",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
+
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
 
 
 class BankAccountReadSerializer(serializers.ModelSerializer):
@@ -661,6 +678,7 @@ class ItemStatusSerializer(serializers.Serializer):
 class EnquiryCreateSerializer(serializers.Serializer):
     # The customer: picked (customer_id), or named (made if new). One of them is
     # required -- `create_enquiry()` says so. Contact details are the customer's.
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     customer_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     # One of the customer's contacts (optional; the service checks it is theirs).
     contact_id = serializers.UUIDField(required=False, allow_null=True, default=None)
@@ -682,6 +700,7 @@ class EnquiryCreateSerializer(serializers.Serializer):
 
 class EnquiryUpdateSerializer(serializers.Serializer):
     # Re-point to another customer; its name comes with it.
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     customer_id = serializers.UUIDField(required=False, allow_null=True)
     # The enquiry's contact; null clears it.
     contact_id = serializers.UUIDField(required=False, allow_null=True)
@@ -724,6 +743,7 @@ class QuotationItemCreateSerializer(serializers.Serializer):
 
 
 class QuotationCreateSerializer(serializers.Serializer):
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     title = serializers.CharField(max_length=255)
     # A QUOTE WITH NO ENQUIRY (2026-12-02): who it is for, and the reference
     # typed on it. Ignored on a quote made from an enquiry, which takes the
@@ -772,6 +792,7 @@ class QuotationCreateSerializer(serializers.Serializer):
 
 
 class TechnoCommercialDocumentReadSerializer(serializers.ModelSerializer):
+    owner = serializers.SerializerMethodField()
     file_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -792,6 +813,7 @@ class TechnoCommercialDocumentReadSerializer(serializers.ModelSerializer):
             "updated_by_user_id",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -800,8 +822,12 @@ class TechnoCommercialDocumentReadSerializer(serializers.ModelSerializer):
             return obj.file.url
         return ""
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class TechnoCommercialDocumentWriteSerializer(serializers.Serializer):
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     title = serializers.CharField(max_length=255)
     file = serializers.FileField(required=False)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
@@ -872,6 +898,7 @@ class SalesOrderItemReadSerializer(serializers.ModelSerializer):
 
 
 class SalesOrderReadSerializer(serializers.ModelSerializer):
+    owner = serializers.SerializerMethodField()
     items = SalesOrderItemReadSerializer(many=True)
     amount = serializers.SerializerMethodField()
     type = serializers.CharField(source="order_type")
@@ -941,6 +968,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "invoice",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -985,10 +1013,14 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             return None
         return site.site_name or site.address or site.oc_number
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class SalesOrderWriteSerializer(serializers.Serializer):
     """Edit a draft order. Every field optional: only what is sent changes."""
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     order_date = serializers.DateField(required=False)
     expected_date = serializers.DateField(required=False, allow_null=True)
     customer_name = serializers.CharField(max_length=255, required=False, allow_blank=True)

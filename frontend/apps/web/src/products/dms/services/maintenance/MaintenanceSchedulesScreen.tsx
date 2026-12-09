@@ -42,6 +42,7 @@ import {
   hasMadeVisits,
   maintenanceFormPath,
   maintenancePath,
+  todayIso,
   shownState,
   stoppedWhy,
 } from "./maintenanceWords";
@@ -64,13 +65,6 @@ const FILTER_WORD: Record<Filter, string> = {
   CANCELLED: "cancelled scheduled maintenance",
   all: "scheduled maintenance",
 };
-
-/** Today as `YYYY-MM-DD`, the person's own day. */
-function todayIso(): string {
-  const d = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
 
 /** `YYYY-MM-DD` plus some days. */
 function plusDays(iso: string, days: number): string {

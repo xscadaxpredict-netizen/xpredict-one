@@ -154,6 +154,7 @@ function DetailsTab({ req }: { req: WorkOrder }) {
               ? PREFERRED_TIME_LABEL[req.preferred_time]
               : null}
         </Fact>
+        <Fact label="Owner">{req.owner?.name}</Fact>
         <Fact label="Made by">
           {[req.created_by_name, formatDateTime(req.created_at)].filter(Boolean).join(", ")}
         </Fact>

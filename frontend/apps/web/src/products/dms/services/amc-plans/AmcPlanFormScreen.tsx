@@ -47,6 +47,7 @@ import {
   amcPlansPath,
   tenureEnd,
 } from "./amcPlanWords";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 type Errors = Partial<Record<"customer" | "assets" | "type" | "period" | "form", string>>;
 
@@ -100,6 +101,7 @@ function AmcPlanForm({
   onCancel: () => void;
   onSaved: (saved: AmcPlan) => void;
 }) {
+  const owner = useOwnerPick("site-services", existing?.owner);
   const access = useAccess();
   const cancelled = existing?.status === "CANCELLED";
   const allowed =
@@ -113,9 +115,10 @@ function AmcPlanForm({
   const { data: assetChoices } = useAmcAssetChoices(customer?.id ?? null);
 
   const [assetIds, setAssetIds] = useState<string[]>(existing?.assets.map((a) => a.id) ?? []);
-  // THE ORGANISATION'S OWN TYPES (2026-12-07): the active ones, plus the plan's
-  // own if it has since been made inactive (a plan may keep it).
-  const { data: typeChoices } = useAmcTypeChoices();
+  // THE ORGANISATION'S OWN TYPES (2026-12-07): the active ones filed at the
+  // plan's territory or above it (2026-12-08), plus the plan's own if it has
+  // since been made inactive (a plan may keep it).
+  const { data: typeChoices } = useAmcTypeChoices(existing?.id ?? null);
   const types = useMemo(() => {
     const offered = typeChoices ?? [];
     const own = existing?.plan_type;
@@ -182,6 +185,7 @@ function AmcPlanForm({
 
     // The customer is fixed once made: only a new plan sends it.
     const input: Omit<AmcPlanInput, "customer_id"> = {
+      ...owner.body,
       asset_ids: assetIds,
       plan_type_id: planTypeId,
       clauses: clauses.map((clause) => clause.trim()).filter(Boolean),
@@ -301,6 +305,13 @@ function AmcPlanForm({
               {fieldError("assets")}
             </div>
           </div>
+          <OwnerField
+            module="site-services"
+            id="amc-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={existing?.owner}
+          />
         </section>
 
         {/* ---- The contract ---- */}
