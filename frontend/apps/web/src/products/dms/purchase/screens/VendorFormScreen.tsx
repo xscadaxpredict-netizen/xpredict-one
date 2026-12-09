@@ -1,0 +1,33 @@
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+
+import { useShellContext } from "../../../../shell/context";
+import { safeBack } from "../../sales/quoteFormPath";
+import { useVendor } from "../hooks/usePurchase";
+import { VendorForm } from "../components/VendorForm";
+
+export function VendorFormScreen() {
+  const { membership } = useShellContext();
+  const { vendorId } = useParams<{ vendorId: string }>();
+  const [search] = useSearchParams();
+  const navigate = useNavigate();
+  const vendorsPath = `/${membership.org_slug}/dms/purchase/vendors`;
+  const back = search.get("back")
+    ? safeBack(search.get("back"), membership.org_slug)
+    : vendorsPath;
+
+  const { data: existing, isPending } = useVendor(vendorId);
+
+  if (vendorId && isPending) {
+    return null;
+  }
+
+  return (
+    <VendorForm
+      key={existing?.id ?? "new"}
+      variant="page"
+      existing={existing}
+      onCancel={() => void navigate(back)}
+      onSaved={(saved) => void navigate(`${vendorsPath}/${saved.id}`)}
+    />
+  );
+}

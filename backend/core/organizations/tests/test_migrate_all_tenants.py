@@ -126,7 +126,7 @@ class TestNowThatTenantAppsHaveMigrations:
 
         assert "5 tenant app(s) with migrations" in output
         for label in (
-            "dms_ecommerce",
+            "dms_purchase",
             "dms_sales",
             "dms_site_services",
             "dms_tech_support",

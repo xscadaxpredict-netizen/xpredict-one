@@ -13,6 +13,8 @@ import { InvoicesScreen } from "./screens/InvoicesScreen";
 import { InvoiceFormScreen } from "./screens/InvoiceFormScreen";
 import { PaymentsScreen } from "./screens/PaymentsScreen";
 import { PaymentFormScreen } from "./screens/PaymentFormScreen";
+import { PackagesScreen } from "./screens/PackagesScreen";
+import { PackageFormScreen } from "./screens/PackageFormScreen";
 import { QuotationsScreen } from "./screens/QuotationsScreen";
 import { QuoteFormScreen } from "./screens/QuoteFormScreen";
 import { TechnoCommercialScreen } from "./screens/TechnoCommercialScreen";
@@ -60,6 +62,9 @@ const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
   { path: "payments", section: "invoice", element: <PaymentsScreen /> },
   { path: "payments/new", section: "invoice", element: <PaymentFormScreen /> },
   { path: "payments/:paymentId", section: "invoice", element: <PaymentsScreen /> },
+  { path: "packages", section: "order", element: <PackagesScreen /> },
+  { path: "packages/new", section: "order", element: <PackageFormScreen /> },
+  { path: "packages/:packageId", section: "order", element: <PackagesScreen /> },
   { path: "techno-commercial", section: "techno_commercial", element: <TechnoCommercialScreen /> },
   {
     path: "techno-commercial/:documentId",

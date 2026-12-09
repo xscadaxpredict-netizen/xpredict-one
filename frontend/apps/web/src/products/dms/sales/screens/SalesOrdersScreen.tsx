@@ -117,6 +117,20 @@ export function SalesOrdersScreen() {
       label={`More actions for ${order.order_no}`}
       items={[
         { label: "View document", onSelect: () => setViewing(order) },
+        ...(order.packing_status &&
+        order.packing_status !== "NOT_APPLICABLE" &&
+        order.packing_status !== "PACKED"
+          ? [
+              {
+                label: "Convert to package",
+                disabled: !access.can("dms.order.confirm"),
+                onSelect: () =>
+                  void navigate(
+                    `/${membership.org_slug}/dms/sales/packages/new?order=${order.id}&back=${encodeURIComponent(pathname)}`,
+                  ),
+              },
+            ]
+          : []),
         ...(order.status === "DRAFT"
           ? [
               {

@@ -32,6 +32,10 @@ from .views import (
     ItemListCreateView,
     ItemStatusView,
     OpenInvoicesView,
+    PackableOrdersView,
+    PackageDetailView,
+    PackageListView,
+    PackageVoidView,
     PaymentAttachmentCreateView,
     PaymentDetailView,
     PaymentListView,
@@ -156,6 +160,11 @@ urlpatterns = [
     ),
     # Sales Orders
     path("sales-orders/", SalesOrderListView.as_view(), name="sales-order-list"),
+    path("sales-orders/packable/", PackableOrdersView.as_view(), name="sales-order-packable"),
+    # Packaging
+    path("packages/", PackageListView.as_view(), name="package-list"),
+    path("packages/<uuid:package_id>/", PackageDetailView.as_view(), name="package-detail"),
+    path("packages/<uuid:package_id>/void/", PackageVoidView.as_view(), name="package-void"),
     path(
         "sales-orders/<uuid:order_id>/",
         SalesOrderDetailView.as_view(),

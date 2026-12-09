@@ -10,6 +10,8 @@ import type {
   Enquiry,
   EnquiryStatus,
   InvoiceStatus,
+  PackageStatus,
+  PackingStatus,
   PaymentMode,
   PaymentStatus,
   DepositKind,
@@ -77,6 +79,18 @@ export const DEPOSIT_KIND_LABEL: Record<DepositKind, string> = {
   BANK: "Bank account",
   CASH: "Cash in hand",
   UNDEPOSITED_FUNDS: "Undeposited funds",
+};
+
+export const PACKAGE_STATUS_LABEL: Record<PackageStatus, string> = {
+  PACKED: "Packed",
+  VOID: "Void",
+};
+
+export const PACKING_STATUS_LABEL: Record<PackingStatus, string> = {
+  NOT_APPLICABLE: "—",
+  NOT_PACKED: "Not packed",
+  PARTIALLY_PACKED: "Partially packed",
+  PACKED: "Packed",
 };
 
 /** Exact rupees and paise for tax documents: ₹1,25,000.50 (never rounded away). */

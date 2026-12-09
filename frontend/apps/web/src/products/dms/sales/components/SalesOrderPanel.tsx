@@ -13,7 +13,7 @@ import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { SalesOrder } from "../api/types";
 import { useSalesOrder } from "../hooks/useSalesOrders";
-import { ORDER_STATUS_LABEL, QUOTE_TYPE_LABEL, longDate, money } from "./salesWords";
+import { ORDER_STATUS_LABEL, PACKING_STATUS_LABEL, QUOTE_TYPE_LABEL, longDate, money } from "./salesWords";
 import styles from "../screens/Sales.module.css";
 
 type Tab = "details" | "items" | "history";
@@ -129,6 +129,13 @@ function DetailsTab({ order }: { order: SalesOrder }) {
             ? "Not invoiced yet"
             : ""}
       </Fact>
+      {order.packing_status && order.packing_status !== "NOT_APPLICABLE" && (
+        <Fact label="Packaging">
+          <span className={styles.status} data-status={order.packing_status}>
+            {PACKING_STATUS_LABEL[order.packing_status]}
+          </span>
+        </Fact>
+      )}
       {order.quote_no ? (
         <>
           <Fact label="Quote">{`${order.quote_no} · ${order.quote_title ?? ""}`}</Fact>

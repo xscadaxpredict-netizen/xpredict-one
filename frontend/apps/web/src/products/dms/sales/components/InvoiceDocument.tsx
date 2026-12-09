@@ -35,8 +35,9 @@ export function InvoiceDocument({ invoice, onClose }: InvoiceDocumentProps) {
       className={styles.dialog}
       onClose={onClose}
       aria-label={invoice ? `Invoice ${invoice.invoice_no}` : "Invoice"}
+      data-print-document={invoice ? "" : undefined}
     >
-      <div className={styles.toolbar}>
+      <div className={styles.toolbar} data-print-hide>
         <button type="button" className={styles.primary} onClick={() => window.print()}>
           Print / Save as PDF
         </button>

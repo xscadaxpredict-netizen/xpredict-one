@@ -26,6 +26,7 @@ from .serializers import (
     BankAccountReadSerializer,
     BankAccountWriteSerializer,
     ContactPickerSerializer,
+    CreatePackageSerializer,
     CustomerRecordSerializer,
     CustomerSerializer,
     CustomerWriteSerializer,
@@ -38,6 +39,8 @@ from .serializers import (
     ItemReadSerializer,
     ItemStatusSerializer,
     ItemWriteSerializer,
+    PackableOrderSerializer,
+    PackageReadSerializer,
     PaymentAttachmentReadSerializer,
     PaymentReceivedReadSerializer,
     ProductPresetReadSerializer,
@@ -1229,3 +1232,68 @@ class SalesOwnerChoicesView(TenantAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         return Response(owner_choices(self.organization))
+
+
+def _get_package_or_404(package_id: str):
+    package = selectors.get_package(package_id=package_id)
+    if not package:
+        raise NotFound("Package not found.")
+    return package
+
+
+class PackableOrdersView(TenantAPIView):
+    """Non-AMC won sales orders with remaining quantities to pack."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        orders = selectors.list_packable_orders(
+            customer_id=request.query_params.get("customer_id") or None,
+        )
+        return Response(PackableOrderSerializer(orders, many=True).data)
+
+
+class PackageListView(TenantAPIView):
+    """Sales -> Packaging; POST creates a new package slip from a sales order."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.confirm"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(PackageReadSerializer(selectors.list_packages(), many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = CreatePackageSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        package = services.create_package(
+            actor_user_id=request.user.id,
+            **payload.validated_data,
+        )
+        fresh = selectors.get_package(package_id=package.id) or package
+        return Response(PackageReadSerializer(fresh).data, status=status.HTTP_201_CREATED)
+
+
+class PackageDetailView(TenantAPIView):
+    """One package slip."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+
+    def get(self, request: Request, org_slug: str, package_id: str) -> Response:
+        package = _get_package_or_404(package_id)
+        return Response(PackageReadSerializer(package).data)
+
+
+class PackageVoidView(TenantAPIView):
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
+
+    def post(self, request: Request, org_slug: str, package_id: str) -> Response:
+        _get_package_or_404(package_id)
+        payload = ReasonSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.void_package(
+            package_id=package_id,
+            actor_user_id=request.user.id,
+            reason=payload.validated_data["reason"],
+        )
+        fresh = _get_package_or_404(package_id)
+        return Response(PackageReadSerializer(fresh).data)

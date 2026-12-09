@@ -538,6 +538,7 @@ export interface SalesOrder {
   void_reason: string;
   /** Its draft or issued invoice (one per order), if any. */
   invoice: { id: string; invoice_no: string; status: InvoiceStatus } | null;
+  packing_status?: PackingStatus;
   created_at: string;
   updated_at: string;
   /** On the detail read only. */
@@ -801,4 +802,74 @@ export interface RecordPaymentPayload {
   allocations: Array<{ invoice_id: string; amount: string | number }>;
   notes?: string;
   attachments?: File[];
+}
+
+export type PackageStatus = "PACKED" | "VOID";
+export type PackingStatus = "NOT_APPLICABLE" | "NOT_PACKED" | "PARTIALLY_PACKED" | "PACKED";
+
+export interface PackableOrderLine {
+  order_item_id: string;
+  description: string;
+  hsn_code: string;
+  unit: string;
+  ordered_qty: number;
+  packed_qty: number;
+  remaining_qty: number;
+}
+
+export interface PackableOrder {
+  id: string;
+  order_no: string;
+  order_date: string;
+  status: SalesOrderStatus;
+  customer_id: string | null;
+  customer_name: string;
+  contact_person: string;
+  phone: string;
+  shipping_address: string;
+  billing_address: string;
+  lines: PackableOrderLine[];
+}
+
+export interface PackageItem {
+  id: string;
+  order_item_id: string;
+  description: string;
+  hsn_code: string;
+  unit: string;
+  quantity: number;
+}
+
+export interface PackageRecord {
+  id: string;
+  package_no: string;
+  status: PackageStatus;
+  sales_order_id: string;
+  order_no: string;
+  order_date: string;
+  customer_id: string;
+  customer_name: string;
+  contact_person: string;
+  phone: string;
+  from_company_name: string;
+  from_address: string;
+  from_phone: string;
+  package_date: string;
+  shipping_address: string;
+  notes: string;
+  items: PackageItem[];
+  total_quantity: number;
+  packed_at: string | null;
+  voided_at: string | null;
+  void_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreatePackagePayload {
+  order_id: string;
+  package_date?: string;
+  shipping_address?: string;
+  notes?: string;
+  lines: Array<{ order_item_id: string; quantity: number }>;
 }

@@ -3,7 +3,6 @@ import { useSearchParams } from "react-router-dom";
 import { useAccess } from "../../../shell/access";
 import { SalesDashboardScreen } from "../sales/screens/SalesDashboardScreen";
 import { SiteServicesDashboardScreen } from "../site-services/screens/SiteServicesDashboardScreen";
-import { EcommerceDashboardScreen } from "../ecommerce/screens/EcommerceDashboardScreen";
 import styles from "./ConsolidatedDashboard.module.css";
 
 /**
@@ -34,7 +33,6 @@ interface PanelConfig {
 const PANELS: PanelConfig[] = [
   { view: "sales", module: "sales", label: "Sales", Panel: SalesDashboardScreen },
   { view: "service", module: "service", label: "Site Services", Panel: SiteServicesDashboardScreen },
-  { view: "ecommerce", module: "ecommerce", label: "E-Commerce", Panel: EcommerceDashboardScreen },
 ];
 
 const ALL = "all";

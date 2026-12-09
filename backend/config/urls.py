@@ -32,11 +32,11 @@ urlpatterns = [
     path("api/v1/orgs/<slug:org_slug>/", include("core.organizations.api.urls")),
     # DMS product routes (organization-scoped).
     path("api/v1/orgs/<str:org_slug>/dms/sales/", include("products.dms.sales.api.urls")),
+    path("api/v1/orgs/<str:org_slug>/dms/purchase/", include("products.dms.purchase.api.urls")),
     path(
         "api/v1/orgs/<str:org_slug>/dms/site-services/",
         include("products.dms.site_services.api.urls"),
     ),
-    path("api/v1/orgs/<str:org_slug>/dms/ecommerce/", include("products.dms.ecommerce.api.urls")),
     path(
         "api/v1/orgs/<str:org_slug>/dms/tech-support/",
         include("products.dms.tech_support.api.urls"),

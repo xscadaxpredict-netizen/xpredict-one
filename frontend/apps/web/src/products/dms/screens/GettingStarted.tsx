@@ -3,7 +3,6 @@ import {
   TrendingUp,
   Wrench,
   Headphones,
-  ShoppingCart,
   Calculator,
   ArrowRight,
   Layers,
@@ -70,34 +69,17 @@ export function GettingStarted() {
     {
       id: "tech-support",
       module: "tech-support",
-      title: "Installation & Tech Support",
+      title: "Tech Support & Help",
       description:
-        "Field enablement resources: interactive equipment manuals, instructional video library, on-demand callback requests, and support tickets.",
+        "Field enablement resources: interactive equipment manuals, instructional video library, and on-demand callback requests.",
       icon: Headphones,
       iconBg: "linear-gradient(135deg, #7c3aed, #6d28d9)",
-      primaryPath: `${basePath}/tech-support/manuals`,
-      primaryActionLabel: "View Support & Manuals",
+      primaryPath: `${basePath}/tech-support/calls`,
+      primaryActionLabel: "View Support & Help",
       screens: [
+        { label: "Request for Call", path: `${basePath}/tech-support/calls` },
         { label: "User Manuals", path: `${basePath}/tech-support/manuals` },
         { label: "Machine Videos", path: `${basePath}/tech-support/videos` },
-        { label: "Request for Call", path: `${basePath}/tech-support/calls` },
-        { label: "Raise Ticket", path: `${basePath}/tech-support/tickets` },
-      ],
-    },
-    {
-      id: "ecommerce",
-      module: "ecommerce",
-      title: "E-Commerce & Spare Parts",
-      description:
-        "Direct procurement store for OEM spare parts, consumable supplies, accessories, and automated order fulfillment tracking.",
-      icon: ShoppingCart,
-      iconBg: "linear-gradient(135deg, #d97706, #b45309)",
-      primaryPath: `${basePath}/ecommerce/catalog`,
-      primaryActionLabel: "Go to Parts Store",
-      screens: [
-        { label: "Store Dashboard", path: `${basePath}/dashboard?view=ecommerce` },
-        { label: "Store Catalog", path: `${basePath}/ecommerce/catalog` },
-        { label: "My Orders", path: `${basePath}/ecommerce/orders` },
       ],
     },
     {

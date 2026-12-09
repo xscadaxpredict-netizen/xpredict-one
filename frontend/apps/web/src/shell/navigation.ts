@@ -239,10 +239,18 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Enquiries", path: "sales/enquiries", icon: "users", section: "enquiry", search: "enquiries" },
           { label: "Quotations", path: "sales/quotations", icon: "file-text", section: "quotation", search: "quotations" },
           { label: "Sales Orders", path: "sales/orders", icon: "clipboard-check", section: "order", search: "sales orders" },
+          { label: "Packaging", path: "sales/packages", icon: "package", section: "order", search: "packaging" },
           { label: "Invoices", path: "sales/invoices", icon: "file-text", section: "invoice", search: "invoices" },
           { label: "Payments Received", path: "sales/payments", icon: "file-text", section: "invoice", search: "payments" },
           { label: "Techno-Commercial", path: "sales/techno-commercial", icon: "file-text", section: "techno_commercial", search: "documents" },
           { label: "Commissions", path: "sales/commissions", icon: "percent", section: "commission" },
+        ],
+      },
+      {
+        label: "Purchase",
+        icon: "store",
+        items: [
+          { label: "Purchase Orders", path: "purchase/orders", icon: "file-text", section: "order", search: "purchase orders" },
         ],
       },
       // SERVICES (the owner, 2026-12-01): rebuilt after Zoho FSM, starting from
@@ -279,24 +287,36 @@ export const APP_CATALOG: AppDefinition[] = [
       },
 
       {
-        label: "Installation & Tech Support",
-        icon: "headset",
+        label: "Installation & Commissioning",
+        icon: "wrench",
         items: [
-          { label: "User Manuals", path: "tech-support/manuals", icon: "book-open", module: "tech-support" },
-          { label: "Machine Videos", path: "tech-support/videos", icon: "video", module: "tech-support" },
-          { label: "Request for Call", path: "tech-support/calls", icon: "phone-call", module: "tech-support" },
-          { label: "Raise Ticket", path: "tech-support/tickets", icon: "alert-circle", module: "tech-support" },
+          {
+            label: "Commissioning Documents",
+            path: "installation/commissioning-documents",
+            icon: "file-text",
+            section: "asset",
+            search: "commissioning documents",
+          },
         ],
       },
 
       {
-        label: "E-Commerce",
-        icon: "store",
+        label: "Tech Support",
+        icon: "headset",
         items: [
-          { label: "Store Catalog", path: "ecommerce/catalog", icon: "store", module: "ecommerce" },
-          { label: "My Orders", path: "ecommerce/orders", icon: "package", module: "ecommerce" },
+          { label: "Request for Call", path: "tech-support/calls", icon: "phone-call", module: "tech-support" },
         ],
       },
+
+      {
+        label: "Help",
+        icon: "book-open",
+        items: [
+          { label: "User Manuals", path: "tech-support/manuals", icon: "book-open", module: "tech-support" },
+          { label: "Machine Videos", path: "tech-support/videos", icon: "video", module: "tech-support" },
+        ],
+      },
+
       {
         label: "Tools",
         icon: "calculator",
@@ -365,9 +385,6 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Bank Accounts", path: "bank-accounts", icon: "card", module: null, search: "bank accounts" },
           // The organisation's own AMC types, with clauses and documents (2026-12-07).
           { label: "AMC Types", path: "amc-types", icon: "shield-check", module: null, search: "AMC types" },
-          { label: "User Manuals", path: "user-manuals", icon: "book-open", module: null, search: "manuals" },
-          { label: "Machine Videos", path: "machine-videos", icon: "video", module: null, search: "videos" },
-          { label: "Marketing Kit", path: "marketing-kit", icon: "tag", module: null, search: "materials" },
           { label: "Calculator Constants", path: "calculator-constants", icon: "calculator", module: null },
         ],
       },
@@ -588,7 +605,9 @@ export function visibleApps(membership: Membership): LauncherApp[] {
  * drawing is decided, and not there (C78).
  */
 export function launcherApps(membership: Membership): LauncherApp[] {
-  return visibleApps(membership).filter((app) => app.definition.kind === "product");
+  return visibleApps(membership).filter(
+    (app) => app.definition.kind === "product" && app.definition.key !== "crm",
+  );
 }
 
 /**

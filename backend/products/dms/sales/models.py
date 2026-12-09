@@ -1800,3 +1800,89 @@ class PaymentAttachment(TerritoryScopedModel):
 
     def __str__(self) -> str:
         return self.file_name or str(self.id)
+
+
+# ============================================================================
+# Packaging (package slips created from non-AMC won sales orders)
+# ============================================================================
+
+
+class PackageStatus(models.TextChoices):
+    """Packed -> Void (Shipped / Delivered will be added with Shipments)."""
+
+    PACKED = "PACKED", "Packed"
+    VOID = "VOID", "Void"
+
+
+class Package(TerritoryScopedModel):
+    """
+    A physical package slip (`PKG/<CODE>/<FY4>/<NNNN>`) created from a won
+    non-AMC SalesOrder. Supports partial packing across multiple packages.
+    """
+
+    home_follows = ("sales_order",)
+
+    sales_order = models.ForeignKey(
+        SalesOrder, on_delete=models.PROTECT, related_name="packages"
+    )
+    customer = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, related_name="packages"
+    )
+    package_no = models.CharField(max_length=32)
+    status = models.CharField(
+        max_length=20, choices=PackageStatus.choices, default=PackageStatus.PACKED
+    )
+    package_date = models.DateField(default=timezone.localdate)
+    shipping_address = models.TextField(blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+
+    packed_at = models.DateTimeField(null=True, blank=True)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    void_reason = models.TextField(blank=True, default="")
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "-package_date", "-created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["package_no"], name="uq_package_no"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.package_no} ({self.status})"
+
+
+class PackageItem(TerritoryScopedModel):
+    """A packed line item referencing its SalesOrderItem and packed quantity."""
+
+    home_follows = ("package",)
+
+    package = models.ForeignKey(Package, on_delete=models.CASCADE, related_name="items")
+    order_item = models.ForeignKey(
+        SalesOrderItem, on_delete=models.PROTECT, related_name="package_items"
+    )
+    description = models.CharField(max_length=500)
+    hsn_code = models.CharField(max_length=20, blank=True, default="")
+    unit = models.CharField(max_length=20, blank=True, default="")
+    quantity = models.PositiveIntegerField()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "package_id"]),
+            models.Index(fields=["territory_id", "order_item_id"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["package", "order_item"],
+                name="uq_package_item_package_order_item",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="package_item_quantity_positive",
+            ),
+        ]
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.description} x{self.quantity}"

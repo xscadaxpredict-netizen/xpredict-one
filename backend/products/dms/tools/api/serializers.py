@@ -39,6 +39,7 @@ class ECDosingCalculationSerializer(serializers.ModelSerializer):
     # `territory_id` on this branch (merge, 2026-11-23).
     unit_id = serializers.UUIDField(source="territory_id", read_only=True, allow_null=True)
     site_name = serializers.SerializerMethodField()
+    asset_name = serializers.SerializerMethodField()
 
     class Meta:
         model = ECDosingCalculation
@@ -46,6 +47,8 @@ class ECDosingCalculationSerializer(serializers.ModelSerializer):
             "id",
             "unit_id",
             "site",
+            "asset",
+            "asset_name",
             "site_name",
             "title",
             "calculation_mode",
@@ -64,9 +67,16 @@ class ECDosingCalculationSerializer(serializers.ModelSerializer):
     def get_site_name(self, obj: ECDosingCalculation) -> str:
         if obj.site_name:
             return obj.site_name
+        if obj.asset:
+            return obj.asset.name
         if obj.site:
             return obj.site.site_name or (obj.site.customer.name if obj.site.customer else "")
         return ""
+
+    def get_asset_name(self, obj: ECDosingCalculation) -> str:
+        if obj.asset:
+            return obj.asset.name
+        return self.get_site_name(obj)
 
 
 class FeasibilityAttachmentSerializer(serializers.ModelSerializer):
@@ -108,6 +118,7 @@ class FeasibilityReportSerializer(serializers.ModelSerializer):
     # THE API KEEPS `unit_id` (the browser reads it); the column is
     # `territory_id` on this branch (merge, 2026-11-23).
     unit_id = serializers.UUIDField(source="territory_id", read_only=True, allow_null=True)
+    asset_name = serializers.SerializerMethodField()
     attachments = FeasibilityAttachmentSerializer(many=True, read_only=True)
     items = FeasibilityLineItemSerializer(many=True, required=False)
 
@@ -117,6 +128,8 @@ class FeasibilityReportSerializer(serializers.ModelSerializer):
             "id",
             "proposal_number",
             "site",
+            "asset",
+            "asset_name",
             "unit_id",
             "site_name",
             "site_location",
@@ -146,4 +159,9 @@ class FeasibilityReportSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "calculated_specs", "created_at", "updated_at"]
+
+    def get_asset_name(self, obj: FeasibilityReport) -> str:
+        if obj.asset:
+            return obj.asset.name
+        return obj.site_name or ""
 

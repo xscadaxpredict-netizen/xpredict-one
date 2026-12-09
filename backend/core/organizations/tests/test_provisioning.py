@@ -342,7 +342,7 @@ class TestWhatGetsMigratedIntoATenant:
             "audit",
             "contacts",
             "crm",
-            "dms_ecommerce",
+            "dms_purchase",
             "dms_sales",
             "dms_site_services",
             "dms_tech_support",

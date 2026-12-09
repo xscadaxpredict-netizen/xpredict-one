@@ -141,3 +141,37 @@ class PaymentCodeNotThreeError(ConflictError):
                 "Territory Management, then try again."
             )
         )
+
+
+class OrderNotPackableError(ConflictError):
+    """Raised when trying to pack an AMC, draft, or void sales order."""
+
+    code = "order_not_packable"
+
+
+class InvalidPackageQuantityError(InvalidInputError):
+    """Raised when packed quantities are missing, non-positive, or exceed remaining."""
+
+    code = "invalid_package_quantity"
+
+
+class PackageAlreadyVoidError(ConflictError):
+    """Raised when trying to void a package that is already void."""
+
+    code = "package_already_void"
+    message = "This package is already void."
+
+
+class PackageCodeNotThreeError(ConflictError):
+    """Raised when numbering a package at a territory whose code is not 3 chars."""
+
+    code = "territory_code_not_three"
+
+    def __init__(self, name: str, code: str) -> None:
+        super().__init__(
+            message=(
+                f"“{name}” has the code {code!r}, and a package number needs exactly 3 "
+                "letters or digits (PKG/DLM/2627/0001). Change its code in DMS settings → "
+                "Territory Management, then try again."
+            )
+        )

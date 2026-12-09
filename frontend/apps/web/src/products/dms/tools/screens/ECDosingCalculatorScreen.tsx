@@ -12,8 +12,12 @@ import {
   XIcon,
   LayersIcon,
 } from "lucide-react";
+import { formPageStyles as page } from "@xpredict/ui";
 import { useTools } from "../api/tools";
-import { useSites } from "../../site-services/hooks/useSiteServices";
+import { useAssets } from "../../services/assets/hooks/useAssets";
+import type { Asset } from "../../services/assets/api/assets";
+import { SearchPicker } from "../../sales/components/SearchPicker";
+import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
   DEFAULT_MACHINES,
   DEFAULT_METALS,
@@ -27,7 +31,7 @@ import {
   checkVoltageFeasibility,
 } from "../api/ecDosingMath";
 import styles from "./ECDosingCalculatorScreen.module.css";
-import tabStyles from "../../shared/components/TabBar.module.css";
+import tabTheme from "../../sales/screens/CustomerForm.module.css";
 
 export function ECDosingCalculatorScreen() {
   const { orgSlug } = useParams<{ orgSlug: string }>();
@@ -39,12 +43,12 @@ export function ECDosingCalculatorScreen() {
     deleteEcCalculation,
   } = useTools(orgSlug || "");
 
-  const { data: sites = [] } = useSites();
+  const { data: assets = [] } = useAssets();
+  const pageQuery = usePageSearch((state) => state.query);
 
-  // Target Site selection
-  const [selectedSiteId, setSelectedSiteId] = useState<string>("");
+  // Target Asset selection
+  const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
   const [siteName, setSiteName] = useState<string>("");
-  const [isCustomSite, setIsCustomSite] = useState<boolean>(false);
 
   // Master Constants (from server or fallback defaults)
   const machines = useMemo(() => {
@@ -208,24 +212,6 @@ export function ECDosingCalculatorScreen() {
     activeMachine,
   ]);
 
-  const handleSiteSelect = (val: string) => {
-    if (val === "__custom__") {
-      setIsCustomSite(true);
-      setSelectedSiteId("");
-    } else if (val) {
-      setIsCustomSite(false);
-      setSelectedSiteId(val);
-      const matched = sites.find((s) => s.id === val);
-      if (matched) {
-        setSiteName(matched.site_name || matched.customer_name || "");
-      }
-    } else {
-      setIsCustomSite(false);
-      setSelectedSiteId("");
-      setSiteName("");
-    }
-  };
-
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3000);
@@ -242,8 +228,8 @@ export function ECDosingCalculatorScreen() {
     try {
       await createEcCalculation({
         title: saveTitle || "EC Calculation",
-        site: selectedSiteId || null,
-        site_name: siteName || null,
+        asset: selectedAsset?.id ?? null,
+        site_name: (selectedAsset ? selectedAsset.name : siteName) || null,
         calculation_mode: calculationMode,
         machine_model: selectedMachineKey,
         metal_type: selectedMetalKey,
@@ -282,6 +268,8 @@ export function ECDosingCalculatorScreen() {
     setSelectedMachineKey("6kld");
     setSelectedMetalKey("AL");
     setSelectedWaterTypeId("");
+    setSelectedAsset(null);
+    setSiteName("");
     setCalculationMode("TIME_FROM_DOSE");
     setAppliedCurrentAmps(machines["6kld"]?.default_current_amps || 15.0);
     setTargetDoseMgL(25.0);
@@ -293,7 +281,7 @@ export function ECDosingCalculatorScreen() {
   }
 
   return (
-    <div className={styles.container}>
+    <div className={page.page}>
       {/* Toast Notification */}
       {toastMessage && (
         <div style={{
@@ -313,73 +301,71 @@ export function ECDosingCalculatorScreen() {
       )}
 
       {/* Header */}
-      <div className={styles.header}>
-        <h1 className={styles.title}>Electrocoagulation (EC) Dosing & HRT Calculator</h1>
-        <p className={styles.subtitle}>
-          Faraday electrochemical equation engine with real-time power supply voltage and saturation checks.
-        </p>
-      </div>
+      <header className={page.header}>
+        <div className={page.headerRow}>
+          <div>
+            <h1 className={page.title}>Electrocoagulation (EC) Dosing &amp; HRT Calculator</h1>
+          </div>
+        </div>
+      </header>
 
-      <div className={tabStyles.container}>
-        <nav className={tabStyles.tabs} aria-label="EC dosing views" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === "calculator"}
-            className={`${tabStyles.tab} ${view === "calculator" ? tabStyles.active : ""}`}
-            onClick={() => setView("calculator")}
-          >
-            Calculator
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={view === "saved"}
-            className={`${tabStyles.tab} ${view === "saved" ? tabStyles.active : ""}`}
-            onClick={() => setView("saved")}
-          >
-            Saved calculations ({ecCalculations?.length ?? 0})
-          </button>
-        </nav>
+      <div className={page.body}>
+      <div className={tabTheme.tabs} role="tablist" aria-label="EC dosing views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "calculator"}
+          className={tabTheme.tab}
+          onClick={() => setView("calculator")}
+        >
+          Calculator
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "saved"}
+          className={tabTheme.tab}
+          onClick={() => setView("saved")}
+        >
+          Saved calculations ({ecCalculations?.length ?? 0})
+        </button>
       </div>
 
       {view === "calculator" && (
         <div className={styles.mainLayout}>
           {/* Left Column: Inputs & Machine Controls */}
           <div className={styles.card}>
-            {/* Target Installation Site / Customer */}
-            <div style={{ marginBottom: "var(--space-4)", background: "var(--color-surface-alt, rgba(0,0,0,0.02))", padding: "var(--space-3) var(--space-4)", borderRadius: "var(--radius-md)", border: "1px solid var(--color-border)" }}>
-              <label className={styles.fieldLabel} style={{ marginBottom: "var(--space-2)" }}>
-                <span>Target Installation Site / Customer</span>
-                <span className={styles.fieldHint}>Select confirmed site or enter prospective site</span>
+            {/* Target Asset */}
+            <div style={{ marginBottom: "var(--space-4)" }}>
+              <label className={styles.fieldLabel} htmlFor="ec-asset-picker" style={{ marginBottom: "var(--space-2)" }}>
+                <span>Target Asset</span>
+                <span className={styles.fieldHint}>Search asset by name, customer, or serial (optional)</span>
               </label>
-              <div style={{ display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
-                <select
-                  className={styles.select}
-                  style={{ flex: 1, minWidth: "240px" }}
-                  value={isCustomSite ? "__custom__" : selectedSiteId}
-                  onChange={(e) => handleSiteSelect(e.target.value)}
-                >
-                  <option value="">-- General / Bench Evaluation (No Site) --</option>
-                  {sites.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      📍 {s.site_name || "Site"} — {s.customer_name} {s.oc_number ? `(OC: ${s.oc_number})` : ""}
-                    </option>
-                  ))}
-                  <option value="__custom__">+ Enter Custom Site Name</option>
-                </select>
-
-                {(isCustomSite || (!selectedSiteId && siteName)) && (
-                  <input
-                    type="text"
-                    className={styles.input}
-                    style={{ flex: 1, minWidth: "220px" }}
-                    placeholder="Type site name (e.g. Phoenix Mall)..."
-                    value={siteName}
-                    onChange={(e) => setSiteName(e.target.value)}
-                  />
-                )}
-              </div>
+              <SearchPicker
+                inputId="ec-asset-picker"
+                items={assets}
+                value={siteName}
+                selectedId={selectedAsset?.id ?? null}
+                onType={(text) => {
+                  setSiteName(text);
+                  const exact = assets.find(
+                    (a) => a.name.trim().toLowerCase() === text.trim().toLowerCase(),
+                  );
+                  if (exact) {
+                    setSelectedAsset(exact);
+                  } else if (selectedAsset) {
+                    setSelectedAsset(null);
+                  }
+                }}
+                onPick={(picked) => {
+                  setSelectedAsset(picked);
+                  setSiteName(picked.name);
+                }}
+                meta={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" · ")}
+                searchText={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" ")}
+                noun={{ one: "asset", many: "assets" }}
+                emptyHint="Leave blank for general/bench evaluation, or type a prospective asset/site name."
+              />
             </div>
 
             {/* Machine Selection */}
@@ -701,17 +687,6 @@ export function ECDosingCalculatorScreen() {
       {/* Saved Calculations History */}
       {view === "saved" && (
         <div className={styles.historySection} style={{ marginTop: 0, borderTop: "none", paddingTop: 0 }}>
-          <div className={styles.historyHeader}>
-            <div>
-              <h2 style={{ fontSize: "var(--text-lg)", fontWeight: 700, margin: 0, color: "var(--color-text)" }}>
-                Saved Site Calculations
-              </h2>
-              <p style={{ fontSize: "var(--text-sm)", color: "var(--color-text-2)", margin: 0 }}>
-                Logged calculations saved during site evaluations and bench testing.
-              </p>
-            </div>
-          </div>
-
           {ecCalculations?.length === 0 ? (
             <div style={{ padding: "2rem", textAlign: "center", color: "var(--color-text-3)", background: "var(--color-surface)", borderRadius: "var(--radius-md)", border: "1px dashed var(--color-border)" }}>
               No calculations saved yet. On the Calculator tab, run a calculation and click "Calculate" to save it.
@@ -733,15 +708,22 @@ export function ECDosingCalculatorScreen() {
                   </tr>
                 </thead>
                 <tbody>
-                  {ecCalculations?.map((calc) => (
+                  {ecCalculations
+                    ?.filter((calc) => {
+                      const q = pageQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      return [calc.asset_name, calc.site_name, calc.title, calc.machine_model].some(
+                        (p) => p?.toLowerCase().includes(q),
+                      );
+                    })
+                    .map((calc) => (
                     <tr key={calc.id}>
                       <td>
-                        {calc.site_name ? (
+                        {calc.asset_name || calc.site_name ? (
                           <div>
-                            <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
-                              <span>📍</span>
-                              <strong style={{ color: "var(--color-primary)" }}>{calc.site_name}</strong>
-                            </div>
+                            <strong style={{ color: "var(--color-primary)" }}>
+                              {calc.asset_name || calc.site_name}
+                            </strong>
                             <div style={{ fontSize: "var(--text-xs)", color: "var(--color-text-2)", marginTop: "2px" }}>
                               {calc.title}
                             </div>
@@ -830,33 +812,35 @@ export function ECDosingCalculatorScreen() {
             </div>
 
             <div className={styles.field}>
-              <label className={styles.fieldLabel}>Installation Site / Customer</label>
-              <select
-                className={styles.select}
-                value={isCustomSite ? "__custom__" : selectedSiteId}
-                onChange={(e) => handleSiteSelect(e.target.value)}
-              >
-                <option value="">-- General / Bench Evaluation (No Site) --</option>
-                {sites.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    📍 {s.site_name || "Site"} — {s.customer_name} {s.oc_number ? `(OC: ${s.oc_number})` : ""}
-                  </option>
-                ))}
-                <option value="__custom__">+ Enter Custom Site Name</option>
-              </select>
+              <label className={styles.fieldLabel} htmlFor="ec-save-asset-picker">
+                Target Asset (Optional)
+              </label>
+              <SearchPicker
+                inputId="ec-save-asset-picker"
+                items={assets}
+                value={siteName}
+                selectedId={selectedAsset?.id ?? null}
+                onType={(text) => {
+                  setSiteName(text);
+                  const exact = assets.find(
+                    (a) => a.name.trim().toLowerCase() === text.trim().toLowerCase(),
+                  );
+                  if (exact) {
+                    setSelectedAsset(exact);
+                  } else if (selectedAsset) {
+                    setSelectedAsset(null);
+                  }
+                }}
+                onPick={(picked) => {
+                  setSelectedAsset(picked);
+                  setSiteName(picked.name);
+                }}
+                meta={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" · ")}
+                searchText={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" ")}
+                noun={{ one: "asset", many: "assets" }}
+                emptyHint="Leave blank for general/bench evaluation, or type a prospective asset/site name."
+              />
             </div>
-
-            {(isCustomSite || (!selectedSiteId && siteName)) && (
-              <div className={styles.field}>
-                <label className={styles.fieldLabel}>Custom Site Name</label>
-                <input
-                  className={styles.input}
-                  value={siteName}
-                  onChange={(e) => setSiteName(e.target.value)}
-                  placeholder="e.g. Phoenix Mall, Prestige Tech Park"
-                />
-              </div>
-            )}
 
             <div className={styles.field}>
               <label className={styles.fieldLabel}>Operator Notes / Observations</label>
@@ -888,6 +872,7 @@ export function ECDosingCalculatorScreen() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

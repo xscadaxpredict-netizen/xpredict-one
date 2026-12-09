@@ -13,7 +13,7 @@ from rest_framework import serializers
 from core.organizations.identifiers import is_valid_gstin
 from products.dms.owners import owner_of
 
-from .. import services
+from .. import selectors, services
 from ..models import (
     ADDRESS_PARTS,
     LIVE_ORDER_STATUSES,
@@ -28,6 +28,8 @@ from ..models import (
     Invoice,
     InvoiceItem,
     InvoiceStatus,
+    Package,
+    PackageItem,
     PaymentAllocation,
     PaymentAttachment,
     PaymentMode,
@@ -913,6 +915,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
     from_details = serializers.SerializerMethodField()
     # Its draft or issued invoice (one per order, 2026-11-30), for Create Invoice.
     invoice = serializers.SerializerMethodField()
+    packing_status = serializers.SerializerMethodField()
     # Whose order it is: New Invoice keeps these companies to their orders (2026-12-01).
     company_id = serializers.UUIDField(source="enquiry.customer_id", read_only=True)
 
@@ -966,6 +969,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "voided_at",
             "void_reason",
             "invoice",
+            "packing_status",
             "created_at",
             "updated_at",
             "owner",
@@ -976,10 +980,13 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
         return obj.amount
 
     def get_invoice(self, obj: SalesOrder) -> dict | None:
-        invoice = next((i for i in obj.invoices.all() if i.status == InvoiceStatus.SENT), None)
+        invoice = next((i for i in obj.invoices.all() if i.status != InvoiceStatus.VOID), None)
         if invoice is None:
             return None
         return {"id": str(invoice.id), "invoice_no": invoice.invoice_no, "status": invoice.status}
+
+    def get_packing_status(self, obj: SalesOrder) -> str:
+        return selectors.packing_status_for_order(obj)
 
     def get_from_details(self, obj: SalesOrder) -> dict:
         # The order's own "From" (2026-12-02) once it has one.
@@ -1389,3 +1396,114 @@ class RecordPaymentSerializer(serializers.Serializer):
     contact_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     allocations = PaymentAllocationInputSerializer(many=True)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class PackableOrderLineSerializer(serializers.Serializer):
+    order_item_id = serializers.UUIDField(source="id")
+    description = serializers.CharField()
+    hsn_code = serializers.CharField()
+    unit = serializers.CharField()
+    ordered_qty = serializers.IntegerField(source="quantity")
+    packed_qty = serializers.SerializerMethodField()
+    remaining_qty = serializers.SerializerMethodField()
+
+    def _packed(self, obj: SalesOrderItem) -> int:
+        packed_map = self.context.get("packed_map", {})
+        return packed_map.get(obj.id, 0)
+
+    def get_packed_qty(self, obj: SalesOrderItem) -> int:
+        return self._packed(obj)
+
+    def get_remaining_qty(self, obj: SalesOrderItem) -> int:
+        return max(0, obj.quantity - self._packed(obj))
+
+
+class PackableOrderSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    order_no = serializers.CharField()
+    order_date = serializers.DateField()
+    status = serializers.CharField()
+    customer_id = serializers.SerializerMethodField()
+    customer_name = serializers.CharField()
+    contact_person = serializers.CharField()
+    phone = serializers.CharField()
+    shipping_address = serializers.CharField()
+    billing_address = serializers.CharField()
+    lines = serializers.SerializerMethodField()
+
+    def get_customer_id(self, obj: SalesOrder) -> str | None:
+        cid = obj.customer_id or (obj.enquiry.customer_id if obj.enquiry_id else None)
+        return str(cid) if cid else None
+
+    def get_lines(self, obj: SalesOrder) -> list[dict]:
+        packed_map = selectors.packed_quantities_for_order(obj.id)
+        return PackableOrderLineSerializer(
+            obj.items.all(), many=True, context={"packed_map": packed_map}
+        ).data
+
+
+class PackageItemReadSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PackageItem
+        fields = ["id", "order_item_id", "description", "hsn_code", "unit", "quantity"]
+        read_only_fields = fields
+
+
+class PackageReadSerializer(serializers.ModelSerializer):
+    order_no = serializers.CharField(source="sales_order.order_no", read_only=True)
+    order_date = serializers.DateField(source="sales_order.order_date", read_only=True)
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    contact_person = serializers.CharField(source="sales_order.contact_person", read_only=True)
+    phone = serializers.CharField(source="sales_order.phone", read_only=True)
+    from_company_name = serializers.CharField(
+        source="sales_order.from_company_name", read_only=True
+    )
+    from_address = serializers.CharField(source="sales_order.from_address", read_only=True)
+    from_phone = serializers.CharField(source="sales_order.from_phone", read_only=True)
+    items = PackageItemReadSerializer(many=True, read_only=True)
+    total_quantity = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Package
+        fields = [
+            "id",
+            "package_no",
+            "status",
+            "sales_order_id",
+            "order_no",
+            "order_date",
+            "customer_id",
+            "customer_name",
+            "contact_person",
+            "phone",
+            "from_company_name",
+            "from_address",
+            "from_phone",
+            "package_date",
+            "shipping_address",
+            "notes",
+            "items",
+            "total_quantity",
+            "packed_at",
+            "voided_at",
+            "void_reason",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_total_quantity(self, obj: Package) -> int:
+        return sum(item.quantity for item in obj.items.all())
+
+
+class PackageLineInputSerializer(serializers.Serializer):
+    order_item_id = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1)
+
+
+class CreatePackageSerializer(serializers.Serializer):
+    order_id = serializers.UUIDField()
+    package_date = serializers.DateField(required=False, allow_null=True)
+    shipping_address = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    lines = PackageLineInputSerializer(many=True)
