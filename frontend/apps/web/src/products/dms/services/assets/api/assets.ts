@@ -42,6 +42,7 @@ export interface AssetAmc {
 }
 
 export interface Asset {
+  owner?: { id: string; name: string } | null;
   id: string;
   name: string;
   item: Named & { item_code: string };
@@ -66,6 +67,7 @@ export interface Asset {
 
 /** What New Asset / Edit sends. Dates are `YYYY-MM-DD` or null. */
 export interface AssetInput extends Address {
+  owner_user_id?: string | null;
   name: string;
   item_id: string | null;
   serial_number: string;

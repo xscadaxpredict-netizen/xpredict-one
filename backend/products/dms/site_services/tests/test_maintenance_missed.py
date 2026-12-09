@@ -5,7 +5,7 @@ A visit whose date passed with no work order is MISSED -- the daily run never
 makes it. A person:
 - MAKES IT NOW: its work order and unassigned appointment, dated the day it
   will happen (today or later, picked), still counted as the missed date's
-  visit, IN THE RESPONSIBLE PERSON'S NAME (the owner's choice) -- the history
+  visit, IN THE OWNER'S NAME (the owner's choice) -- the history
   says who clicked;
 - or SKIPS it, with a reason: nothing is made and it is never missed again;
 - and UNDO SKIP makes a skipped one missed again.
@@ -68,7 +68,7 @@ class TestMakeItNow:
 
         assert work_order.scheduled_for == MISSED  # which visit it is
         assert (work_order.preferred_date, work_order.due_date) == (TODAY + DAY, TODAY + DAY)
-        # In the responsible person's name; the history says who clicked.
+        # In the owner's name; the history says who clicked.
         assert work_order.created_by_user_id == ME
         assert work_order.history[0]["by"] == str(COLLEAGUE)
         assert "missed visit of" in work_order.history[0]["reason"]
@@ -108,7 +108,7 @@ class TestMakeItNow:
             _make_now(sm, cancelled)
 
         rahul = _person(sm["org"], "rahul@example.com", sm["here"])
-        left = _missed_schedule(sm, asset_id=sm["hosur_ro"].id, responsible_user_id=rahul.id)
+        left = _missed_schedule(sm, asset_id=sm["hosur_ro"].id, owner_user_id=rahul.id)
         Membership.objects.filter(user=rahul).update(status=MembershipStatus.DISABLED)
         with pytest.raises(ConflictError, match="can no longer see"):
             _make_now(sm, left)

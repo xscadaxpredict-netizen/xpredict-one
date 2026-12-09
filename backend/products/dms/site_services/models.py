@@ -20,7 +20,7 @@ from decimal import Decimal
 from django.db import models
 
 from products.dms.homes import DEALERSHIP_RECORD
-from shared.base_models import BaseModel, PeopleScopedManager, TerritoryScopedModel
+from shared.base_models import BaseModel, OwnedRecord, PeopleScopedManager, TerritoryScopedModel
 
 # ============================================================================
 # Asset -- one installed machine (Services, 2026-12-01)
@@ -37,7 +37,7 @@ class AssetStatus(models.TextChoices):
     INACTIVE = "INACTIVE", "Inactive"
 
 
-class Asset(TerritoryScopedModel):
+class Asset(TerritoryScopedModel, OwnedRecord):
     """
     AN ASSET IS ONE INSTALLED MACHINE (the owner, 2026-12-01). Its `item` says
     WHICH PRODUCT it is -- the car's model, while the asset is the car with its
@@ -177,7 +177,7 @@ class RequestStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class ServiceRequest(TerritoryScopedModel):
+class ServiceRequest(TerritoryScopedModel, OwnedRecord):
     """
     A REQUEST (Zoho FSM's first step; the owner, 2026-12-01): the customer
     asked for service. Replaces Site Services' complaints once it is in use.
@@ -311,7 +311,7 @@ class WorkOrderStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class WorkOrder(TerritoryScopedModel):
+class WorkOrder(TerritoryScopedModel, OwnedRecord):
     """
     A WORK ORDER (Zoho FSM's job; the owner, 2026-12-02): WHAT is to be done,
     for which customer, on which of their machines, and where. WHEN and WHO go
@@ -539,7 +539,7 @@ class AppointmentStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class ServiceAppointment(TerritoryScopedModel):
+class ServiceAppointment(TerritoryScopedModel, OwnedRecord):
     """
     A SERVICE APPOINTMENT (Zoho FSM's; the owner, 2026-12-03): ONE VISIT by
     one technician, on a date between two times, to do SOME OR ALL OF ONE WORK
@@ -681,7 +681,7 @@ def _private_storage():
     return private_storage()
 
 
-class AppointmentReport(TerritoryScopedModel):
+class AppointmentReport(TerritoryScopedModel, OwnedRecord):
     """
     A SERVICE REPORT (Zoho FSM's; the owner, 2026-12-08): the signed record of
     ONE visit -- what was found, what was done, what was used -- signed by the
@@ -969,7 +969,7 @@ class AmcPlanStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class AmcPlan(TerritoryScopedModel):
+class AmcPlan(TerritoryScopedModel, OwnedRecord):
     """
     AN AMC PLAN = THE CONTRACT ONLY (the owner, 2026-12-04; SPLIT 2026-12-07):
     one maintenance contract with a customer, so an ASSET can say whether it is
@@ -1151,7 +1151,7 @@ class MaintenanceSchedule(TerritoryScopedModel):
         max_length=10, choices=RequestPriority.choices, default=RequestPriority.MEDIUM
     )
 
-    # THE RESPONSIBLE PERSON (the owner, 2026-12-08): every work order and
+    # THE OWNER (the owner, 2026-12-08): every work order and
     # appointment the daily run makes for this schedule is made IN THEIR NAME
     # -- a work order is seen by its creator and everybody above them on the
     # chart, so a work order made by "nobody" would be seen by the owner alone.
@@ -1159,7 +1159,7 @@ class MaintenanceSchedule(TerritoryScopedModel):
     # above it (or the owner). When they leave, Edit names another and every
     # LATER work order follows; ones already made keep theirs. A control-plane
     # user id, as `created_by_user_id`. Nullable only for the backfill.
-    responsible_user_id = models.UUIDField(null=True, blank=True)
+    owner_user_id = models.UUIDField(null=True, blank=True)
 
     # The appointment template -- no technician.
     start_time = models.TimeField(null=True, blank=True)

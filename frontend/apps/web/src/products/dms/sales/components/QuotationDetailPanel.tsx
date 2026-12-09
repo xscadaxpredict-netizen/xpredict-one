@@ -145,6 +145,7 @@ function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry | n
         </span>
       </Fact>
       <Fact label="Type">{QUOTE_TYPE_LABEL[quote.type]}</Fact>
+      <Fact label="Owner">{quote.owner?.name}</Fact>
       {quote.status === "REVISED" && (
         <Fact label="Version" wide>
           An earlier version, replaced by a revision. Kept as the customer received it.

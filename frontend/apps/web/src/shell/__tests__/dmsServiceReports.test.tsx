@@ -52,10 +52,22 @@ vi.mock("../../products/dms/site-services/components/SignaturePad", () => ({
   ),
 }));
 
-vi.mock("../../products/dms/shared/api/request", async (importOriginal) => ({
-  ...(await importOriginal<typeof requestApi>()),
+// The Owner picker's choices (2026-12-09); anything else is the real request().
+const OWNER_CHOICES = [
+  { id: "u7", name: "Ravi" },
+  { id: "u8", name: "Meena" },
+];
+
+vi.mock("../../products/dms/shared/api/request", async (importOriginal) => {
+  const real = await importOriginal<typeof requestApi>();
+  return {
+  ...real,
+  request: vi.fn((url: string, init?: RequestInit) =>
+    url.endsWith("/owner-choices/") ? Promise.resolve(OWNER_CHOICES) : real.request(url, init),
+  ),
   requestBlob: vi.fn(() => Promise.resolve(new Blob(["png"], { type: "image/png" }))),
-}));
+  };
+});
 
 const NO_ADDRESS = { street1: "", street2: "", city: "Peenya", state: "", zip_code: "", country: "" };
 const FILES = "/api/v1/orgs/acme-motors/dms/site-services/appointment-reports/r1/files";
@@ -505,5 +517,26 @@ describe("the report as a PDF (the owner, 2026-12-09)", () => {
     renderRoute({ path: `${BASE}/r9/pdf`, children: screens });
     expect(await screen.findByRole("alert")).toHaveTextContent("does not exist, or you cannot see it");
     expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+  });
+});
+
+describe("the report's owner (the owner, 2026-12-09)", () => {
+  it("shows on Details and is changed by editing the report", async () => {
+    const owned = { ...REPORTS[0]!, owner: { id: "u7", name: "Ravi" } };
+    vi.mocked(fetchServiceReports).mockResolvedValue([owned]);
+    const panel = renderRoute({ path: `${BASE}/r1`, children: screens });
+    const details = await screen.findByRole("complementary", { name: "SR/DLA/26-27/0001" });
+    const fact = within(details).getByText("Owner").closest("div")!;
+    expect(within(fact).getByText("Ravi")).toBeInTheDocument();
+    panel.unmount();
+
+    renderRoute({ path: `${BASE}/r1/edit`, children: screens });
+    const picker = await screen.findByLabelText("Owner");
+    await waitFor(() => expect(picker).toHaveValue("u7"));
+    fireEvent.change(picker, { target: { value: "u8" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Service Report" }));
+    await waitFor(() => expect(updateServiceReport).toHaveBeenCalled());
+    expect(vi.mocked(updateServiceReport).mock.calls[0]![2]).toMatchObject({ owner_user_id: "u8" });
+    vi.mocked(fetchServiceReports).mockResolvedValue(REPORTS);
   });
 });

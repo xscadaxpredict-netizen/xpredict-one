@@ -136,6 +136,7 @@ function DetailsTab({ enquiry }: { enquiry: Enquiry }) {
           {ENQUIRY_STATUS_LABEL[enquiry.status]}
         </span>
       </Fact>
+      <Fact label="Owner">{enquiry.owner?.name}</Fact>
       <Fact label="Contact">{enquiry.contact?.name}</Fact>
       <Fact label="Phone">{enquiry.contact?.phone}</Fact>
       <Fact label="Address" wide>

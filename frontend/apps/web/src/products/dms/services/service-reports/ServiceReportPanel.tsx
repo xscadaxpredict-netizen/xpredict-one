@@ -101,6 +101,7 @@ function DetailsTab({ r }: { r: ServiceReport }) {
         </span>
       </Fact>
       <Fact label="Signatures">{signatureStep(r)}</Fact>
+      <Fact label="Owner">{r.owner?.name}</Fact>
       <Fact label="Appointment">
         <Link to={`${appointmentsPath(membership.org_slug)}/${r.appointment.id}`}>
           {r.appointment.sa_no}

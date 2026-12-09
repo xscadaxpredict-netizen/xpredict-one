@@ -123,6 +123,7 @@ function DetailsTab({ a }: { a: Appointment }) {
             "Not written yet. The visit completes when it is signed."
           ) : null}
         </Fact>
+        <Fact label="Owner">{a.owner?.name}</Fact>
         <Fact label="Made by">
           {[a.created_by_name, formatDateTime(a.created_at)].filter(Boolean).join(", ")}
         </Fact>

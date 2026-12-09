@@ -35,6 +35,7 @@ import { useShellContext } from "../../../../shell/context";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 import styles from "./QuoteForm.module.css";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 import { fieldLabel, serverFieldErrors, validateQuote, type FieldErrors } from "./quoteValidation";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { VALIDITY_OPTIONS, formatAddress } from "./salesWords";
@@ -93,6 +94,7 @@ export function QuoteForm({
     (selectedEnquiryId ? undefined : looseQuotes?.find((q) => q.id === existingQuoteId));
   /** No enquiry: the customer, its contact person and the reference are picked here. */
   const withoutEnquiry = !selectedEnquiryId;
+  const owner = useOwnerPick("sales", existingQuote?.owner);
 
   // ---- The customer of a quote with no enquiry ----
   const { data: customers, isFetching: customersRefreshing } = useCustomers();
@@ -417,6 +419,7 @@ export function QuoteForm({
         enquiryId: selectedEnquiryId || null,
         existingQuoteId,
         body: {
+          ...owner.body,
           // A quote with no enquiry names its customer, contact and reference.
           ...(withoutEnquiry
             ? { customer_id: customer?.id ?? null, contact_id: contactId || null, reference_no: referenceNo }
@@ -681,6 +684,13 @@ export function QuoteForm({
               {msg("title")}
             </div>
           </div>
+          <OwnerField
+            module="sales"
+            id="quote-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={existingQuote?.owner}
+          />
           </section>
 
           {/* FROM / TO: the cards shared with the sales order page (2026-12-02). */}

@@ -23,6 +23,7 @@ from core.organizations.selectors import (
     dms_place_within,
 )
 from products.dms.numbering import next_number
+from products.dms.owners import OWNER_FIELD, set_owner
 from products.dms.sales.models import (
     ConfirmedSite,
     Contact,
@@ -243,6 +244,7 @@ def create_asset(
     (the machine is usually where the goods were shipped); the screen shows
     that address filled in, so the person can change it before saving.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     customer, contact = _asset_party(customer_id, contact_id)
     asset = Asset(
         territory_id=territory_id,
@@ -257,6 +259,7 @@ def create_asset(
         for part in ASSET_ADDRESS_PARTS:
             setattr(asset, part, getattr(customer, f"shipping_{part}"))
     _set_asset_fields(asset, fields)
+    set_owner(asset, owner)
     asset.save()
     return asset
 
@@ -267,6 +270,7 @@ def update_asset(*, asset_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> 
     Edit an asset. Only the keys given change; `customer_id` / `contact_id`
     given together or alone re-check the customer rule against what stays.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     asset = _get_asset(asset_id)
     if "item_id" in fields:
         item_id = fields.pop("item_id")
@@ -281,6 +285,7 @@ def update_asset(*, asset_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> 
         asset.serial_number = _asset_serial(fields.pop("serial_number"), except_id=asset.id)
     _set_asset_fields(asset, fields)
     asset.updated_by_user_id = actor_user_id
+    set_owner(asset, owner)
     asset.save()
     return asset
 
@@ -475,6 +480,7 @@ def create_request(
     New Request, raised by staff for a customer. With no address given it takes
     the first asset's, else the customer's shipping address.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     assets = _request_assets(asset_ids)
     customer, contact = _request_party(customer_id, contact_id, assets)
     service_request = ServiceRequest(
@@ -497,6 +503,7 @@ def create_request(
     _assert_dates(service_request, before=None)
     service_request.request_no = next_number(ServiceRequest, "request_no", "REQ", territory_id)
     service_request.history = [_history_entry(actor_user_id=actor_user_id, to=RequestStatus.NEW)]
+    set_owner(service_request, owner)
     service_request.save()
     _link_assets(service_request, assets, actor_user_id)
     return service_request
@@ -509,6 +516,7 @@ def update_request(*, request_id: uuid.UUID, actor_user_id: uuid.UUID, **fields)
     read only until it is taken back. Only the keys given change; a new
     customer or asset list re-checks that the assets are the customer's.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     service_request = _get_request(request_id)
     if service_request.status not in _OPEN_REQUEST:
         raise ConflictError(
@@ -534,6 +542,7 @@ def update_request(*, request_id: uuid.UUID, actor_user_id: uuid.UUID, **fields)
     _set_request_fields(service_request, fields)
     _assert_dates(service_request, before=dates_before)
     service_request.updated_by_user_id = actor_user_id
+    set_owner(service_request, owner)
     service_request.save()
     return service_request
 
@@ -836,6 +845,7 @@ def create_work_order(
     asset's. With no address given it takes the first asset's, else the
     customer's shipping address.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     assets = _request_assets(asset_ids)
     customer, contact = _request_party(customer_id, contact_id, assets)
     work_order = WorkOrder(
@@ -855,6 +865,7 @@ def create_work_order(
     _assert_dates(work_order, before=None)
     work_order.wo_no = next_number(WorkOrder, "wo_no", "WO", territory_id)
     work_order.history = [_history_entry(actor_user_id=actor_user_id, to=WorkOrderStatus.NEW)]
+    set_owner(work_order, owner)
     work_order.save()
     _link_work_order_assets(work_order, assets, actor_user_id)
     _write_work_order_items(work_order, items, actor_user_id)
@@ -880,6 +891,7 @@ def convert_request_to_work_order(
     the contact person and assets may change within that customer. The
     request's own dates are not re-checked; a date changed here is.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     service_request = (
         ServiceRequest.objects.select_for_update().filter(id=request_id).first()
     )
@@ -943,6 +955,7 @@ def convert_request_to_work_order(
             reason=f"Made from request {service_request.request_no}.",
         )
     ]
+    set_owner(work_order, owner)
     work_order.save()
     _link_work_order_assets(work_order, assets, actor_user_id)
     _write_work_order_items(work_order, items, actor_user_id)
@@ -965,6 +978,7 @@ def update_work_order(
     customer or asset list re-checks that the assets are the customer's. One
     made from a request keeps the request's customer.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     work_order = _get_work_order(work_order_id)
     if work_order.status not in _OPEN_WORK_ORDER:
         raise ConflictError(
@@ -998,6 +1012,7 @@ def update_work_order(
     _set_work_order_fields(work_order, fields)
     _assert_dates(work_order, before=dates_before)
     work_order.updated_by_user_id = actor_user_id
+    set_owner(work_order, owner)
     work_order.save()
     if items is not None:
         _write_work_order_items(work_order, items, actor_user_id)
@@ -1363,6 +1378,7 @@ def create_appointment(
     at the work order's territory while unassigned; numbered
     SA/<code>/<FY>/<NNNN> there.
     """
+    owner = when.pop(OWNER_FIELD, None)
     work_order = _lock_work_order(_get_work_order(work_order_id).id)
     _assert_work_order_open(work_order)
     home = _appointment_home(
@@ -1380,6 +1396,7 @@ def create_appointment(
     appointment.history = [
         _history_entry(actor_user_id=actor_user_id, to=AppointmentStatus.SCHEDULED)
     ]
+    set_owner(appointment, owner)
     appointment.save()
     _book_services(appointment, work_order, line_ids, actor_user_id)
     return appointment
@@ -1396,6 +1413,7 @@ def update_appointment(
     back to the work order's territory -- one in progress keeps somebody),
     notes, and its services (`line_ids`). Only the keys given change.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     appointment = _get_appointment(appointment_id)
     if appointment.status not in _OPEN_APPOINTMENT:
         raise ConflictError(
@@ -1438,6 +1456,7 @@ def update_appointment(
             ),
         ]
     appointment.updated_by_user_id = actor_user_id
+    set_owner(appointment, owner)
     appointment.save()
     # Its services live where it lives.
     ServiceAppointmentLine.all_territories.filter(appointment=appointment).update(
@@ -1811,6 +1830,7 @@ def update_appointment_report(
     them). Only the keys given change; any change clears the technician's
     signature and kills the sign link (`_content_changed()`).
     """
+    owner = fields.pop(OWNER_FIELD, None)
     report = _lock_report(report_id)
     _assert_draft(report)
     changed = False
@@ -1824,6 +1844,7 @@ def update_appointment_report(
     if changed:
         _content_changed(report, actor_user_id=actor_user_id)
     report.updated_by_user_id = actor_user_id
+    set_owner(report, owner)
     report.save()
     return report
 
@@ -2386,6 +2407,7 @@ def create_amc_plan(
     assets is under another live plan for part of the period. How often each
     asset is serviced is SCHEDULED MAINTENANCE's.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     customer, _ = _asset_party(customer_id, None, missing="Choose the customer the AMC is with.")
     assets = _amc_assets(customer, asset_ids)
     plan = AmcPlan(territory_id=territory_id, customer=customer, created_by_user_id=actor_user_id)
@@ -2394,6 +2416,7 @@ def create_amc_plan(
     _assert_no_double_cover(assets, plan.start_date, plan.end_date)
     plan.amc_no = next_number(AmcPlan, "amc_no", "AMC", territory_id)
     plan.history = [_history_entry(actor_user_id=actor_user_id, to=AmcPlanStatus.ACTIVE)]
+    set_owner(plan, owner)
     plan.save()
     for asset in assets:
         AmcPlanAsset.objects.create(plan=plan, asset=asset, created_by_user_id=actor_user_id)
@@ -2442,6 +2465,7 @@ def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fie
     given change. THE CUSTOMER IS FIXED once the plan is made (409
     `customer_locked`). A new period or asset list re-checks double cover.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     plan = _get_amc_plan(plan_id)
     if plan.status == AmcPlanStatus.CANCELLED:
         raise ConflictError(
@@ -2464,6 +2488,7 @@ def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fie
     _assert_no_double_cover(assets, plan.start_date, plan.end_date, exclude_plan_id=plan.id)
     _assert_schedules_still_fit(plan, assets)
     plan.updated_by_user_id = actor_user_id
+    set_owner(plan, owner)
     plan.save()
     if "asset_ids" in fields:
         keep = {asset.id for asset in assets}
@@ -2815,25 +2840,25 @@ def _set_schedule_fields(schedule: MaintenanceSchedule, fields: dict) -> None:
         raise InvalidInputError(message="The appointment ends after it starts.")
 
 
-def _set_responsible(
+def _set_owner(
     schedule: MaintenanceSchedule, *, organization, user_id, territory_id
 ) -> None:
     """
-    THE RESPONSIBLE PERSON (the owner, 2026-12-08): the daily run makes each
+    THE OWNER (the owner, 2026-12-08): the daily run makes each
     visit's work order and appointment in their name, so they must be able to
     SEE what is filed at the schedule's territory -- placed there or above it,
     with an active DMS grant, or the owner (`dms_people_seeing_territory()`).
     Anybody else is refused by name, never quietly accepted.
     """
     if not user_id:
-        raise InvalidInputError(message="Choose the responsible person.")
+        raise InvalidInputError(message="Choose the owner.")
     people = dms_people_seeing_territory(organization=organization, territory_id=territory_id)
     if not any(str(person.user_id) == str(user_id) for person in people):
         raise InvalidInputError(
-            message="The responsible person must be able to see this schedule's work orders: "
+            message="The owner must be able to see this schedule's work orders: "
             "somebody placed at its territory or above it."
         )
-    schedule.responsible_user_id = user_id
+    schedule.owner_user_id = user_id
 
 
 def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -> None:
@@ -2883,7 +2908,7 @@ def create_maintenance_schedule(
     actor_user_id: uuid.UUID,
     plan_id: uuid.UUID | str | None = None,
     asset_id: uuid.UUID | str | None = None,
-    responsible_user_id: uuid.UUID | str | None = None,
+    owner_user_id: uuid.UUID | str | None = None,
     items=(),
     **fields,
 ) -> MaintenanceSchedule:
@@ -2891,8 +2916,8 @@ def create_maintenance_schedule(
     NEW SCHEDULED MAINTENANCE (the owner, 2026-12-07): a LIVE AMC plan the
     person may see, ONE of its assets, how often, the first visit date, and the
     work order and appointment templates. It lives where its plan lives.
-    THE RESPONSIBLE PERSON is whoever makes it unless another is named
-    (2026-12-08, `_set_responsible()`).
+    THE OWNER is whoever makes it unless another is named
+    (2026-12-08, `_set_owner()`).
     """
     if not plan_id:
         raise InvalidInputError(message="Choose the AMC plan.")
@@ -2908,10 +2933,10 @@ def create_maintenance_schedule(
         raise InvalidInputError(message=f"Pick one of the assets {plan.amc_no} covers.")
     schedule = MaintenanceSchedule(plan=plan, asset=link.asset, created_by_user_id=actor_user_id)
     _set_schedule_fields(schedule, fields)
-    _set_responsible(
+    _set_owner(
         schedule,
         organization=organization,
-        user_id=responsible_user_id or actor_user_id,
+        user_id=owner_user_id or actor_user_id,
         territory_id=plan.territory_id,
     )
     schedule.sm_no = next_number(MaintenanceSchedule, "sm_no", "SM", plan.territory_id)
@@ -2935,7 +2960,7 @@ def update_maintenance_schedule(
     Edit an Active schedule; a cancelled one is read only until restored. Only
     the keys given change. THE PLAN AND THE ASSET ARE FIXED once made (409
     `plan_locked` / `asset_locked`). Its dates are simply worked out again. A
-    new RESPONSIBLE PERSON makes every LATER visit in their name; work orders
+    new OWNER makes every LATER visit in their name; work orders
     already made keep theirs.
     """
     schedule = _get_schedule(schedule_id)
@@ -2955,15 +2980,15 @@ def update_maintenance_schedule(
             message=f"{schedule.sm_no} is for {schedule.asset.name}; its asset cannot change.",
         )
     _set_schedule_fields(schedule, fields)
-    if "responsible_user_id" in fields and str(fields["responsible_user_id"]) != str(
-        schedule.responsible_user_id
+    if "owner_user_id" in fields and str(fields["owner_user_id"]) != str(
+        schedule.owner_user_id
     ):
         if organization is None:
-            raise TypeError("A new responsible person is checked against the organisation.")
-        _set_responsible(
+            raise TypeError("A new owner is checked against the organisation.")
+        _set_owner(
             schedule,
             organization=organization,
-            user_id=fields["responsible_user_id"],
+            user_id=fields["owner_user_id"],
             territory_id=schedule.territory_id,
         )
     schedule.updated_by_user_id = actor_user_id
@@ -3088,13 +3113,13 @@ def make_maintenance_visit(
     address), summary, type, priority, description and lines (priced from the
     catalogue NOW), preferred and due date the visit's -- and an UNASSIGNED
     APPOINTMENT on the visit's date at the template's times, booking every
-    service line. Filed where the schedule lives, IN THE RESPONSIBLE PERSON'S
+    service line. Filed where the schedule lives, IN THE OWNER'S
     NAME (2026-12-08), so they and everybody above them on the chart see it.
 
     Refused (and so skipped by the run, never half made -- one transaction):
     a date not due (made already, or not one of its dates); a date in the PAST
     (missed: a person decides, Q122); a schedule with nobody responsible, or
-    whose responsible person can no longer see its territory (they left or
+    whose owner can no longer see its territory (they left or
     moved: Edit names another); and whatever the work order's own rules refuse
     (an item made inactive, a closed territory).
 
@@ -3143,16 +3168,16 @@ def _make_visit(
     happens -- the same date for the run, the date picked for a missed one),
     and its unassigned appointment on `on_date`, both IN THE RESPONSIBLE
     PERSON'S NAME. Their first history line says `reason`, recorded as by
-    `recorded_by` (whoever clicked; the responsible person for the run).
+    `recorded_by` (whoever clicked; the owner for the run).
     """
-    actor = schedule.responsible_user_id
+    actor = schedule.owner_user_id
     seeing = dms_people_seeing_territory(
         organization=organization, territory_id=schedule.territory_id
     )
     if not actor or not any(str(p.user_id) == str(actor) for p in seeing):
         raise ConflictError(
-            code="responsible_cannot_see",
-            message=f"{schedule.sm_no}'s responsible person can no longer see its work orders. "
+            code="owner_cannot_see",
+            message=f"{schedule.sm_no}'s owner can no longer see its work orders. "
             "Edit the schedule and name another.",
         )
 
@@ -3301,10 +3326,10 @@ def make_missed_visit(
     MAKE IT NOW (the owner, 2026-12-08): a MISSED visit gets its work order and
     unassigned appointment late, dated `on_date` -- today or later, picked by
     the person -- still counted as the visit of `visit_date`. In the
-    RESPONSIBLE PERSON'S name, like every visit of the schedule (the owner's
+    OWNER'S name, like every visit of the schedule (the owner's
     choice); the history records who clicked. Refused for a date that is not
     missed (made, skipped, not passed, not one of its dates), a cancelled
-    schedule, and whatever the daily run refuses (its responsible person can no
+    schedule, and whatever the daily run refuses (its owner can no
     longer see it, an inactive item, a closed territory).
     """
     schedule = _locked_schedule(schedule_id)

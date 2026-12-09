@@ -58,6 +58,7 @@ export interface ReportHistoryEntry {
 }
 
 export interface ServiceReport {
+  owner?: { id: string; name: string } | null;
   id: string;
   sr_no: string;
   status: ReportStatus;
@@ -108,6 +109,7 @@ export interface ReportLineInput {
 }
 
 export interface ReportInput {
+  owner_user_id?: string | null;
   findings: string;
   remarks: string;
   items: ReportLineInput[];

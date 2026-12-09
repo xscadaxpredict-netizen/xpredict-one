@@ -11,7 +11,7 @@
  * and the visit dates shown before saving. The plan's panel lists its
  * schedules.
  *
- * THE DAILY RUN (the owner, 2026-12-08): the RESPONSIBLE PERSON (whoever saves
+ * THE DAILY RUN (the owner, 2026-12-08): the OWNER (whoever saves
  * it unless changed; only people who can see the plan's territory are offered)
  * and a MISSED visit (its date passed with nothing made) -- with MAKE IT NOW (a
  * day picked, today or later) and SKIP (a reason), and UNDO SKIP on a skipped
@@ -108,7 +108,7 @@ function schedule(overrides: Partial<MaintenanceSchedule>): MaintenanceSchedule 
     cancel_reason: "",
     history: [{ at: "2026-04-01T10:00:00Z", by: "u1", by_name: "Meena", to: "ACTIVE" }],
     territory_id: "t1",
-    responsible: { id: "u1", name: "Meena" },
+    owner: { id: "u1", name: "Meena" },
     created_by_name: "Meena",
     created_at: "2026-04-01T10:00:00Z",
     updated_at: "2026-04-01T10:00:00Z",
@@ -177,7 +177,7 @@ vi.mock(
         },
       ]),
     ),
-    fetchMaintenanceResponsibleChoices: vi.fn(() =>
+    fetchMaintenanceOwnerChoices: vi.fn(() =>
       Promise.resolve([
         { user_id: "user-1", name: "Anita Fernandes", email: "anita.f@acmemotors.in" },
         { user_id: "u1", name: "Meena", email: "meena@acmemotors.in" },
@@ -310,7 +310,7 @@ describe("the Scheduled Maintenance list", () => {
     const panel = await screen.findByRole("complementary", { name: "SM/DLA/26-27/0001" });
     expect(within(panel).getByText("Quarterly, from 01 Apr 2026")).toBeInTheDocument();
     // Who the daily run makes each visit in the name of (2026-12-08).
-    const responsible = within(panel).getByText("Responsible person").closest("div")!;
+    const responsible = within(panel).getByText("Owner").closest("div")!;
     expect(within(responsible).getByText("Meena")).toBeInTheDocument();
     expect(within(panel).getByText(/two days before each visit/)).toBeInTheDocument();
     expect(within(panel).getByRole("link", { name: "AMC/DLA/26-27/0001" })).toBeInTheDocument();
@@ -405,7 +405,7 @@ describe("New / Edit Scheduled Maintenance", () => {
     fireEvent.change(screen.getByLabelText("End time"), { target: { value: "12:30" } });
     // No technician anywhere on the template.
     expect(screen.queryByLabelText(/Technician/)).not.toBeInTheDocument();
-    // The responsible person: whoever saves it, offered from the plan's people.
+    // The owner: whoever saves it, offered from the plan's people.
     expect(await screen.findByRole("option", { name: "Anita Fernandes (you)" })).toHaveProperty(
       "selected",
       true,
@@ -433,7 +433,7 @@ describe("New / Edit Scheduled Maintenance", () => {
       start_time: "10:00",
       end_time: "12:30",
       appointment_notes: "",
-      responsible_user_id: "user-1",
+      owner_user_id: "user-1",
       items: [
         {
           product_id: "p2",
@@ -477,10 +477,10 @@ describe("New / Edit Scheduled Maintenance", () => {
     expect(screen.getByText(/Work orders already made stay as they are/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("How often"), { target: { value: "MONTHLY" } });
-    // The responsible person comes filled in; another is named here.
+    // The owner comes filled in; another is named here.
     await screen.findByRole("option", { name: "Meena" });
-    expect(screen.getByLabelText("Responsible person")).toHaveValue("u1");
-    fireEvent.change(screen.getByLabelText("Responsible person"), {
+    expect(screen.getByLabelText("Owner")).toHaveValue("u1");
+    fireEvent.change(screen.getByLabelText("Owner"), {
       target: { value: "user-1" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Scheduled Maintenance" }));
@@ -491,7 +491,7 @@ describe("New / Edit Scheduled Maintenance", () => {
     expect(input).not.toHaveProperty("asset_id");
     expect(input).toMatchObject({
       frequency: "MONTHLY",
-      responsible_user_id: "user-1",
+      owner_user_id: "user-1",
       first_visit_date: "2026-04-01",
       items: [
         {

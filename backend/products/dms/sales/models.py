@@ -27,6 +27,7 @@ from products.dms.homes import DEALERSHIP_RECORD
 from shared.base_models import (
     NOT_SET,
     BaseModel,
+    OwnedRecord,
     PeopleScopedManager,
     TerritoryScopedManager,
     TerritoryScopedModel,
@@ -81,7 +82,7 @@ class PaymentTerms(models.TextChoices):
     NET_60 = "NET_60", "Net 60"
 
 
-class Customer(TerritoryScopedModel):
+class Customer(TerritoryScopedModel, OwnedRecord):
     """
     A CUSTOMER, ZOHO INVENTORY'S KIND (the owner, 2026-12-01): one record, a
     BUSINESS or an INDIVIDUAL, with its contact persons inside it. Replaces
@@ -298,7 +299,7 @@ class EnquirySource(models.TextChoices):
     OTHER = "OTHER", "Other"
 
 
-class Enquiry(TerritoryScopedModel):
+class Enquiry(TerritoryScopedModel, OwnedRecord):
     """
     A sales enquiry from a prospective or existing customer.
 
@@ -656,7 +657,7 @@ class QuoteValidity(models.IntegerChoices):
     NET_90 = 90, "Net 90"
 
 
-class Quotation(TerritoryScopedModel):
+class Quotation(TerritoryScopedModel, OwnedRecord):
     """
     A price quotation, STANDARD or AMC, for a CUSTOMER -- made from an enquiry
     (then its reference is the enquiry's number) or ON ITS OWN, with no enquiry
@@ -1042,7 +1043,7 @@ class SalesOrderStatus(models.TextChoices):
 LIVE_ORDER_STATUSES = (SalesOrderStatus.DRAFT, SalesOrderStatus.CONFIRMED)
 
 
-class SalesOrder(TerritoryScopedModel):
+class SalesOrder(TerritoryScopedModel, OwnedRecord):
     """
     A SALES ORDER, Zoho's kind: the formal order confirmation (OC) made from a
     sent quote (the owner, 2026-11-28).
@@ -1296,7 +1297,7 @@ class SalesStatusChange(TerritoryScopedModel):
 # TechnoCommercialDocument
 # ============================================================================
 
-class TechnoCommercialDocument(TerritoryScopedModel):
+class TechnoCommercialDocument(TerritoryScopedModel, OwnedRecord):
     """
     Techno-commercial documents uploaded and managed in the DMS Sales module.
     """
@@ -1341,7 +1342,7 @@ class TechnoCommercialDocument(TerritoryScopedModel):
 # AgentPayout & AgentPayoutAttachment (Installment tracking & proof receipts)
 # ============================================================================
 
-class AgentPayout(TerritoryScopedModel):
+class AgentPayout(TerritoryScopedModel, OwnedRecord):
     """
     Individual installment payout towards an agent deal commission or enquiry lead fee.
     """

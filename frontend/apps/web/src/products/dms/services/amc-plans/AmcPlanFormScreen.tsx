@@ -47,6 +47,7 @@ import {
   amcPlansPath,
   tenureEnd,
 } from "./amcPlanWords";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 type Errors = Partial<Record<"customer" | "assets" | "type" | "period" | "form", string>>;
 
@@ -100,6 +101,7 @@ function AmcPlanForm({
   onCancel: () => void;
   onSaved: (saved: AmcPlan) => void;
 }) {
+  const owner = useOwnerPick("site-services", existing?.owner);
   const access = useAccess();
   const cancelled = existing?.status === "CANCELLED";
   const allowed =
@@ -183,6 +185,7 @@ function AmcPlanForm({
 
     // The customer is fixed once made: only a new plan sends it.
     const input: Omit<AmcPlanInput, "customer_id"> = {
+      ...owner.body,
       asset_ids: assetIds,
       plan_type_id: planTypeId,
       clauses: clauses.map((clause) => clause.trim()).filter(Boolean),
@@ -302,6 +305,13 @@ function AmcPlanForm({
               {fieldError("assets")}
             </div>
           </div>
+          <OwnerField
+            module="site-services"
+            id="amc-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={existing?.owner}
+          />
         </section>
 
         {/* ---- The contract ---- */}

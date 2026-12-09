@@ -16,7 +16,7 @@ import {
   fetchMaintenanceCustomerChoices,
   fetchMaintenanceItemChoices,
   fetchMaintenancePlanChoices,
-  fetchMaintenanceResponsibleChoices,
+  fetchMaintenanceOwnerChoices,
   fetchMaintenanceSchedules,
   setMaintenanceScheduleStatus,
   updateMaintenanceSchedule,
@@ -69,10 +69,10 @@ export function useMaintenanceAssetChoices(planId: string | null) {
 }
 
 /** Who may be responsible under the picked plan; off until a plan is picked. */
-export function useMaintenanceResponsibleChoices(planId: string | null) {
+export function useMaintenanceOwnerChoices(planId: string | null) {
   return useOrgQuery({
-    key: maintenanceKeys.choices("responsible", planId),
-    queryFn: (orgSlug) => fetchMaintenanceResponsibleChoices(orgSlug, planId ?? ""),
+    key: maintenanceKeys.choices("owner", planId),
+    queryFn: (orgSlug) => fetchMaintenanceOwnerChoices(orgSlug, planId ?? ""),
     enabled: planId !== null,
   });
 }

@@ -4,6 +4,7 @@ Serializers for Site Services.
 
 from rest_framework import serializers
 
+from products.dms.owners import owner_of
 from products.dms.sales.api.serializers import FollowupReadSerializer, QuotationReadSerializer
 from products.dms.sales.models import ConfirmedSite, quote_today
 
@@ -319,6 +320,7 @@ class AssetWriteSerializer(serializers.Serializer):
     services' rules. The address comes back FLAT (`street1`, ...).
     """
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     name = serializers.CharField(max_length=255, allow_blank=True)
     item_id = serializers.UUIDField(allow_null=True)
     serial_number = serializers.CharField(
@@ -345,6 +347,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
     India's today (true / false; null when no expiry is recorded), never stored.
     """
 
+    owner = serializers.SerializerMethodField()
     item = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
@@ -373,6 +376,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
             "territory_id",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -418,6 +422,9 @@ class AssetRecordSerializer(serializers.ModelSerializer):
         if obj.warranty_expires_on is None:
             return None
         return quote_today() <= obj.warranty_expires_on
+
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
 
 
 class AssetItemChoiceSerializer(serializers.Serializer):
@@ -467,6 +474,7 @@ class RequestWriteSerializer(serializers.Serializer):
     address comes back FLAT (`street1`, ...). `asset_ids` replaces the list.
     """
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     summary = serializers.CharField(max_length=255, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
     request_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
@@ -642,6 +650,7 @@ class AmcPlanWriteSerializer(serializers.Serializer):
     rules are the services'. `asset_ids` replaces the list.
     """
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     customer_id = serializers.UUIDField(required=False, allow_null=True)
     asset_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     # The organisation's own type (2026-12-07); its clauses come with it unless
@@ -670,6 +679,7 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
     out on every read, on India's date.
     """
 
+    owner = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     party_name = serializers.CharField(read_only=True)
     assets = serializers.SerializerMethodField()
@@ -704,6 +714,7 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
             "created_by_name",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -750,6 +761,9 @@ class AmcPlanRecordSerializer(serializers.ModelSerializer):
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class WorkOrderLineSerializer(serializers.Serializer):
     """
@@ -793,13 +807,13 @@ class MaintenanceScheduleWriteSerializer(serializers.Serializer):
     asset", "the first visit inside the period", "plan and asset fixed" and
     "every line an active item" are the services'. `items` replaces the lines.
     There is no technician field: the appointment template has none.
-    `responsible_user_id` (2026-12-08): who the daily run makes each visit's
+    `owner_user_id` (2026-12-08): who the daily run makes each visit's
     work order in the name of -- the creator when not sent; "can see this
     territory" is the services'.
     """
 
     plan_id = serializers.UUIDField(required=False, allow_null=True)
-    responsible_user_id = serializers.UUIDField(required=False)
+    owner_user_id = serializers.UUIDField(required=False)
     asset_id = serializers.UUIDField(required=False, allow_null=True)
     frequency = serializers.ChoiceField(choices=AmcFrequency.choices, required=False)
     first_visit_date = serializers.DateField(required=False, allow_null=True)
@@ -857,7 +871,7 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
 
     A visit is MISSED (Q122, the owner 2026-12-08) when its date has passed
     with no work order while the schedule makes visits: the daily run never
-    makes one dated in the past, so a person decides. `responsible` is who the
+    makes one dated in the past, so a person decides. `owner` is who the
     run makes each work order in the name of.
     """
 
@@ -873,7 +887,7 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
     visits = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
-    responsible = serializers.SerializerMethodField()
+    owner = serializers.SerializerMethodField()
 
     class Meta:
         model = MaintenanceSchedule
@@ -902,15 +916,15 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
             "cancel_reason",
             "history",
             "territory_id",
-            "responsible",
+            "owner",
             "created_by_name",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
 
-    def get_responsible(self, obj: MaintenanceSchedule) -> dict | None:
-        uid = obj.responsible_user_id
+    def get_owner(self, obj: MaintenanceSchedule) -> dict | None:
+        uid = obj.owner_user_id
         if not uid:
             return None
         return {"id": str(uid), "name": _user_names(self, [uid]).get(str(uid), "")}
@@ -1045,6 +1059,7 @@ class RequestRecordSerializer(serializers.ModelSerializer):
     names who made each move.
     """
 
+    owner = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
     party_name = serializers.CharField(read_only=True)
@@ -1085,6 +1100,7 @@ class RequestRecordSerializer(serializers.ModelSerializer):
             "created_by_name",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -1129,6 +1145,9 @@ class RequestRecordSerializer(serializers.ModelSerializer):
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class WorkOrderWriteSerializer(serializers.Serializer):
     """
@@ -1138,6 +1157,7 @@ class WorkOrderWriteSerializer(serializers.Serializer):
     their lists.
     """
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     summary = serializers.CharField(max_length=255, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
     work_type = serializers.ChoiceField(choices=RequestType.choices, required=False)
@@ -1172,6 +1192,7 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
     on India's date).
     """
 
+    owner = serializers.SerializerMethodField()
     request = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
@@ -1214,6 +1235,7 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
             "created_by_name",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -1276,6 +1298,9 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class RequestAssetChoiceSerializer(serializers.Serializer):
     """An asset the request form offers, with whose it is and where it stands."""
@@ -1317,6 +1342,7 @@ class AppointmentWriteSerializer(serializers.Serializer):
     """
 
     # Null: UNASSIGNED (2026-12-07), filled in later.
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     technician_user_id = serializers.UUIDField(required=False, allow_null=True)
     line_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     scheduled_date = serializers.DateField(required=False)
@@ -1347,6 +1373,7 @@ class AppointmentRecordSerializer(serializers.Serializer):
     is worked out on every read.
     """
 
+    owner = serializers.SerializerMethodField()
     id = serializers.UUIDField()
     sa_no = serializers.CharField()
     work_order = serializers.SerializerMethodField()
@@ -1442,6 +1469,9 @@ class AppointmentRecordSerializer(serializers.Serializer):
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
 
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
+
 
 class AppointmentWorkOrderChoiceSerializer(serializers.Serializer):
     """An open work order the appointment form offers."""
@@ -1505,6 +1535,7 @@ class AppointmentReportLineSerializer(serializers.Serializer):
 class AppointmentReportWriteSerializer(serializers.Serializer):
     """Edit a draft: findings, remarks, and the lines (`items` replaces them)."""
 
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     findings = serializers.CharField(required=False, allow_blank=True)
     remarks = serializers.CharField(required=False, allow_blank=True)
     items = AppointmentReportLineSerializer(many=True, required=False)
@@ -1560,6 +1591,7 @@ class AppointmentReportRecordSerializer(serializers.ModelSerializer):
     only to somebody who may send it (`you.send_sign_link`), while it is valid.
     """
 
+    owner = serializers.SerializerMethodField()
     appointment = serializers.SerializerMethodField()
     work_order = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
@@ -1602,6 +1634,7 @@ class AppointmentReportRecordSerializer(serializers.ModelSerializer):
             "created_by_name",
             "created_at",
             "updated_at",
+            "owner",
         ]
         read_only_fields = fields
 
@@ -1722,6 +1755,9 @@ class AppointmentReportRecordSerializer(serializers.ModelSerializer):
     def get_created_by_name(self, obj) -> str:
         uid = obj.created_by_user_id
         return _user_names(self, [uid]).get(str(uid), "") if uid else ""
+
+    def get_owner(self, obj) -> dict | None:
+        return owner_of(self, obj)
 
 
 class PublicAppointmentReportSerializer(serializers.ModelSerializer):

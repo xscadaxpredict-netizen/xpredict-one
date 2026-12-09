@@ -115,6 +115,7 @@ function DetailsTab({ customer }: { customer: CustomerRecord }) {
         {customer.name}
       </Fact>
       <Fact label="Customer type">{CUSTOMER_TYPE_LABEL[customer.customer_type]}</Fact>
+      <Fact label="Owner">{customer.owner?.name}</Fact>
       <Fact label="Company name">{customer.company_name}</Fact>
       <Fact label="Email" wide>
         {customer.email}

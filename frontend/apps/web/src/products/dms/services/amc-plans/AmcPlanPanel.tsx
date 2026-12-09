@@ -135,6 +135,7 @@ function DetailsTab({ plan }: { plan: AmcPlan }) {
         <Fact label="Period">
           {`${formatDate(plan.start_date)} – ${formatDate(plan.end_date)}`}
         </Fact>
+        <Fact label="Owner">{plan.owner?.name}</Fact>
         <Fact label="Made by">
           {[plan.created_by_name, formatDateTime(plan.created_at)].filter(Boolean).join(", ")}
         </Fact>

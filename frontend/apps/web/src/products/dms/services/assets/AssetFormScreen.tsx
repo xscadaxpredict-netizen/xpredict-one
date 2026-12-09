@@ -54,6 +54,7 @@ import {
 import { ASSET_STATUS_LABEL } from "./assetWords";
 import { assetBack, assetsPath } from "./assetFormPath";
 import styles from "./Assets.module.css";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 type Errors = Partial<
   Record<"name" | "item" | "serial_number" | "party" | "form", string>
@@ -151,6 +152,7 @@ function AssetForm({
   onCancel: () => void;
   onSaved: (saved: Asset) => void;
 }) {
+  const owner = useOwnerPick("site-services", existing?.owner);
   const access = useAccess();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
   // a quote; the saved customer is picked here.
@@ -236,6 +238,7 @@ function AssetForm({
       return;
     }
     const input: AssetInput = {
+      ...owner.body,
       ...fields,
       name: fields.name.trim(),
       item_id: item?.id ?? null,
@@ -383,6 +386,13 @@ function AssetForm({
               </select>
             </div>
           </div>
+          <OwnerField
+            module="site-services"
+            id="asset-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={existing?.owner}
+          />
         </section>
 
         {/* ---- Whose it is ---- */}

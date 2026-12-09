@@ -52,6 +52,7 @@ export interface AmcPlanHistoryEntry {
 }
 
 export interface AmcPlan {
+  owner?: { id: string; name: string } | null;
   id: string;
   amc_no: string;
   customer: Named;
@@ -81,6 +82,7 @@ export interface AmcPlan {
 
 /** What New / Edit AMC Plan sends. `asset_ids` replaces the list. */
 export interface AmcPlanInput {
+  owner_user_id?: string | null;
   customer_id: string | null;
   asset_ids: string[];
   plan_type_id: string | null;

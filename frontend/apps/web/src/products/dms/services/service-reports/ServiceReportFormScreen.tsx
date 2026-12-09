@@ -40,6 +40,7 @@ import {
 import { PrivateImage } from "./PrivateImage";
 import { serviceReportBack } from "./serviceReportWords";
 import reportStyles from "./ServiceReports.module.css";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 /** A line while it is edited. `key` is the screen's own; `id` the server's, if saved. */
 interface LineDraft {
@@ -85,6 +86,7 @@ export function ServiceReportFormScreen() {
 }
 
 function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => void }) {
+  const owner = useOwnerPick("site-services", report?.owner);
   const access = useAccess();
   const draft = report.status === "DRAFT";
   const allowed = access.can("dms.service_report.update") && draft;
@@ -115,6 +117,7 @@ function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => v
       {
         reportId: report.id,
         input: {
+      ...owner.body,
           findings: findings.trim(),
           remarks: remarks.trim(),
           items: lines.map((line) => ({
@@ -205,6 +208,14 @@ function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => v
               />
             </div>
           </div>
+          <OwnerField
+            module="site-services"
+            id="sr-owner"
+            disabled={!allowed}
+            value={owner.value}
+            onChange={owner.setValue}
+            current={report?.owner}
+          />
         </section>
 
         {/* THE WORK ORDER'S LINE TABLE (`LineItemsCard itemsOnly`, 2026-12-09): the same

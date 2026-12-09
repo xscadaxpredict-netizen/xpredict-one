@@ -80,7 +80,7 @@ def sm(world):  # noqa: F811
         name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
     )
     plan = _plan(world, [world["peenya_ro"].id, hosur.id])
-    # ME owns the organisation, so ME may be a schedule's responsible person
+    # ME owns the organisation, so ME may be a schedule's owner
     # (2026-12-08: the creator is, unless another is named).
     org = world["here"].organization
     owner = User.objects.create_user(id=ME, email="me@example.com", password="password123")

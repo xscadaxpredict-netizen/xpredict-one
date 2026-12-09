@@ -387,7 +387,7 @@ class TestPickers:
 
 class TestTheResponsiblePerson:
     """
-    THE RESPONSIBLE PERSON (the owner, 2026-12-08): the daily run makes each
+    THE OWNER (the owner, 2026-12-08): the daily run makes each
     visit's work order in their name. The creator unless another is named;
     somebody who can see the schedule's territory (placed there or above).
     """
@@ -396,30 +396,30 @@ class TestTheResponsiblePerson:
         made = _make(world)
         assert made.status_code == status.HTTP_201_CREATED, made.json()
         body = made.json()
-        assert body["responsible"] == {"id": str(world["planner_a"].id), "name": "Meena"}
+        assert body["owner"] == {"id": str(world["planner_a"].id), "name": "Meena"}
 
         url = f"{world['sm']}/{body['id']}/"
         boss = str(world["boss_a"].id)
-        edited = _as(world["planner_a"]).patch(url, {"responsible_user_id": boss}, format="json")
+        edited = _as(world["planner_a"]).patch(url, {"owner_user_id": boss}, format="json")
         assert edited.status_code == 200, edited.json()
-        assert edited.json()["responsible"]["id"] == boss
+        assert edited.json()["owner"]["id"] == boss
 
         # Dealer B's planner cannot see Dealer A's work orders.
         refused = _as(world["planner_a"]).patch(
-            url, {"responsible_user_id": str(world["planner_b"].id)}, format="json"
+            url, {"owner_user_id": str(world["planner_b"].id)}, format="json"
         )
         assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
     def test_the_picker_offers_who_can_see_the_plans_territory(self, world):
         offered = _as(world["planner_a"]).get(
-            f"{world['sm']}/choices/responsible/", {"plan_id": str(world["plan"].id)}
+            f"{world['sm']}/choices/owner/", {"plan_id": str(world["plan"].id)}
         ).json()
         ids = {row["user_id"] for row in offered}
         assert str(world["planner_a"].id) in ids and str(world["boss_a"].id) in ids
         assert str(world["planner_b"].id) not in ids
         # No plan, a plan they cannot see, or nonsense: nobody.
         for params in ({}, {"plan_id": str(world["boss_plan"].id)}, {"plan_id": "x"}):
-            got = _as(world["planner_a"]).get(f"{world['sm']}/choices/responsible/", params)
+            got = _as(world["planner_a"]).get(f"{world['sm']}/choices/owner/", params)
             assert got.status_code == 200 and got.json() == []
 
 

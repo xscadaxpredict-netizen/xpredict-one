@@ -41,6 +41,7 @@ export interface AppointmentService {
 }
 
 export interface Appointment {
+  owner?: { id: string; name: string } | null;
   id: string;
   sa_no: string;
   work_order: { id: string; wo_no: string; summary: string; status: WorkOrderStatus };
@@ -76,6 +77,7 @@ export interface Appointment {
 
 /** What New / Edit Appointment sends. `line_ids` replaces its services. */
 export interface AppointmentInput {
+  owner_user_id?: string | null;
   /** Null leaves it unassigned (or unassigns a Scheduled one). */
   technician_user_id: string | null;
   line_ids: string[];

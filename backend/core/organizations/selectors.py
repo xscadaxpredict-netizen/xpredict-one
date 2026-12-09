@@ -2709,12 +2709,25 @@ def dms_people_for_territory(
     return sorted(people.values(), key=lambda p: p.name.lower())
 
 
+def dms_people(*, organization: Organization) -> list[UnitPerson]:
+    """
+    WHO MAY OWN A DMS RECORD (the owner, 2026-12-09, for now): everybody whose
+    ACTIVE DMS grant places them anywhere in DMS's tree (open territories), and
+    the owner, who holds DMS by rule. By name. No territory rule yet -- the owner
+    is to decide who may own what.
+    """
+    root = Territory.objects.root_for(organization, AppCode.DMS)
+    return dms_people_for_territory(
+        organization=organization, territory_id=root.id, include_below=True
+    )
+
+
 def dms_people_seeing_territory(
     *, organization: Organization, territory_id: uuid.UUID | None
 ) -> list[UnitPerson]:
     """
     WHO MAY BE RESPONSIBLE FOR A RECORD FILED AT `territory_id` (Scheduled
-    Maintenance's responsible person, the owner, 2026-12-08): the people whose
+    Maintenance's owner, the owner, 2026-12-08): the people whose
     ACTIVE DMS grant places them THERE OR ANYWHERE ABOVE IT (open territories
     only) -- so the territory wall lets them see what is filed there -- and the
     owner, who sees everything. By name.

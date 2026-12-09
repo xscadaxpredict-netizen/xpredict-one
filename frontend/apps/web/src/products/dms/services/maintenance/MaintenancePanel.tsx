@@ -4,7 +4,7 @@
  * and the row's own ⋮, fixed tabs (those that do not fit go into a ⋮).
  *
  *   Details      status, plan, customer, asset, how often, the next visit, the
- *                responsible person (the daily run makes each visit in their name)
+ *                owner (the daily run makes each visit in their name)
  *   Work order   what each visit's work order says -- summary, type, priority,
  *                description -- and the services and parts it carries
  *   Appointment  what each visit's appointment says: the time and the notes
@@ -143,12 +143,12 @@ function DetailsTab({ schedule }: { schedule: MaintenanceSchedule }) {
         <Fact label="How often" wide>
           {howOftenLine(schedule)}
         </Fact>
-        <Fact label="Responsible person">
-          {schedule.responsible?.name ?? null}
+        <Fact label="Owner">
+          {schedule.owner?.name ?? null}
         </Fact>
         <Fact label="Visits are made" wide>
           Automatically, two days before each visit: a work order and an unassigned
-          appointment, in the responsible person's name.
+          appointment, in the owner's name.
         </Fact>
         <Fact label="Made by">
           {[schedule.created_by_name, formatDateTime(schedule.created_at)]

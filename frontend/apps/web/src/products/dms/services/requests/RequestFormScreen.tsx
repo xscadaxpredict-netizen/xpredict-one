@@ -56,6 +56,7 @@ import {
 } from "./requestWords";
 import { requestBack, requestsPath } from "./requestFormPath";
 import styles from "./Requests.module.css";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 type Errors = Partial<Record<"summary" | "party" | "dates" | "form", string>>;
 
@@ -174,6 +175,7 @@ function RequestForm({
   onCancel: () => void;
   onSaved: (saved: ServiceRequest) => void;
 }) {
+  const owner = useOwnerPick("site-services", existing?.owner);
   const access = useAccess();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
   // a quote; the saved customer is picked here.
@@ -289,6 +291,7 @@ function RequestForm({
       return;
     }
     const input: RequestInput = {
+      ...owner.body,
       ...fields,
       summary: fields.summary.trim(),
       customer_id: customer?.id ?? null,
@@ -420,6 +423,13 @@ function RequestForm({
               />
             </div>
           </div>
+          <OwnerField
+            module="site-services"
+            id="request-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={existing?.owner}
+          />
         </section>
 
         {/* ---- Who asked: pick one thing, the rest fills ---- */}

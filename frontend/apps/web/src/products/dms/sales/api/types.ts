@@ -76,7 +76,15 @@ export type PaymentTerms = "" | "DUE_ON_RECEIPT" | "NET_15" | "NET_30" | "NET_45
  * Individual with its contact persons inside it (the primary first). `name`
  * is the DISPLAY NAME -- what lists, quotes and orders show.
  */
+/** A record's owner as the API sends it (2026-12-09). */
+export interface RecordOwner {
+  id: string;
+  name: string;
+}
+
 export interface Customer {
+  /** The record's owner (2026-12-09): the creator unless changed on Edit. A field only for now. */
+  owner?: RecordOwner | null;
   id: string;
   customer_type: CustomerType;
   name: string;
@@ -97,6 +105,7 @@ export interface Customer {
 }
 
 export interface Enquiry {
+  owner?: RecordOwner | null;
   id: string;
   /** The enquiry's own number, e.g. ENQ/26-27/0042 --- unique per dealership. */
   enquiry_no: string;
@@ -174,6 +183,7 @@ export interface Complaint {
 
 
 export interface NewEnquiry {
+  owner_user_id?: string | null;
   /** The picked customer (the New Enquiry page picks; it never types one). */
   customer_id?: string | null;
   customer_name?: string;
@@ -250,6 +260,7 @@ export interface AddressDetails {
 }
 
 export interface Quotation {
+  owner?: RecordOwner | null;
   id: string;
   /**
    * The enquiry it was made from -- or null: a quote made with NO enquiry
@@ -314,6 +325,7 @@ export interface Quotation {
 export type QuoteValidityDays = 15 | 30 | 45 | 90;
 
 export interface NewQuotation {
+  owner_user_id?: string | null;
   title: string;
   /**
    * A QUOTE WITH NO ENQUIRY (2026-12-02): who it is for and the reference typed
@@ -468,6 +480,7 @@ export interface StatusChange {
 }
 
 export interface SalesOrder {
+  owner?: RecordOwner | null;
   id: string;
   order_no: string;
   type: QuoteType;
@@ -556,7 +569,7 @@ export type SalesOrderUpdate = Partial<
     | "pan"
     | "place_of_supply"
   >
-> & { items?: Omit<QuotationItem, "id">[] };
+> & { items?: Omit<QuotationItem, "id">[]; owner_user_id?: string | null };
 
 /**
  * New Sales Order: a DIRECT order (2026-12-02), no quote and no enquiry, for

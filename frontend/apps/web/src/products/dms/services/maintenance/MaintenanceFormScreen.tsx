@@ -5,7 +5,7 @@
  *                          ONE of that plan's assets -- all three fixed once made
  *   Schedule               how often and the first visit (the plan's start unless
  *                          changed; inside the plan's period), and the
- *                          RESPONSIBLE PERSON (2026-12-08): the daily run makes
+ *                          OWNER (2026-12-08): the daily run makes
  *                          each visit's work order in their name, two days before
  *   Work order template    summary, type, priority, description, and INSIDE IT
  *                          the services and parts -- the work order's own line
@@ -49,7 +49,7 @@ import {
   useMaintenanceCustomerChoices,
   useMaintenanceItemChoices,
   useMaintenancePlanChoices,
-  useMaintenanceResponsibleChoices,
+  useMaintenanceOwnerChoices,
   useMaintenanceSchedules,
   useUpdateMaintenanceSchedule,
 } from "./hooks/useMaintenanceSchedules";
@@ -156,11 +156,11 @@ function MaintenanceForm({
 
   // WHO THE DAILY RUN MAKES EACH VISIT IN THE NAME OF (2026-12-08): somebody
   // who can see the plan's territory. Whoever saves it, unless changed.
-  const { data: responsibleChoices } = useMaintenanceResponsibleChoices(plan?.id ?? null);
-  const [responsibleId, setResponsibleId] = useState(existing?.responsible?.id ?? "");
-  const shownResponsible =
-    responsibleId ||
-    (responsibleChoices?.some((person) => person.user_id === me.id) ? me.id : "");
+  const { data: ownerChoices } = useMaintenanceOwnerChoices(plan?.id ?? null);
+  const [ownerId, setOwnerId] = useState(existing?.owner?.id ?? "");
+  const shownOwner =
+    ownerId ||
+    (ownerChoices?.some((person) => person.user_id === me.id) ? me.id : "");
 
   const [fields, setFields] = useState<Fields>({
     frequency: existing?.frequency ?? "QUARTERLY",
@@ -244,7 +244,7 @@ function MaintenanceForm({
       start_time: fields.start_time || null,
       end_time: fields.end_time || null,
       appointment_notes: fields.appointment_notes.trim(),
-      ...(shownResponsible ? { responsible_user_id: shownResponsible } : {}),
+      ...(shownOwner ? { owner_user_id: shownOwner } : {}),
       items: lines.map((line) => ({
         product_id: line.product_id ?? "",
         description: line.description,
@@ -454,32 +454,32 @@ function MaintenanceForm({
               {fieldError("first")}
             </div>
             <div className={`${page.field} ${page.fieldWide}`}>
-              <label className={page.label} htmlFor="sm-responsible">
-                Responsible person
+              <label className={page.label} htmlFor="sm-owner">
+                Owner
               </label>
               <select
-                id="sm-responsible"
+                id="sm-owner"
                 className={page.select}
-                value={shownResponsible}
-                disabled={!plan || !responsibleChoices}
-                aria-describedby="sm-responsible-hint"
-                onChange={(event) => setResponsibleId(event.target.value)}
+                value={shownOwner}
+                disabled={!plan || !ownerChoices}
+                aria-describedby="sm-owner-hint"
+                onChange={(event) => setOwnerId(event.target.value)}
               >
                 {!plan && <option value="">Pick the AMC plan first</option>}
-                {plan && !shownResponsible && <option value="">You (whoever saves it)</option>}
-                {existing?.responsible &&
-                  !responsibleChoices?.some((p) => p.user_id === existing.responsible?.id) && (
-                    <option value={existing.responsible.id}>
-                      {`${existing.responsible.name} (can no longer see it)`}
+                {plan && !shownOwner && <option value="">You (whoever saves it)</option>}
+                {existing?.owner &&
+                  !ownerChoices?.some((p) => p.user_id === existing.owner?.id) && (
+                    <option value={existing.owner.id}>
+                      {`${existing.owner.name} (can no longer see it)`}
                     </option>
                   )}
-                {responsibleChoices?.map((person) => (
+                {ownerChoices?.map((person) => (
                   <option key={person.user_id} value={person.user_id}>
                     {person.user_id === me.id ? `${person.name} (you)` : person.name}
                   </option>
                 ))}
               </select>
-              <p id="sm-responsible-hint" className={page.hint}>
+              <p id="sm-owner-hint" className={page.hint}>
                 Each visit's work order and appointment are made automatically two days
                 before the visit, in this person's name. Only people placed at the plan's
                 territory or above it can be chosen.

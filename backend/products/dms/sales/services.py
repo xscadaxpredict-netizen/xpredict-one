@@ -26,6 +26,7 @@ from products.dms.numbering import (
     next_number,
     territory_code,
 )
+from products.dms.owners import OWNER_FIELD, set_owner
 from shared.exceptions import AuthorizationError, ConflictError, InvalidInputError, not_found
 
 from .exceptions import (
@@ -268,12 +269,14 @@ def create_customer(
     an Individual, with its contact persons (the first is the primary unless
     another is marked).
     """
+    owner = fields.pop(OWNER_FIELD, None)
     cleaned = _clean_customer_fields(fields)
     name = cleaned.get("name", "")
     if not name:
         raise InvalidInputError(message="A customer needs a display name.")
     _assert_customer_name_free(territory_id=territory_id, name=name)
     customer = Customer(territory_id=territory_id, created_by_user_id=actor_user_id, **cleaned)
+    set_owner(customer, owner)
     _assert_tax_details(customer)
     try:
         with tenant_atomic():
@@ -302,6 +305,7 @@ def update_customer(
     customer = Customer.objects.filter(id=customer_id).first()
     if not customer:
         raise not_found("Customer")
+    set_owner(customer, fields.pop(OWNER_FIELD, None))
     cleaned = _clean_customer_fields(fields)
     if "name" in cleaned:
         if not cleaned["name"]:
@@ -377,6 +381,7 @@ def create_enquiry(
     agent_id: uuid.UUID | None = None,
     agent_name: str = "",
     lead_fee: float = 0,
+    owner_user_id: uuid.UUID | None = None,
 ) -> Enquiry:
     """
     Record a new enquiry, and its initial followup.
@@ -414,6 +419,7 @@ def create_enquiry(
         territory_id=territory_id,
         enquiry_no=_generate_enquiry_number(territory_id),
         created_by_user_id=created_by_user_id,
+        owner_user_id=owner_user_id or created_by_user_id,
         customer=customer,
         contact=contact,
         remarks=remarks,
@@ -461,6 +467,7 @@ def update_enquiry(
     enquiry = Enquiry.objects.filter(id=enquiry_id).first()
     if not enquiry:
         raise not_found("Enquiry")
+    set_owner(enquiry, updates.pop(OWNER_FIELD, None))
 
     # Sent at all (even null) sets it; left out keeps it.
     customer_given = "customer_id" in updates
@@ -713,6 +720,7 @@ def save_quotation(
     customer's people, optional) come with the form, and `reference_no` is
     whatever was typed. A quote never moves between the two.
     """
+    owner = quote_data.pop(OWNER_FIELD, None)
     customer_id = quote_data.pop("customer_id", None)
     contact_id = quote_data.pop("contact_id", None)
     typed_reference = (quote_data.pop("reference_no", None) or "").strip() or None
@@ -854,6 +862,7 @@ def save_quotation(
             quote.commission_status = "NONE"
 
         quote.updated_by_user_id = actor_user_id
+        set_owner(quote, owner)
         quote.save()
 
         # Recreate items (simplest approach for a draft). Remember what each
@@ -890,6 +899,7 @@ def save_quotation(
             setattr(quote, f"from_{key}", value)
         for key, value in to_details.items():
             setattr(quote, f"to_{key}", value)
+        set_owner(quote, owner)
         quote.save()
         _record_change(
             enquiry=enquiry,
@@ -1726,6 +1736,7 @@ def create_direct_sales_order(
     from the customer (name, contact, addresses, GSTIN, payment terms). It lives
     -- and is numbered -- where its customer lives.
     """
+    owner = fields.pop(OWNER_FIELD, None)
     customer = _get_customer(customer_id)
     if customer is None:
         raise InvalidInputError(message="Choose the customer this sales order is for.")
@@ -1770,6 +1781,7 @@ def create_direct_sales_order(
         order_no=_generate_order_number(customer.territory_id),
         order_type=order_type,
         created_by_user_id=actor_user_id,
+        owner_user_id=owner or actor_user_id,
         **values,
     )
     _write_order_items(order, items, actor_user_id)
@@ -1799,6 +1811,7 @@ def update_sales_order(
         )
     if order.quotation_id is not None:
         fields.pop("reference_no", None)
+    set_owner(order, fields.pop(OWNER_FIELD, None))
     for key, value in fields.items():
         if key in ORDER_EDITABLE:
             setattr(order, key, value if value is not None else _ORDER_FIELD_EMPTY.get(key))
@@ -2431,6 +2444,7 @@ def create_techno_commercial_document(
     site_name: str = "",
     quotation_id: uuid.UUID | str | None = None,
     quote_number: str = "",
+    owner_user_id: uuid.UUID | None = None,
 ) -> TechnoCommercialDocument:
     file_name = getattr(file, "name", "document")
     file_size_bytes = getattr(file, "size", 0)
@@ -2452,6 +2466,7 @@ def create_techno_commercial_document(
     doc = TechnoCommercialDocument.objects.create(
         territory_id=territory_id,
         created_by_user_id=created_by_user_id,
+        owner_user_id=owner_user_id or created_by_user_id,
         file=file,
         title=title,
         file_name=file_name,
@@ -2479,6 +2494,7 @@ def update_techno_commercial_document(
         raise not_found("TechnoCommercialDocument")
 
     file = updates.pop("file", None)
+    owner = updates.pop(OWNER_FIELD, None)
     if file:
         if doc.file:
             try:
@@ -2515,6 +2531,7 @@ def update_techno_commercial_document(
             setattr(doc, key, value)
 
     doc.updated_by_user_id = actor_user_id
+    set_owner(doc, owner)
     doc.save()
     return doc
 

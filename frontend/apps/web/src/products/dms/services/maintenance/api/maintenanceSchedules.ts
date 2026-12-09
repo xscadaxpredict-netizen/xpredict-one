@@ -10,7 +10,7 @@
  *
  * THE DAILY RUN (the owner, 2026-12-08): a Linux timer at 00:30 India time makes
  * each visit's work order and an unassigned appointment TWO DAYS BEFORE its
- * date, in the RESPONSIBLE PERSON's name. A date that passed with nothing made
+ * date, in the OWNER's name. A date that passed with nothing made
  * is MISSED (`missed`): never made automatically, a person decides.
  *
  *   GET    site-services/maintenance-schedules/              the list (view)
@@ -24,7 +24,7 @@
  *                                                            {date, action: make (on_date) |
  *                                                            skip (reason) | undo_skip}
  *   GET    site-services/maintenance-schedules/choices/<customer|plan|asset|item>/
- *   GET    site-services/maintenance-schedules/choices/responsible/?plan_id=   who may be
+ *   GET    site-services/maintenance-schedules/choices/owner/?plan_id=   who may be
  *                                                            responsible: placed at the
  *                                                            plan's territory or above
  */
@@ -114,7 +114,7 @@ export interface MaintenanceSchedule {
   history: MaintenanceHistoryEntry[];
   territory_id: string;
   /** The daily run makes each visit's work order in their name. */
-  responsible: { id: string; name: string } | null;
+  owner: { id: string; name: string } | null;
   created_by_name: string;
   created_at: string;
   updated_at: string;
@@ -147,11 +147,11 @@ export interface MaintenanceScheduleInput {
   appointment_notes: string;
   items: MaintenanceLineInput[];
   /** Left out: whoever saves it. */
-  responsible_user_id?: string;
+  owner_user_id?: string;
 }
 
-/** Somebody who may be a schedule's responsible person. */
-export interface ResponsibleChoice {
+/** Somebody who may be a schedule's owner. */
+export interface OwnerChoice {
   user_id: string;
   name: string;
   email: string;
@@ -254,13 +254,13 @@ export function fetchMaintenanceAssetChoices(
 }
 
 /** Who may be responsible for a schedule under this plan. */
-export function fetchMaintenanceResponsibleChoices(
+export function fetchMaintenanceOwnerChoices(
   orgSlug: string,
   planId: string,
-): Promise<ResponsibleChoice[]> {
+): Promise<OwnerChoice[]> {
   const query = new URLSearchParams({ plan_id: planId });
-  return request<ResponsibleChoice[]>(
-    `${base(orgSlug)}/choices/responsible/?${query.toString()}`,
+  return request<OwnerChoice[]>(
+    `${base(orgSlug)}/choices/owner/?${query.toString()}`,
   );
 }
 

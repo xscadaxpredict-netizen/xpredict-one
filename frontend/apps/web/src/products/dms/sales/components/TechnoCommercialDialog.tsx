@@ -14,6 +14,7 @@ import { formDialogStyles as form } from "@xpredict/ui";
 import type { TechnoCommercialDocument } from "../api/technoCommercial";
 import { useSites } from "../../site-services/hooks/useSiteServices";
 import styles from "./TechnoCommercialDialog.module.css";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
 interface TechnoCommercialDialogProps {
   open: boolean;
@@ -46,6 +47,10 @@ export function TechnoCommercialDialog({
   // The org-scoped hook (the raw useQuery let the cache key forget the organisation).
   const { data: sites = [] } = useSites();
 
+  // The document's owner (2026-12-09): the uploader unless changed here.
+  const owner = useOwnerPick("sales", initialData?.owner);
+  const resetOwner = owner.setValue;
+
   const [title, setTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [selectedSiteId, setSelectedSiteId] = useState<string>("");
@@ -74,7 +79,8 @@ export function TechnoCommercialDialog({
     setIsCustomSite(Boolean(initialData && !initialData.site && initialData.site_name));
     setSelectedFile(null);
     setFieldErrors({});
-  }, [open, initialData]);
+    resetOwner("");
+  }, [open, initialData, resetOwner]);
 
   const chooseFile = (file: File | undefined) => {
     if (!file) return;
@@ -122,6 +128,7 @@ export function TechnoCommercialDialog({
     if (siteName.trim()) formData.append("site_name", siteName.trim());
     if (quoteNumber.trim()) formData.append("quote_number", quoteNumber.trim());
     if (selectedFile) formData.append("file", selectedFile);
+    if (owner.value) formData.append("owner_user_id", owner.value);
 
     onSubmit(formData);
   };
@@ -316,6 +323,15 @@ export function TechnoCommercialDialog({
               onChange={(e) => setQuoteNumber(e.target.value)}
             />
           </div>
+
+          <OwnerField
+            module="sales"
+            id="tc-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={initialData?.owner}
+            classes={{ field: form.field, label: form.label, select: form.select }}
+          />
 
           <div className={form.field}>
             <label className={form.label} htmlFor="tc-notes">

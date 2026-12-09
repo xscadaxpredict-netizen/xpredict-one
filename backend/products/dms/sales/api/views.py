@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 from core.organizations.models import Territory
 from core.permissions.models import AppCode
+from products.dms.owners import owner_choices, owner_input, with_checked_owner
 from shared.exceptions import ConflictError
 
 from .. import selectors, services
@@ -60,7 +61,7 @@ class EnquiryListCreateView(TenantAPIView):
         enquiry = services.create_enquiry(
             territory_id=self.home_for(Enquiry),
             created_by_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(self.organization, payload.validated_data),
         )
         # Re-fetch for full nested serialization
         enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
@@ -105,7 +106,7 @@ class CustomerDirectoryView(TenantAPIView):
         customer = services.create_customer(
             territory_id=self.home_for(Customer),
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(self.organization, payload.validated_data),
         )
         record = selectors.get_customer_record(customer_id=customer.id)
         context = company_context(self.organization, [record])
@@ -145,7 +146,9 @@ class CustomerDetailView(TenantAPIView):
         payload = CustomerWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
         services.update_customer(
-            customer_id=pk, actor_user_id=request.user.id, **payload.validated_data
+            customer_id=pk,
+            actor_user_id=request.user.id,
+            **with_checked_owner(self.organization, payload.validated_data)
         )
         record = selectors.get_customer_record(customer_id=pk)
         context = company_context(self.organization, [record])
@@ -196,7 +199,7 @@ class EnquiryDetailView(TenantAPIView):
         enquiry = services.update_enquiry(
             enquiry_id=pk,
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(self.organization, payload.validated_data),
         )
         enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
@@ -328,7 +331,7 @@ class EnquiryQuotationListCreateView(TenantAPIView):
         quote = services.save_quotation(
             enquiry_id=pk,
             actor_user_id=request.user.id,
-            quote_data=payload.validated_data,
+            quote_data=with_checked_owner(self.organization, payload.validated_data),
             existing_quote_id=existing_quote_id,
         )
         response = _after_quote_action(pk, quote.id)
@@ -479,7 +482,7 @@ class SalesOrderListView(TenantAPIView):
     def post(self, request: Request, org_slug: str) -> Response:
         payload = SalesOrderCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        data = dict(payload.validated_data)
+        data = with_checked_owner(self.organization, payload.validated_data)
         order = services.create_direct_sales_order(
             customer_id=data.pop("customer_id"),
             contact_id=data.pop("contact_id"),
@@ -515,7 +518,9 @@ class SalesOrderDetailView(TenantAPIView):
         payload = SalesOrderWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         services.update_sales_order(
-            order_id=order_id, actor_user_id=request.user.id, **payload.validated_data
+            order_id=order_id,
+            actor_user_id=request.user.id,
+            **with_checked_owner(self.organization, payload.validated_data)
         )
         return Response(SalesOrderReadSerializer(selectors.get_sales_order(order_id=order_id)).data)
 
@@ -795,6 +800,7 @@ class TechnoCommercialDocumentListCreateView(TenantAPIView):
             site_name=payload.validated_data.get("site_name", ""),
             quotation_id=payload.validated_data.get("quotation"),
             quote_number=payload.validated_data.get("quote_number", ""),
+            **owner_input(self.organization, dict(payload.validated_data)),
         )
         doc_fetched = selectors.get_techno_commercial_document(
             document_id=doc.id,
@@ -831,7 +837,7 @@ class TechnoCommercialDocumentDetailView(TenantAPIView):
         payload.is_valid(raise_exception=True)
 
         file = request.FILES.get("file")
-        updates = {**payload.validated_data}
+        updates = with_checked_owner(self.organization, payload.validated_data)
         if file:
             updates["file"] = file
         if "site" in updates:
@@ -993,3 +999,29 @@ class RecordCommissionPaymentView(TenantAPIView):
                     "balance_amount": quote.commission_balance,
                 }
             )
+
+
+class SalesOwnerChoicesView(TenantAPIView):
+    """
+    GET: who a Sales form's OWNER picker offers (the owner, 2026-12-09) -- the
+    organisation's DMS people, by name. For anybody who may make or change a
+    Sales record. The owner decides nothing about who sees a record yet.
+    """
+
+    # Nothing required on its own: any one of the Sales writes below opens it.
+    required_permissions: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.customer.create",
+        "dms.customer.update",
+        "dms.enquiry.create",
+        "dms.enquiry.update",
+        "dms.quotation.create",
+        "dms.quotation.update",
+        "dms.order.create",
+        "dms.order.update",
+        "dms.techno_commercial.create",
+        "dms.techno_commercial.update",
+    ]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(owner_choices(self.organization))

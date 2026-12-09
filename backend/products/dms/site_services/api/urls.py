@@ -50,6 +50,7 @@ from .views import (
     ScheduleListCreateView,
     ServiceReportDetailView,
     ServiceReportListCreateView,
+    ServicesOwnerChoicesView,
     SiteListView,
     SitePeopleView,
     SiteProfileUpdateView,
@@ -66,6 +67,7 @@ from .views import (
 app_name = "dms_site_services"
 
 urlpatterns = [
+    path("owner-choices/", ServicesOwnerChoicesView.as_view(), name="owner-choices"),
     # Assets (Services -> Assets, 2026-12-01)
     path("assets/", AssetListView.as_view(), name="asset-list"),
     path("assets/choices/<str:kind>/", AssetChoicesView.as_view(), name="asset-choices"),

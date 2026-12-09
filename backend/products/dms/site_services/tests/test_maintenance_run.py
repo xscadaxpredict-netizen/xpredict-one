@@ -10,7 +10,7 @@ Pinned here:
   unassigned, on the visit's date, at the template's times, booking every
   service line; running twice makes nothing more;
 - a date already PASSED is never made (it is MISSED, a person decides);
-- the RESPONSIBLE PERSON must be able to see the schedule's territory (placed
+- the OWNER must be able to see the schedule's territory (placed
   there or above, or the owner) -- checked when named, and again by the run,
   which skips a schedule whose person left or moved;
 - one visit that cannot be made (an inactive item, a closed territory) is
@@ -112,7 +112,7 @@ class TestTheRun:
         assert report.skipped == []
         assert (work_order.scheduled_for, work_order.territory_id) == (visit, sm["here"].id)
         assert (work_order.preferred_date, work_order.due_date) == (visit, visit)
-        assert work_order.created_by_user_id == ME  # the responsible person
+        assert work_order.created_by_user_id == ME  # the owner
         assert (work_order.customer_id, work_order.summary) == (
             sm["narang"].id,
             "Quarterly service",
@@ -246,19 +246,19 @@ class TestTheResponsiblePerson:
         )
         below = _person(org, "branch@example.com", branch)
 
-        assert _schedule(sm).responsible_user_id == ME
+        assert _schedule(sm).owner_user_id == ME
         for ok in (at_dealer, at_root):
-            assert _schedule(sm, responsible_user_id=ok.id).responsible_user_id == ok.id
+            assert _schedule(sm, owner_user_id=ok.id).owner_user_id == ok.id
         # A sibling, or somebody BELOW the schedule's territory, cannot see its
         # work orders, so cannot be responsible for them.
         for refused in (at_sibling, below):
             with pytest.raises(InvalidInputError, match="must be able to see"):
-                _schedule(sm, responsible_user_id=refused.id)
+                _schedule(sm, owner_user_id=refused.id)
 
     def test_the_run_makes_it_in_their_name_and_skips_when_they_left(self, sm):  # noqa: F811
         org = sm["org"]
         rahul = _person(org, "rahul@example.com", sm["here"])
-        schedule = _schedule(sm, first_visit_date=TODAY + DAY, responsible_user_id=rahul.id)
+        schedule = _schedule(sm, first_visit_date=TODAY + DAY, owner_user_id=rahul.id)
 
         Membership.objects.filter(user=rahul).update(status=MembershipStatus.DISABLED)
         report = _run(sm)
@@ -267,7 +267,7 @@ class TestTheResponsiblePerson:
 
         # Edit names another; the next run makes it in their name.
         services.update_maintenance_schedule(
-            organization=org, schedule_id=schedule.id, actor_user_id=ME, responsible_user_id=ME
+            organization=org, schedule_id=schedule.id, actor_user_id=ME, owner_user_id=ME
         )
         _run(sm)
         [work_order] = _made(schedule)

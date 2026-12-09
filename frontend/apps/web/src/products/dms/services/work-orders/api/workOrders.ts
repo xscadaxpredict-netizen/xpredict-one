@@ -43,6 +43,7 @@ export interface WorkOrderLine extends QuotationItem {
 }
 
 export interface WorkOrder {
+  owner?: { id: string; name: string } | null;
   id: string;
   wo_no: string;
   /** The request it was made from; null for one made directly. */
@@ -76,6 +77,7 @@ export interface WorkOrder {
 
 /** What New Work Order / Edit sends. `items` replaces the lines. */
 export interface WorkOrderInput extends Address {
+  owner_user_id?: string | null;
   summary: string;
   description: string;
   work_type: RequestType;

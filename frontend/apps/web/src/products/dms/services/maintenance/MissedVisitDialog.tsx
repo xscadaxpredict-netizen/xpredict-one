@@ -10,7 +10,7 @@
  *                 and the date is never missed again (Undo skip takes it back).
  *
  * The server checks it all again: the date really is missed, the day picked is
- * not in the past, the responsible person can still see the schedule.
+ * not in the past, the owner can still see the schedule.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -112,7 +112,7 @@ export function MissedVisitDialog({ target, onClose }: MissedVisitDialogProps) {
             <>
               <p className={styles.description}>
                 Its work order and an unassigned appointment are made for the day it will
-                happen, in {target?.schedule.responsible?.name ?? "the responsible person"}'s
+                happen, in {target?.schedule.owner?.name ?? "the owner"}'s
                 name. It still counts as the visit of {visitWord}.
               </p>
               <div className={styles.field}>

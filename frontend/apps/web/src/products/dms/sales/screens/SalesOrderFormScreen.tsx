@@ -46,8 +46,9 @@ import { CustomerPicker } from "../components/CustomerPicker";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
 import { SearchPicker } from "../components/SearchPicker";
 import { LineItemsCard, emptyLine } from "../components/LineItemsCard";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 
-type Fields = Required<Omit<SalesOrderUpdate, "items">>;
+type Fields = Required<Omit<SalesOrderUpdate, "items" | "owner_user_id">>;
 
 function fieldsOf(order: SalesOrder): Fields {
   return {
@@ -165,6 +166,7 @@ function OrderForm({
   onClose: () => void;
   onCreated?: (made: SalesOrder) => void;
 }) {
+  const owner = useOwnerPick("sales", order?.owner);
   const creating = order === undefined;
   /** A direct order: made with no quote (and so no enquiry). */
   const direct = creating || order.quotation_id === null;
@@ -305,6 +307,7 @@ function OrderForm({
       return;
     }
     const body = {
+      ...owner.body,
       ...fields,
       expected_date: fields.expected_date || null,
       amc_start: amc ? fields.amc_start || null : null,
@@ -479,6 +482,13 @@ function OrderForm({
             {date("order_date", "Order date")}
             {date("expected_date", amc ? "Start of service" : "Expected delivery")}
           </div>
+          <OwnerField
+            module="sales"
+            id="order-owner"
+            value={owner.value}
+            onChange={owner.setValue}
+            current={order?.owner}
+          />
         </section>
 
         {amc && (
