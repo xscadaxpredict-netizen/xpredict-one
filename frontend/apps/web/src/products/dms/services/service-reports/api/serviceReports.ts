@@ -14,6 +14,7 @@
  *   POST   site-services/appointment-reports/<id>/sign-link/  a new sign link (sign)
  *   POST   site-services/appointment-reports/<id>/reopen/     back to a draft (reopen)
  *   GET    site-services/appointment-reports/choices/item/    the lines' items
+ *   GET    site-services/appointment-reports/<id>/pdf/        the report as a PDF (view)
  *
  * PHOTOS AND SIGNATURES HAVE NO ADDRESS OF THEIR OWN (Q48): the record names
  * the API's checked download, fetched with the person's sign-in
@@ -21,7 +22,7 @@
  * `service-reports/` and are untouched.
  */
 
-import { request } from "../../../shared/api/request";
+import { request, requestBlob } from "../../../shared/api/request";
 import type { Address, ProductPreset } from "../../../sales/api/types";
 import type { AppointmentStatus } from "../../appointments/api/appointments";
 import type { RequestAssetSummary } from "../../requests/api/requests";
@@ -181,6 +182,14 @@ export function reopenServiceReport(
     method: "POST",
     body: JSON.stringify({ reason }),
   });
+}
+
+/**
+ * THE REPORT AS A PDF (the owner, 2026-12-09): built by the server on each
+ * request, never saved; fetched with the person's sign-in, as its photos are.
+ */
+export function fetchServiceReportPdf(orgSlug: string, reportId: string): Promise<Blob> {
+  return requestBlob(`${base(orgSlug)}/${reportId}/pdf/`);
 }
 
 export function fetchReportItemChoices(orgSlug: string, search: string): Promise<ProductPreset[]> {

@@ -18,6 +18,7 @@ import type * as authApi from "../api/auth";
 import type * as reportsApi from "../../products/dms/services/service-reports/api/serviceReports";
 import {
   createServiceReport,
+  fetchServiceReportPdf,
   fetchServiceReports,
   makeSignLink,
   reopenServiceReport,
@@ -28,6 +29,8 @@ import {
 import type * as appointmentsApi from "../../products/dms/services/appointments/api/appointments";
 import type { Appointment } from "../../products/dms/services/appointments/api/appointments";
 import { requestBlob } from "../../products/dms/shared/api/request";
+import { saveBlob } from "../../products/dms/services/service-reports/reportPdf";
+import { ApiError } from "@xpredict/api-client";
 import type * as requestApi from "../../products/dms/shared/api/request";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
@@ -156,8 +159,15 @@ vi.mock(
       }),
     ),
     reopenServiceReport: vi.fn(() => Promise.resolve(REPORTS[1])),
+    fetchServiceReportPdf: vi.fn(() => Promise.resolve(new Blob(["%PDF-1.4"], { type: "application/pdf" }))),
   }),
 );
+
+// pdf.js needs a real canvas: the pages are stood in for, and saving is watched.
+vi.mock("../../products/dms/services/service-reports/reportPdf", () => ({
+  renderPdfPages: vi.fn(() => Promise.resolve(["data:image/png;base64,cDE=", "data:image/png;base64,cDI="])),
+  saveBlob: vi.fn(),
+}));
 
 function appointment(overrides: Partial<Appointment>): Appointment {
   return {
@@ -458,5 +468,42 @@ describe("on the appointment", () => {
     const menu = await openMenu("SA/DLA/26-27/0002");
     expect(within(menu).getByRole("menuitem", { name: "Open signed service report" })).toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "Reopen" })).not.toBeInTheDocument();
+  });
+});
+
+
+describe("the report as a PDF (the owner, 2026-12-09)", () => {
+  it("Download PDF saves the server's PDF under the report's number, with no preview", async () => {
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+    const menu = await openMenu("SR/DLA/26-27/0001");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Download PDF" }));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(1));
+    expect(fetchServiceReportPdf).toHaveBeenCalledWith("acme-motors", "r1");
+    expect(vi.mocked(saveBlob).mock.calls[0]![1]).toBe("SR-DLA-26-27-0001.pdf");
+  });
+
+  it("View PDF shows its pages, and the page's Download saves the same PDF", async () => {
+    const { router } = renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+    const menu = await openMenu("SR/DLA/26-27/0001");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "View PDF" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`${BASE}/r1/pdf`));
+    expect(await screen.findByRole("img", { name: "Page 1 of 2" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Page 2 of 2" })).toBeInTheDocument();
+    expect(saveBlob).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(saveBlob).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(saveBlob).mock.calls[0]![1]).toBe("SR-DLA-26-27-0001.pdf");
+    expect(fetchServiceReportPdf).toHaveBeenCalledTimes(1);
+  });
+
+  it("a report you cannot see is not found, with nothing to download", async () => {
+    vi.mocked(fetchServiceReportPdf).mockRejectedValueOnce(
+      new ApiError({ type: "about:blank", title: "Not found", status: 404, detail: "", code: "not_found", trace_id: "" }),
+    );
+    renderRoute({ path: `${BASE}/r9/pdf`, children: screens });
+    expect(await screen.findByRole("alert")).toHaveTextContent("does not exist, or you cannot see it");
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
   });
 });

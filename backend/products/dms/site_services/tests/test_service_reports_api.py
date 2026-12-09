@@ -313,3 +313,73 @@ class TestWhoSeesAndSigns:
         assert made.status_code == 200, made.json()
         assert made.json()["sign_link"]["url"]
         assert _as(coord).get(url).json()["sign_link"] is None
+
+
+def _upload(name: str, data: bytes):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    return SimpleUploadedFile(name, data, content_type="image/png")
+
+
+def _real_png(width=120, height=40) -> bytes:
+    """A picture Pillow can open (the test PNG above is only PNG-looking bytes)."""
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (width, height), (20, 40, 160)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+class TestThePdf:
+    """
+    The owner, 2026-12-09: View PDF and Download PDF. Built in memory on each
+    request and never saved; the same checks as the report's files.
+    """
+
+    def test_built_for_who_may_see_the_report_with_its_pictures(self, sr):
+        report = _write(sr).json()
+        url = f"{sr['sr']}/{report['id']}/"
+        # A person's text is escaped: markup in a finding cannot break the PDF.
+        texts = {"findings": "<b>Fouled</b> & 5 < 6", "remarks": "]]>"}
+        assert _as(sr["tech_a"]).patch(url, texts, format="json").status_code == 200
+        photo = _as(sr["tech_a"]).post(
+            f"{url}photos/",
+            {"file": _upload("before.png", _real_png(400, 300)), "caption": "Before <i>"},
+            format="multipart",
+        )
+        assert photo.status_code == status.HTTP_201_CREATED, photo.json()
+        # Signed last: adding a photo clears the technician's signature.
+        png = "data:image/png;base64," + base64.b64encode(_real_png()).decode()
+        assert _sign(sr, report["id"], "technician", signature=png).status_code == 200
+
+        for person in (sr["tech_a"], sr["coord_a"], sr["viewer_a"]):
+            response = _as(person).get(f"{url}pdf/")
+            assert response.status_code == 200
+            body = b"".join(response.streaming_content) if response.streaming else response.content
+            assert body.startswith(b"%PDF-")
+            assert response["Content-Type"] == "application/pdf"
+            assert response["Cache-Control"] == "private, no-store"
+            assert response["Content-Disposition"] == (
+                f'attachment; filename="{report["sr_no"].replace("/", "-")}.pdf"'
+            )
+            # Both pictures went into the PDF, as images.
+            assert body.count(b"/Subtype /Image") >= 2
+
+    def test_nobody_else_and_nothing_saved(self, sr, settings):
+        report = _write(sr).json()
+        url = f"{sr['sr']}/{report['id']}/pdf/"
+        assert _as(sr["tech_branch"]).get(url).status_code == status.HTTP_404_NOT_FOUND
+        assert _as(sr["coord_b"]).get(url).status_code == status.HTTP_404_NOT_FOUND
+        assert APIClient().get(url).status_code in (401, 403)
+
+        import pathlib
+
+        def files() -> set:
+            roots = (settings.PRIVATE_MEDIA_ROOT, settings.MEDIA_ROOT)
+            return {p for root in roots for p in pathlib.Path(root).rglob("*") if p.is_file()}
+
+        before = files()
+        assert _as(sr["tech_a"]).get(url).status_code == 200
+        assert files() == before

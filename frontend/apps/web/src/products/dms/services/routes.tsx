@@ -13,6 +13,7 @@ import { AppointmentsScreen } from "./appointments/AppointmentsScreen";
 import { AppointmentFormScreen } from "./appointments/AppointmentFormScreen";
 import { ServiceReportsScreen } from "./service-reports/ServiceReportsScreen";
 import { ServiceReportFormScreen } from "./service-reports/ServiceReportFormScreen";
+import { ServiceReportPdfScreen } from "./service-reports/ServiceReportPdfScreen";
 import { AmcPlansScreen } from "./amc-plans/AmcPlansScreen";
 import { AmcPlanFormScreen } from "./amc-plans/AmcPlanFormScreen";
 import { MaintenanceSchedulesScreen } from "./maintenance/MaintenanceSchedulesScreen";
@@ -66,6 +67,12 @@ const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
     path: "service-reports/:reportId/edit",
     section: "service_report",
     element: <ServiceReportFormScreen />,
+  },
+  // View PDF (2026-12-09): the PDF Download PDF gives, page by page.
+  {
+    path: "service-reports/:reportId/pdf",
+    section: "service_report",
+    element: <ServiceReportPdfScreen />,
   },
   {
     path: "service-reports/:reportId",

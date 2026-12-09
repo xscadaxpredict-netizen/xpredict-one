@@ -38,6 +38,25 @@ export function serviceReportFormPath({
 }
 
 /** `back` if it is a page of this organisation's DMS, else the report itself. */
+/** View PDF: the preview of exactly what Download PDF gives, with its own Download. */
+export function serviceReportPdfPath({
+  orgSlug,
+  reportId,
+  back,
+}: {
+  orgSlug: string;
+  reportId: string;
+  back: string;
+}): string {
+  const params = new URLSearchParams({ back });
+  return `${serviceReportsPath(orgSlug)}/${reportId}/pdf?${params.toString()}`;
+}
+
+/** The file name a downloaded report gets: its number, slashes made dashes. */
+export function reportPdfName(srNo: string): string {
+  return `${srNo.replaceAll("/", "-")}.pdf`;
+}
+
 export function serviceReportBack(value: string | null, orgSlug: string, reportId: string): string {
   const fallback = `${serviceReportsPath(orgSlug)}/${reportId}`;
   if (!value || !value.startsWith(`/${orgSlug}/dms/`) || value.startsWith("//")) return fallback;

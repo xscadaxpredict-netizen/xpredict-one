@@ -25,15 +25,18 @@ import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { formatDate } from "../../shared/format/date";
-import type { ServiceReport } from "./api/serviceReports";
+import { fetchServiceReportPdf, type ServiceReport } from "./api/serviceReports";
 import { useServiceReports } from "./hooks/useServiceReports";
 import { ReopenReportDialog } from "./ReopenReportDialog";
+import { saveBlob } from "./reportPdf";
 import { ServiceReportPanel } from "./ServiceReportPanel";
 import { SignLinkDialog } from "./SignLinkDialog";
 import { SignReportDialog, type SignTarget } from "./SignReportDialog";
 import {
   REPORT_STATUS_LABEL,
+  reportPdfName,
   serviceReportFormPath,
+  serviceReportPdfPath,
   serviceReportsPath,
   signatureStep,
 } from "./serviceReportWords";
@@ -81,6 +84,20 @@ export function ServiceReportsScreen() {
   const [signing, setSigning] = useState<SignTarget | null>(null);
   const [linking, setLinking] = useState<ServiceReport | null>(null);
   const [reopening, setReopening] = useState<ServiceReport | null>(null);
+  // Download PDF (2026-12-09): the server builds it on this request; a moment.
+  const [downloading, setDownloading] = useState<{ text: string; failed: boolean } | null>(null);
+
+  const downloadPdf = (r: ServiceReport) => {
+    setDownloading({ text: `Making ${r.sr_no}'s PDF…`, failed: false });
+    fetchServiceReportPdf(membership.org_slug, r.id)
+      .then((blob) => {
+        saveBlob(blob, reportPdfName(r.sr_no));
+        setDownloading(null);
+      })
+      .catch(() =>
+        setDownloading({ text: `${r.sr_no}'s PDF could not be made. Please try again.`, failed: true }),
+      );
+  };
 
   const { reportId } = useParams<{ reportId: string }>();
   const navigate = useNavigate();
@@ -107,6 +124,14 @@ export function ServiceReportsScreen() {
                 serviceReportFormPath({ orgSlug: membership.org_slug, reportId: r.id, back: pathname }),
               ),
           },
+          {
+            label: "View PDF",
+            onSelect: () =>
+              void navigate(
+                serviceReportPdfPath({ orgSlug: membership.org_slug, reportId: r.id, back: pathname }),
+              ),
+          },
+          { label: "Download PDF", onSelect: () => downloadPdf(r) },
           {
             label: techSigned ? "Sign again as technician" : "Sign as technician",
             disabled: !can.sign || !r.you.sign || !draft || r.items.length === 0,
@@ -152,6 +177,11 @@ export function ServiceReportsScreen() {
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 service report" : `${String(shown.length)} service reports`}
+          </span>
+        )}
+        {downloading && (
+          <span role={downloading.failed ? "alert" : "status"} className={listStyles.count}>
+            {downloading.text}
           </span>
         )}
         <span className={listStyles.spacer} />

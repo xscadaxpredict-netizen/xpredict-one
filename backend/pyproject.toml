@@ -21,6 +21,9 @@ dependencies = [
     # The WSGI server. `manage.py runserver` is single-threaded, reloads on
     # file changes and is documented by Django as unfit for production.
     "gunicorn>=26.0",
+    # The service report PDF (the owner, 2026-12-09): built IN MEMORY on each
+    # download, never saved. Brings Pillow (pictures) and charset-normalizer.
+    "reportlab>=4.4,<5",
 ]
 
 [project.optional-dependencies]

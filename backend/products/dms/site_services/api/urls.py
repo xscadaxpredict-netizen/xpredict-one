@@ -17,6 +17,7 @@ from .views import (
     AppointmentReportFileView,
     AppointmentReportItemChoicesView,
     AppointmentReportListView,
+    AppointmentReportPdfView,
     AppointmentReportPhotoDetailView,
     AppointmentReportPhotoListView,
     AppointmentReportReopenView,
@@ -186,6 +187,11 @@ urlpatterns = [
         "appointment-reports/<uuid:pk>/reopen/",
         AppointmentReportReopenView.as_view(),
         name="appointment-report-reopen",
+    ),
+    path(
+        "appointment-reports/<uuid:pk>/pdf/",
+        AppointmentReportPdfView.as_view(),
+        name="appointment-report-pdf",
     ),
     path(
         "appointment-reports/<uuid:pk>/files/photo/<uuid:photo_id>/",

@@ -1849,6 +1849,47 @@ class AppointmentReportFileView(_AppointmentReportView):
         return private_file_response(file)
 
 
+class AppointmentReportPdfView(_AppointmentReportView):
+    """
+    GET the report AS A PDF (the owner, 2026-12-09) -- for View PDF (the
+    preview) and Download PDF. The same checks as its files: `view`, and the
+    report visible (the territory wall and the visit's people; anybody else gets
+    a 404). BUILT IN MEMORY ON EACH REQUEST and never saved (the owner: "create
+    pdf at the time of download, without saving any pdf in my server"); sent
+    as an attachment, never cached, sandboxed if opened on its own.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+
+    def get(self, request: Request, org_slug: str, pk):
+        from django.http import HttpResponse
+
+        from core.accounts.models import User
+
+        from ..report_pdf import build_report_pdf
+
+        record = self.record(pk)
+        wanted = {
+            str(uid)
+            for uid in (
+                record.appointment.technician_user_id,
+                record.technician_signed_by_user_id,
+            )
+            if uid
+        }
+        names = {
+            str(user.id): f"{user.first_name} {user.last_name}".strip() or user.email
+            for user in User.objects.using("default").filter(id__in=wanted)
+        }
+        pdf = build_report_pdf(record, organisation_name=self.organization.name, names=names)
+        response = HttpResponse(pdf, content_type="application/pdf")
+        filename = record.sr_no.replace("/", "-") + ".pdf"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["Cache-Control"] = "private, no-store"
+        response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        return response
+
+
 # ---------------------------------------------------------------------------
 # The SIGN LINK (2026-12-08): the customer, signed in as nobody. THE TOKEN IS
 # THE CREDENTIAL -- valid seven days, single use, replaced by a new one -- and
