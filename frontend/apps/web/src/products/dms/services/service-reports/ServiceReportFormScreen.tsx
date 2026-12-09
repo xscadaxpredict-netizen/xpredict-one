@@ -26,6 +26,8 @@ import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { SearchPicker } from "../../sales/components/SearchPicker";
+import { TrashIcon } from "../../sales/components/LineItemsCard";
+import lineStyles from "../../sales/components/QuoteForm.module.css";
 import type { ProductPreset } from "../../sales/api/types";
 import type { ServiceReport } from "./api/serviceReports";
 import {
@@ -205,92 +207,17 @@ function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => v
           </div>
         </section>
 
+        {/* THE WORK ORDER'S LINE TABLE (`LineItemsCard itemsOnly`, 2026-12-09): the same
+            card header with "+ Add Item", item with its note below, Type, Qty and the
+            trash button -- without prices, which a report does not carry. */}
         <section className={page.card} aria-labelledby="sr-card-lines">
-          <h2 id="sr-card-lines" className={page.cardTitle}>
-            Services and parts
-          </h2>
-          <p className={page.hint}>
-            What this visit did and used. The work order is not changed by these lines.
-          </p>
-          {lines.length > 0 && (
-            <table className={reportStyles.linesTable}>
-              <caption className={listStyles.visuallyHidden}>Services and parts</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Item</th>
-                  <th scope="col">Type</th>
-                  <th scope="col" className={reportStyles.qty}>
-                    Qty
-                  </th>
-                  <th scope="col">Note</th>
-                  <th scope="col" className={reportStyles.removeCell}>
-                    <span className={listStyles.visuallyHidden}>Remove</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map((line, index) => (
-                  <tr key={line.key}>
-                    <td>
-                      {line.id && !line.product_id ? (
-                        // Copied from an old work order line with no item: kept by name.
-                        line.item_name
-                      ) : (
-                        <LineItemPicker
-                          line={line}
-                          index={index}
-                          disabled={!allowed}
-                          onPick={(item) =>
-                            setLine(line.key, {
-                              product_id: item.id,
-                              item_name: item.name,
-                              line_type: item.item_type === "SERVICE" ? "SERVICE" : "PART",
-                            })
-                          }
-                        />
-                      )}
-                    </td>
-                    <td>{line.line_type === "PART" ? "Part" : line.line_type === "SERVICE" ? "Service" : "—"}</td>
-                    <td>
-                      <input
-                        type="number"
-                        min={1}
-                        className={page.input}
-                        aria-label={`Quantity of line ${String(index + 1)}`}
-                        value={line.quantity}
-                        disabled={!allowed}
-                        onChange={(e) => setLine(line.key, { quantity: Number(e.target.value) })}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        className={page.input}
-                        aria-label={`Note on line ${String(index + 1)}`}
-                        value={line.description}
-                        disabled={!allowed}
-                        onChange={(e) => setLine(line.key, { description: e.target.value })}
-                      />
-                    </td>
-                    <td className={reportStyles.removeCell}>
-                      <button
-                        type="button"
-                        className={listStyles.linkButton}
-                        aria-label={`Remove line ${String(index + 1)}`}
-                        disabled={!allowed}
-                        onClick={() => setLines((current) => current.filter((l) => l.key !== line.key))}
-                      >
-                        ×
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <p>
+          <div className={page.cardHeader}>
+            <h2 id="sr-card-lines" className={page.cardTitle}>
+              Services &amp; parts
+            </h2>
             <button
               type="button"
-              className={listStyles.linkButton}
+              className={page.btnSecondary}
               disabled={!allowed}
               onClick={() =>
                 setLines((current) => [
@@ -306,9 +233,103 @@ function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => v
                 ])
               }
             >
-              + Add line
+              + Add Item
             </button>
+          </div>
+          <p className={page.hint}>
+            What this visit did and used. The work order is not changed by these lines. A booked
+            service you remove here was not done: when the customer signs, it is taken off the
+            visit and the work order waits for another visit to do it.
           </p>
+          {lines.length > 0 && (
+            <div className={lineStyles.tableWrapper}>
+              <table className={lineStyles.itemsTable}>
+                <caption className={listStyles.visuallyHidden}>Services &amp; parts</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Item / Note</th>
+                    <th scope="col" style={{ width: "90px" }}>
+                      Type
+                    </th>
+                    <th scope="col" style={{ width: "80px" }}>
+                      Qty
+                    </th>
+                    <th scope="col" style={{ width: "40px" }}>
+                      <span className={listStyles.visuallyHidden}>Remove</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((line, index) => (
+                    <tr key={line.key}>
+                      <td>
+                        <div style={{ display: "flex", gap: "8px", flexDirection: "column" }}>
+                          {line.id && !line.product_id ? (
+                            // Copied from an old work order line with no item: kept by name.
+                            <span>{line.item_name}</span>
+                          ) : (
+                            <LineItemPicker
+                              line={line}
+                              index={index}
+                              disabled={!allowed}
+                              onPick={(item) =>
+                                setLine(line.key, {
+                                  product_id: item.id,
+                                  item_name: item.name,
+                                  line_type: item.item_type === "SERVICE" ? "SERVICE" : "PART",
+                                })
+                              }
+                            />
+                          )}
+                          <input
+                            className={lineStyles.input}
+                            aria-label={`Note on line ${String(index + 1)}`}
+                            placeholder="Note (optional)"
+                            value={line.description}
+                            disabled={!allowed}
+                            onChange={(e) => setLine(line.key, { description: e.target.value })}
+                          />
+                        </div>
+                      </td>
+                      <td>
+                        <span aria-label={`Type of line ${String(index + 1)}`}>
+                          {line.line_type === "PART"
+                            ? "Part"
+                            : line.line_type === "SERVICE"
+                              ? "Service"
+                              : "—"}
+                        </span>
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min={1}
+                          className={lineStyles.input}
+                          aria-label={`Quantity of line ${String(index + 1)}`}
+                          value={line.quantity}
+                          disabled={!allowed}
+                          onChange={(e) => setLine(line.key, { quantity: Number(e.target.value) })}
+                        />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={lineStyles.btnIconDanger}
+                          aria-label={`Remove line ${String(index + 1)}`}
+                          disabled={!allowed}
+                          onClick={() =>
+                            setLines((current) => current.filter((l) => l.key !== line.key))
+                          }
+                        >
+                          <TrashIcon />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
 
         <PhotosCard report={report} allowed={allowed} />

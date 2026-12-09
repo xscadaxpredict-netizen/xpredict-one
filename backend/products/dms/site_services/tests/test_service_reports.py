@@ -18,6 +18,14 @@ Pinned here:
 - REOPEN needs a reason, clears both signatures, and takes the appointment
   (and a completed work order) back;
 - signatures and photos are stored PRIVATELY, under the organisation.
+
+And (the owner, 2026-12-09):
+- a report is SEEN LIKE ITS VISIT: by who booked it, its technician, and the
+  people above either -- another technician does not see it;
+- ONLY THE VISIT'S OWN TECHNICIAN signs as the technician and hands the device
+  to the customer; the SIGN LINK is sent by the technician or somebody above;
+- A SERVICE NOT ON THE SIGNED REPORT WAS NOT DONE (Q126 (c)): signing takes it
+  off the visit, so the work order waits for another visit to do it.
 """
 
 from __future__ import annotations
@@ -41,6 +49,7 @@ from products.dms.site_services.models import (
     WorkOrderItem,
     WorkOrderStatus,
 )
+from products.dms.site_services.selectors import list_appointment_reports
 from products.dms.site_services.tests.test_appointments import (  # noqa: F401 -- fixtures
     _book,
     job,
@@ -51,7 +60,13 @@ from products.dms.site_services.tests.test_requests import (  # noqa: F401 -- fi
     tenant,
     world,
 )
-from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
+from shared.base_models import people_scope
+from shared.exceptions import (
+    AuthorizationError,
+    ConflictError,
+    InvalidInputError,
+    NotFoundError,
+)
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
@@ -83,20 +98,28 @@ def _lines(report) -> list[tuple[str, str, int]]:
     ]
 
 
+def _appointment(report) -> ServiceAppointment:
+    return ServiceAppointment.all_territories.get(id=report.appointment_id)
+
+
+def _technician(report):
+    """The visit's own technician: the only one who signs (2026-12-09)."""
+    return _appointment(report).technician_user_id
+
+
 def _tech_signs(report):
     return services.sign_as_technician(
-        report_id=report.id, actor_user_id=ME, signature=_signature()
+        report_id=report.id, actor_user_id=_technician(report), signature=_signature()
     )
 
 
 def _customer_signs(report, name="Priya"):
     return services.sign_as_customer(
-        report_id=report.id, actor_user_id=ME, customer_name=name, signature=_signature()
+        report_id=report.id,
+        actor_user_id=_technician(report),
+        customer_name=name,
+        signature=_signature(),
     )
-
-
-def _appointment(report) -> ServiceAppointment:
-    return ServiceAppointment.all_territories.get(id=report.appointment_id)
 
 
 class TestMakingOne:
@@ -386,7 +409,9 @@ class TestPhotos:
         with pytest.raises(InvalidInputError, match="must be a picture"):
             services.add_report_photo(report_id=report.id, actor_user_id=ME, file=page)
         with pytest.raises(InvalidInputError, match="must be a picture"):
-            services.sign_as_technician(report_id=report.id, actor_user_id=ME, signature=page)
+            services.sign_as_technician(
+                report_id=report.id, actor_user_id=_technician(report), signature=page
+            )
         jpeg = ContentFile(b"\xff\xd8\xff\xe0-a-photo", name="photo.png")
         photo = services.add_report_photo(report_id=report.id, actor_user_id=ME, file=jpeg)
         assert photo.file.name.endswith(".jpg")
@@ -395,7 +420,9 @@ class TestPhotos:
         report = _report(job)
         huge = ContentFile(PNG + b"0" * services.SIGNATURE_MAX_BYTES, name="sig.png")
         with pytest.raises(InvalidInputError, match="too large"):
-            services.sign_as_technician(report_id=report.id, actor_user_id=ME, signature=huge)
+            services.sign_as_technician(
+                report_id=report.id, actor_user_id=_technician(report), signature=huge
+            )
 
 
 class TestLongOrganisationNames:
@@ -423,3 +450,119 @@ class TestLongOrganisationNames:
             AppointmentReportPhoto._meta.get_field("file"),
         ):
             assert len(path) <= field.max_length, field.name
+
+
+class TestWhoSeesAndSigns:
+    def test_a_report_is_seen_like_its_visit(self, job):  # noqa: F811
+        report = _report(job)
+        # Who booked it (ME), its technician, and somebody above the technician.
+        for people in ({ME}, {job["tech_here"].id}, {job["hq"].id, job["tech_here"].id}):
+            with people_scope(frozenset(people)):
+                assert [r.id for r in list_appointment_reports()] == [report.id]
+        # Another technician at the same place sees nothing, and cannot touch it.
+        with people_scope(frozenset({job["tech_branch"].id})):
+            assert list(list_appointment_reports()) == []
+            with pytest.raises(NotFoundError):
+                services.update_appointment_report(
+                    report_id=report.id, actor_user_id=job["tech_branch"].id, remarks="x"
+                )
+
+    def test_only_the_visits_technician_signs_or_hands_over_the_device(self, job):  # noqa: F811
+        report = _report(job)
+        # The owner (everybody's records) and the one who booked it still may not.
+        for somebody in (ME, job["hq"].id):
+            with pytest.raises(AuthorizationError, match="Only the technician"):
+                services.sign_as_technician(
+                    report_id=report.id, actor_user_id=somebody, signature=_signature()
+                )
+        _tech_signs(report)
+        with pytest.raises(AuthorizationError, match="Only the technician"):
+            services.sign_as_customer(
+                report_id=report.id,
+                actor_user_id=ME,
+                customer_name="Priya",
+                signature=_signature(),
+            )
+        assert _appointment(report).status == AppointmentStatus.IN_PROGRESS
+
+    def test_the_sign_link_is_sent_by_the_technician_or_somebody_above(self, job):  # noqa: F811
+        report = _report(job)
+        _tech_signs(report)
+        tech, hq = job["tech_here"].id, job["hq"].id
+        # Booked it, sees it, but is not above the technician.
+        with people_scope(frozenset({ME})), pytest.raises(AuthorizationError, match="above"):
+            services.issue_sign_link(report_id=report.id, actor_user_id=ME)
+        with people_scope(frozenset({tech})):
+            assert services.issue_sign_link(report_id=report.id, actor_user_id=tech).sign_token
+        with people_scope(frozenset({hq, tech})):
+            assert services.issue_sign_link(report_id=report.id, actor_user_id=hq).sign_token
+
+
+class TestAServiceNotDone:
+    def test_signing_takes_it_off_the_visit_and_the_work_order_waits(self, job):  # noqa: F811
+        report = _report(job)
+        kept = [line for line in report.items.all() if line.item_name != "Membrane cleaning"]
+        services.update_appointment_report(
+            report_id=report.id,
+            actor_user_id=ME,
+            items=[
+                {"id": str(line.id), "product_id": str(line.product_id), "quantity": 1}
+                for line in kept
+            ],
+        )
+        _tech_signs(report)
+        _customer_signs(report)
+
+        visit = _appointment(report)
+        assert visit.status == AppointmentStatus.COMPLETED
+        assert [link.work_order_item.item_name for link in visit.lines.all()] == [
+            "Filter replacement"
+        ]
+        assert any(
+            "Taken off" in entry.get("reason", "") and "Membrane cleaning" in entry["reason"]
+            for entry in visit.history
+        )
+        job["work_order"].refresh_from_db()
+        assert job["work_order"].status == WorkOrderStatus.IN_PROGRESS
+
+        # It is free again: another visit does it, and then the job is done.
+        second = _report(job, lines=("cleaning",))
+        _tech_signs(second)
+        _customer_signs(second)
+        job["work_order"].refresh_from_db()
+        assert job["work_order"].status == WorkOrderStatus.COMPLETED
+
+    def test_one_report_line_answers_for_one_booked_service(self, job):  # noqa: F811
+        _cleaning, filter_service, _cartridge = job["items"]
+        work_order = services.create_work_order(
+            territory_id=job["here"].id,
+            actor_user_id=ME,
+            summary="Two filters",
+            customer_id=job["narang"].id,
+            items=[
+                {"product_id": filter_service.id, "quantity": 1},
+                {"product_id": filter_service.id, "quantity": 1},
+            ],
+        )
+        lines = list(work_order.items.all().order_by("created_at"))
+        appointment = _book(
+            {**job, "work_order": work_order, "one": lines[0], "two": lines[1]},
+            lines=("one", "two"),
+        )
+        services.set_appointment_status(
+            appointment_id=appointment.id, actor_user_id=ME, status=AppointmentStatus.IN_PROGRESS
+        )
+        report = services.create_appointment_report(
+            appointment_id=appointment.id, actor_user_id=ME
+        )
+        first = report.items.order_by("position").first()
+        services.update_appointment_report(
+            report_id=report.id,
+            actor_user_id=ME,
+            items=[{"id": str(first.id), "product_id": str(filter_service.id), "quantity": 1}],
+        )
+        _tech_signs(report)
+        _customer_signs(report)
+        assert _appointment(report).lines.count() == 1
+        work_order.refresh_from_db()
+        assert work_order.status == WorkOrderStatus.IN_PROGRESS

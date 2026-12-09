@@ -18,6 +18,7 @@ import type * as authApi from "../api/auth";
 import type * as reportsApi from "../../products/dms/services/service-reports/api/serviceReports";
 import {
   createServiceReport,
+  fetchServiceReports,
   makeSignLink,
   reopenServiceReport,
   signServiceReport,
@@ -102,6 +103,7 @@ function report(overrides: Partial<ServiceReport>): ServiceReport {
     customer_signature: null,
     customer_signed_via: "",
     sign_link: null,
+    you: { sign: true, send_sign_link: true },
     history: [{ at: "2026-12-08T09:10:00Z", by: "u7", by_name: "Ravi", to: "DRAFT" }],
     territory_id: "t1",
     created_by_name: "Ravi",
@@ -284,6 +286,42 @@ describe("the Service Reports list", () => {
   });
 });
 
+describe("who signs (the owner, 2026-12-09)", () => {
+  it("somebody who is not the visit's technician cannot sign, and is told who does", async () => {
+    vi.mocked(fetchServiceReports).mockResolvedValueOnce([
+      { ...REPORTS[2]!, you: { sign: false, send_sign_link: true } },
+    ]);
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+    const menu = await openMenu("SR/DLA/26-27/0003");
+    for (const name of ["Sign again as technician", "Customer signs here"]) {
+      expect(within(menu).getByRole("menuitem", { name })).toHaveAttribute("aria-disabled", "true");
+    }
+    // Somebody above the technician still sends the link.
+    expect(within(menu).getByRole("menuitem", { name: "Send sign link" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+    expect(
+      within(menu).getByText(
+        "Only Ravi, the technician on SA/DLA/26-27/0001, signs. You may send the sign link.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("nor send the link when they are not above the technician", async () => {
+    vi.mocked(fetchServiceReports).mockResolvedValueOnce([
+      { ...REPORTS[2]!, you: { sign: false, send_sign_link: false } },
+    ]);
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+    const menu = await openMenu("SR/DLA/26-27/0003");
+    expect(within(menu).getByRole("menuitem", { name: "Send sign link" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+});
+
 describe("the report beside the list", () => {
   it("fetches its photos and signatures through the checked download", async () => {
     renderRoute({ path: `${BASE}/r2`, children: screens });
@@ -390,7 +428,7 @@ describe("editing a draft", () => {
   it("a new line needs an item", async () => {
     renderRoute({ path: `${BASE}/r1/edit`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "Edit SR/DLA/26-27/0001" });
-    fireEvent.click(screen.getByRole("button", { name: "+ Add line" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Item" }));
     fireEvent.click(screen.getByRole("button", { name: "Save Service Report" }));
     expect(await screen.findByText("Every line needs an item.")).toBeInTheDocument();
     expect(updateServiceReport).not.toHaveBeenCalled();

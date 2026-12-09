@@ -355,7 +355,8 @@ export function LineItemsCard({
   );
 }
 
-function TrashIcon() {
+/** The line table's remove icon (also the service report's lines, 2026-12-09). */
+export function TrashIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
       <path d="M3 6h18" />

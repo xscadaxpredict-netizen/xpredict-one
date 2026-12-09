@@ -275,3 +275,41 @@ class TestTheSignLink:
         assert anyone.get(self._public(sr, uuid.uuid4())).status_code == 404
         elsewhere = self._public(sr, token).replace(sr["org"].slug, "no-such-org")
         assert anyone.get(elsewhere).status_code == 404
+
+
+class TestWhoSeesAndSigns:
+    """
+    The owner, 2026-12-09: a report is seen like its visit; only its technician
+    signs; the sign link is sent by the technician or somebody above them. The
+    record's `you` says which, so the screen greys the rest.
+    """
+
+    def test_seen_like_its_visit_and_signed_only_by_its_technician(self, sr):
+        report = _write(sr).json()
+        url = f"{sr['sr']}/{report['id']}/"
+        assert report["you"] == {"sign": True, "send_sign_link": True}
+
+        # Another Engineer at the branch below: not the visit's, not above it.
+        stranger = sr["tech_branch"]
+        assert _as(stranger).get(url).status_code == status.HTTP_404_NOT_FOUND
+        assert report["id"] not in [r["id"] for r in _as(stranger).get(f"{sr['sr']}/").json()]
+
+        # Who booked it sees it and holds `sign`, but did not do the visit.
+        coord = sr["coord_a"]
+        assert _as(coord).get(url).json()["you"] == {"sign": False, "send_sign_link": False}
+        assert _sign(sr, report["id"], "technician", user=coord).status_code == 403
+        assert _sign(sr, report["id"], "technician").status_code == 200
+        assert _as(coord).post(f"{url}sign-link/").status_code == 403
+        assert _sign(sr, report["id"], "customer", user=coord, customer_name="P").status_code == 403
+
+        # The Service Manager above the technician may send the link, not sign.
+        role = Role.objects.get(name="Visit viewer", organization_id__isnull=False)
+        RolePermission.objects.create(
+            role=role, permission=Permission.objects.get(code="dms.service_report.sign")
+        )
+        manager = sr["viewer_a"]
+        assert _as(manager).get(url).json()["you"] == {"sign": False, "send_sign_link": True}
+        made = _as(manager).post(f"{url}sign-link/")
+        assert made.status_code == 200, made.json()
+        assert made.json()["sign_link"]["url"]
+        assert _as(coord).get(url).json()["sign_link"] is None

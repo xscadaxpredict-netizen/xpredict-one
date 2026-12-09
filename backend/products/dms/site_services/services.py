@@ -32,7 +32,13 @@ from products.dms.sales.models import (
     quote_today,
 )
 from products.dms.sales.selectors import confirmed_amc_quotes
-from shared.base_models import closed_territories, people_scope, territory_scope
+from shared.base_models import (
+    NOT_SET,
+    closed_territories,
+    people_scope,
+    territory_scope,
+    visible_people,
+)
 from shared.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -1862,6 +1868,50 @@ def delete_report_photo(
     report.save()
 
 
+def is_the_technician(report: AppointmentReport, user_id) -> bool:
+    """
+    ONLY THE VISIT'S OWN TECHNICIAN signs as the technician, and hands the
+    device to the customer (the owner, 2026-12-09): a signature says "I did
+    this visit". A manager above them reads the report but signs nothing.
+    """
+    technician = report.appointment.technician_user_id
+    return technician is not None and str(technician) == str(user_id)
+
+
+def may_send_sign_link(report: AppointmentReport, user_id) -> bool:
+    """
+    A SIGN LINK is sent by the technician OR anybody above them on the chart
+    (the owner, 2026-12-09) -- a manager may send it to a customer who was not
+    there. "Above them" is the people test: the technician is somebody whose
+    records the sender sees (`visible_people`; everybody's for the owner).
+    """
+    if is_the_technician(report, user_id):
+        return True
+    technician = report.appointment.technician_user_id
+    if technician is None:
+        return False
+    people = visible_people.get()
+    # NOT_SET is nobody having decided: fail closed, never "everybody".
+    return people is None or (people is not NOT_SET and technician in people)
+
+
+def _assert_the_technician(report: AppointmentReport, actor_user_id, *, what: str) -> None:
+    if not is_the_technician(report, actor_user_id):
+        raise AuthorizationError(
+            code="not_the_technician",
+            message=f"Only the technician on {report.appointment.sa_no} {what}.",
+        )
+
+
+def _assert_may_send_link(report: AppointmentReport, actor_user_id) -> None:
+    if not may_send_sign_link(report, actor_user_id):
+        raise AuthorizationError(
+            code="not_above_the_technician",
+            message=f"Only the technician on {report.appointment.sa_no}, or somebody above "
+            "them, sends its sign link.",
+        )
+
+
 def _assert_has_lines(report: AppointmentReport) -> None:
     if not AppointmentReportItem.all_territories.filter(report=report).exists():
         raise InvalidInputError(message=f"{report.sr_no} has no services or parts. Add one first.")
@@ -1876,6 +1926,7 @@ def sign_as_technician(
     one line. Signing again replaces the signature. Who signed is recorded.
     """
     report = _lock_report(report_id)
+    _assert_the_technician(report, actor_user_id, what="signs as the technician")
     _assert_draft(report)
     _assert_has_lines(report)
     if not signature:
@@ -1931,6 +1982,7 @@ def _customer_signs(
         reason=f"Signed by {report.customer_name} for the customer, {how}.",
     )
     report.save()
+    _drop_unreported_services(report, actor_user_id=actor_user_id)
     set_appointment_status(
         appointment_id=report.appointment_id,
         actor_user_id=actor_user_id,
@@ -1941,6 +1993,64 @@ def _customer_signs(
     return report
 
 
+def _drop_unreported_services(report: AppointmentReport, *, actor_user_id) -> None:
+    """
+    A SERVICE NOT ON THE SIGNED REPORT WAS NOT DONE (the owner, 2026-12-09,
+    Q126 (c)): signing takes it OFF THE VISIT, so completing the visit does not
+    count it done and the work order stays open for another visit to do it.
+    The visit's history names what was taken off. The work order's own lines
+    never change (the report is a separate record).
+
+    A booked service is "on the report" when a report line is the SAME ITEM
+    (or, for an old line with no item, the same name) -- one report line
+    answers for one booked line, so two booked "Filter replacement"s need two
+    on the report. Quantities are not compared.
+    """
+    on_report = [
+        (line.product_id, line.item_name)
+        for line in AppointmentReportItem.all_territories.filter(report=report)
+    ]
+    dropped = []
+    for link in (
+        ServiceAppointmentLine.all_territories.filter(appointment_id=report.appointment_id)
+        .select_related("work_order_item")
+        .order_by("created_at")
+    ):
+        booked = link.work_order_item
+        match = next(
+            (
+                index
+                for index, (product_id, name) in enumerate(on_report)
+                if (product_id == booked.product_id if booked.product_id else (
+                    product_id is None and name == booked.item_name
+                ))
+            ),
+            None,
+        )
+        if match is not None:
+            on_report.pop(match)
+            continue
+        dropped.append(booked.item_name)
+        link.delete()
+    if not dropped:
+        return
+    appointment = ServiceAppointment.all_territories.select_for_update().get(
+        id=report.appointment_id
+    )
+    appointment.history = [
+        *appointment.history,
+        _history_entry(
+            actor_user_id=actor_user_id,
+            to=appointment.status,
+            from_=appointment.status,
+            reason=f"Taken off, not on signed service report {report.sr_no}: "
+            f"{', '.join(dropped)}. The work order waits for another visit to do "
+            f"{'it' if len(dropped) == 1 else 'them'}.",
+        ),
+    ]
+    appointment.save(update_fields=["history", "updated_at"])
+
+
 @tenant_atomic
 def sign_as_customer(
     *,
@@ -1949,8 +2059,12 @@ def sign_as_customer(
     customer_name: str,
     signature,
 ) -> AppointmentReport:
-    """The customer signs ON THE TECHNICIAN'S DEVICE, after the technician."""
+    """
+    The customer signs ON THE TECHNICIAN'S DEVICE, after the technician -- the
+    technician's own device, so only they hand it over (2026-12-09).
+    """
     report = _lock_report(report_id)
+    _assert_the_technician(report, actor_user_id, what="hands the device to the customer")
     return _customer_signs(
         report,
         customer_name=customer_name,
@@ -1969,6 +2083,7 @@ def issue_sign_link(*, report_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> 
     vouched for.
     """
     report = _lock_report(report_id)
+    _assert_may_send_link(report, actor_user_id)
     _assert_draft(report)
     if not report.technician_signature:
         raise ConflictError(

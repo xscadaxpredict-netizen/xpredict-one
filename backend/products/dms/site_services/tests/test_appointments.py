@@ -157,9 +157,16 @@ def _move(appointment, status, reason=""):
             report = services.create_appointment_report(
                 appointment_id=current.id, actor_user_id=ME
             )
-        services.sign_as_technician(report_id=report.id, actor_user_id=ME, signature=_signature())
+        # Only the visit's own technician signs (2026-12-09).
+        technician = current.technician_user_id
+        services.sign_as_technician(
+            report_id=report.id, actor_user_id=technician, signature=_signature()
+        )
         services.sign_as_customer(
-            report_id=report.id, actor_user_id=ME, customer_name="Narang", signature=_signature()
+            report_id=report.id,
+            actor_user_id=technician,
+            customer_name="Narang",
+            signature=_signature(),
         )
         return ServiceAppointment.all_territories.get(id=current.id)
     if status == AppointmentStatus.IN_PROGRESS and current.status == AppointmentStatus.COMPLETED:

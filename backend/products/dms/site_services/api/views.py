@@ -1639,7 +1639,8 @@ class _AppointmentReportView(TenantAPIView):
                     f"/api/v1/orgs/{self.organization.slug}/dms/site-services/appointment-reports"
                 ),
                 "org_slug": self.organization.slug,
-                "show_sign_link": "dms.service_report.sign" in permissions_for(self.membership),
+                "may_sign": "dms.service_report.sign" in permissions_for(self.membership),
+                "user_id": request.user.id,
             },
         ).data
 

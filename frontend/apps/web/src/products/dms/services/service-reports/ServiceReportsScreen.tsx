@@ -53,6 +53,19 @@ const FILTER_WORD: Record<Filter, string> = {
   all: "service reports",
 };
 
+/**
+ * WHY THE SIGNING ITEMS ARE GREY for somebody holding `sign` (2026-12-09):
+ * only the visit's own technician signs, and hands the device over.
+ */
+function notTheTechnician(r: ServiceReport): string {
+  const who = r.technician?.name ?? "its technician";
+  return r.you.send_sign_link
+    ? `Only ${who}, the technician on ${r.appointment.sa_no}, signs. You may send the sign link${
+        r.technician_signature ? "" : " once they have"
+      }.`
+    : `Only ${who}, the technician on ${r.appointment.sa_no}, signs or sends the sign link.`;
+}
+
 export function ServiceReportsScreen() {
   const { membership } = useShellContext();
   const access = useAccess();
@@ -96,17 +109,17 @@ export function ServiceReportsScreen() {
           },
           {
             label: techSigned ? "Sign again as technician" : "Sign as technician",
-            disabled: !can.sign || !draft || r.items.length === 0,
+            disabled: !can.sign || !r.you.sign || !draft || r.items.length === 0,
             onSelect: () => setSigning({ report: r, signer: "technician" }),
           },
           {
             label: "Customer signs here",
-            disabled: !can.sign || !draft || !techSigned,
+            disabled: !can.sign || !r.you.sign || !draft || !techSigned,
             onSelect: () => setSigning({ report: r, signer: "customer" }),
           },
           {
             label: "Send sign link",
-            disabled: !can.sign || !draft || !techSigned,
+            disabled: !can.sign || !r.you.send_sign_link || !draft || !techSigned,
             onSelect: () => setLinking(r),
           },
           {
@@ -118,7 +131,9 @@ export function ServiceReportsScreen() {
         note={
           !can.update && !can.sign && !can.reopen
             ? "You can view service reports but not change them."
-            : draft && !techSigned
+            : draft && can.sign && !r.you.sign
+              ? notTheTechnician(r)
+              : draft && !techSigned
               ? "The technician signs first; then the customer, here or by link."
               : undefined
         }

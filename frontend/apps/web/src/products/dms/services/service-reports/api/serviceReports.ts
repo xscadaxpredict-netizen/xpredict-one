@@ -83,8 +83,14 @@ export interface ServiceReport {
   customer_name: string;
   customer_signature: { url: string; signed_at: string } | null;
   customer_signed_via: "" | "DEVICE" | "LINK";
-  /** Only for somebody who may sign, while the link is valid. */
+  /** Only for somebody who may send it, while the link is valid. */
   sign_link: { url: string; expires_at: string } | null;
+  /**
+   * What the person asking may do (the owner, 2026-12-09): `sign` -- as the
+   * technician, or hand the device to the customer -- only on their OWN visit;
+   * `send_sign_link` on their own or on the visit of somebody below them.
+   */
+  you: { sign: boolean; send_sign_link: boolean };
   history: ReportHistoryEntry[];
   territory_id: string;
   created_by_name: string;

@@ -750,6 +750,15 @@ class AppointmentReport(TerritoryScopedModel):
 
     history = models.JSONField(default=list, blank=True)
 
+    # SEEN LIKE ITS VISIT (the owner, 2026-12-09): a report is the record of
+    # one appointment, so its people ARE the appointment's -- who booked it and
+    # its technician, and everybody above either. Another technician at the
+    # same territory does not see it (or its photos and signatures).
+    people_fields = ("appointment__created_by_user_id", "appointment__technician_user_id")
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
+
     class Meta:
         indexes = [models.Index(fields=["territory_id", "status"])]
         ordering = ["-created_at"]

@@ -1557,7 +1557,7 @@ class AppointmentReportRecordSerializer(serializers.ModelSerializer):
     FILES HAVE NO ADDRESS OF THEIR OWN (Q48): photos and signatures are named by
     THIS API's checked download (`files_base` in the context), fetched with the
     person's sign-in -- never a /media/ address. The SIGN LINK itself is shown
-    only to somebody who may sign (`show_sign_link`), while it is valid.
+    only to somebody who may send it (`you.send_sign_link`), while it is valid.
     """
 
     appointment = serializers.SerializerMethodField()
@@ -1571,6 +1571,7 @@ class AppointmentReportRecordSerializer(serializers.ModelSerializer):
     technician_signature = serializers.SerializerMethodField()
     customer_signature = serializers.SerializerMethodField()
     sign_link = serializers.SerializerMethodField()
+    you = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     created_by_name = serializers.SerializerMethodField()
 
@@ -1595,6 +1596,7 @@ class AppointmentReportRecordSerializer(serializers.ModelSerializer):
             "customer_signature",
             "customer_signed_via",
             "sign_link",
+            "you",
             "history",
             "territory_id",
             "created_by_name",
@@ -1683,7 +1685,7 @@ class AppointmentReportRecordSerializer(serializers.ModelSerializer):
         from django.conf import settings
         from django.utils import timezone
 
-        if not self.context.get("show_sign_link") or not obj.sign_token:
+        if not self._you(obj)["send_sign_link"] or not obj.sign_token:
             return None
         if not obj.sign_token_expires_at or obj.sign_token_expires_at <= timezone.now():
             return None
@@ -1692,6 +1694,26 @@ class AppointmentReportRecordSerializer(serializers.ModelSerializer):
             "url": f"{base}/sign/{self.context['org_slug']}/{obj.sign_token}",
             "expires_at": obj.sign_token_expires_at,
         }
+
+    def _you(self, obj) -> dict:
+        """
+        WHAT THE PERSON ASKING MAY DO TO THIS REPORT (2026-12-09), so a screen
+        greys the rest: sign (as the technician, or hand the device to the
+        customer) only on THEIR OWN visit; send the sign link on their own or on
+        the visit of somebody below them. The `sign` permission is needed for
+        both. The services check the same rules.
+        """
+        from products.dms.site_services import services
+
+        may_sign = bool(self.context.get("may_sign"))
+        user_id = self.context.get("user_id")
+        return {
+            "sign": may_sign and services.is_the_technician(obj, user_id),
+            "send_sign_link": may_sign and services.may_send_sign_link(obj, user_id),
+        }
+
+    def get_you(self, obj) -> dict:
+        return self._you(obj)
 
     def get_history(self, obj) -> list[dict]:
         names = _user_names(self, [entry.get("by") for entry in obj.history])
