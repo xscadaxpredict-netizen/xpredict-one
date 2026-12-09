@@ -250,6 +250,19 @@ export default tseslint.config(
     },
   },
   {
+    // The same exemption for a product file (2026-12-09): a customer signing a
+    // service report BY LINK is signed in as nobody, so there is no
+    // organisation to scope by; the key names the organisation and the token.
+    // DMS's own boundary patterns still apply.
+    files: ["src/products/dms/services/service-reports/hooks/usePublicSign.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        { patterns: [crossProduct("crm", "DMS"), ...PRODUCT_SHELL_PATTERNS] },
+      ],
+    },
+  },
+  {
     // Plain JS config files are not in any tsconfig project, so the
     // type-aware rules cannot run on them. Lint them without types rather
     // than adding them to tsconfig, which would pull build config into the
