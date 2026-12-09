@@ -292,8 +292,9 @@ def list_maintenance_schedules(
 ) -> QuerySet[MaintenanceSchedule]:
     """
     Services -> Scheduled Maintenance: every schedule the person may see --
-    inside the territory wall AND under a plan they may see (a schedule is seen
-    like its plan, the owner, 2026-12-07) -- newest first, with its plan,
+    inside the territory wall AND its own owner or creator, or its plan's, is
+    them or below them (2026-12-09; seen like its plan since 2026-12-07) --
+    newest first, with its plan,
     customer, asset, template lines and the work orders it has made (all of
     them, so its visits can be worked out; the serializer names only those the
     person may see). `status` is Active / Cancelled ("" = all); `search`
@@ -301,7 +302,8 @@ def list_maintenance_schedules(
     asset's name or serial number.
     """
     qs = (
-        MaintenanceSchedule.objects.filter(plan_id__in=AmcPlan.objects.values("id"))
+        # Both walls are the manager's: its own people or its plan's (2026-12-09).
+        MaintenanceSchedule.objects.all()
         .select_related("plan__customer", "asset__item")
         .prefetch_related(
             Prefetch(

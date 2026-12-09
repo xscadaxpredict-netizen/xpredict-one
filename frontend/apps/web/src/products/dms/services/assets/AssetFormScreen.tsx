@@ -152,7 +152,7 @@ function AssetForm({
   onCancel: () => void;
   onSaved: (saved: Asset) => void;
 }) {
-  const owner = useOwnerPick("site-services", existing?.owner);
+  const owner = useOwnerPick("site-services", existing?.owner, existing?.territory_id);
   const access = useAccess();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
   // a quote; the saved customer is picked here.
@@ -392,6 +392,7 @@ function AssetForm({
             value={owner.value}
             onChange={owner.setValue}
             current={existing?.owner}
+            territoryId={existing?.territory_id}
           />
         </section>
 

@@ -171,7 +171,7 @@ export function CustomerForm({
   /** The page's frame (back arrow, fixed footer) or a dialog's (title bar, close). */
   variant?: "page" | "dialog";
 }) {
-  const owner = useOwnerPick("sales", existing?.owner);
+  const owner = useOwnerPick("sales", existing?.owner, existing?.territory_id);
   const formId = variant === "dialog" ? "customer-form-dialog" : "customer-form";
   const access = useAccess();
   const allowed = access.can(existing ? "dms.customer.update" : "dms.customer.create");
@@ -480,6 +480,7 @@ export function CustomerForm({
             value={owner.value}
             onChange={owner.setValue}
             current={existing?.owner}
+            territoryId={existing?.territory_id}
           />
       </section>
 

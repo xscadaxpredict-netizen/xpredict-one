@@ -217,7 +217,7 @@ function WorkOrderForm({
   onCancel: () => void;
   onSaved: (saved: WorkOrder) => void;
 }) {
-  const owner = useOwnerPick("site-services", existing?.owner);
+  const owner = useOwnerPick("site-services", existing?.owner, existing?.territory_id ?? source?.territory_id);
   const access = useAccess();
   const { membership } = useShellContext();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
@@ -501,6 +501,7 @@ function WorkOrderForm({
             value={owner.value}
             onChange={owner.setValue}
             current={existing?.owner}
+            territoryId={existing?.territory_id ?? source?.territory_id}
           />
         </section>
 

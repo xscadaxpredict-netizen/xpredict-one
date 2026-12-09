@@ -139,7 +139,7 @@ class Customer(TerritoryScopedModel, OwnedRecord):
 
     # WHOSE IT IS (C72 piece 4, the owner, 2026-11-27): its creator's. Seen by
     # them and everybody above them on DMS's chart, inside the territory wall.
-    people_fields = ("created_by_user_id",)
+    people_fields = ("created_by_user_id", "owner_user_id")
     objects = PeopleScopedManager()
     # Redeclared AFTER `objects` so `objects` stays the default manager (Django
     # picks the first one declared, and the inherited one would come first).
@@ -380,7 +380,7 @@ class Enquiry(TerritoryScopedModel, OwnedRecord):
     # its assignee's -- seen by them and everybody above either on DMS's chart,
     # inside the territory wall. Its quotes and its order follow it: Sales
     # reaches them only through a visible enquiry.
-    people_fields = ("created_by_user_id", "assigned_to_user_id")
+    people_fields = ("created_by_user_id", "assigned_to_user_id", "owner_user_id")
     objects = PeopleScopedManager()
     # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()

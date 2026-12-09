@@ -95,7 +95,7 @@ def list_quotes_without_enquiry() -> QuerySet[Quotation]:
         )
     qs = Quotation.objects.filter(enquiry__isnull=True)
     if people is not None:
-        qs = qs.filter(created_by_user_id__in=people)
+        qs = qs.filter(Q(created_by_user_id__in=people) | Q(owner_user_id__in=people))
     return (
         qs.select_related("customer", "contact")
         .prefetch_related("items", "sales_orders", "payouts__attachments")
@@ -137,7 +137,7 @@ def visible_orders_q() -> Q:
         )
     direct = Q(enquiry__isnull=True, quotation__isnull=True)
     if people is not None:
-        direct &= Q(created_by_user_id__in=people)
+        direct &= Q(created_by_user_id__in=people) | Q(owner_user_id__in=people)
     return (
         Q(enquiry__in=visible_enquiry_ids())
         | Q(enquiry__isnull=True, quotation__in=list_quotes_without_enquiry().values("pk"))

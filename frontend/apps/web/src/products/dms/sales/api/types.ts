@@ -83,8 +83,10 @@ export interface RecordOwner {
 }
 
 export interface Customer {
-  /** The record's owner (2026-12-09): the creator unless changed on Edit. A field only for now. */
+  /** The record's owner (2026-12-09): the creator unless changed on Edit; sees the record. */
   owner?: RecordOwner | null;
+  /** Where it is filed (2026-12-09): the Owner picker offers who can see it. */
+  territory_id?: string;
   id: string;
   customer_type: CustomerType;
   name: string;
@@ -106,6 +108,7 @@ export interface Customer {
 
 export interface Enquiry {
   owner?: RecordOwner | null;
+  territory_id?: string;
   id: string;
   /** The enquiry's own number, e.g. ENQ/26-27/0042 --- unique per dealership. */
   enquiry_no: string;
@@ -261,6 +264,7 @@ export interface AddressDetails {
 
 export interface Quotation {
   owner?: RecordOwner | null;
+  territory_id?: string;
   id: string;
   /**
    * The enquiry it was made from -- or null: a quote made with NO enquiry
@@ -481,6 +485,7 @@ export interface StatusChange {
 
 export interface SalesOrder {
   owner?: RecordOwner | null;
+  territory_id?: string;
   id: string;
   order_no: string;
   type: QuoteType;

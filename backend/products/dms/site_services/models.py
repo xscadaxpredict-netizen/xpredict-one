@@ -96,7 +96,7 @@ class Asset(TerritoryScopedModel, OwnedRecord):
     )
     notes = models.TextField(blank=True, default="")
 
-    people_fields = ("created_by_user_id",)
+    people_fields = ("created_by_user_id", "owner_user_id")
     objects = PeopleScopedManager()
     # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()
@@ -248,7 +248,7 @@ class ServiceRequest(TerritoryScopedModel, OwnedRecord):
     # to, why). Written only by services, like a visit's `history`.
     history = models.JSONField(default=list, blank=True)
 
-    people_fields = ("created_by_user_id",)
+    people_fields = ("created_by_user_id", "owner_user_id")
     objects = PeopleScopedManager()
     # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()
@@ -409,7 +409,7 @@ class WorkOrder(TerritoryScopedModel, OwnedRecord):
     )
     scheduled_for = models.DateField(null=True, blank=True)
 
-    people_fields = ("created_by_user_id",)
+    people_fields = ("created_by_user_id", "owner_user_id")
     objects = PeopleScopedManager()
     # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()
@@ -589,7 +589,7 @@ class ServiceAppointment(TerritoryScopedModel, OwnedRecord):
     # WHAT HAPPENED TO IT, oldest first, as on a work order. Written only by services.
     history = models.JSONField(default=list, blank=True)
 
-    people_fields = ("created_by_user_id", "technician_user_id")
+    people_fields = ("created_by_user_id", "technician_user_id", "owner_user_id")
     objects = PeopleScopedManager()
     # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()
@@ -754,7 +754,15 @@ class AppointmentReport(TerritoryScopedModel, OwnedRecord):
     # one appointment, so its people ARE the appointment's -- who booked it and
     # its technician, and everybody above either. Another technician at the
     # same territory does not see it (or its photos and signatures).
-    people_fields = ("appointment__created_by_user_id", "appointment__technician_user_id")
+    # ITS OWN OWNER AND CREATOR TOO (2026-12-09): a report has an owner of its
+    # own, and is still seen by whoever sees its visit.
+    people_fields = (
+        "owner_user_id",
+        "created_by_user_id",
+        "appointment__created_by_user_id",
+        "appointment__technician_user_id",
+        "appointment__owner_user_id",
+    )
     objects = PeopleScopedManager()
     # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()
@@ -1021,7 +1029,7 @@ class AmcPlan(TerritoryScopedModel, OwnedRecord):
     # WHAT HAPPENED TO IT, oldest first, as on a work order. Written only by services.
     history = models.JSONField(default=list, blank=True)
 
-    people_fields = ("created_by_user_id",)
+    people_fields = ("created_by_user_id", "owner_user_id")
     objects = PeopleScopedManager()
     # After `objects`, so `objects` stays the default manager (see `Customer`).
     all_territories = models.Manager()
@@ -1181,6 +1189,18 @@ class MaintenanceSchedule(TerritoryScopedModel):
     # Undo skip takes an entry out again. Written only by services. Nothing is
     # made for a skipped date, so no work order number is used up.
     skipped_visits = models.JSONField(default=list, blank=True)
+
+    # SEEN BY ITS OWN OWNER AND CREATOR, AND LIKE ITS PLAN (2026-12-09): a child
+    # with an owner of its own is still seen by whoever sees its plan.
+    people_fields = (
+        "owner_user_id",
+        "created_by_user_id",
+        "plan__owner_user_id",
+        "plan__created_by_user_id",
+    )
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
 
     class Meta:
         indexes = [

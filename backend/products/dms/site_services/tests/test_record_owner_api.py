@@ -3,12 +3,13 @@ EVERY MAIN RECORD HAS AN OWNER (the owner, 2026-12-09) -- A FIELD ONLY for now:
 
 - a record's owner is whoever made it unless the form names somebody else;
 - it is changed by EDITING the record (no separate action or permission);
-- the one check: the owner is one of the organisation's DMS people (422
-  otherwise, against `owner_user_id`);
 - each module offers its forms the choices (`owner-choices/`), to anybody who
   may make or change one of its records;
 - the record says `owner {id, name}`;
-- it decides NOTHING about who sees a record (the owner is to set those rules).
+- THE OWNER SEES THE RECORD (step 1 of "who sees what", 2026-12-09): one of
+  its people beside the creator, inside the territory wall -- so an owner must
+  be somebody who can see the record's territory (422 otherwise), and the
+  choices are those people.
 
 Pinned through Services' work orders and appointments (the same helpers serve
 every one of the 13 record types) and Sales' customers through their service.
@@ -43,7 +44,10 @@ class TestTheOwner:
         answer = _choices(world, world["coord_a"])
         assert answer.status_code == 200
         names = {row["name"] for row in answer.json()}
-        assert {"Meena", "Ravi", "Kiru"} <= names
+        # No territory named: who can see where the asker's new record is filed
+        # (Meena's dealership) -- not Kiru, at the branch below it.
+        assert {"Meena", "Ravi"} <= names
+        assert "Kiru" not in names
         assert {"id", "name"} == set(answer.json()[0])
         # Only views: nothing to own.
         assert _choices(world, world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN
@@ -74,14 +78,52 @@ class TestTheOwner:
         assert [e["field"] for e in refused.json()["errors"]] == ["owner_user_id"]
         assert _as(world["coord_a"]).get(url).json()["owner"]["id"] == str(world["coord_a"].id)
 
-    def test_decides_nothing_about_who_sees_it(self, world):  # noqa: F811
-        # Handed to another dealership's person, the work order is still seen
-        # by its creator and not by the new owner (no owner rule yet).
-        url = f"{world['wo']}/{world['work_order'].id}/"
-        other = world["coord_b"]
-        _as(world["coord_a"]).patch(url, {"owner_user_id": str(other.id)}, format="json")
-        assert _as(world["coord_a"]).get(url).status_code == 200
-        assert _as(other).get(url).status_code == status.HTTP_404_NOT_FOUND
+    def test_the_owner_sees_it_and_must_see_its_territory(self, world):  # noqa: F811
+        """
+        STEP 1 OF "WHO SEES WHAT" (the owner, 2026-12-09): the owner is one of
+        the record's people, beside its creator -- INSIDE the territory wall,
+        so the owner must be somebody who can see the record's territory.
+        """
+        from core.organizations.models import Organization, Position, Territory
+        from core.permissions.models import Role
+        from products.dms.site_services.tests.test_requests_api import _person
+
+        org = Organization.objects.get(slug="requests-api-org")
+        sanjay = _person(
+            org,
+            Territory.objects.get_parent(world["branch_a"]),
+            "sanjay@example.com",
+            Role.objects.get(name="Technician", organization_id__isnull=False),
+            Position.objects.get(organization_id=org.id, name="Engineer"),
+            "Sanjay",
+        )
+        visit = _make(world).json()
+        url = f"{world['sa']}/{visit['id']}/"
+        # A peer at the same dealership: not his.
+        assert _as(sanjay).get(url).status_code == status.HTTP_404_NOT_FOUND
+
+        handed = _as(world["coord_a"]).patch(url, {"owner_user_id": str(sanjay.id)}, format="json")
+        assert handed.status_code == 200, handed.json()
+        assert _as(sanjay).get(url).status_code == 200  # the owner sees it
+        assert _as(world["coord_a"]).get(url).status_code == 200  # so does its creator
+
+        # Somebody at another dealership cannot own it: they could not see it.
+        outside = _as(world["coord_a"]).patch(
+            url, {"owner_user_id": str(world["coord_b"].id)}, format="json"
+        )
+        assert outside.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    def test_choices_are_who_can_see_the_territory(self, world):  # noqa: F811
+        from core.organizations.models import Territory
+
+        base = world["sa"].replace("/appointments", "")
+        dealer_a = Territory.objects.get_parent(world["branch_a"])
+        rows = _as(world["coord_a"]).get(f"{base}/owner-choices/?territory_id={dealer_a.id}")
+        names = {row["name"] for row in rows.json()}
+        assert {"Meena", "Ravi"} <= names
+        # Not the branch below it, not another dealership.
+        assert "Kiru" not in names
+        assert str(world["coord_b"].id) not in {row["id"] for row in rows.json()}
 
     def test_a_sales_record_too(self, world):  # noqa: F811
         coord, tech = world["coord_a"], world["tech_a"]

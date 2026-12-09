@@ -94,7 +94,7 @@ export function QuoteForm({
     (selectedEnquiryId ? undefined : looseQuotes?.find((q) => q.id === existingQuoteId));
   /** No enquiry: the customer, its contact person and the reference are picked here. */
   const withoutEnquiry = !selectedEnquiryId;
-  const owner = useOwnerPick("sales", existingQuote?.owner);
+  const owner = useOwnerPick("sales", existingQuote?.owner, existingQuote?.territory_id ?? currentEnquiry?.territory_id);
 
   // ---- The customer of a quote with no enquiry ----
   const { data: customers, isFetching: customersRefreshing } = useCustomers();
@@ -690,6 +690,7 @@ export function QuoteForm({
             value={owner.value}
             onChange={owner.setValue}
             current={existingQuote?.owner}
+            territoryId={existingQuote?.territory_id ?? currentEnquiry?.territory_id}
           />
           </section>
 

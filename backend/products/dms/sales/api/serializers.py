@@ -152,6 +152,7 @@ class CustomerRecordSerializer(CustomerSerializer):
             "order_count",
             "territory_name",
             "owner",
+            "territory_id",
         ]
 
     def get_territory_name(self, obj: Customer) -> str:
@@ -347,6 +348,7 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "payouts",
             "created_at",
             "owner",
+            "territory_id",
         ]
         read_only_fields = fields
 
@@ -485,6 +487,7 @@ class EnquiryReadSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
             "owner",
+            "territory_id",
         ]
         read_only_fields = fields
 
@@ -787,6 +790,7 @@ class TechnoCommercialDocumentReadSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
             "owner",
+            "territory_id",
         ]
         read_only_fields = fields
 
@@ -936,6 +940,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
             "owner",
+            "territory_id",
         ]
         read_only_fields = fields
 

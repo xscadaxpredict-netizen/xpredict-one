@@ -86,7 +86,7 @@ export function ServiceReportFormScreen() {
 }
 
 function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => void }) {
-  const owner = useOwnerPick("site-services", report?.owner);
+  const owner = useOwnerPick("site-services", report?.owner, report?.territory_id);
   const access = useAccess();
   const draft = report.status === "DRAFT";
   const allowed = access.can("dms.service_report.update") && draft;
@@ -215,6 +215,7 @@ function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => v
             value={owner.value}
             onChange={owner.setValue}
             current={report?.owner}
+            territoryId={report?.territory_id}
           />
         </section>
 

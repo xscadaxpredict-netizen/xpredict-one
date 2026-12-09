@@ -101,7 +101,7 @@ function AmcPlanForm({
   onCancel: () => void;
   onSaved: (saved: AmcPlan) => void;
 }) {
-  const owner = useOwnerPick("site-services", existing?.owner);
+  const owner = useOwnerPick("site-services", existing?.owner, existing?.territory_id);
   const access = useAccess();
   const cancelled = existing?.status === "CANCELLED";
   const allowed =
@@ -311,6 +311,7 @@ function AmcPlanForm({
             value={owner.value}
             onChange={owner.setValue}
             current={existing?.owner}
+            territoryId={existing?.territory_id}
           />
         </section>
 

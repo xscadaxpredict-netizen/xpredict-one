@@ -9,11 +9,18 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 from core.organizations.models import Territory
 from core.permissions.models import AppCode
-from products.dms.owners import owner_choices, owner_input, with_checked_owner
+from products.dms.owners import owner_choices, owner_input, territory_of, with_checked_owner
 from shared.exceptions import ConflictError
 
 from .. import selectors, services
-from ..models import Customer, Enquiry, Quotation, QuotationStatus
+from ..models import (
+    Customer,
+    Enquiry,
+    Quotation,
+    QuotationStatus,
+    SalesOrder,
+    TechnoCommercialDocument,
+)
 from .serializers import (
     BankAccountReadSerializer,
     BankAccountWriteSerializer,
@@ -61,7 +68,11 @@ class EnquiryListCreateView(TenantAPIView):
         enquiry = services.create_enquiry(
             territory_id=self.home_for(Enquiry),
             created_by_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(Enquiry),
+            ),
         )
         # Re-fetch for full nested serialization
         enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
@@ -106,7 +117,11 @@ class CustomerDirectoryView(TenantAPIView):
         customer = services.create_customer(
             territory_id=self.home_for(Customer),
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(Customer),
+            ),
         )
         record = selectors.get_customer_record(customer_id=customer.id)
         context = company_context(self.organization, [record])
@@ -148,7 +163,11 @@ class CustomerDetailView(TenantAPIView):
         services.update_customer(
             customer_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data)
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(Customer, pk),
+            )
         )
         record = selectors.get_customer_record(customer_id=pk)
         context = company_context(self.organization, [record])
@@ -199,7 +218,11 @@ class EnquiryDetailView(TenantAPIView):
         enquiry = services.update_enquiry(
             enquiry_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(Enquiry, pk),
+            ),
         )
         enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
@@ -331,7 +354,15 @@ class EnquiryQuotationListCreateView(TenantAPIView):
         quote = services.save_quotation(
             enquiry_id=pk,
             actor_user_id=request.user.id,
-            quote_data=with_checked_owner(self.organization, payload.validated_data),
+            quote_data=with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=(
+                    territory_of(Quotation, existing_quote_id)
+                    or territory_of(Enquiry, pk)
+                    or territory_of(Customer, payload.validated_data.get("customer_id"))
+                ),
+            ),
             existing_quote_id=existing_quote_id,
         )
         response = _after_quote_action(pk, quote.id)
@@ -482,7 +513,11 @@ class SalesOrderListView(TenantAPIView):
     def post(self, request: Request, org_slug: str) -> Response:
         payload = SalesOrderCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        data = with_checked_owner(self.organization, payload.validated_data)
+        data =with_checked_owner(
+            self.organization,
+            payload.validated_data,
+            territory_id=territory_of(Customer, payload.validated_data.get("customer_id")),
+        )
         order = services.create_direct_sales_order(
             customer_id=data.pop("customer_id"),
             contact_id=data.pop("contact_id"),
@@ -520,7 +555,11 @@ class SalesOrderDetailView(TenantAPIView):
         services.update_sales_order(
             order_id=order_id,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data)
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(SalesOrder, order_id),
+            )
         )
         return Response(SalesOrderReadSerializer(selectors.get_sales_order(order_id=order_id)).data)
 
@@ -800,7 +839,11 @@ class TechnoCommercialDocumentListCreateView(TenantAPIView):
             site_name=payload.validated_data.get("site_name", ""),
             quotation_id=payload.validated_data.get("quotation"),
             quote_number=payload.validated_data.get("quote_number", ""),
-            **owner_input(self.organization, dict(payload.validated_data)),
+            **owner_input(
+                self.organization,
+                dict(payload.validated_data),
+                territory_id=request.territory_id,
+            ),
         )
         doc_fetched = selectors.get_techno_commercial_document(
             document_id=doc.id,
@@ -837,7 +880,11 @@ class TechnoCommercialDocumentDetailView(TenantAPIView):
         payload.is_valid(raise_exception=True)
 
         file = request.FILES.get("file")
-        updates = with_checked_owner(self.organization, payload.validated_data)
+        updates =with_checked_owner(
+            self.organization,
+            payload.validated_data,
+            territory_id=territory_of(TechnoCommercialDocument, pk),
+        )
         if file:
             updates["file"] = file
         if "site" in updates:
@@ -1004,8 +1051,8 @@ class RecordCommissionPaymentView(TenantAPIView):
 class SalesOwnerChoicesView(TenantAPIView):
     """
     GET: who a Sales form's OWNER picker offers (the owner, 2026-12-09) -- the
-    organisation's DMS people, by name. For anybody who may make or change a
-    Sales record. The owner decides nothing about who sees a record yet.
+    people who can see the record's territory, by name. For anybody who may make or change a
+    Sales record. The owner is one of the record's people in the people test.
     """
 
     # Nothing required on its own: any one of the Sales writes below opens it.
@@ -1024,4 +1071,14 @@ class SalesOwnerChoicesView(TenantAPIView):
     ]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(owner_choices(self.organization))
+        # WHO MAY OWN IT (2026-12-09): people who can see the record's territory
+        # -- the one it is filed at (`territory_id`: an existing record's, or its
+        # parent's), else where a new one of yours would be filed. Unsure where
+        # (several places, none chosen): every DMS person; the save checks.
+        territory_id = request.query_params.get("territory_id") or None
+        if territory_id is None:
+            try:
+                territory_id = self.home_for(Enquiry)
+            except ConflictError:
+                territory_id = None
+        return Response(owner_choices(self.organization, territory_id))
