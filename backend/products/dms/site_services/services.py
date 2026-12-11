@@ -37,8 +37,10 @@ from shared.base_models import (
     NOT_SET,
     closed_territories,
     people_scope,
+    shared_rank,
     territory_scope,
     visible_people,
+    whole_deal,
 )
 from shared.exceptions import (
     AuthorizationError,
@@ -720,6 +722,31 @@ _HOLDING_APPOINTMENT = (
 _OPEN_APPOINTMENT = (AppointmentStatus.SCHEDULED, AppointmentStatus.IN_PROGRESS)
 
 
+def _appointment_named(appointment: ServiceAppointment) -> str:
+    """
+    'appointment SA/...' -- or 'another appointment' when the caller may not
+    see it (who-sees-what step 2): somebody working on a work order shared down
+    to them must not learn the numbers of visits kept from them.
+    """
+    if ServiceAppointment.objects.filter(pk=appointment.pk).exists():
+        return f"appointment {appointment.sa_no}"
+    return "another appointment"
+
+
+def _work_order_named(work_order: WorkOrder) -> str:
+    """'work order WO/...' -- or 'another work order' when the caller may not see it (step 2)."""
+    if WorkOrder.objects.filter(pk=work_order.pk).exists():
+        return f"work order {work_order.wo_no}"
+    return "another work order"
+
+
+def _report_named(report) -> str:
+    """'service report SR/...' -- or 'a service report' when the caller may not see it (step 2)."""
+    if AppointmentReport.objects.filter(pk=report.pk).exists():
+        return f"service report {report.sr_no}"
+    return "a service report"
+
+
 def _holding_appointment(
     line: WorkOrderItem, *, exclude: ServiceAppointment | None = None
 ) -> ServiceAppointment | None:
@@ -773,9 +800,9 @@ def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None
                 if holder is not None:
                     raise ConflictError(
                         code="service_booked",
-                        message=f"Line {index + 1} ({line.item_name}) is on appointment "
-                        f"{holder.sa_no}, so its item cannot change. Take it off that "
-                        "appointment first.",
+                        message=f"Line {index + 1} ({line.item_name}) is on "
+                        f"{_appointment_named(holder)}, so its item cannot change. Take it "
+                        "off that appointment first.",
                     )
             line.updated_by_user_id = actor_user_id
         line.product = product
@@ -799,11 +826,14 @@ def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None
         if holder is not None:
             raise ConflictError(
                 code="service_booked",
-                message=f"{line.item_name} is on appointment {holder.sa_no}. Take it off "
+                message=f"{line.item_name} is on {_appointment_named(holder)}. Take it off "
                 "that appointment before removing it.",
             )
-        # Only cancelled appointments name it now; they let it go.
-        ServiceAppointmentLine.all_territories.filter(work_order_item=line).delete()
+        # Only cancelled appointments name it now; they let it go -- A
+        # CONSEQUENCE of the work order's edit (2b-2c), past the sharing lock:
+        # a cancelled visit seen read only, or not at all, lets go too.
+        with whole_deal():
+            ServiceAppointmentLine.all_territories.filter(work_order_item=line).delete()
         line.delete()
 
 
@@ -826,7 +856,11 @@ def _move_request(service_request: ServiceRequest, to: str, *, actor_user_id, re
         _history_entry(actor_user_id=actor_user_id, to=to, from_=current, reason=reason),
     ]
     service_request.updated_by_user_id = actor_user_id
-    service_request.save()
+    # A CONSEQUENCE (who-sees-what step 2, 2b-2c): the request follows its work
+    # order whoever moved the work order -- a technician below a request shared
+    # read only, or not shared at all, still moves it. Past the sharing lock.
+    with whole_deal():
+        service_request.save()
 
 
 @tenant_atomic
@@ -907,8 +941,8 @@ def convert_request_to_work_order(
     if existing is not None:
         raise ConflictError(
             code="request_has_work_order",
-            message=f"{service_request.request_no} already has work order {existing.wo_no}. "
-            "Cancel that one first.",
+            message=f"{service_request.request_no} already has "
+            f"{_work_order_named(existing)}. Cancel that one first.",
         )
     work_order = WorkOrder(
         territory_id=service_request.territory_id,
@@ -1102,9 +1136,10 @@ def _assert_appointments_finished(work_order: WorkOrder, *, completing: bool) ->
     """
     still_open = _open_appointment(work_order)
     if still_open is not None:
+        named = _appointment_named(still_open)
         raise ConflictError(
             code="appointment_open",
-            message=f"Appointment {still_open.sa_no} is still "
+            message=f"{named[0].upper()}{named[1:]} is still "
             f"{still_open.get_status_display()}. Complete or cancel it first.",
         )
     if not completing:
@@ -1136,8 +1171,9 @@ def _apply_work_order_move(
             if other is not None:
                 raise ConflictError(
                     code="request_has_work_order",
-                    message=f"Request {service_request.request_no} has work order "
-                    f"{other.wo_no} now, so {work_order.wo_no} cannot be taken back.",
+                    message=f"Request {service_request.request_no} has "
+                    f"{_work_order_named(other)} now, so {work_order.wo_no} cannot be "
+                    "taken back.",
                 )
     now = timezone.now()
     work_order.status = status
@@ -1339,7 +1375,7 @@ def _book_services(
         if holder is not None:
             raise ConflictError(
                 code="service_booked",
-                message=f"{line.item_name} is already on appointment {holder.sa_no}.",
+                message=f"{line.item_name} is already on {_appointment_named(holder)}.",
             )
     ServiceAppointmentLine.all_territories.filter(appointment=appointment).exclude(
         work_order_item_id__in=wanted
@@ -1491,6 +1527,8 @@ def set_appointment_status(
     COMPLETED only by its report being signed (`by_report`), and a completed
     one with a signed report is taken back only by REOPENING that report --
     never by hand, which would leave a signed report on an unfinished visit.
+    (Reopening a report shared down moves its visit as a consequence: the
+    caller wraps this in `whole_deal()`, 2b-2c.)
     """
     appointment = _get_appointment(appointment_id)
     current = appointment.status
@@ -1516,7 +1554,7 @@ def set_appointment_status(
         if report is not None and report.status == ReportState.SIGNED:
             raise ConflictError(
                 code="report_signed",
-                message=f"{appointment.sa_no}'s service report {report.sr_no} is signed. "
+                message=f"{appointment.sa_no}'s {_report_named(report)} is signed. "
                 "Reopen the report instead.",
             )
     # UNASSIGNED (2026-12-07): nobody can start a visit nobody is going on.
@@ -1541,8 +1579,9 @@ def set_appointment_status(
             if holder is not None:
                 raise ConflictError(
                     code="service_booked",
-                    message=f"{link.work_order_item.item_name} is on appointment "
-                    f"{holder.sa_no} now, so {appointment.sa_no} cannot be taken back.",
+                    message=f"{link.work_order_item.item_name} is on "
+                    f"{_appointment_named(holder)} now, so {appointment.sa_no} cannot be "
+                    "taken back.",
                 )
     now = timezone.now()
     appointment.status = status
@@ -1559,32 +1598,51 @@ def set_appointment_status(
     ]
     appointment.updated_by_user_id = actor_user_id
     appointment.save()
-    if status == AppointmentStatus.IN_PROGRESS and work_order.status == WorkOrderStatus.NEW:
-        _apply_work_order_move(
-            work_order,
-            WorkOrderStatus.IN_PROGRESS,
-            actor_user_id=actor_user_id,
-            reason=f"Appointment {appointment.sa_no} started.",
-        )
-    elif (
-        status == AppointmentStatus.COMPLETED
-        and work_order.status == WorkOrderStatus.IN_PROGRESS
-        and _all_services_done(work_order)
-    ):
-        _apply_work_order_move(
-            work_order,
-            WorkOrderStatus.COMPLETED,
-            actor_user_id=actor_user_id,
-            reason=f"All services done; appointment {appointment.sa_no} completed.",
-        )
-    elif reopening_the_job:
-        _apply_work_order_move(
-            work_order,
-            WorkOrderStatus.IN_PROGRESS,
-            actor_user_id=actor_user_id,
-            reason=f"Appointment {appointment.sa_no} reopened.",
-        )
+    _work_order_follows(appointment, work_order, status, reopening_the_job, actor_user_id)
     return appointment
+
+
+def _work_order_follows(
+    appointment: ServiceAppointment,
+    work_order: WorkOrder,
+    status: str,
+    reopening_the_job: bool,
+    actor_user_id,
+) -> None:
+    """
+    THE WORK ORDER FOLLOWS ITS VISITS -- A CONSEQUENCE (who-sees-what step 2,
+    2b-2c). A job spans territories: the visit is filed at its technician's
+    place, the work order where the job lives, often above. A technician
+    starting or finishing their own visit moves the work order (and its
+    request) even when the work order is shared down to them read only, or not
+    at all: saved past the sharing lock, as a Sales enquiry follows its quotes.
+    """
+    with whole_deal():
+        if status == AppointmentStatus.IN_PROGRESS and work_order.status == WorkOrderStatus.NEW:
+            _apply_work_order_move(
+                work_order,
+                WorkOrderStatus.IN_PROGRESS,
+                actor_user_id=actor_user_id,
+                reason=f"Appointment {appointment.sa_no} started.",
+            )
+        elif (
+            status == AppointmentStatus.COMPLETED
+            and work_order.status == WorkOrderStatus.IN_PROGRESS
+            and _all_services_done(work_order)
+        ):
+            _apply_work_order_move(
+                work_order,
+                WorkOrderStatus.COMPLETED,
+                actor_user_id=actor_user_id,
+                reason=f"All services done; appointment {appointment.sa_no} completed.",
+            )
+        elif reopening_the_job:
+            _apply_work_order_move(
+                work_order,
+                WorkOrderStatus.IN_PROGRESS,
+                actor_user_id=actor_user_id,
+                reason=f"Appointment {appointment.sa_no} reopened.",
+            )
 
 
 @tenant_atomic
@@ -1603,7 +1661,7 @@ def delete_appointment(*, appointment_id: uuid.UUID | str, actor_user_id: uuid.U
     if report is not None:
         raise ConflictError(
             code="appointment_has_report",
-            message=f"{appointment.sa_no} has service report {report.sr_no}. Cancel it instead.",
+            message=f"{appointment.sa_no} has {_report_named(report)}. Cancel it instead.",
         )
     appointment.delete()
 
@@ -1645,9 +1703,17 @@ def _checked_image(file, *, what: str, max_bytes: int, kinds: tuple[str, ...]):
 
 
 def _get_report(report_id: uuid.UUID | str) -> AppointmentReport:
-    """A report the person may see: it is seen like its appointment."""
+    """
+    A report the person may see: through their own area it is seen like its
+    appointment; SHARED DOWN TO THEM it stands alone (who-sees-what step 2,
+    2b-2c) -- sharing Service Reports does not need Appointments shared too.
+    """
     report = AppointmentReport.objects.filter(id=report_id).first()
-    if report is None or not ServiceAppointment.objects.filter(id=report.appointment_id).exists():
+    if report is None:
+        raise not_found("Service report")
+    if shared_rank(report) is None and not (
+        ServiceAppointment.objects.own().filter(id=report.appointment_id).exists()
+    ):
         raise not_found("Service report")
     return report
 
@@ -2003,6 +2069,9 @@ def _customer_signs(
         reason=f"Signed by {report.customer_name} for the customer, {how}.",
     )
     report.save()
+    # The visit follows its signed report. Only the visit's own technician (or
+    # the public link) gets here, so the visit is theirs, never shared down;
+    # the WORK ORDER moving with it is the consequence (`_work_order_follows`).
     _drop_unreported_services(report, actor_user_id=actor_user_id)
     set_appointment_status(
         appointment_id=report.appointment_id,
@@ -2191,13 +2260,16 @@ def reopen_appointment_report(
     report.updated_by_user_id = actor_user_id
     report.save()
     if report.appointment.status == AppointmentStatus.COMPLETED:
-        set_appointment_status(
-            appointment_id=report.appointment_id,
-            actor_user_id=actor_user_id,
-            status=AppointmentStatus.IN_PROGRESS,
-            reason=f"Service report {report.sr_no} reopened: {reason}",
-            by_report=True,
-        )
+        # A CONSEQUENCE (2b-2c): the visit is reopened with its report, whoever
+        # may see the visit -- past the sharing lock.
+        with whole_deal():
+            set_appointment_status(
+                appointment_id=report.appointment_id,
+                actor_user_id=actor_user_id,
+                status=AppointmentStatus.IN_PROGRESS,
+                reason=f"Service report {report.sr_no} reopened: {reason}",
+                by_report=True,
+            )
     return report
 
 # ============================================================================

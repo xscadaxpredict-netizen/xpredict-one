@@ -334,7 +334,13 @@ def _apply_po_fields(
 
     delivery_customer_id = data.get("delivery_customer_id")
     if po.delivery_type == DeliveryType.CUSTOMER and delivery_customer_id:
-        customer = Customer.objects.filter(pk=delivery_customer_id).first()
+        # What the order already names is kept as it is (2b-2c: an editor of a
+        # shared order may not see it); a new pick is one they can see.
+        customer = (
+            po.delivery_customer
+            if str(delivery_customer_id) == str(po.delivery_customer_id)
+            else Customer.objects.filter(pk=delivery_customer_id).first()
+        )
         po.delivery_customer = customer
         po.delivery_name = (
             data.get("delivery_name")
@@ -355,9 +361,12 @@ def _apply_po_fields(
         po.delivery_phone = (data.get("delivery_phone") or from_snap["phone"]).strip()
 
     sales_order_id = data.get("sales_order_id")
-    po.sales_order = (
-        SalesOrder.objects.filter(pk=sales_order_id).first() if sales_order_id else None
-    )
+    if sales_order_id and str(sales_order_id) == str(po.sales_order_id):
+        pass  # kept as it is (2b-2c), as the delivery customer above
+    else:
+        po.sales_order = (
+            SalesOrder.objects.filter(pk=sales_order_id).first() if sales_order_id else None
+        )
 
     po.terms_and_conditions = (data.get("terms_and_conditions") or "").strip()
     po.notes = (data.get("notes") or "").strip()
@@ -449,7 +458,13 @@ def update_purchase_order(
 
     vendor_id = data.get("vendor_id") if "vendor_id" in data else po.vendor_id
     vendor: Vendor | None = None
-    if vendor_id:
+    if vendor_id and str(vendor_id) == str(po.vendor_id):
+        # THE ORDER KEEPS ITS OWN VENDOR (2b-2c): a purchase order shared down
+        # Read / Write is edited by people who may not see its vendor --
+        # vendors are not shared in DMS -- so an unchanged vendor is not looked
+        # up again. Picking a DIFFERENT vendor still needs one they can see.
+        vendor = po.vendor
+    elif vendor_id:
         vendor = Vendor.objects.prefetch_related("contacts").filter(pk=vendor_id).first()
         if not vendor:
             raise VendorNotFoundError()

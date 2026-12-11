@@ -519,9 +519,10 @@ pre_delete.connect(_refuse_closed, dispatch_uid="territory_closed_refuses_delete
 # first is the manager: a request that saves does not find a record shared to
 # it read only. This refuses, on every save and delete, a record that IS
 # shared down to the caller at a level too low for it -- Read only for a save,
-# anything but Read / Write / Delete for a delete -- whatever code path got
-# hold of it. A record inside the caller's own area, or not shared to them at
-# all, is not this lock's business. Like the closed-territory lock, a
+# anything but Read / Write / Delete for a delete (a LINE of its parent, only
+# Read / Write: it goes with an edit, 2b-2c) -- whatever code path got hold of
+# it. A record inside the caller's own area, or not shared to them at all, is
+# not this lock's business. Like the closed-territory lock, a
 # queryset's `.update()` fires no signal and is not covered.
 # ---------------------------------------------------------------------------
 
@@ -549,8 +550,28 @@ def _refuse_shared_save(sender, instance, **kwargs) -> None:
 
 
 def _refuse_shared_delete(sender, instance, **kwargs) -> None:
-    if _shared_rank_short(instance, SHARE_DELETE):
+    # A CHILD'S LINE GOES WITH AN EDIT OF ITS PARENT (2b-2c): a quote's, a work
+    # order's or a purchase order's lines are replaced when it is saved, so
+    # removing one needs only what CHANGING the parent needs (Read / Write).
+    # Deleting a child on its own still needs Read / Write / Delete: that
+    # request does not even find it below that level (the first lock).
+    need = SHARE_WRITE if _is_a_line(instance) else SHARE_DELETE
+    if _shared_rank_short(instance, need):
         raise SharedRecordReadOnlyError
+
+
+def _is_a_line(instance) -> bool:
+    """
+    A PART OF ITS PARENT: it follows a parent (`home_follows`) that is shared
+    under the SAME sub-module -- a quote's line, a work order's line. A report
+    or a schedule follows a parent too, but has a switch of its own: not a line.
+    """
+    section = getattr(instance, "sharing_section", None)
+    for name in getattr(instance, "home_follows", None) or ():
+        parent = instance._meta.get_field(name).related_model
+        if section and getattr(parent, "sharing_section", None) == section:
+            return True
+    return False
 
 
 pre_save.connect(_refuse_shared_save, dispatch_uid="shared_record_refuses_saves")

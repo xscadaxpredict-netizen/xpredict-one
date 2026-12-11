@@ -1067,6 +1067,9 @@ SHAREABLE_SECTIONS: dict[str, tuple[str, ...]] = {
         "quotation",
         "order",
         "techno_commercial",
+        # Purchase (2b-2c, the owner 2026-12-11): purchase orders only -- vendors
+        # are the Procurement app's and are not shared in DMS.
+        "purchase_order",
         "asset",
         "request",
         "work_order",

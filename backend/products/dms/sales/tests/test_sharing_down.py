@@ -50,6 +50,7 @@ from products.dms.sales.models import (
     Enquiry,
     EnquiryStatus,
     Quotation,
+    QuotationItem,
     QuotationStatus,
     SalesOrder,
 )
@@ -394,3 +395,19 @@ class TestTheSecondLock:
             enquiry.save()  # Read / Write saves
             with pytest.raises(SharedRecordReadOnlyError):
                 enquiry.delete()
+
+    def test_a_line_goes_with_an_edit_of_its_quote(self, w):
+        # 2b-2c: saving a quote shared Read / Write replaces its lines; removing
+        # a line is part of that edit, not a delete of the quote.
+        line = QuotationItem.all_territories.create(
+            quotation=w.quote, item_name="Pump", locked_base_price=100
+        )
+        quote = Quotation.all_territories.get(pk=w.quote.pk)
+        with (
+            territory_scope(frozenset({w.delhi.pk})),
+            people_scope(frozenset({w.ravi.user_id})),
+            sharing_scope({"quotation": {w.north.pk: 2}}, SHARE_WRITE),
+        ):
+            line.delete()
+            with pytest.raises(SharedRecordReadOnlyError):
+                quote.delete()  # the quote itself still needs Read / Write / Delete
