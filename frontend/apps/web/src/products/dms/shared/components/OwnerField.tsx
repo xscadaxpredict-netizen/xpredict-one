@@ -25,14 +25,24 @@ export interface OwnerChoice {
 /** Whose choices: Sales' forms ask Sales, Services' forms ask Site Services. */
 export type OwnerModule = "sales" | "site-services";
 
-function fetchOwnerChoices(orgSlug: string, module: OwnerModule): Promise<OwnerChoice[]> {
-  return request<OwnerChoice[]>(`/api/v1/orgs/${orgSlug}/dms/${module}/owner-choices/`);
+function fetchOwnerChoices(
+  orgSlug: string,
+  module: OwnerModule,
+  territoryId: string | null,
+): Promise<OwnerChoice[]> {
+  const query = territoryId ? `?territory_id=${encodeURIComponent(territoryId)}` : "";
+  return request<OwnerChoice[]>(`/api/v1/orgs/${orgSlug}/dms/${module}/owner-choices/${query}`);
 }
 
-export function useOwnerChoices(module: OwnerModule) {
+/**
+ * WHO MAY OWN IT (2026-12-09): the people who can see the territory the record
+ * is filed at (`territoryId`: the record's, or its parent's for a new child);
+ * none given -- a new record -- where the person's new record would be filed.
+ */
+export function useOwnerChoices(module: OwnerModule, territoryId?: string | null) {
   return useOrgQuery({
-    key: ["dms", module, "owner-choices"],
-    queryFn: (orgSlug) => fetchOwnerChoices(orgSlug, module),
+    key: ["dms", module, "owner-choices", territoryId ?? "home"],
+    queryFn: (orgSlug) => fetchOwnerChoices(orgSlug, module, territoryId ?? null),
     staleTime: 60_000,
   });
 }
@@ -45,6 +55,8 @@ interface OwnerFieldProps {
   onChange: (ownerId: string) => void;
   /** The record's owner when editing, so a former DMS person still shows. */
   current?: OwnerChoice | null;
+  /** Where the record is filed (or its parent), so only who can see it is offered. */
+  territoryId?: string | null;
   disabled?: boolean;
   /** The form's own class names, when it is not a page form (a dialog). */
   classes?: { field?: string; label?: string; select?: string };
@@ -56,10 +68,11 @@ export function OwnerField({
   value,
   onChange,
   current,
+  territoryId,
   disabled,
   classes,
 }: OwnerFieldProps) {
-  const { data: choices, isPending } = useOwnerChoices(module);
+  const { data: choices, isPending } = useOwnerChoices(module, territoryId);
   const missing = current && !choices?.some((choice) => choice.id === current.id) ? current : null;
   return (
     <div className={classes?.field ?? page.field}>
@@ -74,7 +87,7 @@ export function OwnerField({
         onChange={(event) => onChange(event.target.value)}
       >
         {!value && <option value="">{isPending ? "Loading…" : "Choose the owner"}</option>}
-        {missing && <option value={missing.id}>{`${missing.name} (no longer in DMS)`}</option>}
+        {missing && <option value={missing.id}>{`${missing.name} (cannot see it now)`}</option>}
         {choices?.map((choice) => (
           <option key={choice.id} value={choice.id}>
             {choice.name}
@@ -104,9 +117,13 @@ export function initialOwnerId(
  * else the starting one (`initialOwnerId`); `body` is `{ owner_user_id }` to
  * spread into the save, or `{}` while nobody is known yet.
  */
-export function useOwnerPick(module: OwnerModule, recordOwner?: OwnerChoice | null) {
+export function useOwnerPick(
+  module: OwnerModule,
+  recordOwner?: OwnerChoice | null,
+  territoryId?: string | null,
+) {
   const { me } = useShellContext();
-  const { data: choices } = useOwnerChoices(module);
+  const { data: choices } = useOwnerChoices(module, territoryId);
   const [picked, setPicked] = useState("");
   const value = picked || initialOwnerId(recordOwner, me.id, choices);
   return {

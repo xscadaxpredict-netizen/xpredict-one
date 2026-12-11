@@ -63,7 +63,7 @@ vi.mock("../../products/dms/shared/api/request", async (importOriginal) => {
   return {
   ...real,
   request: vi.fn((url: string, init?: RequestInit) =>
-    url.endsWith("/owner-choices/") ? Promise.resolve(OWNER_CHOICES) : real.request(url, init),
+    url.includes("/owner-choices/") ? Promise.resolve(OWNER_CHOICES) : real.request(url, init),
   ),
   requestBlob: vi.fn(() => Promise.resolve(new Blob(["png"], { type: "image/png" }))),
   };

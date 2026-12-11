@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { Quotation, Enquiry } from "../api/types";
+import type { Quotation, QuoteEnquiry } from "../api/types";
 import { useBanks } from "../hooks/useEnquiries";
 import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
@@ -13,7 +13,7 @@ interface QuotationPreviewDialogProps {
   onClose: () => void;
   quotation: Quotation;
   /** Null for a quote made with no enquiry (2026-12-02). */
-  enquiry: Enquiry | null;
+  enquiry: QuoteEnquiry | null;
   onEdit?: () => void;
 }
 

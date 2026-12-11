@@ -83,8 +83,10 @@ export interface RecordOwner {
 }
 
 export interface Customer {
-  /** The record's owner (2026-12-09): the creator unless changed on Edit. A field only for now. */
+  /** The record's owner (2026-12-09): the creator unless changed on Edit; sees the record. */
   owner?: RecordOwner | null;
+  /** Where it is filed (2026-12-09): the Owner picker offers who can see it. */
+  territory_id?: string;
   id: string;
   customer_type: CustomerType;
   name: string;
@@ -106,6 +108,7 @@ export interface Customer {
 
 export interface Enquiry {
   owner?: RecordOwner | null;
+  territory_id?: string;
   id: string;
   /** The enquiry's own number, e.g. ENQ/26-27/0042 --- unique per dealership. */
   enquiry_no: string;
@@ -259,14 +262,28 @@ export interface AddressDetails {
   state?: string;
 }
 
+/**
+ * A QUOTE'S ENQUIRY, IN SHORT (piece 2-0, 2026-12-09): what the quote screens
+ * show of it. It travels with the quote, because the Quotations screen reads
+ * quotes from their own list and a quote's owner may not see its enquiry. A
+ * whole `Enquiry` fits it too, so the Enquiries screen passes its own.
+ */
+export type QuoteEnquiry = Pick<
+  Enquiry,
+  "id" | "enquiry_no" | "status" | "customer_name" | "agent_name" | "contact" | "territory_id"
+>;
+
 export interface Quotation {
   owner?: RecordOwner | null;
+  territory_id?: string;
   id: string;
   /**
    * The enquiry it was made from -- or null: a quote made with NO enquiry
    * (the owner, 2026-12-02, Zoho's way).
    */
   enquiry_id?: string | null;
+  /** That enquiry in short (null: none). Sent on the quote lists, 2026-12-09. */
+  enquiry?: QuoteEnquiry | null;
   /** Who the quote is for: its enquiry's customer, or the one picked on it. */
   customer_id: string;
   customer_name: string;
@@ -484,6 +501,7 @@ export interface StatusChange {
 
 export interface SalesOrder {
   owner?: RecordOwner | null;
+  territory_id?: string;
   id: string;
   order_no: string;
   type: QuoteType;

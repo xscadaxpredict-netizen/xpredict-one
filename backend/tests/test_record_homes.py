@@ -165,6 +165,9 @@ class TestEveryRecordTypeDeclaresItsHome:
             "TechnoCommercialDocument",
             "AgentPayout",
             "ECDosingCalculation",
+            # Purchase (Nishanth, 2026-12-09): a vendor and a purchase order.
+            "Vendor",
+            "PurchaseOrder",
         }
 
 

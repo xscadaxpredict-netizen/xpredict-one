@@ -175,7 +175,7 @@ function RequestForm({
   onCancel: () => void;
   onSaved: (saved: ServiceRequest) => void;
 }) {
-  const owner = useOwnerPick("site-services", existing?.owner);
+  const owner = useOwnerPick("site-services", existing?.owner, existing?.territory_id);
   const access = useAccess();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
   // a quote; the saved customer is picked here.
@@ -429,6 +429,7 @@ function RequestForm({
             value={owner.value}
             onChange={owner.setValue}
             current={existing?.owner}
+            territoryId={existing?.territory_id}
           />
         </section>
 

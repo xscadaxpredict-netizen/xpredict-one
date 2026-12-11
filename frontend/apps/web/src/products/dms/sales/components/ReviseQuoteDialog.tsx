@@ -11,16 +11,16 @@
 import { useEffect, useRef, useState } from "react";
 import { formDialogStyles as styles } from "@xpredict/ui";
 
-import type { Enquiry, Quotation } from "../api/types";
+import type { Quotation, QuoteEnquiry } from "../api/types";
 import { useReviseQuotation } from "../hooks/useEnquiries";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 
 interface ReviseQuoteDialogProps {
   /** The quote to revise; null keeps the dialog closed. */
   /** `enquiry` null: a quote made with no enquiry (2026-12-02). */
-  target: { quote: Quotation; enquiry: Enquiry | null } | null;
+  target: { quote: Quotation; enquiry: QuoteEnquiry | null } | null;
   onClose: () => void;
-  onRevised: (revision: Quotation, enquiry: Enquiry | null) => void;
+  onRevised: (revision: Quotation, enquiry: QuoteEnquiry | null) => void;
 }
 
 export function ReviseQuoteDialog({ target, onClose, onRevised }: ReviseQuoteDialogProps) {

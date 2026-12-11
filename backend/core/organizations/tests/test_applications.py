@@ -81,8 +81,13 @@ class TestTheList:
 
         body = client.get(URL.format(slug=result.organization.slug)).json()
 
-        assert [row["code"] for row in body] == ["dms", "crm", "ecommerce"]
-        assert [row["name"] for row in body] == ["DMS", "CRM", "E-commerce"]
+        # Accounts, Inventory and Procurement joined (Nishanth, 2026-12-11).
+        assert [row["code"] for row in body] == [
+            "dms", "crm", "ecommerce", "accounts", "inventory", "procurement"
+        ]
+        assert [row["name"] for row in body] == [
+            "DMS", "CRM", "E-commerce", "Accounts", "Inventory", "Procurement"
+        ]
 
     def test_the_fields_are_exactly_what_applications_ts_declares(self, client):
         result = found()

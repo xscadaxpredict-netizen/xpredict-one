@@ -176,7 +176,7 @@ function OrderForm({
   onClose: () => void;
   onCreated?: (made: SalesOrder) => void;
 }) {
-  const owner = useOwnerPick("sales", order?.owner);
+  const owner = useOwnerPick("sales", order?.owner, order?.territory_id);
   const creating = order === undefined;
   /** A direct order: made with no quote (and so no enquiry). */
   const direct = creating || order.quotation_id === null;
@@ -498,6 +498,7 @@ function OrderForm({
             value={owner.value}
             onChange={owner.setValue}
             current={order?.owner}
+            territoryId={order?.territory_id}
           />
         </section>
 

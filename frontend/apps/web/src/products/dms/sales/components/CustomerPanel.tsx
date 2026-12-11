@@ -24,7 +24,7 @@ import type { CustomerRecord } from "../api/customers";
 import { OverflowTabs, type TabSpec } from "./OverflowTabs";
 import type { CustomerAddress, Enquiry, Quotation, SalesOrder } from "../api/types";
 import { CUSTOMER_TYPE_LABEL, GST_TREATMENT_LABEL, PAYMENT_TERMS_LABEL } from "./customerWords";
-import { useEnquiries, useQuotesWithoutEnquiry } from "../hooks/useEnquiries";
+import { useEnquiries, useQuotations } from "../hooks/useEnquiries";
 import { useSalesOrders } from "../hooks/useSalesOrders";
 import { formatDate } from "../../shared/format/date";
 import { useShellContext } from "../../../../shell/context";
@@ -222,16 +222,19 @@ function EnquiriesTab({ customer }: { customer: CustomerRecord }) {
 function QuotationsTab({ customer }: { customer: CustomerRecord }) {
   const { membership } = useShellContext();
   const enquiries = useCompanyEnquiries(customer.id);
-  // Quotes made for this customer with no enquiry (2026-12-02).
+  // The customer's quotes from the quote list (2026-12-09: with or without an
+  // enquiry, and those the person sees as their owner); without the
+  // permission to list quotes, those of the enquiries they see.
   const canSeeQuotes = useAccess().can("dms.quotation.view");
-  const loose = useQuotesWithoutEnquiry({ enabled: canSeeQuotes });
+  const quoteList = useQuotations({ enabled: canSeeQuotes });
   if (enquiries.state !== "ready") return <Waiting state={enquiries.state} what="quotations" />;
-  if (canSeeQuotes && !loose.data && !loose.isError) return <Waiting state="loading" what="quotations" />;
+  if (canSeeQuotes && !quoteList.data && !quoteList.isError) return <Waiting state="loading" what="quotations" />;
   // Each quote once: its latest version (an earlier one was revised, 2026-11-30).
-  const quotes: Quotation[] = [
-    ...enquiries.list.flatMap((enquiry) => enquiry.quotes),
-    ...(loose.data ?? []).filter((quote) => quote.customer_id === customer.id),
-  ].filter(isLatestVersion);
+  const quotes: Quotation[] = (
+    canSeeQuotes && quoteList.data
+      ? quoteList.data.filter((quote) => quote.customer_id === customer.id)
+      : enquiries.list.flatMap((enquiry) => enquiry.quotes)
+  ).filter(isLatestVersion);
   if (quotes.length === 0) {
     return <p className={styles.nothing}>No quotations for this customer yet.</p>;
   }

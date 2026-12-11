@@ -25,8 +25,8 @@ from core.organizations.services import add_position, add_territory, grant_app_a
 from core.permissions.models import AppCode, Permission, Role, RolePermission
 from products.dms.sales.models import (
     BankAccount,
-    Company,
     ConfirmedSite,
+    Customer,
     Enquiry,
     Followup,
     Invoice,
@@ -483,7 +483,7 @@ class TestInvoices:
     def test_a_standalone_invoice_is_seen_by_who_made_it(self, org):
         maker = person(org, "dms.invoice.view")
         with territory_scope(None), people_scope(None):
-            theirs = Company.objects.create(
+            theirs = Customer.objects.create(
                 territory_id=org.dealer.pk, name="Mine Co", created_by_user_id=maker.user_id
             )
         url = f"{base(org)}/invoices/{invoice_on(company=theirs, by=maker.user_id).pk}/"
@@ -525,7 +525,7 @@ class TestCompanyGstin:
         assert good.status_code == 201, good.content
         assert good.json()["gstin"] == TEST_GSTIN
         with territory_scope(None), people_scope(None):
-            assert Company.all_territories.get(name="Good Co").gstin == TEST_GSTIN
+            assert Customer.all_territories.get(name="Good Co").gstin == TEST_GSTIN
 
 
 class TestCommissions:

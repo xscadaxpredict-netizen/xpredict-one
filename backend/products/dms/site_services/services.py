@@ -2780,11 +2780,11 @@ def next_maintenance_date(
 
 def _get_schedule(schedule_id: uuid.UUID | str) -> MaintenanceSchedule:
     """
-    A schedule the person may see: inside the territory wall AND its plan one
-    they may see (it is seen like its plan, the owner, 2026-12-07).
+    A schedule the person may see: inside the territory wall AND its own owner
+    or creator, or its plan's, is them or below them (the manager, 2026-12-09).
     """
     schedule = MaintenanceSchedule.objects.filter(id=schedule_id).select_related("plan").first()
-    if schedule is None or not AmcPlan.objects.filter(id=schedule.plan_id).exists():
+    if schedule is None:
         raise not_found("Scheduled maintenance")
     return schedule
 

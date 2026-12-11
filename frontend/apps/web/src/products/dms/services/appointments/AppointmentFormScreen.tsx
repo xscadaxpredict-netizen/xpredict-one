@@ -118,7 +118,7 @@ function AppointmentForm({
   onCancel: () => void;
   onSaved: (saved: Appointment) => void;
 }) {
-  const owner = useOwnerPick("site-services", existing?.owner);
+  const owner = useOwnerPick("site-services", existing?.owner, existing?.territory_id);
   const access = useAccess();
   const closed = existing ? !isOpenAppointment(existing.status) : false;
   const allowed =
@@ -303,6 +303,7 @@ function AppointmentForm({
             value={owner.value}
             onChange={owner.setValue}
             current={existing?.owner}
+            territoryId={existing?.territory_id}
           />
         </section>
 

@@ -24,6 +24,7 @@ an Active schedule's first visit falls outside it.
 from __future__ import annotations
 
 import datetime
+import uuid
 from decimal import Decimal
 
 import pytest
@@ -352,18 +353,26 @@ class TestNewSchedule:
         with people_scope(frozenset({ME})), pytest.raises(NotFoundError):
             _schedule(sm, plan_id=hidden.id, asset_id=sm["ravis_ro"].id)
 
-    def test_seen_like_its_plan(self, sm):
+    def test_seen_like_its_plan_and_by_its_own_people(self, sm):
+        """
+        Seen like its plan (2026-12-07) -- AND by its own owner and creator
+        (2026-12-09: a child with an owner of its own); nobody else.
+        """
         hidden = _plan(
             sm, [sm["ravis_ro"].id], customer_id=sm["walk_in"].id, actor_user_id=COLLEAGUE
         )
         schedule = _schedule(sm, plan_id=hidden.id, asset_id=sm["ravis_ro"].id)
-        with people_scope(frozenset({ME})), pytest.raises(NotFoundError):
+        with people_scope(frozenset({uuid.uuid4()})), pytest.raises(NotFoundError):
             services.update_maintenance_schedule(
                 schedule_id=schedule.id, actor_user_id=ME, summary="x"
             )
-        with people_scope(frozenset({COLLEAGUE})):
+        with people_scope(frozenset({COLLEAGUE})):  # the plan's
             services.update_maintenance_schedule(
                 schedule_id=schedule.id, actor_user_id=COLLEAGUE, summary="Seen"
+            )
+        with people_scope(frozenset({ME})):  # its own creator and owner
+            services.update_maintenance_schedule(
+                schedule_id=schedule.id, actor_user_id=ME, summary="Mine"
             )
 
 

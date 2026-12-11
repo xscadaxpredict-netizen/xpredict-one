@@ -566,3 +566,15 @@ class TestAServiceNotDone:
         assert _appointment(report).lines.count() == 1
         work_order.refresh_from_db()
         assert work_order.status == WorkOrderStatus.IN_PROGRESS
+
+
+class TestTheReportsOwner:
+    def test_its_own_owner_sees_it_as_well_as_the_visits_people(self, job):  # noqa: F811
+        """2026-12-09: a report has an owner of its own and is still seen like its visit."""
+        report = _report(job)
+        stranger = job["tech_branch"].id
+        with people_scope(frozenset({stranger})):
+            assert list(list_appointment_reports()) == []
+        AppointmentReport.all_territories.filter(id=report.id).update(owner_user_id=stranger)
+        with people_scope(frozenset({stranger})):
+            assert [r.id for r in list_appointment_reports()] == [report.id]

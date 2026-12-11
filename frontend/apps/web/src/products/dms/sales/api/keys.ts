@@ -19,9 +19,9 @@ export const salesKeys = {
   enquiries: () => [...salesKeys.all(), "enquiries"] as const,
   enquiryList: (filters?: EnquiryFilters) =>
     [...salesKeys.enquiries(), "list", filters] as const,
-  // Quotes with no enquiry (2026-12-02). Under "enquiries", so every quote
-  // action that refreshes the enquiries refreshes these too.
-  quotesWithoutEnquiry: () => [...salesKeys.enquiries(), "quotes-without-enquiry"] as const,
+  // Every quote the person may see (2026-12-09). Under "enquiries", so every
+  // quote action that refreshes the enquiries refreshes these too.
+  quotations: () => [...salesKeys.enquiries(), "quotations"] as const,
 
   banks: () => [...salesKeys.all(), "banks"] as const,
   customers: (search?: string) => [...salesKeys.all(), "customers", search] as const,

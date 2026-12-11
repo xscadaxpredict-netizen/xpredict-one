@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useEnquiries } from "../../products/dms/sales/hooks/useEnquiries";
-import { useSchedules, useComplaints, useSites } from "../../products/dms/site-services/hooks/useSiteServices";
+import { useComplaints, useSites } from "../../products/dms/site-services/hooks/useSiteServices";
 import { useTechSupport } from "../../products/dms/tech-support/api/techSupport";
 
 export type NotificationType = "followup" | "service" | "complaint" | "call";
@@ -45,7 +45,6 @@ function getDaysDiff(targetDateStr: string): number {
 
 export function useNotifications(orgSlug: string) {
   const { data: enquiries = [] } = useEnquiries();
-  const { data: schedules = [] } = useSchedules();
   const { data: complaints = [] } = useComplaints();
   const { data: sites = [] } = useSites();
   const { calls = [] } = useTechSupport(orgSlug);
@@ -133,41 +132,7 @@ export function useNotifications(orgSlug: string) {
       }
     });
 
-    // 2. Site Service Scheduled Visits (2 days before, 1 day before, today, overdue)
-    schedules.forEach((sc) => {
-      if (sc.status === "SCHEDULED" || sc.status === "IN_PROGRESS") {
-        const diff = getDaysDiff(sc.scheduled_date);
-        if (diff <= 2) {
-          let dueLabel = "Visit in 2 Days";
-          let urgency: AppNotification["urgency"] = "info";
-
-          if (diff < 0) {
-            dueLabel = "Overdue Visit";
-            urgency = "urgent";
-          } else if (diff === 0) {
-            dueLabel = "Visit Today";
-            urgency = "urgent";
-          } else if (diff === 1) {
-            dueLabel = "Visit Tomorrow";
-            urgency = "warning";
-          }
-
-          const siteName = siteMap[sc.site_id] || "Installed Site";
-
-          list.push({
-            id: `sc-${sc.id}`,
-            type: "service",
-            title: `Service Visit: ${siteName}`,
-            subtitle: `${sc.service_type || "Routine Maintenance"} • Tech: ${sc.technician_display_name || "Unassigned"}`,
-            details: sc.notes ? `Note: ${sc.notes}` : undefined,
-            targetDate: sc.scheduled_date,
-            dueLabel,
-            urgency,
-            path: `/${orgSlug}/dms/site-services/scheduling`,
-          });
-        }
-      }
-    });
+    // (Old Site Services' scheduled visits were taken off with it, 2026-12-11.)
 
     // 3. Customer Complaints (show until resolved or closed)
     complaints.forEach((comp) => {
@@ -217,7 +182,7 @@ export function useNotifications(orgSlug: string) {
     list.sort((a, b) => (priorityWeight[b.urgency] ?? 0) - (priorityWeight[a.urgency] ?? 0));
 
     return list;
-  }, [enquiries, schedules, complaints, sites, calls, orgSlug]);
+  }, [enquiries, complaints, sites, calls, orgSlug]);
 
   const unreadCount = useMemo(() => {
     return notifications.filter((n) => !readIds.has(n.id)).length;

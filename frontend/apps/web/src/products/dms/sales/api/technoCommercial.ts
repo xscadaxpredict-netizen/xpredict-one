@@ -2,6 +2,7 @@ import { request } from "../../shared/api/request";
 
 export interface TechnoCommercialDocument {
   owner?: { id: string; name: string } | null;
+  territory_id?: string;
   id: string;
   title: string;
   file_url: string;

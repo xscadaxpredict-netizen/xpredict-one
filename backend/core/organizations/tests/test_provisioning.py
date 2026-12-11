@@ -332,7 +332,7 @@ class TestWhatGetsMigratedIntoATenant:
         ):
             assert control_app not in targets, control_app
 
-    def test_the_tenant_apps_are_the_eight_expected_ones(self):
+    def test_the_tenant_apps_are_the_expected_ones(self):
         """
         Spelled out rather than compared to the setting, which would pass for
         any content at all. Product-prefixed labels are the reason this comes
@@ -349,6 +349,11 @@ class TestWhatGetsMigratedIntoATenant:
             "dms_tools",
             "events",
             "notifications",
+            # Nishanth's separate product apps (2026-12-11), skeletons for now.
+            "product_accounts",
+            "product_ecommerce",
+            "product_inventory",
+            "product_procurement",
         }
 
     def test_nothing_is_migratable_yet(self):

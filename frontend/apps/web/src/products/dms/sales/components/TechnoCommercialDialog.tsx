@@ -48,7 +48,7 @@ export function TechnoCommercialDialog({
   const { data: sites = [] } = useSites();
 
   // The document's owner (2026-12-09): the uploader unless changed here.
-  const owner = useOwnerPick("sales", initialData?.owner);
+  const owner = useOwnerPick("sales", initialData?.owner, initialData?.territory_id);
   const resetOwner = owner.setValue;
 
   const [title, setTitle] = useState("");
@@ -330,6 +330,7 @@ export function TechnoCommercialDialog({
             value={owner.value}
             onChange={owner.setValue}
             current={initialData?.owner}
+            territoryId={initialData?.territory_id}
             classes={{ field: form.field, label: form.label, select: form.select }}
           />
 

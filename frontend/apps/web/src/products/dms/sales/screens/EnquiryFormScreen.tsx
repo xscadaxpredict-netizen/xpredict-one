@@ -114,7 +114,7 @@ function EnquiryForm({
   onCancel: () => void;
   onSaved: (saved: Enquiry) => void;
 }) {
-  const owner = useOwnerPick("sales", existing?.owner);
+  const owner = useOwnerPick("sales", existing?.owner, existing?.territory_id);
   const access = useAccess();
   const canAddCustomer = access.can("dms.customer.create");
   // A WON ENQUIRY KEEPS ITS COMPANY (2026-11-27): its order reads it through
@@ -361,6 +361,7 @@ function EnquiryForm({
             value={owner.value}
             onChange={owner.setValue}
             current={existing?.owner}
+            territoryId={existing?.territory_id}
           />
         </section>
 

@@ -746,3 +746,21 @@ class PositionOfAnotherAppError(ConflictError):
 
     code = "position_of_another_app"
     message = "That position is on another app's chart."
+
+
+class SharingSectionUnknownError(InvalidInputError):
+    """
+    Data sharing (who-sees-what step 2): that sub-module cannot be shared from
+    that territory -- it is not one of its app's shareable sub-modules
+    (`SHAREABLE_SECTIONS`), or belongs to another app than the territory's tree.
+    """
+
+    code = "sharing_section_unknown"
+    message = "That cannot be shared from this territory."
+
+
+class SharingLevelUnknownError(InvalidInputError):
+    """Data sharing: the level is not Private, Read only, Read / Write or Read / Write / Delete."""
+
+    code = "sharing_level_unknown"
+    message = "Choose Private, Read only, Read / Write or Read / Write / Delete."

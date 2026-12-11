@@ -20,7 +20,7 @@ from core.organizations.selectors import (
     permissions_for,
     resolve_territories_with_ancestors,
 )
-from products.dms.owners import owner_choices, with_checked_owner
+from products.dms.owners import owner_choices, territory_of, with_checked_owner
 from products.dms.sales.api.serializers import ProductPresetReadSerializer
 from shared.base_models import (
     allowed_territories,
@@ -35,10 +35,12 @@ from ..models import (
     AmcPlan,
     AmcPlanStatus,
     AmcPlanType,
+    AppointmentReport,
     AppointmentStatus,
     Asset,
     MaintenanceScheduleStatus,
     RequestStatus,
+    ServiceAppointment,
     ServiceReport,
     ServiceRequest,
     WorkOrder,
@@ -583,7 +585,11 @@ class AssetListView(TenantAPIView):
         asset = services.create_asset(
             territory_id=self.home_for(Asset),
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(Asset),
+            ),
         )
         record = selectors.get_asset(asset_id=asset.id)
         return Response(AssetRecordSerializer(record).data, status=status.HTTP_201_CREATED)
@@ -614,7 +620,11 @@ class AssetDetailView(TenantAPIView):
         services.update_asset(
             asset_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(Asset, pk),
+            ),
         )
         return Response(AssetRecordSerializer(self._record(pk)).data)
 
@@ -683,7 +693,11 @@ class RequestListView(TenantAPIView):
         made = services.create_request(
             territory_id=self.home_for(ServiceRequest),
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(ServiceRequest),
+            ),
         )
         record = selectors.get_request(request_id=made.id)
         return Response(RequestRecordSerializer(record).data, status=status.HTTP_201_CREATED)
@@ -714,7 +728,11 @@ class RequestDetailView(TenantAPIView):
         services.update_request(
             request_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data)
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(ServiceRequest, pk),
+            )
         )
         return Response(RequestRecordSerializer(self._record(pk)).data)
 
@@ -813,7 +831,11 @@ class WorkOrderListView(TenantAPIView):
         made = services.create_work_order(
             territory_id=self.home_for(WorkOrder),
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(WorkOrder),
+            ),
         )
         record = selectors.get_work_order(work_order_id=made.id)
         return Response(WorkOrderRecordSerializer(record).data, status=status.HTTP_201_CREATED)
@@ -844,7 +866,11 @@ class WorkOrderDetailView(TenantAPIView):
         services.update_work_order(
             work_order_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data)
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(WorkOrder, pk),
+            )
         )
         return Response(WorkOrderRecordSerializer(self._record(pk)).data)
 
@@ -905,7 +931,11 @@ class RequestConvertView(TenantAPIView):
         made = services.convert_request_to_work_order(
             request_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data)
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(ServiceRequest, pk),
+            )
         )
         record = selectors.get_work_order(work_order_id=made.id)
         return Response(WorkOrderRecordSerializer(record).data, status=status.HTTP_201_CREATED)
@@ -980,7 +1010,11 @@ class AmcPlanListView(TenantAPIView):
         made = services.create_amc_plan(
             territory_id=self.home_for(AmcPlan),
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(AmcPlan),
+            ),
         )
         record = selectors.get_amc_plan(plan_id=made.id)
         return Response(_plan_out(request, record), status=status.HTTP_201_CREATED)
@@ -1011,7 +1045,11 @@ class AmcPlanDetailView(TenantAPIView):
         services.update_amc_plan(
             plan_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data)
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(AmcPlan, pk),
+            )
         )
         return Response(_plan_out(request, self._record(pk)))
 
@@ -1487,7 +1525,11 @@ class AppointmentListView(TenantAPIView):
         made = services.create_appointment(
             organization=self.organization,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(WorkOrder, payload.validated_data.get("work_order_id")),
+            ),
         )
         record = selectors.get_appointment(appointment_id=made.id) or made
         return Response(
@@ -1521,7 +1563,11 @@ class AppointmentDetailView(TenantAPIView):
             organization=self.organization,
             appointment_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(ServiceAppointment, pk),
+            ),
         )
         # A new technician may move it out of this person's sight; they still
         # see what they just saved.
@@ -1707,7 +1753,11 @@ class AppointmentReportDetailView(_AppointmentReportView):
         services.update_appointment_report(
             report_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data)
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(AppointmentReport, pk),
+            )
         )
         return self.fresh(request, pk)
 
@@ -2000,7 +2050,7 @@ class PublicAppointmentReportFileView(_PublicReportView):
 class ServicesOwnerChoicesView(TenantAPIView):
     """
     GET: who a Services form's OWNER picker offers (the owner, 2026-12-09) --
-    the organisation's DMS people, by name. For anybody who may make or change
+    the people who can see the record's territory, by name. For anybody who may make or change
     a Services record. (Scheduled Maintenance's owner has its own choices:
     somebody who can see the schedule's territory, as before.)
     """
@@ -2022,4 +2072,14 @@ class ServicesOwnerChoicesView(TenantAPIView):
     ]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(owner_choices(self.organization))
+        # WHO MAY OWN IT (2026-12-09): people who can see the record's territory
+        # -- the one it is filed at (`territory_id`: an existing record's, or its
+        # parent's), else where a new one of yours would be filed. Unsure where
+        # (several places, none chosen): every DMS person; the save checks.
+        territory_id = request.query_params.get("territory_id") or None
+        if territory_id is None:
+            try:
+                territory_id = self.home_for(WorkOrder)
+            except ConflictError:
+                territory_id = None
+        return Response(owner_choices(self.organization, territory_id))

@@ -118,7 +118,9 @@ describe("the apps panel", () => {
       "aria-current",
       "page",
     );
-    expect(within(panel).getByRole("button", { name: /CRM/ })).not.toHaveAttribute("aria-current");
+    // No CRM in the launcher (the owner, 2026-12-11: DMS and Nishanth's new
+    // apps only).
+    expect(within(panel).queryByRole("button", { name: /CRM/ })).not.toBeInTheDocument();
   });
 
   it("filters by name and says so when nothing matches", async () => {

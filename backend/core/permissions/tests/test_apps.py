@@ -19,12 +19,16 @@ pytestmark = pytest.mark.django_db
 
 
 class TestSeed:
-    def test_the_four_apps_in_order(self):
+    def test_the_apps_in_order(self):
         assert list(App.objects.values_list("code", "name")) == [
             ("admin", "Administration"),
             ("dms", "DMS"),
             ("crm", "CRM"),
             ("ecommerce", "E-commerce"),
+            # Nishanth's apps (`permissions/0043`, 2026-12-11).
+            ("accounts", "Accounts"),
+            ("inventory", "Inventory"),
+            ("procurement", "Procurement"),
         ]
 
     def test_the_enum_spells_exactly_the_table(self):

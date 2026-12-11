@@ -81,8 +81,12 @@ function quotesUrl(orgSlug: string, enquiryId: string | null): string {
     : `/api/v1/orgs/${orgSlug}/dms/sales/quotations/`;
 }
 
-/** Quotes made with no enquiry (2026-12-02); a quote of an enquiry comes with it. */
-export async function fetchQuotesWithoutEnquiry(orgSlug: string): Promise<Quotation[]> {
+/**
+ * Sales -> Quotations: EVERY quote the person may see, with or without an
+ * enquiry (2026-12-09) -- a quote's own owner sees it even when they cannot
+ * see the enquiry it came from. Each carries its enquiry in short.
+ */
+export async function fetchQuotations(orgSlug: string): Promise<Quotation[]> {
   return request<Quotation[]>(quotesUrl(orgSlug, null));
 }
 

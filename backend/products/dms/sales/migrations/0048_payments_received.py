@@ -110,7 +110,9 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='salesorder',
-            constraint=models.CheckConstraint(condition=models.Q(models.Q(('status__in', ('CONFIRMED', 'INVOICED', 'PAID')), _negated=True), ('site__isnull', False), _connector='OR'), name='sales_order_confirmed_has_site'),
+        # The direct-order exception (`0040`, an order with no enquiry needs no site)
+        # was missing here and refused existing direct confirmed orders; fixed 2026-12-11.
+            constraint=models.CheckConstraint(condition=models.Q(models.Q(('status__in', ('CONFIRMED', 'INVOICED', 'PAID')), _negated=True), ('site__isnull', False), ('enquiry__isnull', True), _connector='OR'), name='sales_order_confirmed_has_site'),
         ),
         migrations.AddField(
             model_name='paymentallocation',

@@ -26,7 +26,7 @@ import {
   recordPanelStyles as panel,
 } from "@xpredict/ui";
 
-import type { Enquiry, Quotation } from "../api/types";
+import type { Quotation, QuoteEnquiry } from "../api/types";
 import { formatDate } from "../../shared/format/date";
 import {
   QUOTE_TYPE_LABEL,
@@ -43,7 +43,7 @@ type Tab = "details" | "items" | "agent" | "revisions";
 interface QuotationDetailPanelProps {
   quote: Quotation;
   /** The enquiry it was made from; null for a quote with no enquiry (2026-12-02). */
-  enquiry: Enquiry | null;
+  enquiry: QuoteEnquiry | null;
   /** The row's ⋮, drawn again in the header. */
   menu: ReactNode;
   /** Every version of this quote, original first (`versionsOf`). */
@@ -127,7 +127,7 @@ function Fact({ label, wide, children }: { label: string; wide?: boolean; childr
 
 // ---- Details ---------------------------------------------------------------
 
-function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: Enquiry | null }) {
+function DetailsTab({ quote, enquiry }: { quote: Quotation; enquiry: QuoteEnquiry | null }) {
   // What the quote is for: its enquiry -- or, made with no enquiry (2026-12-02),
   // whatever reference was typed on it.
   const customerName = quote.customer_name || enquiry?.customer_name || "";

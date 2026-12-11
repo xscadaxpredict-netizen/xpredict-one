@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 from core.organizations.models import Territory
 from core.permissions.models import AppCode
-from products.dms.owners import owner_choices, owner_input, with_checked_owner
+from products.dms.owners import owner_choices, owner_input, territory_of, with_checked_owner
 from shared.exceptions import ConflictError
 
 from .. import selectors, services
@@ -21,6 +21,8 @@ from ..models import (
     PaymentReceived,
     Quotation,
     QuotationStatus,
+    SalesOrder,
+    TechnoCommercialDocument,
 )
 from .serializers import (
     BankAccountReadSerializer,
@@ -77,7 +79,11 @@ class EnquiryListCreateView(TenantAPIView):
         enquiry = services.create_enquiry(
             territory_id=self.home_for(Enquiry),
             created_by_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(Enquiry),
+            ),
         )
         # Re-fetch for full nested serialization
         enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
@@ -122,7 +128,11 @@ class CustomerDirectoryView(TenantAPIView):
         customer = services.create_customer(
             territory_id=self.home_for(Customer),
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(Customer),
+            ),
         )
         record = selectors.get_customer_record(customer_id=customer.id)
         context = company_context(self.organization, [record])
@@ -164,7 +174,11 @@ class CustomerDetailView(TenantAPIView):
         services.update_customer(
             customer_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data)
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(Customer, pk),
+            )
         )
         record = selectors.get_customer_record(customer_id=pk)
         context = company_context(self.organization, [record])
@@ -215,7 +229,11 @@ class EnquiryDetailView(TenantAPIView):
         enquiry = services.update_enquiry(
             enquiry_id=pk,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data),
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(Enquiry, pk),
+            ),
         )
         enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
@@ -273,16 +291,21 @@ class EnquiryFollowupDetailView(TenantAPIView):
 
 def _quote_in_reach(pk: str | None, quote_id: str | None = None) -> None:
     """
-    A quote is acted on only when the caller may see it. Made from an enquiry
-    (`pk`): that enquiry must be in reach. Made with no enquiry (2026-12-02,
-    `pk` None): the quote itself must be -- filed in the caller's territories
-    and made by them or somebody below them. Out of reach is 404 (CLAUDE.md).
+    A quote is acted on only when the caller may see IT (piece 2-0,
+    2026-12-09): its own owner or creator, somebody above either, or whoever
+    sees its enquiry (`visible_quotes_q()`) -- and it must really be `pk`'s
+    (None: a quote with no enquiry). A NEW quote of an enquiry needs that
+    enquiry in reach. Out of reach is 404 (CLAUDE.md).
     """
-    if pk is not None:
-        if not selectors.get_enquiry(enquiry_id=pk):
-            raise NotFound("Enquiry not found or access denied.")
-    elif quote_id is not None and not selectors.get_quote_without_enquiry(quote_id=quote_id):
-        raise NotFound("Quotation not found or access denied.")
+    if quote_id is not None:
+        if not (
+            Quotation.objects.filter(selectors.visible_quotes_q())
+            .filter(id=quote_id, enquiry_id=pk)
+            .exists()
+        ):
+            raise NotFound("Quotation not found or access denied.")
+    elif pk is not None and not selectors.get_enquiry(enquiry_id=pk):
+        raise NotFound("Enquiry not found or access denied.")
 
 
 def _quote_data(quote_id) -> dict:
@@ -298,10 +321,14 @@ def _quote_data(quote_id) -> dict:
 def _after_quote_action(pk: str | None, quote_id) -> Response:
     """
     What a quote action answers: the enquiry, refreshed, for a quote made from
-    one (as always); the quote itself for one with no enquiry.
+    one the caller may see; otherwise the quote itself -- one with no enquiry,
+    or one the caller reaches as its own owner without seeing its enquiry
+    (piece 2-0).
     """
     if pk is not None:
-        return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+        enquiry = selectors.get_enquiry(enquiry_id=pk)
+        if enquiry is not None:
+            return Response(EnquiryReadSerializer(enquiry).data)
     return Response(_quote_data(quote_id))
 
 
@@ -347,7 +374,15 @@ class EnquiryQuotationListCreateView(TenantAPIView):
         quote = services.save_quotation(
             enquiry_id=pk,
             actor_user_id=request.user.id,
-            quote_data=with_checked_owner(self.organization, payload.validated_data),
+            quote_data=with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=(
+                    territory_of(Quotation, existing_quote_id)
+                    or territory_of(Enquiry, pk)
+                    or territory_of(Customer, payload.validated_data.get("customer_id"))
+                ),
+            ),
             existing_quote_id=existing_quote_id,
         )
         response = _after_quote_action(pk, quote.id)
@@ -357,13 +392,13 @@ class EnquiryQuotationListCreateView(TenantAPIView):
 
 class QuotationListCreateView(EnquiryQuotationListCreateView):
     """
-    `quotations/` -- QUOTES WITH NO ENQUIRY (2026-12-02). GET lists the ones
-    the caller may see (a quote of an enquiry comes with its enquiry, from
-    `enquiries/`); POST saves one (see the parent).
+    `quotations/` -- Sales -> Quotations. GET lists EVERY quote the caller may
+    see, with or without an enquiry (piece 2-0, 2026-12-09; it listed only the
+    quotes with none before); POST saves a quote with no enquiry (the parent).
     """
 
     def get(self, request: Request, org_slug: str) -> Response:
-        quotes = selectors.list_quotes_without_enquiry()
+        quotes = selectors.list_quotations()
         return Response(QuotationReadSerializer(quotes, many=True).data)
 
 
@@ -382,8 +417,9 @@ class EnquiryQuotationDetailView(TenantAPIView):
             # `?confirm=true` says the user has seen what depends on this quote.
             confirmed=request.query_params.get("confirm") == "true",
         )
-        if pk is not None:
-            return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+        enquiry = selectors.get_enquiry(enquiry_id=pk) if pk is not None else None
+        if enquiry is not None:
+            return Response(EnquiryReadSerializer(enquiry).data)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -498,7 +534,11 @@ class SalesOrderListView(TenantAPIView):
     def post(self, request: Request, org_slug: str) -> Response:
         payload = SalesOrderCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        data = with_checked_owner(self.organization, payload.validated_data)
+        data =with_checked_owner(
+            self.organization,
+            payload.validated_data,
+            territory_id=territory_of(Customer, payload.validated_data.get("customer_id")),
+        )
         order = services.create_direct_sales_order(
             customer_id=data.pop("customer_id"),
             contact_id=data.pop("contact_id"),
@@ -536,7 +576,11 @@ class SalesOrderDetailView(TenantAPIView):
         services.update_sales_order(
             order_id=order_id,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data)
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(SalesOrder, order_id),
+            )
         )
         return Response(SalesOrderReadSerializer(selectors.get_sales_order(order_id=order_id)).data)
 
@@ -911,7 +955,11 @@ class TechnoCommercialDocumentListCreateView(TenantAPIView):
             site_name=payload.validated_data.get("site_name", ""),
             quotation_id=payload.validated_data.get("quotation"),
             quote_number=payload.validated_data.get("quote_number", ""),
-            **owner_input(self.organization, dict(payload.validated_data)),
+            **owner_input(
+                self.organization,
+                dict(payload.validated_data),
+                territory_id=request.territory_id,
+            ),
         )
         doc_fetched = selectors.get_techno_commercial_document(
             document_id=doc.id,
@@ -948,7 +996,11 @@ class TechnoCommercialDocumentDetailView(TenantAPIView):
         payload.is_valid(raise_exception=True)
 
         file = request.FILES.get("file")
-        updates = with_checked_owner(self.organization, payload.validated_data)
+        updates =with_checked_owner(
+            self.organization,
+            payload.validated_data,
+            territory_id=territory_of(TechnoCommercialDocument, pk),
+        )
         if file:
             updates["file"] = file
         if "site" in updates:
@@ -1211,8 +1263,8 @@ class PaymentAttachmentCreateView(TenantAPIView):
 class SalesOwnerChoicesView(TenantAPIView):
     """
     GET: who a Sales form's OWNER picker offers (the owner, 2026-12-09) -- the
-    organisation's DMS people, by name. For anybody who may make or change a
-    Sales record. The owner decides nothing about who sees a record yet.
+    people who can see the record's territory, by name. For anybody who may make or change a
+    Sales record. The owner is one of the record's people in the people test.
     """
 
     # Nothing required on its own: any one of the Sales writes below opens it.
@@ -1231,7 +1283,17 @@ class SalesOwnerChoicesView(TenantAPIView):
     ]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(owner_choices(self.organization))
+        # WHO MAY OWN IT (2026-12-09): people who can see the record's territory
+        # -- the one it is filed at (`territory_id`: an existing record's, or its
+        # parent's), else where a new one of yours would be filed. Unsure where
+        # (several places, none chosen): every DMS person; the save checks.
+        territory_id = request.query_params.get("territory_id") or None
+        if territory_id is None:
+            try:
+                territory_id = self.home_for(Enquiry)
+            except ConflictError:
+                territory_id = None
+        return Response(owner_choices(self.organization, territory_id))
 
 
 def _get_package_or_404(package_id: str):

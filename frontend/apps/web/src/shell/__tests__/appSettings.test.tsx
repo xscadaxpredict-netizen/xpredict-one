@@ -238,13 +238,13 @@ describe("DMS settings", () => {
     );
   });
 
-  it("draws Masters, one sub-module per old Load Master Data tab", async () => {
+  it("draws Masters, one sub-module per master", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
 
-    renderRoute({ path: "/acme-motors/dms/settings/marketing-kit", children: screens });
+    renderRoute({ path: "/acme-motors/dms/settings/bank-accounts", children: screens });
 
     // The page's own heading, above the old tab's screen.
-    expect(await screen.findByRole("heading", { level: 1, name: "Marketing Kit" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Bank Accounts" })).toBeInTheDocument();
     // A real page, not the "being built" placeholder (which has the same heading).
     expect(screen.queryByText("This page is being built.")).not.toBeInTheDocument();
     const sidebar = settingsSidebar();
@@ -252,11 +252,11 @@ describe("DMS settings", () => {
       "aria-expanded",
       "true",
     );
+    // Manuals, videos and the marketing kit moved out of Masters to the main
+    // app (the owner, 2026-12-11).
     const pages = [
       ["Bank Accounts", "bank-accounts"],
-      ["User Manuals", "user-manuals"],
-      ["Machine Videos", "machine-videos"],
-      ["Marketing Kit", "marketing-kit"],
+      ["AMC Types", "amc-types"],
       ["Calculator Constants", "calculator-constants"],
     ];
     for (const [label, path] of pages) {
@@ -265,6 +265,7 @@ describe("DMS settings", () => {
         `/acme-motors/dms/settings/${path}`,
       );
     }
+    expect(within(sidebar).queryByRole("link", { name: "Marketing Kit" })).not.toBeInTheDocument();
   });
 
   it("keeps Masters from anybody but the owner, even by its address", async () => {
