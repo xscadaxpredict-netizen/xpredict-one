@@ -9,7 +9,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
+import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { usePayments } from "../hooks/usePayments";
@@ -49,9 +49,13 @@ function readFilter(value: string | null): Filter {
   return FILTERS.find((f) => f.value === value)?.value ?? "all";
 }
 
-export function PaymentsScreen() {
+export function PaymentsScreen({
+  basePath: customBasePath,
+}: {
+  basePath?: string;
+} = {}) {
   const { membership } = useShellContext();
-  const access = useAccess();
+  const access = accessFor(membership, "dms");
   const { data: payments, isPending, isError, error, refetch } = usePayments();
   const query = usePageSearch((state) => state.query);
   const [search] = useSearchParams();
@@ -60,7 +64,7 @@ export function PaymentsScreen() {
   const { paymentId } = useParams<{ paymentId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const basePath = `/${membership.org_slug}/dms/sales/payments`;
+  const basePath = customBasePath ?? `/${membership.org_slug}/dms/sales/payments`;
   const canCreate = access.can("dms.invoice.create");
 
   const [voiding, setVoiding] = useState<PaymentReceived | null>(null);

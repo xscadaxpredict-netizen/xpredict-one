@@ -22,7 +22,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
+import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { useDeleteSalesOrder, useSalesOrders } from "../hooks/useSalesOrders";
@@ -64,9 +64,15 @@ function readFilter(value: string | null): Filter {
   return FILTERS.find((f) => f.value === value)?.value ?? "all";
 }
 
-export function SalesOrdersScreen() {
+export function SalesOrdersScreen({
+  basePath: customBasePath,
+  invoicesPath: customInvoicesPath,
+}: {
+  basePath?: string;
+  invoicesPath?: string;
+} = {}) {
   const { membership } = useShellContext();
-  const access = useAccess();
+  const access = accessFor(membership, "dms");
   const canCreate = access.can("dms.order.create");
   const { data: orders, isPending, isError, error, refetch } = useSalesOrders();
   const query = usePageSearch((state) => state.query);
@@ -79,10 +85,10 @@ export function SalesOrdersScreen() {
   const { orderId } = useParams<{ orderId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const basePath = `/${membership.org_slug}/dms/sales/orders`;
+  const basePath = customBasePath ?? `/${membership.org_slug}/dms/sales/orders`;
 
   const deleteOrder = useDeleteSalesOrder();
-  const invoicesPath = `/${membership.org_slug}/dms/sales/invoices`;
+  const invoicesPath = customInvoicesPath ?? `/${membership.org_slug}/dms/sales/invoices`;
   const [viewing, setViewing] = useState<SalesOrder | null>(null);
   const [confirming, setConfirming] = useState<SalesOrder | null>(null);
   const [voiding, setVoiding] = useState<SalesOrder | null>(null);

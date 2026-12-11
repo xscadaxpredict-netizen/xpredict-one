@@ -1,9 +1,9 @@
-import { useAccess } from "../../../../shell/access";
+import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 
 export function useDmsPermissions() {
-  const access = useAccess();
   const { membership } = useShellContext();
+  const access = accessFor(membership, "dms");
 
   const isOwnerOrAdmin = membership.role === "owner" || membership.role === "admin";
   const isSystemAdmin = membership.apps.some((a) => a.permissions.includes("admin.user.create"));

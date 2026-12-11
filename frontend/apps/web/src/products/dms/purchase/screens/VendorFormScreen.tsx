@@ -5,15 +5,24 @@ import { safeBack } from "../../sales/quoteFormPath";
 import { useVendor } from "../hooks/usePurchase";
 import { VendorForm } from "../components/VendorForm";
 
-export function VendorFormScreen() {
+export function VendorFormScreen({
+  vendorsPath: customVendorsPath,
+}: {
+  vendorsPath?: string;
+} = {}) {
   const { membership } = useShellContext();
   const { vendorId } = useParams<{ vendorId: string }>();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const vendorsPath = `/${membership.org_slug}/dms/purchase/vendors`;
-  const back = search.get("back")
-    ? safeBack(search.get("back"), membership.org_slug)
-    : vendorsPath;
+  const vendorsPath = customVendorsPath ?? `/${membership.org_slug}/dms/purchase/vendors`;
+  const rawBack = search.get("back");
+  const back = customVendorsPath
+    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
+      ? rawBack
+      : vendorsPath
+    : rawBack
+      ? safeBack(rawBack, membership.org_slug)
+      : vendorsPath;
 
   const { data: existing, isPending } = useVendor(vendorId);
 

@@ -41,6 +41,9 @@ class AppCode(models.TextChoices):
     DMS = "dms", "DMS"
     CRM = "crm", "CRM"
     ECOMMERCE = "ecommerce", "E-commerce"
+    ACCOUNTS = "accounts", "Accounts"
+    INVENTORY = "inventory", "Inventory"
+    PROCUREMENT = "procurement", "Procurement"
 
 
 class App(BaseModel):

@@ -10,7 +10,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
+import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
@@ -31,9 +31,15 @@ function readFilter(value: string | null): Filter {
   return FILTERS.find((f) => f.value === value)?.value ?? "all";
 }
 
-export function VendorsScreen() {
+export function VendorsScreen({
+  basePath: customBasePath,
+  ordersPath: customOrdersPath,
+}: {
+  basePath?: string;
+  ordersPath?: string;
+} = {}) {
   const { membership } = useShellContext();
-  const access = useAccess();
+  const access = accessFor(membership, "dms");
   const { data: vendors, isPending, isError, error, refetch } = useVendors();
   const setStatus = useSetVendorStatus();
   const query = usePageSearch((state) => state.query);
@@ -44,8 +50,8 @@ export function VendorsScreen() {
   const { vendorId } = useParams<{ vendorId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const basePath = `/${membership.org_slug}/dms/purchase/vendors`;
-  const ordersPath = `/${membership.org_slug}/dms/purchase/orders`;
+  const basePath = customBasePath ?? `/${membership.org_slug}/dms/purchase/vendors`;
+  const ordersPath = customOrdersPath ?? `/${membership.org_slug}/dms/purchase/orders`;
   const canCreate = access.can("dms.order.create");
 
   const shown = vendors?.filter(

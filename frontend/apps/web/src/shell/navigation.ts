@@ -407,7 +407,168 @@ export const APP_CATALOG: AppDefinition[] = [
     initials: "EC",
     section: "Sales & marketing",
     kind: "product",
-    nav: [],
+    nav: [
+      {
+        label: "Home",
+        icon: "home",
+        single: true,
+        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+      },
+      {
+        label: "Stores",
+        icon: "store",
+        items: [
+          { label: "Store Catalog", path: "stores/catalog", icon: "store", module: null, search: "products" },
+        ],
+      },
+      {
+        label: "Orders",
+        icon: "clipboard-check",
+        items: [
+          { label: "My Orders", path: "orders/online-orders", icon: "package", module: null, search: "orders" },
+          { label: "Purchase Orders", path: "orders/purchase-orders", icon: "file-text", module: null, search: "purchase orders" },
+        ],
+      },
+      {
+        label: "Customer Portal",
+        icon: "users",
+        single: true,
+        items: [
+          { label: "Customer Portal", path: "portal", icon: "users", module: null },
+        ],
+      },
+    ],
+  },
+  {
+    key: "accounts",
+    name: "Accounts",
+    description: "Invoices, payments, banking & GST",
+    initials: "AC",
+    section: "Operations",
+    kind: "product",
+    nav: [
+      {
+        label: "Home",
+        icon: "home",
+        single: true,
+        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+      },
+      {
+        label: "Sales",
+        icon: "file-text",
+        items: [
+          { label: "Sales Orders", path: "sales/orders", icon: "clipboard-check", module: null, search: "sales orders" },
+          { label: "Invoices", path: "sales/invoices", icon: "file-text", module: null, search: "invoices" },
+          { label: "Payments Received", path: "sales/payments", icon: "card", module: null, search: "payments" },
+          { label: "Sales Returns", path: "sales/returns", icon: "history", module: null, search: "sales returns" },
+          { label: "Credit Notes", path: "sales/credit-notes", icon: "file-text", module: null, search: "credit notes" },
+        ],
+      },
+      {
+        label: "Payables",
+        icon: "clipboard-check",
+        items: [
+          { label: "Bills", path: "payables/bills", icon: "file-text", module: null, search: "bills" },
+          { label: "Payments Made", path: "payables/payments", icon: "card", module: null, search: "payments" },
+          { label: "Expenses", path: "payables/expenses", icon: "calculator", module: null, search: "expenses" },
+        ],
+      },
+      {
+        label: "Dealer Payouts",
+        icon: "percent",
+        items: [
+          { label: "Commissions", path: "payouts/commissions", icon: "percent", module: null, search: "commissions" },
+        ],
+      },
+      {
+        label: "Banking & Accounting",
+        icon: "building",
+        items: [
+          { label: "Bank Accounts", path: "banking/accounts", icon: "card", module: null, search: "bank accounts" },
+          { label: "Chart of Accounts", path: "accounting/chart-of-accounts", icon: "database", module: null, search: "accounts" },
+          { label: "GST & Tax Reports", path: "accounting/tax-reports", icon: "shield-check", module: null, search: "tax reports" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "inventory",
+    name: "Inventory",
+    description: "Items, stock, packaging & delivery",
+    initials: "IN",
+    section: "Operations",
+    kind: "product",
+    nav: [
+      {
+        label: "Home",
+        icon: "home",
+        single: true,
+        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+      },
+      {
+        label: "Catalog",
+        icon: "package",
+        items: [
+          { label: "Items", path: "catalog/items", icon: "package", module: null, search: "items" },
+          { label: "Kits", path: "catalog/kits", icon: "grid", module: null, search: "kits" },
+        ],
+      },
+      {
+        label: "Stock Control",
+        icon: "database",
+        items: [
+          { label: "Stock On Hand", path: "stock/on-hand", icon: "gauge", module: null, search: "stock" },
+          { label: "Stock Adjustments", path: "stock/adjustments", icon: "wrench", module: null, search: "adjustments" },
+        ],
+      },
+      {
+        label: "Inbound",
+        icon: "clipboard-check",
+        items: [
+          { label: "Purchase Receives (GRN)", path: "inbound/receives", icon: "clipboard-check", module: null, search: "receives" },
+        ],
+      },
+      {
+        label: "Logistics",
+        icon: "package",
+        items: [
+          { label: "Packaging", path: "logistics/packages", icon: "package", module: null, search: "packages" },
+          { label: "Shipments & Delivery", path: "logistics/shipments", icon: "compass", module: null, search: "shipments" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "procurement",
+    name: "Procurement",
+    description: "Vendors, purchase orders & bills",
+    initials: "PR",
+    section: "Operations",
+    kind: "product",
+    nav: [
+      {
+        label: "Home",
+        icon: "home",
+        single: true,
+        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+      },
+      {
+        label: "Suppliers",
+        icon: "building",
+        items: [
+          { label: "Vendors", path: "suppliers/vendors", icon: "building", module: null, search: "vendors" },
+        ],
+      },
+      {
+        label: "Buying",
+        icon: "store",
+        items: [
+          { label: "Purchase Indents", path: "buying/indents", icon: "clipboard-check", module: null, search: "indents" },
+          { label: "Purchase Orders", path: "buying/orders", icon: "file-text", module: null, search: "purchase orders" },
+          { label: "Vendor Credits", path: "buying/vendor-credits", icon: "file-text", module: null, search: "vendor credits" },
+        ],
+      },
+    ],
   },
   {
     /*

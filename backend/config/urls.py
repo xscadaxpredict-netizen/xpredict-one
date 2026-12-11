@@ -42,6 +42,14 @@ urlpatterns = [
         include("products.dms.tech_support.api.urls"),
     ),
     path("api/v1/orgs/<str:org_slug>/dms/tools/", include("products.dms.tools.api.urls")),
+    # E-commerce product routes (organization-scoped).
+    path("api/v1/orgs/<str:org_slug>/ecommerce/", include("products.ecommerce.api.urls")),
+    # Accounts product routes (organization-scoped).
+    path("api/v1/orgs/<str:org_slug>/accounts/", include("products.accounts.api.urls")),
+    # Inventory product routes (organization-scoped).
+    path("api/v1/orgs/<str:org_slug>/inventory/", include("products.inventory.api.urls")),
+    # Procurement product routes (organization-scoped).
+    path("api/v1/orgs/<str:org_slug>/procurement/", include("products.procurement.api.urls")),
     # DMS settings, behind the gear (C78 amended): control-plane reads only.
     path(
         "api/v1/orgs/<str:org_slug>/dms/settings/",

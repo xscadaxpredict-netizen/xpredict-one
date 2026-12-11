@@ -29,7 +29,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useAccess } from "../../../../shell/access";
+import { accessFor } from "../../../../shell/access";
 import { UNITS } from "../../items/itemWords";
 import { NewItemDialog } from "../../items/NewItemDialog";
 import type {
@@ -79,17 +79,28 @@ function today(): string {
 
 const LOCKED = { background: "var(--color-surface-alt, #f1f5f9)", cursor: "not-allowed" } as const;
 
-export function InvoiceFormScreen() {
+export function InvoiceFormScreen({
+  invoicesPath: customInvoicesPath,
+}: {
+  invoicesPath?: string;
+} = {}) {
   const { membership } = useShellContext();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const invoicesPath = `/${membership.org_slug}/dms/sales/invoices`;
-  const back = search.get("back") ? safeBack(search.get("back"), membership.org_slug) : invoicesPath;
+  const invoicesPath = customInvoicesPath ?? `/${membership.org_slug}/dms/sales/invoices`;
+  const rawBack = search.get("back");
+  const back = customInvoicesPath
+    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
+      ? rawBack
+      : invoicesPath
+    : rawBack
+      ? safeBack(rawBack, membership.org_slug)
+      : invoicesPath;
   const orderId = search.get("order") ?? undefined;
   const fromOrder = Boolean(orderId);
 
   // To (Company) and Items -- chosen only on a standalone invoice.
-  const access = useAccess();
+  const access = accessFor(membership, "dms");
   const canAddCompany = access.can("dms.customer.create");
   const canAddItem = access.can("dms.item.create");
   // "+ Add new item" on a line: New Item opens for that line, with the name typed.

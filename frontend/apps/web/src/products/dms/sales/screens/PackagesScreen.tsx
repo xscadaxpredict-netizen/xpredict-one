@@ -9,7 +9,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
+import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { usePackages } from "../hooks/usePackages";
@@ -38,9 +38,13 @@ function readFilter(value: string | null): Filter {
   return FILTERS.find((f) => f.value === value)?.value ?? "all";
 }
 
-export function PackagesScreen() {
+export function PackagesScreen({
+  basePath: customBasePath,
+}: {
+  basePath?: string;
+} = {}) {
   const { membership } = useShellContext();
-  const access = useAccess();
+  const access = accessFor(membership, "dms");
   const { data: packages, isPending, isError, error, refetch } = usePackages();
   const query = usePageSearch((state) => state.query);
   const [search, setSearch] = useSearchParams();
@@ -49,7 +53,7 @@ export function PackagesScreen() {
   const { packageId } = useParams<{ packageId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const basePath = `/${membership.org_slug}/dms/sales/packages`;
+  const basePath = customBasePath ?? `/${membership.org_slug}/dms/sales/packages`;
   const canCreate = access.can("dms.order.confirm");
 
   const [printing, setPrinting] = useState<PackageRecord | null>(null);

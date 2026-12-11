@@ -14,6 +14,10 @@ import { SignupScreen } from "./shell/screens/SignupScreen";
 // not allowed to reach past it (enforced by eslint.config.js).
 const DmsRoutes = lazy(() => import("./products/dms/routes"));
 const CrmRoutes = lazy(() => import("./products/crm/routes"));
+const AccountsRoutes = lazy(() => import("./products/accounts/routes"));
+const InventoryRoutes = lazy(() => import("./products/inventory/routes"));
+const ProcurementRoutes = lazy(() => import("./products/procurement/routes"));
+const EcommerceRoutes = lazy(() => import("./products/ecommerce/routes"));
 const AdminRoutes = lazy(() => import("./shell/admin/routes"));
 const PublicReportSignScreen = lazy(() => import("./products/dms/site-services/screens/PublicReportSignScreen"));
 const PublicServiceReportSignScreen = lazy(
@@ -104,6 +108,38 @@ export const router = createBrowserRouter([
         element: (
           <Suspense fallback={<Loading />}>
             <CrmRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "ecommerce/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <EcommerceRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "accounts/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <AccountsRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "inventory/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <InventoryRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "procurement/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <ProcurementRoutes />
           </Suspense>
         ),
       },

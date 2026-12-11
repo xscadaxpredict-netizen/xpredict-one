@@ -26,14 +26,23 @@ function today(): string {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
-export function PaymentFormScreen() {
+export function PaymentFormScreen({
+  paymentsPath: customPaymentsPath,
+}: {
+  paymentsPath?: string;
+} = {}) {
   const { membership } = useShellContext();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const paymentsPath = `/${membership.org_slug}/dms/sales/payments`;
-  const back = search.get("back")
-    ? safeBack(search.get("back"), membership.org_slug)
-    : paymentsPath;
+  const paymentsPath = customPaymentsPath ?? `/${membership.org_slug}/dms/sales/payments`;
+  const rawBack = search.get("back");
+  const back = customPaymentsPath
+    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
+      ? rawBack
+      : paymentsPath
+    : rawBack
+      ? safeBack(rawBack, membership.org_slug)
+      : paymentsPath;
   const prefillInvoiceId = search.get("invoice") ?? undefined;
 
   const { data: prefillInvoice } = useInvoice(prefillInvoiceId);

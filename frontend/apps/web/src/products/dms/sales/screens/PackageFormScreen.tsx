@@ -18,14 +18,23 @@ function today(): string {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
-export function PackageFormScreen() {
+export function PackageFormScreen({
+  packagesPath: customPackagesPath,
+}: {
+  packagesPath?: string;
+} = {}) {
   const { membership } = useShellContext();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const packagesPath = `/${membership.org_slug}/dms/sales/packages`;
-  const back = search.get("back")
-    ? safeBack(search.get("back"), membership.org_slug)
-    : packagesPath;
+  const packagesPath = customPackagesPath ?? `/${membership.org_slug}/dms/sales/packages`;
+  const rawBack = search.get("back");
+  const back = customPackagesPath
+    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
+      ? rawBack
+      : packagesPath
+    : rawBack
+      ? safeBack(rawBack, membership.org_slug)
+      : packagesPath;
   const prefillOrderId = search.get("order") ?? "";
 
   const [customerId, setCustomerId] = useState<string | null>(null);

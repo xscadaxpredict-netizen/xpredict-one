@@ -39,16 +39,25 @@ const EMPTY_PARTY: AddressDetails = {
   pan: "",
 };
 
-export function PurchaseOrderFormScreen() {
+export function PurchaseOrderFormScreen({
+  ordersPath: customOrdersPath,
+}: {
+  ordersPath?: string;
+} = {}) {
   const { membership } = useShellContext();
   const { poId } = useParams<{ poId: string }>();
   const editing = Boolean(poId);
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const ordersPath = `/${membership.org_slug}/dms/purchase/orders`;
-  const back = search.get("back")
-    ? safeBack(search.get("back"), membership.org_slug)
-    : ordersPath;
+  const ordersPath = customOrdersPath ?? `/${membership.org_slug}/dms/purchase/orders`;
+  const rawBack = search.get("back");
+  const back = customOrdersPath
+    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
+      ? rawBack
+      : ordersPath
+    : rawBack
+      ? safeBack(rawBack, membership.org_slug)
+      : ordersPath;
 
   const { data: existing } = usePurchaseOrder(poId);
   const { data: products } = useProductPresets();

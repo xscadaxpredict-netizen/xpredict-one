@@ -20,7 +20,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
+import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { useInvoices } from "../hooks/useInvoices";
@@ -70,9 +70,15 @@ function inFilter(invoice: Invoice, filter: Filter): boolean {
   }
 }
 
-export function InvoicesScreen() {
+export function InvoicesScreen({
+  basePath: customBasePath,
+  paymentsPath: customPaymentsPath,
+}: {
+  basePath?: string;
+  paymentsPath?: string;
+} = {}) {
   const { membership } = useShellContext();
-  const access = useAccess();
+  const access = accessFor(membership, "dms");
   const { data: invoices, isPending, isError, error, refetch } = useInvoices();
   const query = usePageSearch((state) => state.query);
   const [search] = useSearchParams();
@@ -81,7 +87,8 @@ export function InvoicesScreen() {
   const { invoiceId } = useParams<{ invoiceId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const basePath = `/${membership.org_slug}/dms/sales/invoices`;
+  const basePath = customBasePath ?? `/${membership.org_slug}/dms/sales/invoices`;
+  const paymentsPath = customPaymentsPath ?? `/${membership.org_slug}/dms/sales/payments`;
   const canCreate = access.can("dms.invoice.create");
 
   const [viewing, setViewing] = useState<Invoice | null>(null);
@@ -105,7 +112,7 @@ export function InvoicesScreen() {
                   disabled: !canCreate,
                   onSelect: () =>
                     void navigate(
-                      `/${membership.org_slug}/dms/sales/payments/new?invoice=${invoice.id}&back=${encodeURIComponent(pathname)}`,
+                      `${paymentsPath}/new?invoice=${invoice.id}&back=${encodeURIComponent(pathname)}`,
                     ),
                 },
               ]

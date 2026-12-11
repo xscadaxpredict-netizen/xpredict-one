@@ -11,7 +11,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
+import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
@@ -36,9 +36,13 @@ function readFilter(value: string | null): Filter {
   return FILTERS.find((f) => f.value === value)?.value ?? "all";
 }
 
-export function PurchaseOrdersScreen() {
+export function PurchaseOrdersScreen({
+  basePath: customBasePath,
+}: {
+  basePath?: string;
+} = {}) {
   const { membership } = useShellContext();
-  const access = useAccess();
+  const access = accessFor(membership, "dms");
   const { data: orders, isPending, isError, error, refetch } = usePurchaseOrders();
   const deletePO = useDeletePurchaseOrder();
   const query = usePageSearch((state) => state.query);
@@ -48,7 +52,7 @@ export function PurchaseOrdersScreen() {
   const { poId } = useParams<{ poId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const basePath = `/${membership.org_slug}/dms/purchase/orders`;
+  const basePath = customBasePath ?? `/${membership.org_slug}/dms/purchase/orders`;
   const canCreate = access.can("dms.order.create");
 
   const [viewing, setViewing] = useState<PurchaseOrder | null>(null);

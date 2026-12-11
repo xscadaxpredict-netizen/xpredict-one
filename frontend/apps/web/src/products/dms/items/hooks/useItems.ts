@@ -5,6 +5,7 @@
 
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
+import { ecommerceKeys } from "../../../ecommerce/api/keys";
 import { salesKeys } from "../../sales/api/keys";
 import { createItem, fetchItems, setItemActive, updateItem, type ItemInput } from "../api/items";
 
@@ -12,7 +13,7 @@ export const itemKeys = {
   all: () => ["dms", "items"] as const,
 };
 
-const touched = [itemKeys.all(), salesKeys.products()];
+const touched = [itemKeys.all(), salesKeys.products(), ecommerceKeys.catalog()];
 
 export function useItems() {
   return useOrgQuery({ key: itemKeys.all(), queryFn: (orgSlug) => fetchItems(orgSlug) });
