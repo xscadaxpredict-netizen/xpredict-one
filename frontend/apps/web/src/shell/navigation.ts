@@ -245,7 +245,8 @@ export const APP_CATALOG: AppDefinition[] = [
       },
       // SERVICES (the owner, 2026-12-01): rebuilt after Zoho FSM, starting from
       // the ASSET (one installed machine). On DMS's section tree (`permissions/0032`):
-      // shown with `dms.asset.view`. The old Site Services below stays until it is replaced.
+      // shown with `dms.asset.view`. It REPLACES the old Site Services, which was
+      // taken off the sidebar on 2026-12-11 (the owner; its code stays for now).
       {
         label: "Services",
         icon: "gauge",
@@ -266,16 +267,6 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Scheduled Maintenance", path: "services/scheduled-maintenance", icon: "clock", section: "maintenance_schedule", search: "scheduled maintenance" },
         ],
       },
-      {
-        label: "Site Services",
-        icon: "wrench",
-        items: [
-          { label: "Scheduled Services", path: "site-services/scheduling", icon: "calendar", module: "service" },
-          { label: "Service Reports", path: "site-services/reports", icon: "clipboard-check", module: "service" },
-          { label: "Water Reports", path: "site-services/water", icon: "droplet", module: "service" },
-        ],
-      },
-
       {
         label: "Installation & Tech Support",
         icon: "headset",

@@ -16,7 +16,9 @@ import styles from "./GettingStarted.module.css";
 interface ModuleCardConfig {
   id: string;
   /** Module key the role must hold --- the same keys navigation.ts uses. */
-  module: string;
+  module?: string;
+  /** Or, for a module on DMS's section tree (Services), the section it must see. */
+  section?: string;
   title: string;
   description: string;
   icon: typeof TrendingUp;
@@ -50,21 +52,22 @@ export function GettingStarted() {
       ],
     },
     {
-      id: "site-services",
-      module: "service",
-      title: "Site Services & Scheduling",
+      // SERVICES replaced the old Site Services (the owner, 2026-12-11).
+      id: "services",
+      section: "services",
+      title: "Services",
       description:
-        "Complete after-sales operations: Annual Maintenance Contracts (AMC), scheduled engineer visits and water quality test reports.",
+        "After-sales work on installed assets: service requests, work orders, technician appointments, signed service reports, AMC plans and scheduled maintenance.",
       icon: Wrench,
       iconBg: "linear-gradient(135deg, #059669, #047857)",
-      primaryPath: `${basePath}/dashboard?view=service`,
-      primaryActionLabel: "Open Services Hub",
+      primaryPath: `${basePath}/services/work-orders`,
+      primaryActionLabel: "Open Work Orders",
       screens: [
-        { label: "Service Dashboard", path: `${basePath}/dashboard?view=service` },
-        { label: "AMC Contracts", path: `${basePath}/sales/orders?type=AMC` },
-        { label: "Scheduled Services", path: `${basePath}/site-services/scheduling` },
-        { label: "Service Reports", path: `${basePath}/site-services/reports` },
-        { label: "Water Reports", path: `${basePath}/site-services/water` },
+        { label: "Assets", path: `${basePath}/services/assets` },
+        { label: "Requests", path: `${basePath}/services/requests` },
+        { label: "Work Orders", path: `${basePath}/services/work-orders` },
+        { label: "Service Reports", path: `${basePath}/services/service-reports` },
+        { label: "AMC Plans", path: `${basePath}/services/amc-plans` },
       ],
     },
     {
@@ -121,7 +124,9 @@ export function GettingStarted() {
   ];
 
   // Only the modules this role can open, same rule as the sidebar.
-  const modules = allModules.filter((m) => access.hasModule(m.module));
+  const modules = allModules.filter((m) =>
+    m.section ? access.canSee(m.section) : m.module ? access.hasModule(m.module) : false,
+  );
 
   const lifecycleStages = [
     {
