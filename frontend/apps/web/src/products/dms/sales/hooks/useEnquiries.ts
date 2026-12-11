@@ -13,7 +13,7 @@ import {
   deleteFollowup,
   createEnquiry,
   deleteQuotation,
-  fetchQuotesWithoutEnquiry,
+  fetchQuotations,
   getQuotationDependencies,
   fetchBanks,
   fetchDealerProfile,
@@ -49,11 +49,11 @@ export function useEnquiries({ enabled = true }: { enabled?: boolean } = {}) {
   });
 }
 
-/** Quotes made with no enquiry (2026-12-02); a quote of an enquiry comes with it. */
-export function useQuotesWithoutEnquiry({ enabled = true }: { enabled?: boolean } = {}) {
+/** Every quote the person may see, each with its enquiry in short (2026-12-09). */
+export function useQuotations({ enabled = true }: { enabled?: boolean } = {}) {
   return useOrgQuery({
-    key: salesKeys.quotesWithoutEnquiry(),
-    queryFn: (orgSlug) => fetchQuotesWithoutEnquiry(orgSlug),
+    key: salesKeys.quotations(),
+    queryFn: (orgSlug) => fetchQuotations(orgSlug),
     enabled,
   });
 }

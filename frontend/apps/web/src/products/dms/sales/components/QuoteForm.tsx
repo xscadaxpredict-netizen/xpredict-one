@@ -21,7 +21,7 @@ import {
   useProductPresets,
   useCustomers,
   useEnquiries,
-  useQuotesWithoutEnquiry,
+  useQuotations,
   useSaveQuotation,
 } from "../hooks/useEnquiries";
 import { CustomerPicker } from "./CustomerPicker";
@@ -87,11 +87,12 @@ export function QuoteForm({
   // Quote on Quotations is a DIRECT quote, for a customer picked below.
   const selectedEnquiryId = enquiryId || "";
   const currentEnquiry = enquiries?.find((e) => e.id === selectedEnquiryId);
-  // A QUOTE WITH NO ENQUIRY (2026-12-02) is found in its own list.
-  const { data: looseQuotes } = useQuotesWithoutEnquiry();
-  const existingQuote =
-    currentEnquiry?.quotes.find((q) => q.id === existingQuoteId) ??
-    (selectedEnquiryId ? undefined : looseQuotes?.find((q) => q.id === existingQuoteId));
+  // THE QUOTE BEING EDITED comes from the quote list (2026-12-09), with or
+  // without an enquiry: its owner may not see the enquiry it came from.
+  const { data: quotes } = useQuotations();
+  const existingQuote = existingQuoteId ? quotes?.find((q) => q.id === existingQuoteId) : undefined;
+  /** The enquiry as the form shows it: the whole one when visible, else the quote's summary. */
+  const shownEnquiry = currentEnquiry ?? existingQuote?.enquiry ?? undefined;
   /** No enquiry: the customer, its contact person and the reference are picked here. */
   const withoutEnquiry = !selectedEnquiryId;
   const owner = useOwnerPick("sales", existingQuote?.owner, existingQuote?.territory_id ?? currentEnquiry?.territory_id);
@@ -487,7 +488,10 @@ export function QuoteForm({
           <div>
             <h1 className={page.title}>{existingQuote ? "Edit Quote" : "New Quote"}</h1>
             <p className={page.subtitle}>
-              {currentEnquiry?.customer_name || customer?.name || "Choose what the quote is for"}
+              {shownEnquiry?.customer_name ||
+                customer?.name ||
+                existingQuote?.customer_name ||
+                "Choose what the quote is for"}
             </p>
           </div>
         </div>
@@ -525,7 +529,7 @@ export function QuoteForm({
               </select>
             </div>
             {/* REFERENCE: always the enquiry's number (the owner, 2026-11-28), read only. */}
-            {currentEnquiry && (
+            {shownEnquiry && (
               <div className={styles.field}>
                 <label className={styles.label} htmlFor="quote-reference">
                   Reference
@@ -533,7 +537,7 @@ export function QuoteForm({
                 <input
                   id="quote-reference"
                   className={styles.input}
-                  value={existingQuote?.reference_no || currentEnquiry.enquiry_no || "—"}
+                  value={existingQuote?.reference_no || shownEnquiry.enquiry_no || "—"}
                   readOnly
                   disabled
                 />

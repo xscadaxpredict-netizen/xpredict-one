@@ -37,8 +37,7 @@ import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
-  useEnquiries,
-  useQuotesWithoutEnquiry,
+  useQuotations,
   useDeleteQuotation,
   useQuotationDependencies,
   useRejectQuotation,
@@ -60,7 +59,7 @@ import {
   money,
   versionsOf,
 } from "../components/salesWords";
-import type { Enquiry, Quotation, QuoteType } from "../api/types";
+import type { Quotation, QuoteEnquiry, QuoteType } from "../api/types";
 import { formatDate } from "../../shared/format/date";
 import { planQuotationDelete } from "../../shared/deleteChecks";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
@@ -69,8 +68,8 @@ import { quoteFormPath } from "../quoteFormPath";
 
 interface QuoteRow {
   quote: Quotation;
-  /** The enquiry it was made from; null for a quote with no enquiry (2026-12-02). */
-  enquiry: Enquiry | null;
+  /** Its enquiry in short; null for a quote with no enquiry (2026-12-02). */
+  enquiry: QuoteEnquiry | null;
 }
 
 type Filter = "all" | QuoteType | "EXPIRED" | "EXPIRING";
@@ -108,15 +107,13 @@ export function QuotationsScreen() {
   // Every action checks its own permission (`permissions/0029`), as the server does.
   const access = useAccess();
   const canCreate = access.can("dms.quotation.create");
-  const enquiryList = useEnquiries();
-  // QUOTES MADE WITH NO ENQUIRY (2026-12-02) come from their own list.
-  const looseList = useQuotesWithoutEnquiry();
-  const enquiries = enquiryList.data;
-  const looseQuotes = looseList.data;
-  const isPending = enquiryList.isPending || looseList.isPending;
-  const isError = enquiryList.isError || looseList.isError;
-  const error = enquiryList.error ?? looseList.error;
-  const refetch = () => Promise.all([enquiryList.refetch(), looseList.refetch()]);
+  // EVERY QUOTE FROM ITS OWN LIST (2026-12-09): with or without an enquiry,
+  // each carrying its enquiry in short -- a quote's own owner sees it even when
+  // they cannot see the enquiry it came from.
+  const quoteList = useQuotations();
+  const quotes = quoteList.data;
+  const { isPending, isError, error } = quoteList;
+  const refetch = () => quoteList.refetch();
   // The TOPBAR's box searches this page ("Search quotations", `NavItem.search`).
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<Filter>("all");
@@ -167,15 +164,10 @@ export function QuotationsScreen() {
     });
   };
 
-  // Every quote of every enquiry, and every quote with none, one row each,
-  // newest first.
-  const allQuotes: QuoteRow[] | undefined =
-    enquiries && looseQuotes
-      ? [
-          ...enquiries.flatMap((enquiry) => enquiry.quotes.map((quote) => ({ quote, enquiry }))),
-          ...looseQuotes.map((quote) => ({ quote, enquiry: null })),
-        ].sort((a, b) => (b.quote.created_at ?? b.quote.date).localeCompare(a.quote.created_at ?? a.quote.date))
-      : undefined;
+  // Every quote, one row each, newest first.
+  const allQuotes: QuoteRow[] | undefined = quotes
+    ?.map((quote) => ({ quote, enquiry: quote.enquiry ?? null }))
+    .sort((a, b) => (b.quote.created_at ?? b.quote.date).localeCompare(a.quote.created_at ?? a.quote.date));
   /*
    * `shown` is the LIST's view (filter, search); `selected` is what the URL
    * says is OPEN, looked up in the FULL list -- a search is no reason to close
@@ -501,7 +493,7 @@ export function QuotationsScreen() {
               quote={selected.quote}
               enquiry={selected.enquiry}
               menu={menu(selected)}
-              versions={versionsOf(selected.quote, selected.enquiry?.quotes ?? looseQuotes ?? [])}
+              versions={versionsOf(selected.quote, quotes ?? [])}
               basePath={basePath}
               onClose={() => void navigate(basePath)}
               onRecordPayout={() => openAgentPayout(selected)}

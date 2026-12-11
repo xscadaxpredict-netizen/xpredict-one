@@ -6,13 +6,14 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { quotesOf } from "./salesQuotes";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
 import type * as salesOrdersApi from "../../products/dms/sales/api/salesOrders";
-import { fetchEnquiries, reviseQuotation } from "../../products/dms/sales/api/enquiries";
+import { fetchEnquiries, fetchQuotations, reviseQuotation } from "../../products/dms/sales/api/enquiries";
 import type { Enquiry, Quotation } from "../../products/dms/sales/api/types";
 import { versionsOf } from "../../products/dms/sales/components/salesWords";
 import DmsRoutes from "../../products/dms/routes";
@@ -89,8 +90,8 @@ function enquiryWith(quotes: Quotation[]): Enquiry {
 vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   ...(await importOriginal<typeof enquiriesApi>()),
   fetchEnquiries: vi.fn(),
-  // Quotes with no enquiry (2026-12-02): none unless a test says otherwise.
-  fetchQuotesWithoutEnquiry: vi.fn(() => Promise.resolve([])),
+  // Every quote of those enquiries, as `quotations/` sends them (2026-12-09).
+  fetchQuotations: vi.fn(),
   reviseQuotation: vi.fn(),
 }));
 
@@ -126,6 +127,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerMembership()] }));
   vi.mocked(fetchEnquiries).mockResolvedValue([enquiryWith([ORIGINAL, R1])]);
+  // The quote list follows whatever the enquiries are (as the server would).
+  vi.mocked(fetchQuotations).mockImplementation(async (orgSlug) =>
+    quotesOf(await vi.mocked(fetchEnquiries)(orgSlug)),
+  );
   window.localStorage.clear();
   useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
 });

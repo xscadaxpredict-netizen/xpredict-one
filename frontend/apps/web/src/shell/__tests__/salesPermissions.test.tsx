@@ -6,6 +6,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { quotesOf } from "./salesQuotes";
 import { fireEvent, screen, within } from "@testing-library/react";
 
 import { fetchMe } from "../api/auth";
@@ -70,8 +71,8 @@ const ENQUIRIES: Enquiry[] = [
 vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   ...(await importOriginal<typeof enquiriesApi>()),
   fetchEnquiries: vi.fn(() => Promise.resolve(ENQUIRIES)),
-  // Quotes with no enquiry (2026-12-02): none unless a test says otherwise.
-  fetchQuotesWithoutEnquiry: vi.fn(() => Promise.resolve([])),
+  // Every quote of those enquiries, as `quotations/` sends them (2026-12-09).
+  fetchQuotations: vi.fn(() => Promise.resolve(quotesOf(ENQUIRIES))),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({

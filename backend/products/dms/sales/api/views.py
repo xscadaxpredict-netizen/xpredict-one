@@ -280,16 +280,21 @@ class EnquiryFollowupDetailView(TenantAPIView):
 
 def _quote_in_reach(pk: str | None, quote_id: str | None = None) -> None:
     """
-    A quote is acted on only when the caller may see it. Made from an enquiry
-    (`pk`): that enquiry must be in reach. Made with no enquiry (2026-12-02,
-    `pk` None): the quote itself must be -- filed in the caller's territories
-    and made by them or somebody below them. Out of reach is 404 (CLAUDE.md).
+    A quote is acted on only when the caller may see IT (piece 2-0,
+    2026-12-09): its own owner or creator, somebody above either, or whoever
+    sees its enquiry (`visible_quotes_q()`) -- and it must really be `pk`'s
+    (None: a quote with no enquiry). A NEW quote of an enquiry needs that
+    enquiry in reach. Out of reach is 404 (CLAUDE.md).
     """
-    if pk is not None:
-        if not selectors.get_enquiry(enquiry_id=pk):
-            raise NotFound("Enquiry not found or access denied.")
-    elif quote_id is not None and not selectors.get_quote_without_enquiry(quote_id=quote_id):
-        raise NotFound("Quotation not found or access denied.")
+    if quote_id is not None:
+        if not (
+            Quotation.objects.filter(selectors.visible_quotes_q())
+            .filter(id=quote_id, enquiry_id=pk)
+            .exists()
+        ):
+            raise NotFound("Quotation not found or access denied.")
+    elif pk is not None and not selectors.get_enquiry(enquiry_id=pk):
+        raise NotFound("Enquiry not found or access denied.")
 
 
 def _quote_data(quote_id) -> dict:
@@ -305,10 +310,14 @@ def _quote_data(quote_id) -> dict:
 def _after_quote_action(pk: str | None, quote_id) -> Response:
     """
     What a quote action answers: the enquiry, refreshed, for a quote made from
-    one (as always); the quote itself for one with no enquiry.
+    one the caller may see; otherwise the quote itself -- one with no enquiry,
+    or one the caller reaches as its own owner without seeing its enquiry
+    (piece 2-0).
     """
     if pk is not None:
-        return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+        enquiry = selectors.get_enquiry(enquiry_id=pk)
+        if enquiry is not None:
+            return Response(EnquiryReadSerializer(enquiry).data)
     return Response(_quote_data(quote_id))
 
 
@@ -372,13 +381,13 @@ class EnquiryQuotationListCreateView(TenantAPIView):
 
 class QuotationListCreateView(EnquiryQuotationListCreateView):
     """
-    `quotations/` -- QUOTES WITH NO ENQUIRY (2026-12-02). GET lists the ones
-    the caller may see (a quote of an enquiry comes with its enquiry, from
-    `enquiries/`); POST saves one (see the parent).
+    `quotations/` -- Sales -> Quotations. GET lists EVERY quote the caller may
+    see, with or without an enquiry (piece 2-0, 2026-12-09; it listed only the
+    quotes with none before); POST saves a quote with no enquiry (the parent).
     """
 
     def get(self, request: Request, org_slug: str) -> Response:
-        quotes = selectors.list_quotes_without_enquiry()
+        quotes = selectors.list_quotations()
         return Response(QuotationReadSerializer(quotes, many=True).data)
 
 
@@ -397,8 +406,9 @@ class EnquiryQuotationDetailView(TenantAPIView):
             # `?confirm=true` says the user has seen what depends on this quote.
             confirmed=request.query_params.get("confirm") == "true",
         )
-        if pk is not None:
-            return Response(EnquiryReadSerializer(selectors.get_enquiry(enquiry_id=pk)).data)
+        enquiry = selectors.get_enquiry(enquiry_id=pk) if pk is not None else None
+        if enquiry is not None:
+            return Response(EnquiryReadSerializer(enquiry).data)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

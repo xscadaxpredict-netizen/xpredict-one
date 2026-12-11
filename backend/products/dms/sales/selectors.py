@@ -49,8 +49,9 @@ def list_enquiries() -> QuerySet[Enquiry]:
     piece 4). This replaced the stopgap that showed a person without
     `dms.enquiry.close` / `dms.order.confirm` only their own enquiries.
 
-    The Quotations and Commissions screens are built from this list, so a
-    quote is seen exactly when its enquiry is; Sales Orders filter by it too.
+    Its quotes and orders come nested for the enquiry's own panel; the
+    Quotations screen reads `list_quotations()` (2026-12-09), where a quote is
+    also seen by its own owner and creator.
     """
     # The customer's contacts too: the enquiry shows its contact, else the first.
     qs = Enquiry.objects.select_related("customer", "contact").prefetch_related(
@@ -80,27 +81,62 @@ def get_enquiry(*, enquiry_id: uuid.UUID | str) -> Enquiry | None:
     return list_enquiries().filter(pk=enquiry_id).first()
 
 
-def list_quotes_without_enquiry() -> QuerySet[Quotation]:
+def visible_quotes_q() -> Q:
     """
-    QUOTES MADE WITH NO ENQUIRY (the owner, 2026-12-02), newest first. A quote
-    of an enquiry is seen with its enquiry (`list_enquiries()`); one with none
-    is seen by the same two walls an enquiry is: filed inside the caller's
-    territories (the manager) AND made by them or somebody below them on DMS's
-    chart (`visible_people`, as `PeopleScopedManager` does for an enquiry).
+    WHICH QUOTES THE CALLER MAY SEE (who-sees-what step 2, piece 2-0, the owner
+    2026-12-09; closes Q130). The territory wall is the manager's; on top of it
+    a quote is seen by:
+
+    - ITS OWN PEOPLE -- its owner or its creator, or somebody above either on
+      DMS's chart (`visible_people`, as `PeopleScopedManager` does); or
+    - whoever may see ITS ENQUIRY (a quote of an enquiry, as always).
+
+    Before this, a quote made from an enquiry was seen ONLY through its
+    enquiry, so handing it to an owner who could not see the enquiry did not
+    let them open it. `Quotation.objects` stays the territory wall alone ON
+    PURPOSE: the checks that keep a deal whole (one live order per enquiry,
+    revision numbers, the enquiry's status) must read every quote of the deal,
+    not only the caller's -- so the people test is applied where a quote is
+    LOOKED UP, never in the manager.
     """
     people = visible_people.get()
     if people is NOT_SET:
         raise PeopleScopeMissingError(
-            "Quotes were listed with nobody deciding whose records may be shown."
+            "Quotes were read with nobody deciding whose records may be shown."
         )
-    qs = Quotation.objects.filter(enquiry__isnull=True)
-    if people is not None:
-        qs = qs.filter(Q(created_by_user_id__in=people) | Q(owner_user_id__in=people))
+    if people is None:
+        return Q()
     return (
-        qs.select_related("customer", "contact")
-        .prefetch_related("items", "sales_orders", "payouts__attachments")
+        Q(created_by_user_id__in=people)
+        | Q(owner_user_id__in=people)
+        | Q(enquiry__in=visible_enquiry_ids())
+    )
+
+
+def list_quotations() -> QuerySet[Quotation]:
+    """
+    Sales -> Quotations: EVERY quote the caller may see (`visible_quotes_q()`),
+    with or without an enquiry, newest first. The screen reads this list now,
+    not the enquiry list (2026-12-09).
+    """
+    return (
+        Quotation.objects.filter(visible_quotes_q())
+        .select_related("enquiry", "enquiry__customer", "enquiry__contact", "customer", "contact")
+        .prefetch_related(
+            "items", "sales_orders", "payouts__attachments", "enquiry__customer__contacts"
+        )
         .order_by("-created_at")
     )
+
+
+def get_quotation(*, quote_id: uuid.UUID | str) -> Quotation | None:
+    """One quote of `list_quotations()`; None when out of reach (the view 404s)."""
+    return list_quotations().filter(pk=quote_id).first()
+
+
+def list_quotes_without_enquiry() -> QuerySet[Quotation]:
+    """The quotes made with NO enquiry (2026-12-02) the caller may see."""
+    return list_quotations().filter(enquiry__isnull=True)
 
 
 def get_quote_without_enquiry(*, quote_id: uuid.UUID | str) -> Quotation | None:
@@ -124,24 +160,29 @@ def list_sales_orders() -> QuerySet[SalesOrder]:
 
 def visible_orders_q() -> Q:
     """
-    WHICH SALES ORDERS THE CALLER MAY SEE (the territory wall is the manager's):
-    one of an enquiry when its enquiry is visible; one from a quote with no
-    enquiry when that quote is; a DIRECT order (no quote, no enquiry,
-    2026-12-02) when its maker is the caller or somebody below them on DMS's
-    chart -- the people test an enquiry gets.
+    WHICH SALES ORDERS THE CALLER MAY SEE (the territory wall is the manager's,
+    which -- as `Quotation.objects` -- stays the wall alone so a deal's checks
+    read all of it). An order is seen by:
+
+    - ITS OWN PEOPLE -- its owner or creator, or somebody above either; or
+    - whoever may see ITS ENQUIRY; or
+    - whoever may see ITS QUOTE (`visible_quotes_q()`).
+
+    Piece 2-0 (2026-12-09): before it, an order of an enquiry was seen only
+    through that enquiry, whoever owned the order.
     """
     people = visible_people.get()
     if people is NOT_SET:
         raise PeopleScopeMissingError(
             "Sales orders were read with nobody deciding whose records may be shown."
         )
-    direct = Q(enquiry__isnull=True, quotation__isnull=True)
-    if people is not None:
-        direct &= Q(created_by_user_id__in=people) | Q(owner_user_id__in=people)
+    if people is None:
+        return Q()
     return (
-        Q(enquiry__in=visible_enquiry_ids())
-        | Q(enquiry__isnull=True, quotation__in=list_quotes_without_enquiry().values("pk"))
-        | direct
+        Q(created_by_user_id__in=people)
+        | Q(owner_user_id__in=people)
+        | Q(enquiry__in=visible_enquiry_ids())
+        | Q(quotation__in=Quotation.objects.filter(visible_quotes_q()).values("pk"))
     )
 
 
@@ -278,16 +319,11 @@ def list_agent_commissions(
     """
     Returns list of all pending / payable / partially paid / paid agent commissions and lead fees.
     """
-    # A QUOTE IS SEEN WHEN ITS ENQUIRY IS (C72 piece 4): `Quotation.objects` is
-    # the territory wall only -- Site Services reads quotes through it -- so the
-    # people test comes from the enquiry's manager here.
-    # A quote with no enquiry (2026-12-02) is seen by its own people test.
+    # The quotes the caller may see (`visible_quotes_q()`: its own people, or
+    # its enquiry's); `Quotation.objects` is the territory wall alone.
     quotes_qs = (
         Quotation.objects.filter(commission_amount__gt=0)
-        .filter(
-            Q(enquiry__in=visible_enquiry_ids())
-            | Q(pk__in=list_quotes_without_enquiry().values("pk"))
-        )
+        .filter(visible_quotes_q())
         # An earlier version of a revised quote owes nothing: its revision
         # carries the commission (2026-11-30).
         .exclude(status=QuotationStatus.REVISED)

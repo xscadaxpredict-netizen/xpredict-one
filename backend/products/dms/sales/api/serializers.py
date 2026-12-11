@@ -301,12 +301,19 @@ class QuotationReadSerializer(serializers.ModelSerializer):
     customer_name = serializers.CharField(source="customer.name", read_only=True)
     contact_id = serializers.UUIDField(read_only=True, allow_null=True)
     sales_order = serializers.SerializerMethodField()
+    # ITS ENQUIRY, IN SHORT (piece 2-0, 2026-12-09): the Quotations screen reads
+    # quotes from their own list now, and a quote's owner may not see the
+    # enquiry it came from -- so the few things the screens show of it travel
+    # with the quote. Nothing here the quote does not already say elsewhere
+    # (its reference is the enquiry's number, its "To" names the contact).
+    enquiry = serializers.SerializerMethodField()
 
     class Meta:
         model = Quotation
         fields = [
             "id",
             "enquiry_id",
+            "enquiry",
             "customer_id",
             "customer_name",
             "contact_id",
@@ -354,6 +361,21 @@ class QuotationReadSerializer(serializers.ModelSerializer):
 
     def get_sales_order(self, obj: Quotation) -> dict | None:
         return _order_summary(obj.sales_orders.all())
+
+    def get_enquiry(self, obj: Quotation) -> dict | None:
+        enquiry = obj.enquiry
+        if enquiry is None:
+            return None
+        contact = enquiry.the_contact
+        return {
+            "id": str(enquiry.id),
+            "enquiry_no": enquiry.enquiry_no,
+            "status": enquiry.status,
+            "customer_name": enquiry.party_name,
+            "agent_name": enquiry.agent_name,
+            "contact": ContactSerializer(contact).data if contact else None,
+            "territory_id": str(enquiry.territory_id),
+        }
 
     def get_date(self, obj: Quotation) -> str:
         if obj.sent_on:

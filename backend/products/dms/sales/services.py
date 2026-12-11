@@ -15,7 +15,6 @@ import uuid
 from decimal import Decimal
 
 from django.db import IntegrityError
-from django.db.models import Q
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
@@ -65,7 +64,7 @@ from .models import (
     TechnoCommercialDocument,
     quote_today,
 )
-from .selectors import list_quotes_without_enquiry, party_sites, visible_orders_q
+from .selectors import party_sites, visible_orders_q, visible_quotes_q
 from .signals import amc_quote_unconfirmed
 
 logger = logging.getLogger(__name__)
@@ -725,7 +724,13 @@ def save_quotation(
     contact_id = quote_data.pop("contact_id", None)
     typed_reference = (quote_data.pop("reference_no", None) or "").strip() or None
     if enquiry_id is not None:
-        enquiry = _locked_enquiry(enquiry_id)
+        # Saving over a quote: the QUOTE must be the caller's to see, and its
+        # deal is locked through it (piece 2-0). A new quote: the enquiry must be.
+        enquiry = (
+            _locked_quote(enquiry_id, existing_quote_id)[1]
+            if existing_quote_id
+            else _locked_enquiry(enquiry_id)
+        )
         customer, contact = enquiry.customer, enquiry.contact
         reference_no = enquiry.enquiry_no or None
     else:
@@ -1033,17 +1038,17 @@ def quotation_dependencies(*, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID)
     What deleting this quotation would affect --- shown before the user confirms.
     `enquiry_id` None: a quote made with no enquiry (2026-12-02).
     """
-    if enquiry_id is not None:
-        enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-        if not enquiry:
-            raise not_found("Enquiry")
-        quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
-    else:
-        enquiry = None
-        quote = Quotation.objects.filter(id=quote_id, enquiry__isnull=True).first()
+    # The QUOTE must be the caller's to see (its own people or its enquiry's,
+    # `visible_quotes_q()`); its enquiry is then read whoever may see it.
+    quote = (
+        Quotation.objects.filter(visible_quotes_q())
+        .filter(id=quote_id, enquiry_id=enquiry_id)
+        .select_related("enquiry")
+        .first()
+    )
     if not quote:
         raise not_found("Quotation")
-    return _quotation_dependencies(enquiry, quote)
+    return _quotation_dependencies(quote.enquiry, quote)
 
 
 @tenant_atomic
@@ -1325,8 +1330,16 @@ def _locked_quote(
     is locked, and it must really have none -- a quote of an enquiry is always
     acted on through its enquiry.
     """
+    # THE QUOTE MUST BE THE CALLER'S TO SEE (piece 2-0, 2026-12-09): its own
+    # owner or creator, or somebody above either -- or whoever sees its enquiry.
+    # Its enquiry is then locked WHOEVER may see it: the lock keeps the deal
+    # whole, it is not a second visibility test.
+    if not Quotation.objects.filter(visible_quotes_q()).filter(
+        id=quote_id, enquiry_id=enquiry_id
+    ).exists():
+        raise not_found("Quotation")
     if enquiry_id is not None:
-        enquiry = _locked_enquiry(enquiry_id)
+        enquiry = _locked_deal_enquiry(enquiry_id)
         quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
     else:
         enquiry = None
@@ -1340,13 +1353,31 @@ def _locked_quote(
     return quote, enquiry
 
 
+def _locked_deal_enquiry(enquiry_id: uuid.UUID) -> Enquiry:
+    """
+    The enquiry of a quote or order the caller may act on, LOCKED -- read past
+    both walls, because the quote or order has already passed them and a deal
+    lives at one territory (`home_follows`: a quote and an order take their
+    enquiry's every time they are saved). A quote's owner may work it without seeing the
+    enquiry it came from (piece 2-0); the lock still queues everybody acting
+    on that deal.
+    """
+    enquiry = Enquiry.all_territories.select_for_update().filter(
+        id=enquiry_id
+    ).first()
+    if not enquiry:
+        raise not_found("Enquiry")
+    return enquiry
+
+
 def _lock_order_deal(order: SalesOrder) -> Enquiry | None:
     """
     Take the lock every order action takes first: its ENQUIRY's -- or, for an
     order with no enquiry (2026-12-02), its QUOTE's. Returns the enquiry, if any.
     """
     if order.enquiry_id is not None:
-        return _locked_enquiry(order.enquiry_id)
+        # `_get_order()` has checked the order is the caller's to see.
+        return _locked_deal_enquiry(order.enquiry_id)
     if order.quotation_id is not None:
         Quotation.objects.select_for_update().filter(id=order.quotation_id).first()
     else:
@@ -1563,9 +1594,8 @@ def _generate_order_number(territory_id: uuid.UUID) -> str:
 
 def _get_order(order_id: uuid.UUID) -> SalesOrder:
     """
-    A sales order seen when its enquiry is (C72 piece 4): `SalesOrder.objects`
-    is the territory wall only, so the people test comes from the enquiry --
-    or, for an order with no enquiry (2026-12-02), from its quote.
+    A sales order the caller may see (`visible_orders_q()`: its own people, its
+    enquiry's or its quote's). `SalesOrder.objects` is the territory wall only.
     """
     orders = SalesOrder.objects.filter(id=order_id).filter(visible_orders_q())
     order = orders.select_related("enquiry", "customer", "quotation").first()
@@ -2573,17 +2603,9 @@ def record_commission_payment(
     from django.utils import timezone
     from django.utils.dateparse import parse_date, parse_datetime
 
-    # Seen when its enquiry is (C72 piece 4): `Quotation.objects` is the
-    # territory wall only, so the people test comes from the enquiry -- or, for
-    # a quote with no enquiry (2026-12-02), from its own maker.
-    quote = (
-        Quotation.objects.filter(id=quote_id)
-        .filter(
-            Q(enquiry__in=Enquiry.objects.values("pk"))
-            | Q(pk__in=list_quotes_without_enquiry().values("pk"))
-        )
-        .first()
-    )
+    # A quote the caller may see (`visible_quotes_q()`: its own people, or its
+    # enquiry's); `Quotation.objects` is the territory wall alone.
+    quote = Quotation.objects.filter(id=quote_id).filter(visible_quotes_q()).first()
     if not quote:
         raise not_found("Quotation")
 

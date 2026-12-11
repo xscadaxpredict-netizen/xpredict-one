@@ -16,7 +16,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useEnquiries, useQuotesWithoutEnquiry } from "../hooks/useEnquiries";
+import { useQuotations } from "../hooks/useEnquiries";
 import { QuoteForm } from "../components/QuoteForm";
 import { readQuoteTypes, safeBack } from "../quoteFormPath";
 
@@ -25,21 +25,20 @@ export function QuoteFormScreen() {
   const { quoteId } = useParams<{ quoteId: string }>();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const { data: enquiries, isPending } = useEnquiries();
-  const { data: looseQuotes, isPending: loosePending } = useQuotesWithoutEnquiry();
+  // Every quote the person may see (2026-12-09), each naming its enquiry.
+  const { data: quotes, isPending } = useQuotations();
 
   const back = safeBack(search.get("back"), membership.org_slug);
   const goBack = () => void navigate(back);
 
-  // Editing: whose quote is it? The form needs the enquiry to find it.
-  const owner = quoteId ? enquiries?.find((enq) => enq.quotes.some((q) => q.id === quoteId)) : undefined;
-  const loose = quoteId ? looseQuotes?.find((q) => q.id === quoteId) : undefined;
+  // Editing: the quote, found in the quote list (it names its enquiry).
+  const editing = quoteId ? quotes?.find((q) => q.id === quoteId) : undefined;
 
-  if (quoteId && (isPending || loosePending)) {
+  if (quoteId && isPending) {
     return <p className={listStyles.missing}>Loading the quotation…</p>;
   }
 
-  if (quoteId && enquiries && !owner && !loose) {
+  if (quoteId && quotes && !editing) {
     return (
       <p className={listStyles.missing} role="status">
         That quotation no longer exists.{" "}
@@ -52,7 +51,6 @@ export function QuoteFormScreen() {
 
   // ONLY A DRAFT IS EDITED (2026-11-30): a sent quote is revised instead, so
   // an old Edit link to one says so rather than opening a form that cannot save.
-  const editing = owner?.quotes.find((q) => q.id === quoteId) ?? loose;
   if (editing && editing.status !== "DRAFT") {
     return (
       <p className={listStyles.missing} role="status">
@@ -72,7 +70,7 @@ export function QuoteFormScreen() {
       // A fresh form per quote (and per new-quote target), never one carried over.
       key={quoteId ?? `new-${search.toString()}`}
       onClose={goBack}
-      enquiryId={owner?.id ?? search.get("enquiry") ?? undefined}
+      enquiryId={(quoteId ? editing?.enquiry_id : search.get("enquiry")) ?? undefined}
       existingQuoteId={quoteId}
       allowedTypes={readQuoteTypes(search.get("types"))}
     />

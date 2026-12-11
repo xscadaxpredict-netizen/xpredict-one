@@ -262,6 +262,17 @@ export interface AddressDetails {
   state?: string;
 }
 
+/**
+ * A QUOTE'S ENQUIRY, IN SHORT (piece 2-0, 2026-12-09): what the quote screens
+ * show of it. It travels with the quote, because the Quotations screen reads
+ * quotes from their own list and a quote's owner may not see its enquiry. A
+ * whole `Enquiry` fits it too, so the Enquiries screen passes its own.
+ */
+export type QuoteEnquiry = Pick<
+  Enquiry,
+  "id" | "enquiry_no" | "status" | "customer_name" | "agent_name" | "contact" | "territory_id"
+>;
+
 export interface Quotation {
   owner?: RecordOwner | null;
   territory_id?: string;
@@ -271,6 +282,8 @@ export interface Quotation {
    * (the owner, 2026-12-02, Zoho's way).
    */
   enquiry_id?: string | null;
+  /** That enquiry in short (null: none). Sent on the quote lists, 2026-12-09. */
+  enquiry?: QuoteEnquiry | null;
   /** Who the quote is for: its enquiry's customer, or the one picked on it. */
   customer_id: string;
   customer_name: string;

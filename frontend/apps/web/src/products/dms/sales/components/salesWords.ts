@@ -88,7 +88,7 @@ export function canEditQuote(quote: Quotation): boolean {
  * REVISE: a sent or rejected quote with no draft order, on an enquiry not
  * closed -- or with no enquiry at all (2026-12-02).
  */
-export function canReviseQuote(quote: Quotation, enquiry: Enquiry | null): boolean {
+export function canReviseQuote(quote: Quotation, enquiry: Pick<Enquiry, "status"> | null): boolean {
   return (
     (quote.status === "SENT" || quote.status === "REJECTED") &&
     !quote.sales_order &&
