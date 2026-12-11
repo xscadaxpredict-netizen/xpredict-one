@@ -21,6 +21,7 @@ import {
   type PurchaseLineDraft,
 } from "../components/PurchaseLineItemsCard";
 import { PAYMENT_TERMS_OPTIONS } from "../components/purchaseWords";
+import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
 import styles from "../../sales/components/QuoteForm.module.css";
 
 function today(): string {
@@ -61,6 +62,8 @@ export function PurchaseOrderFormScreen({
       : ordersPath;
 
   const { data: existing } = usePurchaseOrder(poId);
+  // ITS OWNER (2b-2b): the maker unless named; somebody who can see its territory.
+  const owner = useOwnerPick("purchase", existing?.owner, existing?.territory_id);
   const { data: products } = useProductPresets();
   const { data: dealer } = useDealerProfile();
   const createPO = useCreatePurchaseOrder();
@@ -214,6 +217,7 @@ export function PurchaseOrderFormScreen({
       notes: notes.trim(),
       send_now: sendNow,
       items: cleanItems,
+      ...owner.body,
     };
 
     if (editing && poId) {
@@ -322,6 +326,14 @@ export function PurchaseOrderFormScreen({
                 ))}
               </select>
             </div>
+            <OwnerField
+              module="purchase"
+              id="po-owner"
+              value={owner.value}
+              onChange={owner.setValue}
+              current={existing?.owner}
+              territoryId={existing?.territory_id}
+            />
           </div>
         </section>
 

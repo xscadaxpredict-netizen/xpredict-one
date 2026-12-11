@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from products.dms.owners import owner_of
 from products.dms.sales.models import GstTreatment, PaymentTerms
 
 from ..models import (
@@ -245,6 +246,9 @@ class PurchaseOrderReadSerializer(serializers.ModelSerializer):
     delivery_customer_id = serializers.UUIDField(read_only=True, allow_null=True)
     items = PurchaseOrderItemReadSerializer(many=True, read_only=True)
     history = PurchaseOrderHistorySerializer(many=True, read_only=True)
+    # Its owner (2b-2b): `{id, name}`; and where it is filed, for the Owner picker.
+    owner = serializers.SerializerMethodField()
+    territory_id = serializers.UUIDField(read_only=True)
 
     class Meta:
         model = PurchaseOrder
@@ -294,9 +298,14 @@ class PurchaseOrderReadSerializer(serializers.ModelSerializer):
             "cancelled_at",
             "items",
             "history",
+            "owner",
+            "territory_id",
             "created_at",
             "updated_at",
         ]
+
+    def get_owner(self, obj: PurchaseOrder) -> dict | None:
+        return owner_of(self, obj)
 
 
 class PurchaseOrderItemWriteSerializer(serializers.Serializer):
@@ -318,6 +327,8 @@ class PurchaseOrderItemWriteSerializer(serializers.Serializer):
 
 
 class PurchaseOrderWriteSerializer(serializers.Serializer):
+    # Its owner (2b-2b): somebody who can see its territory; empty = the maker.
+    owner_user_id = serializers.UUIDField(required=False, allow_null=True)
     vendor_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     vendor_name = serializers.CharField(
         max_length=255, required=False, allow_blank=True, default=""

@@ -20,7 +20,7 @@ from products.dms.sales.models import (
     SalesOrder,
     TaxMode,
 )
-from shared.base_models import TerritoryScopedModel
+from shared.base_models import OwnedRecord, PeopleScopedManager, TerritoryScopedModel
 
 
 class VendorStatus(models.TextChoices):
@@ -181,7 +181,7 @@ class DeliveryType(models.TextChoices):
     CUSTOMER = "CUSTOMER", "Customer"
 
 
-class PurchaseOrder(TerritoryScopedModel):
+class PurchaseOrder(TerritoryScopedModel, OwnedRecord):
     """
     A formal Purchase Order (PO/<CODE>/<FY>/<NNNN>) sent to a vendor.
 
@@ -268,6 +268,14 @@ class PurchaseOrder(TerritoryScopedModel):
     cancel_reason = models.TextField(blank=True, default="")
     sent_at = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
+
+    # A PURCHASE ORDER IS SOMEBODY'S (the owner, 2026-12-11, who-sees-what 2b-2b):
+    # its OWNER and its MAKER, as a quote -- seen by them and those above either
+    # on DMS's chart (the people test), inside the territory wall.
+    people_fields = ("owner_user_id", "created_by_user_id")
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
 
     class Meta:
         indexes = [

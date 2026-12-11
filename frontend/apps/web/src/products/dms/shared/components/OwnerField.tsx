@@ -23,7 +23,7 @@ export interface OwnerChoice {
 }
 
 /** Whose choices: Sales' forms ask Sales, Services' forms ask Site Services. */
-export type OwnerModule = "sales" | "site-services";
+export type OwnerModule = "sales" | "site-services" | "purchase";
 
 function fetchOwnerChoices(
   orgSlug: string,

@@ -86,6 +86,7 @@ def person(org, place, *codes):
     )
     client = APIClient()
     client.force_authenticate(user=user)
+    client.user_id = user.id
     return client
 
 
@@ -93,14 +94,16 @@ def url(org, tail=""):
     return f"/api/v1/orgs/{org.slug}/dms/purchase/purchase-orders/{tail}"
 
 
-def a_draft(place):
+def a_draft(place, by=None):
+    """A draft -- the `by` client's own (2b-2b: a purchase order is somebody's)."""
+    actor = by.user_id if by is not None else ACTOR
     with territory_scope(None), people_scope(None):
         vendor = services.create_vendor(
-            territory_id=place.pk, actor_user_id=ACTOR, data={"name": f"V {uuid.uuid4().hex[:6]}"}
+            territory_id=place.pk, actor_user_id=actor, data={"name": f"V {uuid.uuid4().hex[:6]}"}
         )
         return services.create_purchase_order(
             territory_id=place.pk,
-            actor_user_id=ACTOR,
+            actor_user_id=actor,
             data={
                 "vendor_id": vendor.id,
                 "items": [{"item_name": "Pump", "quantity": 1, "rate": "100.00"}],
@@ -173,11 +176,10 @@ class TestEachActNeedsItsOwn:
         assert response.status_code == 201, response.content
 
     def test_send_and_cancel_need_view_beside_them(self, org, pune):
-        draft = a_draft(pune)
         only_send = person(org, pune, "dms.purchase_order.send")
-        assert only_send.post(url(org, f"{draft.pk}/send/")).status_code == 403
+        assert only_send.post(url(org, f"{a_draft(pune, only_send).pk}/send/")).status_code == 403
         sender = person(org, pune, "dms.purchase_order.view", "dms.purchase_order.send")
-        assert sender.post(url(org, f"{draft.pk}/send/")).status_code == 200
+        assert sender.post(url(org, f"{a_draft(pune, sender).pk}/send/")).status_code == 200
 
 
 class TestNoRoleHoldsThem:

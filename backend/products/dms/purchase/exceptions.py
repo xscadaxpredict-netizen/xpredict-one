@@ -1,6 +1,6 @@
 """Domain exceptions for DMS Purchase."""
 
-from shared.exceptions import ConflictError, DomainError
+from shared.exceptions import ConflictError, DomainError, NotFoundError
 
 
 class DuplicateVendorNameError(ConflictError):
@@ -10,7 +10,10 @@ class DuplicateVendorNameError(ConflictError):
         super().__init__(f"A vendor named {name!r} already exists.")
 
 
-class VendorNotFoundError(DomainError):
+class VendorNotFoundError(NotFoundError):
+    # A NotFoundError, so it IS a 404 (2026-12-11): as a bare DomainError the
+    # handler answered 400, whatever `http_status` said -- and a record out of the
+    # caller's reach must be indistinguishable from one that does not exist.
     code = "vendor_not_found"
     http_status = 404
 
@@ -18,7 +21,10 @@ class VendorNotFoundError(DomainError):
         super().__init__("Vendor not found.")
 
 
-class PurchaseOrderNotFoundError(DomainError):
+class PurchaseOrderNotFoundError(NotFoundError):
+    # A NotFoundError, so it IS a 404 (2026-12-11): as a bare DomainError the
+    # handler answered 400, whatever `http_status` said -- and a record out of the
+    # caller's reach must be indistinguishable from one that does not exist.
     code = "purchase_order_not_found"
     http_status = 404
 

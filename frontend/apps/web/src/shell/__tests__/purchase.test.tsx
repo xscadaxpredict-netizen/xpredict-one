@@ -9,7 +9,7 @@ import type { PurchaseOrder, Vendor } from "../../products/dms/purchase/api/type
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { appAccess, me, membership, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -193,5 +193,46 @@ describe("Purchase -> Purchase Orders", () => {
     await waitFor(() => {
       expect(sendPurchaseOrder).toHaveBeenCalledWith("acme-motors", "po1");
     });
+  });
+
+  it("shows the order's owner on its details (2b-2b)", async () => {
+    mockedPurchase.fetchPurchaseOrders.mockResolvedValue([
+      po({ owner: { id: "u-nora", name: "Nora Rao" } }),
+    ]);
+    renderRoute({
+      path: "/acme-motors/dms/purchase/orders/po1",
+      children: [{ path: "dms/*", element: <DmsRoutes /> }],
+    });
+    const panel = await screen.findByRole("complementary", { name: "PO/PUN/2627/0001" });
+    expect(within(panel).getByText("Owner")).toBeInTheDocument();
+    expect(within(panel).getByText("Nora Rao")).toBeInTheDocument();
+  });
+});
+
+describe("Purchase's own section (2b-2a)", () => {
+  it("is not opened by seeing Sales Orders", async () => {
+    vi.mocked(fetchMe).mockResolvedValue(
+      me({
+        memberships: [
+          membership({
+            apps: [
+              appAccess("dms", {
+                modules: [{ code: "sales", sub_modules: [{ code: "order", tabs: [] }] }],
+                permissions: ["dms.order.view"],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    renderRoute({
+      path: "/acme-motors/dms/sales/orders",
+      children: [{ path: "dms/*", element: <DmsRoutes /> }],
+    });
+    expect(await screen.findByRole("link", { name: "Sales Orders" })).toBeInTheDocument();
+    // The sidebar is an accordion: a module shows as its button, so the whole
+    // Purchase group must be absent -- not just a link the closed group hides.
+    expect(screen.getByRole("button", { name: "Sales" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Purchase" })).not.toBeInTheDocument();
   });
 });

@@ -12,6 +12,7 @@ from django.utils import timezone
 from config.transactions import tenant_atomic
 from core.organizations.identifiers import is_valid_territory_code
 from core.organizations.models import Territory
+from products.dms.owners import OWNER_FIELD, set_owner
 from products.dms.sales.models import Customer, ProductCatalog, SalesOrder, TaxMode
 from products.dms.sales.services import _invoice_fy, _next_in_series
 
@@ -391,6 +392,9 @@ def create_purchase_order(
         sent_at=timezone.now() if send_now else None,
     )
     _apply_po_fields(po, data, vendor, from_snap)
+    # ITS OWNER (2b-2b): the one the form named, checked by the view; else the
+    # maker (`OwnedRecord.save()`).
+    set_owner(po, data.get(OWNER_FIELD))
 
     tax_mode, subtotal, cgst, sgst, igst, round_off, total = _compute_tax_and_totals(
         from_state=po.from_state,
@@ -417,8 +421,10 @@ def create_purchase_order(
         actor_user_id=actor_user_id,
         actor_name=_actor_name(actor_user_id),
     )
+    # Read back past the people test (2b-2b): the caller just acted on it, and
+    # handing it to an owner they do not sit above must not turn the reply into a 500.
     return (
-        PurchaseOrder.objects.select_related("vendor", "sales_order", "delivery_customer")
+        PurchaseOrder.all_territories.select_related("vendor", "sales_order", "delivery_customer")
         .prefetch_related("items", "history")
         .get(pk=po.pk)
     )
@@ -450,6 +456,8 @@ def update_purchase_order(
 
     from_snap = _territory_from_snapshot(po.territory_id)
     _apply_po_fields(po, data, vendor, from_snap)
+    # A NEW OWNER comes by editing (2b-2b), checked by the view.
+    set_owner(po, data.get(OWNER_FIELD))
 
     if lines is not None:
         _replace_po_items(po, lines)
@@ -489,8 +497,10 @@ def update_purchase_order(
         actor_user_id=actor_user_id,
         actor_name=_actor_name(actor_user_id),
     )
+    # Read back past the people test (2b-2b): the caller just acted on it, and
+    # handing it to an owner they do not sit above must not turn the reply into a 500.
     return (
-        PurchaseOrder.objects.select_related("vendor", "sales_order", "delivery_customer")
+        PurchaseOrder.all_territories.select_related("vendor", "sales_order", "delivery_customer")
         .prefetch_related("items", "history")
         .get(pk=po.pk)
     )
@@ -520,8 +530,10 @@ def send_purchase_order(*, po_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> 
         actor_user_id=actor_user_id,
         actor_name=_actor_name(actor_user_id),
     )
+    # Read back past the people test (2b-2b): the caller just acted on it, and
+    # handing it to an owner they do not sit above must not turn the reply into a 500.
     return (
-        PurchaseOrder.objects.select_related("vendor", "sales_order", "delivery_customer")
+        PurchaseOrder.all_territories.select_related("vendor", "sales_order", "delivery_customer")
         .prefetch_related("items", "history")
         .get(pk=po.pk)
     )
@@ -556,8 +568,10 @@ def cancel_purchase_order(
         actor_name=_actor_name(actor_user_id),
         reason=po.cancel_reason,
     )
+    # Read back past the people test (2b-2b): the caller just acted on it, and
+    # handing it to an owner they do not sit above must not turn the reply into a 500.
     return (
-        PurchaseOrder.objects.select_related("vendor", "sales_order", "delivery_customer")
+        PurchaseOrder.all_territories.select_related("vendor", "sales_order", "delivery_customer")
         .prefetch_related("items", "history")
         .get(pk=po.pk)
     )
