@@ -18,15 +18,16 @@ import-linter.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from types import MappingProxyType
 from typing import ClassVar, Final
 
 from django.db import models
 from django.db.models.signals import pre_delete, pre_save
 
-from shared.exceptions import ConflictError
+from shared.exceptions import AuthorizationError, ConflictError
 
 
 class _NotSet:
@@ -146,6 +147,99 @@ def people_scope(people: frozenset[uuid.UUID] | None) -> Iterator[None]:
         visible_people.reset(token)
 
 
+# ---------------------------------------------------------------------------
+# DATA SHARING DOWN (who-sees-what step 2, piece 2b-1, the owner 2026-12-11).
+# A territory may share a sub-module with the people placed BELOW it, at a
+# level: read, read + write, read + write + delete. Beside "where you sit" and
+# "whose records", a request knows a third thing -- which territories above
+# the person share each sub-module with them, and how far.
+#
+# `shared_territories`: sub-module code -> {territory id: rank}, rank 1 read,
+# 2 read + write, 3 read + write + delete. `sharing_need`: the rank THIS
+# request needs -- reading 1, saving 2, deleting 3 (`TenantAPIView` sets both
+# from the HTTP method). So a request that writes does not even find a record
+# shared to it read only: it is not found (404), the first lock.
+#
+# THE DEFAULT IS NOTHING SHARED, not "nobody decided": unlike the territory
+# wall, forgetting to set it can only show FEWER records, never more. Shell,
+# tasks and tests see no sharing unless they say so (`sharing_scope()`).
+#
+# `shared` knows nothing about the levels' names or the territory table --
+# `shared` is the bottom layer; `core` turns its answers into these numbers.
+# ---------------------------------------------------------------------------
+
+SHARE_READ: Final = 1
+SHARE_WRITE: Final = 2
+SHARE_DELETE: Final = 3
+
+# A read-only empty mapping: a ContextVar default is shared by every context.
+NOTHING_SHARED: Final[Mapping[str, Mapping[uuid.UUID, int]]] = MappingProxyType({})
+shared_territories: ContextVar[Mapping[str, Mapping[uuid.UUID, int]]] = ContextVar(
+    "shared_territories", default=NOTHING_SHARED
+)
+sharing_need: ContextVar[int] = ContextVar("sharing_need", default=SHARE_READ)
+
+
+def shared_ids(section: str | None, need: int | None = None) -> frozenset[uuid.UUID]:
+    """
+    The territories sharing `section` with this request at `need` or above
+    (default: what the request needs). Empty for a record type that is not
+    shared (`sharing_section` None).
+    """
+    if not section:
+        return frozenset()
+    need = sharing_need.get() if need is None else need
+    return frozenset(
+        territory_id
+        for territory_id, rank in shared_territories.get().get(section, {}).items()
+        if rank >= need
+    )
+
+
+def shared_rank(record) -> int | None:
+    """
+    How far `record` is shared down to this request, as a rank (1 read, 2 +
+    write, 3 + delete) -- or None: it is in the caller's own area, or not a
+    shared record. For the "shared by ..., read only" marker on screens.
+    """
+    section = getattr(record, "sharing_section", None)
+    allowed = allowed_territories.get()
+    if not section or allowed is NOT_SET or allowed is None or record.territory_id in allowed:
+        return None
+    return shared_territories.get().get(section, {}).get(record.territory_id)
+
+
+@contextmanager
+def sharing_scope(
+    shared: Mapping[str, Mapping[uuid.UUID, int]], need: int = SHARE_READ
+) -> Iterator[None]:
+    """Decide what is shared down to the code inside, then put it back (tests, scripts)."""
+    shared_token = shared_territories.set(shared)
+    need_token = sharing_need.set(need)
+    try:
+        yield
+    finally:
+        sharing_need.reset(need_token)
+        shared_territories.reset(shared_token)
+
+
+@contextmanager
+def whole_deal() -> Iterator[None]:
+    """
+    READ A DEAL WHOLE -- every territory, everybody's, nothing shared-filtered.
+
+    For the checks that keep a deal consistent (one live order per enquiry, an
+    enquiry's status from all its quotes and orders, what a delete would
+    touch), which must count records the caller cannot see: a Delhi rep allowed
+    to convert North's shared quote must still be stopped by North's order
+    hidden from them. Use it ONLY around queries limited by the deal's own keys
+    (`enquiry=...`, `quotation=...`) -- never around a lookup by an id the
+    caller sent, which would then reach any territory.
+    """
+    with territory_scope(None), people_scope(None), sharing_scope(NOTHING_SHARED):
+        yield
+
+
 class TimestampMixin(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -220,6 +314,19 @@ class TerritoryScopedManager(models.Manager):
     """
 
     def get_queryset(self):
+        return self._scoped(with_shared=True)
+
+    def own(self):
+        """
+        ONLY the records reached through the caller's own area (and, for a
+        people-scoped type, the people test) -- NOT those shared down to them
+        (who-sees-what step 2). For "may see it through its parent" rules,
+        where a parent seen only by sharing must not bring its children along:
+        each sub-module's sharing stands alone (the owner, 2026-12-09).
+        """
+        return self._scoped(with_shared=False)
+
+    def _allowed(self):
         allowed = allowed_territories.get()
         if allowed is NOT_SET:
             raise TerritoryScopeMissingError(
@@ -228,10 +335,25 @@ class TerritoryScopedManager(models.Manager):
                 "code in `territory_scope(...)` -- `territory_scope(None)` for every dealership, "
                 "on purpose."
             )
+        return allowed
+
+    def _shared(self, with_shared: bool) -> frozenset[uuid.UUID]:
+        if not with_shared:
+            return frozenset()
+        return shared_ids(getattr(self.model, "sharing_section", None))
+
+    def _scoped(self, *, with_shared: bool):
+        allowed = self._allowed()
         qs = super().get_queryset()
         if allowed is None:
             return qs
-        return qs.filter(territory_id__in=allowed)
+        test = models.Q(territory_id__in=allowed)
+        shared = self._shared(with_shared)
+        if shared:
+            # SHARED DOWN TO THEM (step 2): the records filed AT a territory
+            # above that shares this sub-module at the level this request needs.
+            test |= models.Q(territory_id__in=shared)
+        return qs.filter(test)
 
 
 class PeopleScopedManager(TerritoryScopedManager):
@@ -250,8 +372,8 @@ class PeopleScopedManager(TerritoryScopedManager):
     plain base manager and is not filtered. `all_territories` skips both tests.
     """
 
-    def get_queryset(self):
-        qs = super().get_queryset()
+    def _scoped(self, *, with_shared: bool):
+        allowed = self._allowed()
         people = visible_people.get()
         if people is NOT_SET:
             raise PeopleScopeMissingError(
@@ -260,15 +382,26 @@ class PeopleScopedManager(TerritoryScopedManager):
                 "wrap the code in `people_scope(...)` -- `people_scope(None)` for everybody's, "
                 "on purpose."
             )
-        if people is None:
+        qs = models.Manager.get_queryset(self)
+        if allowed is None and people is None:
             return qs
-        fields = self.model.people_fields
-        if not fields:
-            raise PeopleScopeMissingError(f"{self.model.__name__} names no `people_fields`.")
-        test = models.Q()
-        for field in fields:
-            test |= models.Q(**{f"{field}__in": people})
-        return qs.filter(test)
+        own = models.Q()
+        if allowed is not None:
+            own &= models.Q(territory_id__in=allowed)
+        if people is not None:
+            fields = self.model.people_fields
+            if not fields:
+                raise PeopleScopeMissingError(f"{self.model.__name__} names no `people_fields`.")
+            whose = models.Q()
+            for field in fields:
+                whose |= models.Q(**{f"{field}__in": people})
+            own &= whose
+        shared = self._shared(with_shared)
+        if shared:
+            # SHARING SKIPS THE PEOPLE TEST (Q129 a): a record shared down is
+            # seen whoever owns it -- else sharing would show almost nothing.
+            return qs.filter(own | models.Q(territory_id__in=shared))
+        return qs.filter(own)
 
 
 class TerritoryScopedModel(BaseModel):
@@ -306,6 +439,10 @@ class TerritoryScopedModel(BaseModel):
 
     home_kinds: ClassVar[tuple[str, ...] | None] = None
     home_follows: ClassVar[tuple[str, ...] | None] = None
+    # THE SUB-MODULE A RECORD IS SHARED AS (who-sees-what step 2): the code of an
+    # `AppSection` leaf, e.g. "enquiry". A child names its parent's -- a
+    # follow-up is shared with its enquiry. None: never shared down.
+    sharing_section: ClassVar[str | None] = None
 
     objects = TerritoryScopedManager()
     # ruff reads `models.Manager()` as a field declaration and flags the
@@ -375,3 +512,46 @@ def _refuse_closed(sender, instance, **kwargs) -> None:
 
 pre_save.connect(_refuse_closed, dispatch_uid="territory_closed_refuses_saves")
 pre_delete.connect(_refuse_closed, dispatch_uid="territory_closed_refuses_deletes")
+
+
+# ---------------------------------------------------------------------------
+# THE SECOND LOCK ON SHARED RECORDS (who-sees-what step 2, piece 2b-1). The
+# first is the manager: a request that saves does not find a record shared to
+# it read only. This refuses, on every save and delete, a record that IS
+# shared down to the caller at a level too low for it -- Read only for a save,
+# anything but Read / Write / Delete for a delete -- whatever code path got
+# hold of it. A record inside the caller's own area, or not shared to them at
+# all, is not this lock's business. Like the closed-territory lock, a
+# queryset's `.update()` fires no signal and is not covered.
+# ---------------------------------------------------------------------------
+
+
+class SharedRecordReadOnlyError(AuthorizationError):
+    """A record shared down below the level this change needs. 403: it may be seen."""
+
+    code = "shared_record_read_only"
+    message = "This record is shared with you, but not to change in that way."
+
+
+def _shared_rank_short(instance, need: int) -> bool:
+    if not isinstance(instance, TerritoryScopedModel) or not instance.sharing_section:
+        return False
+    allowed = allowed_territories.get()
+    if allowed is NOT_SET or allowed is None or instance.territory_id in allowed:
+        return False
+    rank = shared_territories.get().get(instance.sharing_section, {}).get(instance.territory_id)
+    return rank is not None and rank < need
+
+
+def _refuse_shared_save(sender, instance, **kwargs) -> None:
+    if _shared_rank_short(instance, SHARE_WRITE):
+        raise SharedRecordReadOnlyError
+
+
+def _refuse_shared_delete(sender, instance, **kwargs) -> None:
+    if _shared_rank_short(instance, SHARE_DELETE):
+        raise SharedRecordReadOnlyError
+
+
+pre_save.connect(_refuse_shared_save, dispatch_uid="shared_record_refuses_saves")
+pre_delete.connect(_refuse_shared_delete, dispatch_uid="shared_record_refuses_deletes")

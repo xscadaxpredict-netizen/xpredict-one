@@ -1,10 +1,13 @@
 import uuid
 
+from rest_framework.permissions import SAFE_METHODS
+
 from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.models import (
     Membership,
     MembershipRole,
     Organization,
+    SharingLevel,
     Territory,
     TerritoryKind,
     UnitStatus,
@@ -14,11 +17,28 @@ from core.organizations.selectors import (
     placements_for,
     resolve_allowed_territories,
     resolve_visible_people,
+    shared_down_to,
     standing,
 )
 from core.permissions.models import AppCode
-from shared.base_models import allowed_territories, closed_territories, visible_people
+from shared.base_models import (
+    SHARE_DELETE,
+    SHARE_READ,
+    SHARE_WRITE,
+    allowed_territories,
+    closed_territories,
+    shared_territories,
+    sharing_need,
+    visible_people,
+)
 from shared.exceptions import AuthorizationError, ConflictError
+
+#: A sharing level as the rank `shared.base_models` compares (it knows no names).
+_SHARE_RANK = {
+    SharingLevel.READ: SHARE_READ,
+    SharingLevel.READ_WRITE: SHARE_WRITE,
+    SharingLevel.READ_WRITE_DELETE: SHARE_DELETE,
+}
 
 
 class TenantAPIView(OrgScopedAPIView):
@@ -69,6 +89,25 @@ class TenantAPIView(OrgScopedAPIView):
         # your position on this app's chart -- and your peers' when your
         # position shares. AND-ed with the territory wall by the manager.
         visible_people.set(resolve_visible_people(self.membership, self.app_code))
+
+        # SHARED DOWN TO THEM (who-sees-what step 2, piece 2b-1): what the
+        # territories above this person share, per sub-module and level -- one
+        # query -- and the level THIS request needs, from its method: reading
+        # needs Read only, saving Read / Write, deleting Read / Write / Delete.
+        # The managers read both, so a write never finds a record shared read only.
+        shared_territories.set(
+            {
+                section: {place: _SHARE_RANK[level] for place, level in levels.items()}
+                for section, levels in shared_down_to(self.membership, self.app_code).items()
+            }
+        )
+        sharing_need.set(
+            SHARE_READ
+            if request.method in SAFE_METHODS
+            else SHARE_DELETE
+            if request.method == "DELETE"
+            else SHARE_WRITE
+        )
 
         # A CLOSED TERRITORY'S RECORDS ARE READ-ONLY (C63): its records are
         # read as before and refused on every change (`TerritoryClosedError`,
