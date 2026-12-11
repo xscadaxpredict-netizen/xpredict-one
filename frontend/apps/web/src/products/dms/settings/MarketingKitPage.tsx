@@ -23,7 +23,7 @@ import {
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import { useDmsPermissions } from "../shared/hooks/useDmsPermissions";
 import type { MaterialType } from "../tools/api/types";
-import { UploadMaterialDialog } from "../tools/components/UploadMaterialDialog";
+import { UploadMaterialDialog, isValidMaterialFile } from "../tools/components/UploadMaterialDialog";
 import { useMarketingKit } from "../tools/hooks/useMarketingKit";
 import { PlusIcon } from "./icons";
 import styles from "./Masters.module.css";
@@ -84,6 +84,7 @@ export function MarketingKitPage() {
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<Filter>("all");
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadType, setUploadType] = useState<MaterialType>("brochure");
   const [form, setForm] = useState<Record<string, unknown>>({});
   const [deleting, setDeleting] = useState<Material | null>(null);
@@ -98,11 +99,13 @@ export function MarketingKitPage() {
   const startUpload = () => {
     setUploadType(filter === "all" ? "brochure" : filter);
     setForm({});
+    setUploadError(null);
     setUploading(true);
   };
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
+    setUploadError(null);
     const data = new FormData();
     for (const [key, value] of Object.entries(form)) {
       if (key !== "file" && (typeof value === "string" || typeof value === "number" || typeof value === "boolean")) {
@@ -112,12 +115,20 @@ export function MarketingKitPage() {
     data.append("material_type", uploadType.toUpperCase());
     const chosen = (form.file as FileList | undefined)?.[0];
     if (!chosen) {
-      window.alert("Please select a file to upload.");
+      setUploadError("Please select a file to upload.");
+      return;
+    }
+    if (!isValidMaterialFile(uploadType, chosen)) {
+      setUploadError("Only video files (MP4, WebM, MOV, etc.) are allowed for Demo Videos.");
       return;
     }
     data.append("file", chosen);
-    kit.addMaterial(uploadType, data);
-    setUploading(false);
+    try {
+      await kit.addMaterial(uploadType, data);
+      setUploading(false);
+    } catch (err: any) {
+      setUploadError(err?.problem?.detail || err?.message || "Failed to upload marketing material.");
+    }
   };
 
   return (
@@ -215,12 +226,19 @@ export function MarketingKitPage() {
       <UploadMaterialDialog
         isOpen={uploading}
         isEditing={false}
+        isSubmitting={kit.isUploading}
+        error={uploadError}
         type={uploadType}
         form={form}
         onFormChange={(updates: Record<string, unknown>) => setForm((prev) => ({ ...prev, ...updates }))}
-        onTypeChange={setUploadType}
+        onTypeChange={(nextType) => {
+          setUploadType(nextType);
+          setUploadError(null);
+        }}
         onSubmit={submit}
-        onClose={() => setUploading(false)}
+        onClose={() => {
+          if (!kit.isUploading) setUploading(false);
+        }}
       />
 
       <ConfirmDialog

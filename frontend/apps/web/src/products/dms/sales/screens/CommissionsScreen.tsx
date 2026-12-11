@@ -102,9 +102,6 @@ export function CommissionsScreen() {
       <div className={styles.header}>
         <div className={styles.heading}>
           <h1 className={styles.title}>Agent Commissions & Referrals</h1>
-          <p className={styles.subtitle}>
-            Track lead sourcing charges, closed deal commissions, and disburse payments with bank UTR numbers.
-          </p>
         </div>
       </div>
 

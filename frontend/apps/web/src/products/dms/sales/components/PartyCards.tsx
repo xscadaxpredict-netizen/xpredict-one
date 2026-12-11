@@ -26,6 +26,16 @@ interface PartyCardsProps {
   onTo: (patch: Partial<AddressDetails>) => void;
   /** Why the customer's name cannot be typed here (its tooltip). */
   toNameTitle: string;
+  /** Heading for the To card (defaults to "To (Customer)"). */
+  toTitle?: string;
+  /** Helper note on the To card header. */
+  toSubtitle?: string;
+  /** Label for the To name field (defaults to "Customer"). */
+  toNameLabel?: string;
+  /** Allow editing the To name directly instead of readOnly. */
+  toNameEditable?: boolean;
+  /** Label for the To state field (defaults to "State / Place of Supply"). */
+  toStateLabel?: string;
   /** More fields at the bottom of the "To" card. */
   toExtra?: ReactNode;
   invalid?: (key: string) => Record<string, unknown>;
@@ -45,6 +55,11 @@ export function PartyCards({
   onFrom,
   onTo,
   toNameTitle,
+  toTitle = "To (Customer)",
+  toSubtitle = "Name from the customer · other details editable",
+  toNameLabel = "Customer",
+  toNameEditable = false,
+  toStateLabel = "State / Place of Supply",
   toExtra,
   invalid = NO_ERROR,
   message = NO_MESSAGE,
@@ -126,22 +141,27 @@ export function PartyCards({
       {/* To Details */}
       <div className={page.card}>
         <div style={headRow}>
-          <h3 className={page.cardTitle}>To (Customer)</h3>
-          <span style={note}>Name from the customer · other details editable</span>
+          <h3 className={page.cardTitle}>{toTitle}</h3>
+          <span style={note}>{toSubtitle}</span>
         </div>
         <div className={styles.field}>
           <label className={styles.label} htmlFor="party-to-company_name">
-            Customer {star}
+            {toNameLabel} {star}
           </label>
           <input
             id="party-to-company_name"
             {...invalid("to_details.company_name")}
             required
-            readOnly
+            readOnly={!toNameEditable}
             className={styles.input}
             value={to.company_name}
-            title={toNameTitle}
-            style={{ background: "var(--color-surface-alt, #f1f5f9)", cursor: "not-allowed" }}
+            title={toNameEditable ? undefined : toNameTitle}
+            onChange={toNameEditable ? (e) => onTo({ company_name: e.target.value }) : undefined}
+            style={
+              toNameEditable
+                ? undefined
+                : { background: "var(--color-surface-alt, #f1f5f9)", cursor: "not-allowed" }
+            }
           />
           {message("to_details.company_name")}
         </div>
@@ -151,7 +171,7 @@ export function PartyCards({
         </div>
         <div style={pair}>
           {input("to", "email", "Email Address", { type: "email", placeholder: "e.g. client@domain.com" })}
-          {input("to", "state", "State / Place of Supply", { placeholder: "e.g. Karnataka" })}
+          {input("to", "state", toStateLabel, { placeholder: "e.g. Karnataka" })}
         </div>
         {address("to", "Billing Address")}
         <div style={pair}>

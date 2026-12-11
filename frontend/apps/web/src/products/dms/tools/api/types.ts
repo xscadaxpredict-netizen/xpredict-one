@@ -189,6 +189,8 @@ export interface FeasibilityReport {
   proposal_number?: string;
   template?: string | null;
   site?: string | null;
+  asset?: string | null;
+  asset_name?: string;
   unit_id?: string | null;
   site_name: string;
   site_location: string;
@@ -230,6 +232,8 @@ export interface ECDosingCalculation {
   id: string;
   unit_id: string | null;
   site: string | null;
+  asset?: string | null;
+  asset_name?: string;
   site_name?: string | null;
   title: string;
   calculation_mode: "TIME_FROM_DOSE" | "DOSE_FROM_TIME" | "CURRENT_FROM_DOSE";
@@ -246,6 +250,7 @@ export interface ECDosingCalculation {
 
 export interface CreateECDosingCalculationPayload {
   site?: string | null;
+  asset?: string | null;
   site_name?: string | null;
   title: string;
   calculation_mode: "TIME_FROM_DOSE" | "DOSE_FROM_TIME" | "CURRENT_FROM_DOSE";

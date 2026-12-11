@@ -118,7 +118,7 @@ def a_new(**overrides):
         "kind": "dealer",
         "name": "Delhi Motors",
         "parent_id": None,
-        "code": "DLM-01",
+        "code": "DLM",
         "gstin": GSTIN,
         "pan": "",
         "contact_person": "Ravi Sharma",
@@ -324,7 +324,7 @@ class TestEachActIsItsOwnPermission:
 
     def test_edit(self, client, looker):
         result, north = looker
-        body = an_edit(name="Renamed", gstin="", code="NEW-01")
+        body = an_edit(name="Renamed", gstin="", code="NEW")
         assert client.put(url(result, f"{north.pk}/"), body, format="json").status_code == 403
         north.refresh_from_db()
         assert north.name == "North"
@@ -350,7 +350,7 @@ class TestNewTerritory:
         body = response.json()
         assert body["kind"] == "dealer"
         assert body["parent_id"] == str(root(result).pk)
-        assert body["code"] == "DLM-01"
+        assert body["code"] == "DLM"
         assert body["gstin"] == GSTIN
         # Derived from the GSTIN when none is given.
         assert body["pan"] == GSTIN_PAN
@@ -386,7 +386,7 @@ class TestNewTerritory:
 
         response = as_owner(client, result).post(
             url(result),
-            a_new(kind=kind, name="The new one", code="NEW-01", parent_id=str(parent.pk)),
+            a_new(kind=kind, name="The new one", code="NEW", parent_id=str(parent.pk)),
             format="json",
         )
 
@@ -405,7 +405,7 @@ class TestNewTerritory:
 
         response = as_owner(client, result).post(
             url(result),
-            a_new(kind=kind, name="The new one", code="NEW-01", parent_id=str(parent.pk)),
+            a_new(kind=kind, name="The new one", code="NEW", parent_id=str(parent.pk)),
             format="json",
         )
 
@@ -435,7 +435,7 @@ class TestNewTerritory:
         result = found()
 
         response = as_owner(client, result).post(
-            url(result), a_new(kind="region", name="North", gstin="", code="NEW-01"), format="json"
+            url(result), a_new(kind="region", name="North", gstin="", code="NEW"), format="json"
         )
 
         assert response.status_code == 201, response.content
@@ -462,7 +462,7 @@ class TestNewTerritory:
 
     def test_a_code_already_in_the_tree_is_refused(self, client):
         result = found()
-        box(result, "North", code="DLM-01")
+        box(result, "North", code="DLM")
 
         response = as_owner(client, result).post(url(result), a_new(), format="json")
 
@@ -472,7 +472,7 @@ class TestNewTerritory:
     def test_a_code_is_required_and_kept_in_capitals(self, client):
         """
         REQUIRED SINCE 2026-11-26 (the owner): every number filed at a territory
-        carries its code (ENQ/DLM-01/26-27/0001). Was "any number may have no
+        carries its code (ENQ/DLM/26-27/0001). Was "any number may have no
         code".
         """
         result = found()
@@ -480,12 +480,18 @@ class TestNewTerritory:
 
         missing = owner.post(url(result), a_new(code=""), format="json")
         bad = owner.post(url(result), a_new(code="DL/01"), format="json")
-        lower = owner.post(url(result), a_new(code="dlm-01"), format="json")
+        lower = owner.post(url(result), a_new(code="dlm"), format="json")
+
+        # EXACTLY THREE (the owner, 2026-11-30): IN/DLM/2627/0001 is GST's 16.
+        short = owner.post(url(result), a_new(code="HO"), format="json")
+        long = owner.post(url(result), a_new(code="DLMX"), format="json")
 
         assert missing.status_code == 422, missing.content
         assert bad.status_code == 422, bad.content
+        assert short.status_code == 422, short.content
+        assert long.status_code == 422, long.content
         assert lower.status_code == 201, lower.content
-        assert lower.json()["code"] == "DLM-01"
+        assert lower.json()["code"] == "DLM"
 
     def test_a_parent_in_another_organisation_is_not_found(self, client):
         ours = found()
@@ -516,18 +522,18 @@ class TestEdit:
     def test_changes_the_details_and_nothing_else(self, client):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north, code="DLM-01")
+        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north, code="DLM")
 
         response = as_owner(client, result).put(
             url(result, f"{delhi.pk}/"),
-            an_edit(name="Delhi Motors Ltd", code="DLM-02", gstin=OTHER_GSTIN, city="Noida"),
+            an_edit(name="Delhi Motors Ltd", code="DLX", gstin=OTHER_GSTIN, city="Noida"),
             format="json",
         )
 
         assert response.status_code == 200, response.content
         body = response.json()
         assert body["name"] == "Delhi Motors Ltd"
-        assert body["code"] == "DLM-02"
+        assert body["code"] == "DLX"
         assert body["pan"] == OTHER_GSTIN_PAN
         assert body["city"] == "Noida"
         assert body["kind"] == "dealer"
@@ -541,7 +547,7 @@ class TestEdit:
 
         response = as_owner(client, result).put(
             url(result, f"{north.pk}/"),
-            {**an_edit(name="North", gstin="", code="NEW-01"), field: "x"},
+            {**an_edit(name="North", gstin="", code="NEW"), field: "x"},
             format="json",
         )
 
@@ -558,7 +564,7 @@ class TestEdit:
 
         response = as_owner(client, result).put(
             url(result, f"{delhi.pk}/"),
-            {**an_edit(code="DLM-01"), "parent_id": str(south.pk)},
+            {**an_edit(code="DLM"), "parent_id": str(south.pk)},
             format="json",
         )
 
@@ -609,7 +615,7 @@ class TestEdit:
 
         response = as_owner(client, result).put(
             url(result, f"{north.pk}/"),
-            {**an_edit(name="North", gstin="", code="NEW-01"), "parent_id": str(inner.pk)},
+            {**an_edit(name="North", gstin="", code="NEW"), "parent_id": str(inner.pk)},
             format="json",
         )
 
@@ -668,7 +674,7 @@ class TestEdit:
 
     def test_keeping_its_own_name_and_code_is_not_a_collision(self, client):
         result = found()
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, code="DLM-01")
+        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, code="DLM")
 
         response = as_owner(client, result).put(
             url(result, f"{delhi.pk}/"), an_edit(), format="json"
@@ -690,23 +696,23 @@ class TestEdit:
     def test_the_organisation_s_box_takes_its_code_and_nothing_else(self, client):
         """
         Was "never the root". Since 2026-11-26 the organisation's box has a code
-        -- "HO" from the start -- which its Edit may change; its name, place and
+        -- "HOF" from the start -- which its Edit may change; its name, place and
         details are still the organisation's and are refused.
         """
         result = found()
         top = root(result)
         owner = as_owner(client, result)
-        assert top.code == "HO"
+        assert top.code == "HOF"
 
         everything = owner.put(
             url(result, f"{top.pk}/"), an_edit(name="Renamed", gstin=""), format="json"
         )
-        just_the_code = owner.put(url(result, f"{top.pk}/"), {"code": "hq"}, format="json")
+        just_the_code = owner.put(url(result, f"{top.pk}/"), {"code": "hqo"}, format="json")
 
         assert everything.status_code == 422, everything.content
         assert just_the_code.status_code == 200, just_the_code.content
         top.refresh_from_db()
-        assert (top.code, top.name) == ("HQ", "")
+        assert (top.code, top.name) == ("HQO", "")
 
     def test_the_organisation_s_code_cannot_take_another_territory_s(self, client):
         result = found()

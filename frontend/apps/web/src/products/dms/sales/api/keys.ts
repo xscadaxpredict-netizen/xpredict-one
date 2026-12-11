@@ -33,6 +33,16 @@ export const salesKeys = {
   salesOrders: () => [...salesKeys.all(), "sales-orders"] as const,
   salesOrder: (orderId: string) => [...salesKeys.salesOrders(), orderId] as const,
   siteChoices: (orderId: string) => [...salesKeys.salesOrders(), orderId, "sites"] as const,
+  invoices: () => [...salesKeys.all(), "invoices"] as const,
+  invoice: (invoiceId: string) => [...salesKeys.invoices(), invoiceId] as const,
+  openInvoices: (params?: { companyId?: string; contactId?: string; invoiceId?: string }) =>
+    [...salesKeys.invoices(), "open", params] as const,
+  payments: () => [...salesKeys.all(), "payments"] as const,
+  payment: (paymentId: string) => [...salesKeys.payments(), paymentId] as const,
+  packages: () => [...salesKeys.all(), "packages"] as const,
+  package: (packageId: string) => [...salesKeys.packages(), packageId] as const,
+  packableOrders: (customerId?: string) =>
+    [...salesKeys.salesOrders(), "packable", customerId ?? "all"] as const,
   technoCommercial: () => [...salesKeys.all(), "techno-commercial"] as const,
   technoCommercialList: (filters?: ListTechnoCommercialFilters) =>
     [...salesKeys.technoCommercial(), "list", filters] as const,

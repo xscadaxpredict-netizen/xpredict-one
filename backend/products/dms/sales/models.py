@@ -982,7 +982,7 @@ class ConfirmedSite(TerritoryScopedModel):
         renewals = [
             order.quotation
             for order in self.sales_orders.all()
-            if order.status == SalesOrderStatus.CONFIRMED
+            if order.status in WON_ORDER_STATUSES
             and order.order_type == QuoteType.AMC
             and order.quotation_id not in seen
         ]
@@ -1029,18 +1029,32 @@ class ConfirmedSite(TerritoryScopedModel):
 
 class SalesOrderStatus(models.TextChoices):
     """
-    Draft -> Confirmed -> Void (the owner, 2026-11-28). Invoiced and Paid come
-    with an Invoices module and are not choices until then: a status nothing
-    can set would only look built.
+    Draft -> Confirmed -> Invoiced -> Void (the owner, 2026-11-28; Invoiced
+    2026-11-30). INVOICED is set only by issuing the order's invoice and undone
+    by voiding it (one invoice per order). PAID comes with Payments Received and
+    is not a choice until then: a status nothing can set would only look built.
     """
 
     DRAFT = "DRAFT", "Draft"
     CONFIRMED = "CONFIRMED", "Confirmed"
+    INVOICED = "INVOICED", "Invoiced"
+    PARTIALLY_PAID = "PARTIALLY_PAID", "Partially paid"
+    PAID = "PAID", "Paid"
     VOID = "VOID", "Void"
 
 
+#: An order that was WON: confirmed, and anything after it. Wherever the code
+#: asked "is it confirmed?" it means this -- an invoiced or paid order is still
+#: a confirmed sale (its site, its closed enquiry, its AMC period).
+WON_ORDER_STATUSES = (
+    SalesOrderStatus.CONFIRMED,
+    SalesOrderStatus.INVOICED,
+    SalesOrderStatus.PARTIALLY_PAID,
+    SalesOrderStatus.PAID,
+)
+
 #: Statuses of an order that still counts: one per enquiry and per quote.
-LIVE_ORDER_STATUSES = (SalesOrderStatus.DRAFT, SalesOrderStatus.CONFIRMED)
+LIVE_ORDER_STATUSES = (SalesOrderStatus.DRAFT, *WON_ORDER_STATUSES)
 
 
 class SalesOrder(TerritoryScopedModel, OwnedRecord):
@@ -1159,7 +1173,7 @@ class SalesOrder(TerritoryScopedModel, OwnedRecord):
             # enquiry, 2026-12-02, need not: a standard one makes none).
             models.CheckConstraint(
                 condition=(
-                    ~models.Q(status=SalesOrderStatus.CONFIRMED)
+                    ~models.Q(status__in=WON_ORDER_STATUSES)
                     | models.Q(site__isnull=False)
                     | models.Q(enquiry__isnull=True)
                 ),
@@ -1260,6 +1274,8 @@ class SalesDocument(models.TextChoices):
     ENQUIRY = "ENQUIRY", "Enquiry"
     QUOTATION = "QUOTATION", "Quotation"
     SALES_ORDER = "SALES_ORDER", "Sales order"
+    INVOICE = "INVOICE", "Invoice"
+    PAYMENT = "PAYMENT", "Payment"
 
 
 class SalesStatusChange(TerritoryScopedModel):
@@ -1291,6 +1307,209 @@ class SalesStatusChange(TerritoryScopedModel):
 
     def __str__(self) -> str:
         return f"{self.document} {self.from_status} -> {self.to_status}"
+
+
+# ============================================================================
+# Invoices (the owner, 2026-11-30) -- a TAX INVOICE, from a confirmed order or
+# on its own
+# ============================================================================
+
+
+class InvoiceStatus(models.TextChoices):
+    """
+    Sent -> Partially paid -> Paid, or Void.
+    NO DRAFT (2026-11-30): the screen shows the whole invoice for review --
+    nothing saved -- and Create saves it numbered and final. A tax invoice is
+    a legal document; a VOID one keeps its number (GST: consecutive, never
+    reused) and is never deleted.
+    """
+
+    SENT = "SENT", "Sent"
+    PARTIALLY_PAID = "PARTIALLY_PAID", "Partially paid"
+    PAID = "PAID", "Paid"
+    VOID = "VOID", "Void"
+
+
+#: An invoice that still counts: one per sales order (the owner: no partial invoicing).
+LIVE_INVOICE_STATUSES = (
+    InvoiceStatus.SENT,
+    InvoiceStatus.PARTIALLY_PAID,
+    InvoiceStatus.PAID,
+)
+
+#: Invoices that can still receive payments.
+PAYABLE_INVOICE_STATUSES = (
+    InvoiceStatus.SENT,
+    InvoiceStatus.PARTIALLY_PAID,
+)
+
+
+class TaxMode(models.TextChoices):
+    """Same state as the seller: CGST + SGST, half each. Another state: IGST."""
+
+    INTRA = "INTRA", "CGST + SGST"
+    INTER = "INTER", "IGST"
+
+
+class Invoice(TerritoryScopedModel):
+    """
+    A TAX INVOICE, Zoho's kind (the owner, 2026-11-30). Two ways in, one review:
+
+    - FROM A CONFIRMED SALES ORDER (one per order): the review page shows the
+      order's lines, read-only -- wrong lines mean void the order and redo it --
+      and Create moves the order to Invoiced.
+    - STANDALONE (Invoices -> New Invoice): everything typed on the form. A
+      company and/or contact may be picked to fill it in -- or the customer is
+      typed as new and the invoice is linked to nothing (the owner,
+      2026-12-01). No order, no enquiry, nothing else moves.
+
+    No payment terms and no due date (the owner, 2026-12-01).
+
+    Nothing is saved until Create, which numbers it (IN/DLM/2627/0001 -- 16
+    characters, GST Rule 46) and copies who sells and who buys as they are.
+
+    THE FIGURES ARE STORED, NOT GENERATED: the CGST / SGST / IGST split depends
+    on the place of supply, and a legal document's amounts must never change
+    after it is made, whatever happens to the order, the item or the rounding.
+    """
+
+    # FILED LIKE ANY RECORD A PERSON MAKES: an order's invoice at its
+    # enquiry's territory (the service sets it), a standalone one where the
+    # person files records (`home_for`). An order's invoice is seen when its
+    # enquiry is; a standalone one by its territory (`list_invoices`).
+    home_kinds = DEALERSHIP_RECORD
+
+    enquiry = models.ForeignKey(
+        Enquiry, on_delete=models.PROTECT, null=True, blank=True, related_name="invoices"
+    )
+    sales_order = models.ForeignKey(
+        "SalesOrder", on_delete=models.PROTECT, null=True, blank=True, related_name="invoices"
+    )
+    # WHO IT IS FOR: an order's invoice copies its enquiry's; a standalone one
+    # names them if picked -- or neither, for a customer typed as new.
+    company = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, null=True, blank=True, related_name="invoices"
+    )
+    contact = models.ForeignKey(
+        Contact, on_delete=models.PROTECT, null=True, blank=True, related_name="invoices"
+    )
+
+    invoice_no = models.CharField(max_length=16)
+    status = models.CharField(
+        max_length=20, choices=InvoiceStatus.choices, default=InvoiceStatus.SENT
+    )
+    invoice_date = models.DateField(default=timezone.localdate)
+    # Typed on the form, optional (the owner, 2026-12-01): a TIN, and the
+    # customer's purchase order number.
+    tin = models.CharField(max_length=20, blank=True, default="")
+    po_number = models.CharField(max_length=50, blank=True, default="")
+
+    # WHO SELLS -- the territory the invoice is filed at, copied when made.
+    seller_name = models.CharField(max_length=255, blank=True, default="")
+    seller_gstin = models.CharField(max_length=15, blank=True, default="")
+    seller_pan = models.CharField(max_length=10, blank=True, default="")
+    seller_address = models.TextField(blank=True, default="")
+    seller_state = models.CharField(max_length=100, blank=True, default="")
+    seller_state_code = models.CharField(max_length=2, blank=True, default="")
+    seller_phone = models.CharField(max_length=32, blank=True, default="")
+    seller_email = models.EmailField(blank=True, default="")
+
+    # WHO BUYS -- from the order, else the company / contact, as reviewed.
+    buyer_name = models.CharField(max_length=255, blank=True, default="")
+    buyer_gstin = models.CharField(max_length=15, blank=True, default="")  # blank = B2C
+    # Taken from the GSTIN (its 3rd to 12th characters, 2026-12-01): blank with it.
+    buyer_pan = models.CharField(max_length=10, blank=True, default="")
+    contact_person = models.CharField(max_length=255, blank=True, default="")
+    phone = models.CharField(max_length=20, blank=True, default="")
+    email = models.EmailField(blank=True, default="")
+    billing_address = models.TextField(blank=True, default="")
+    shipping_address = models.TextField(blank=True, default="")
+    # PLACE OF SUPPLY: a state on the GST list; decides the tax.
+    place_of_supply = models.CharField(max_length=100, blank=True, default="")
+    place_of_supply_code = models.CharField(max_length=2, blank=True, default="")
+
+    tax_mode = models.CharField(max_length=10, choices=TaxMode.choices, default=TaxMode.INTRA)
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    cgst = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    sgst = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    igst = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    round_off = models.DecimalField(max_digits=6, decimal_places=2, default=0)
+    total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    amount_paid = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    balance_due = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    # Printed so the customer knows where to pay.
+    bank_account = models.ForeignKey(
+        BankAccount, on_delete=models.SET_NULL, null=True, blank=True, related_name="invoices"
+    )
+    terms = models.TextField(blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+
+    issued_at = models.DateTimeField(null=True, blank=True)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    void_reason = models.TextField(blank=True, default="")
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "-created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["invoice_no"], name="uq_invoice_no"),
+            # An order's invoice belongs to that order's enquiry; a standalone
+            # one has neither.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(sales_order__isnull=True, enquiry__isnull=True)
+                    | models.Q(sales_order__isnull=False, enquiry__isnull=False)
+                ),
+                name="invoice_order_and_enquiry_together",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.invoice_no} ({self.status})"
+
+
+class InvoiceItem(TerritoryScopedModel):
+    """
+    A line on an invoice, IN THE QUOTE'S AND THE ORDER'S SHAPE (the owner,
+    2026-11-30: one structure from quote to order to invoice): base price,
+    margin %, tax %. Copied from its order's line, or (standalone) typed or
+    picked from Items. `rate` is the price per unit before tax -- the base with
+    its margin -- rounded to paise; every amount is rounded and stored.
+    """
+
+    home_follows = ("invoice",)
+
+    invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="items")
+    product = models.ForeignKey(
+        ProductCatalog,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="invoice_items",
+    )
+    description = models.CharField(max_length=500)
+    hsn_code = models.CharField(max_length=20, blank=True, default="")
+    unit = models.CharField(max_length=20, blank=True, default="")
+    quantity = models.PositiveIntegerField(default=1)
+    base_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    margin = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+    rate = models.DecimalField(max_digits=14, decimal_places=2)
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)
+    taxable_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    cgst_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    sgst_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    igst_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+
+    class Meta:
+        indexes = [models.Index(fields=["territory_id", "invoice_id"])]
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.description} x{self.quantity}"
 
 
 # ============================================================================
@@ -1412,3 +1631,258 @@ class AgentPayoutAttachment(TerritoryScopedModel):
 
     def __str__(self) -> str:
         return self.file_name or str(self.id)
+
+
+# ============================================================================
+# Payments Received (customer receipts allocated against open invoices)
+# ============================================================================
+
+
+class PaymentStatus(models.TextChoices):
+    """Recorded -> Void. Immutable amounts/allocations once recorded."""
+
+    RECORDED = "RECORDED", "Recorded"
+    VOID = "VOID", "Void"
+
+
+class PaymentMode(models.TextChoices):
+    CASH = "CASH", "Cash"
+    CHEQUE = "CHEQUE", "Cheque"
+    BANK_TRANSFER = "BANK_TRANSFER", "Bank transfer"
+    UPI = "UPI", "UPI"
+    CARD = "CARD", "Card"
+    OTHER = "OTHER", "Other"
+
+
+class DepositKind(models.TextChoices):
+    """Where the received funds landed (for future Books / reconciliation)."""
+
+    BANK = "BANK", "Bank account"
+    CASH = "CASH", "Cash in hand"
+    UNDEPOSITED_FUNDS = "UNDEPOSITED_FUNDS", "Undeposited funds"
+
+
+class PaymentReceived(TerritoryScopedModel):
+    """
+    A customer payment receipt (Zoho Books style). One payment can settle one
+    or more open invoices of the same customer; advances/overpayments are
+    refused in v1. Keeps its number (`PAY/<CODE>/<FY4>/<NNNN>`) if voided.
+    """
+
+    home_kinds = DEALERSHIP_RECORD
+
+    company = models.ForeignKey(
+        Customer,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="payments_received",
+    )
+    contact = models.ForeignKey(
+        Contact,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="payments_received",
+    )
+    customer_name = models.CharField(max_length=255, blank=True, default="")
+
+    payment_no = models.CharField(max_length=32)
+    status = models.CharField(
+        max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.RECORDED
+    )
+    payment_date = models.DateField(default=timezone.localdate)
+
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    bank_charges = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    mode = models.CharField(
+        max_length=20, choices=PaymentMode.choices, default=PaymentMode.BANK_TRANSFER
+    )
+    reference_no = models.CharField(max_length=100, blank=True, default="")
+
+    deposit_kind = models.CharField(
+        max_length=20, choices=DepositKind.choices, default=DepositKind.BANK
+    )
+    bank_account = models.ForeignKey(
+        BankAccount,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="payments_received",
+    )
+
+    notes = models.TextField(blank=True, default="")
+    recorded_at = models.DateTimeField(null=True, blank=True)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    void_reason = models.TextField(blank=True, default="")
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "-payment_date", "-created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["payment_no"], name="uq_payment_received_no"),
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0),
+                name="payment_received_amount_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(bank_charges__gte=0),
+                name="payment_received_bank_charges_non_negative",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(deposit_kind=DepositKind.BANK, bank_account__isnull=False)
+                    | (
+                        ~models.Q(deposit_kind=DepositKind.BANK)
+                        & models.Q(bank_account__isnull=True)
+                    )
+                ),
+                name="payment_received_deposit_bank_consistency",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.payment_no} ({self.status})"
+
+
+class PaymentAllocation(TerritoryScopedModel):
+    """Links a PaymentReceived to each Invoice it settles and by how much."""
+
+    home_follows = ("payment",)
+
+    payment = models.ForeignKey(
+        PaymentReceived, on_delete=models.CASCADE, related_name="allocations"
+    )
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.PROTECT, related_name="payment_allocations"
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "payment_id"]),
+            models.Index(fields=["territory_id", "invoice_id"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["payment", "invoice"],
+                name="uq_payment_allocation_payment_invoice",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0),
+                name="payment_allocation_amount_positive",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.payment_id} -> {self.invoice_id}: {self.amount}"
+
+
+class PaymentAttachment(TerritoryScopedModel):
+    """Uploaded proof files (UTR receipt, cheque scan) for a PaymentReceived."""
+
+    home_follows = ("payment",)
+
+    payment = models.ForeignKey(
+        PaymentReceived, on_delete=models.CASCADE, related_name="attachments"
+    )
+    file = models.FileField(upload_to="sales/payments_received/%Y/%m/")
+    file_name = models.CharField(max_length=255, blank=True, default="")
+    file_size = models.PositiveIntegerField(default=0)
+    mime_type = models.CharField(max_length=100, blank=True, default="")
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "-created_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return self.file_name or str(self.id)
+
+
+# ============================================================================
+# Packaging (package slips created from non-AMC won sales orders)
+# ============================================================================
+
+
+class PackageStatus(models.TextChoices):
+    """Packed -> Void (Shipped / Delivered will be added with Shipments)."""
+
+    PACKED = "PACKED", "Packed"
+    VOID = "VOID", "Void"
+
+
+class Package(TerritoryScopedModel):
+    """
+    A physical package slip (`PKG/<CODE>/<FY4>/<NNNN>`) created from a won
+    non-AMC SalesOrder. Supports partial packing across multiple packages.
+    """
+
+    home_follows = ("sales_order",)
+
+    sales_order = models.ForeignKey(
+        SalesOrder, on_delete=models.PROTECT, related_name="packages"
+    )
+    customer = models.ForeignKey(
+        Customer, on_delete=models.PROTECT, related_name="packages"
+    )
+    package_no = models.CharField(max_length=32)
+    status = models.CharField(
+        max_length=20, choices=PackageStatus.choices, default=PackageStatus.PACKED
+    )
+    package_date = models.DateField(default=timezone.localdate)
+    shipping_address = models.TextField(blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+
+    packed_at = models.DateTimeField(null=True, blank=True)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    void_reason = models.TextField(blank=True, default="")
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "-package_date", "-created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["package_no"], name="uq_package_no"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.package_no} ({self.status})"
+
+
+class PackageItem(TerritoryScopedModel):
+    """A packed line item referencing its SalesOrderItem and packed quantity."""
+
+    home_follows = ("package",)
+
+    package = models.ForeignKey(Package, on_delete=models.CASCADE, related_name="items")
+    order_item = models.ForeignKey(
+        SalesOrderItem, on_delete=models.PROTECT, related_name="package_items"
+    )
+    description = models.CharField(max_length=500)
+    hsn_code = models.CharField(max_length=20, blank=True, default="")
+    unit = models.CharField(max_length=20, blank=True, default="")
+    quantity = models.PositiveIntegerField()
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["territory_id", "package_id"]),
+            models.Index(fields=["territory_id", "order_item_id"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["package", "order_item"],
+                name="uq_package_item_package_order_item",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(quantity__gt=0),
+                name="package_item_quantity_positive",
+            ),
+        ]
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.description} x{self.quantity}"

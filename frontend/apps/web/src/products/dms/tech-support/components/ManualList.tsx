@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { FileTextIcon, Edit2Icon, Trash2Icon, DownloadIcon } from "lucide-react";
+import { FileTextIcon } from "lucide-react";
+import { RowMenu } from "@xpredict/ui";
 import type { UserManual } from "../api/types";
 import { PreviewModal } from "../../../../shared/components/PreviewModal";
 import styles from "./ManualList.module.css";
@@ -35,12 +36,16 @@ export function ManualList({ manuals, onEdit, onDelete }: Props) {
     <div className={styles.grid}>
       {manuals.map((manual) => (
         <div key={manual.id} className={styles.card}>
-          {(onEdit || onDelete) && (
-            <div className={styles.actions}>
-              {onEdit && <button className={styles.iconBtn} onClick={() => onEdit(manual)}><Edit2Icon size={14} /></button>}
-              {onDelete && <button className={`${styles.iconBtn} ${styles.iconBtnDanger}`} onClick={() => onDelete(manual.id)}><Trash2Icon size={14} /></button>}
-            </div>
-          )}
+          <div className={styles.actions} onClick={(e) => e.stopPropagation()}>
+            <RowMenu
+              label={`More actions for ${manual.title}`}
+              items={[
+                { label: "Edit", onSelect: () => onEdit?.(manual) },
+                { label: "Download", disabled: !manual.file, onSelect: () => handleDownload(manual) },
+                { label: "Delete", danger: true, onSelect: () => onDelete?.(manual.id) },
+              ]}
+            />
+          </div>
           <div 
             onClick={() => setPreviewManual(manual)} 
             style={{ 
@@ -68,11 +73,6 @@ export function ManualList({ manuals, onEdit, onDelete }: Props) {
           </div>
           <div className={styles.meta}>{manual.category} • {manual.file_size}</div>
           <div className={styles.desc}>{manual.description}</div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: 'auto', paddingTop: '1rem' }}>
-            <button type="button" className={styles.btnSecondary} onClick={() => handleDownload(manual)} style={{ flex: 1 }}>
-              <DownloadIcon size={15} /> Download
-            </button>
-          </div>
         </div>
       ))}
       <PreviewModal

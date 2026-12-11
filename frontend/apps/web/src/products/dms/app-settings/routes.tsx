@@ -25,8 +25,6 @@ import { AmcTypeFormScreen } from "../settings/amc-types/AmcTypeFormScreen";
 import { AmcTypesPage } from "../settings/amc-types/AmcTypesPage";
 import { BankAccountsPage } from "../settings/BankAccountsPage";
 import { CalculatorConstantsPage } from "../settings/CalculatorConstantsPage";
-import { LibraryPage } from "../settings/LibraryPage";
-import { MarketingKitPage } from "../settings/MarketingKitPage";
 import { DmsRoleFormScreen } from "./DmsRoleFormScreen";
 import { DmsRolesScreen } from "./DmsRolesScreen";
 import { DmsUsersScreen } from "./DmsUsersScreen";
@@ -49,9 +47,6 @@ const BUILT: Record<string, ReactElement> = {
   "bank-accounts": <BankAccountsPage />,
   // The organisation's own AMC types (2026-12-07).
   "amc-types": <AmcTypesPage />,
-  "user-manuals": <LibraryPage kind="manual" />,
-  "machine-videos": <LibraryPage kind="video" />,
-  "marketing-kit": <MarketingKitPage />,
   "calculator-constants": <CalculatorConstantsPage />,
   // Position and Sharing (2026-11-25): two tabs, Position here, Sharing below.
   "position-sharing": <PositionSharingScreen tab="position" />,

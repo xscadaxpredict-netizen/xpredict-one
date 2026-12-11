@@ -40,7 +40,8 @@ class TestPermissions:
         `permissions/0005` withdrew `dms.timer_calculation.delete` with the Timer
         Calculation feature (merged 2026-11-26), and Items' four came
         (`dms.item.*`, `0028`, 2026-11-27, held by no role), and DMS joining the
-        section tree twenty-seven (`0029`, 2026-11-28). A number
+        section tree twenty-seven (`0029`, 2026-11-28), and Invoices' three
+        (`dms.invoice.*`, `0032`, 2026-11-30). A number
         that drifts is a decision nobody made -- which is exactly what this
         assertion is for, and it did its job: the seven codes were added with a
         comment saying the catalogue had grown and this test was not updated
@@ -49,13 +50,14 @@ class TestPermissions:
         # 122: Services -> Assets' four (`0032`, 2026-12-01).
         # 127: Services -> Requests' five (`0033`, 2026-12-01).
         # 123: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
-        # 128: Services -> Work Orders' five (`0035`, 2026-12-02).
-        # 133: Services -> Service Appointments' five (`0037`, 2026-12-03).
-        # 138: Services -> AMC Plans' five (`0038`, 2026-12-04).
-        # 143: Services -> Scheduled Maintenance's five (`0039`, 2026-12-07).
-        # 147: Masters -> AMC Types' four (`0040`, 2026-12-07).
-        # 152: Services -> Service Reports' five (`0041`, 2026-12-08).
-        assert Permission.objects.count() == 152
+        # 126: Invoices' three (`0035_invoices`).
+        # 131: Services -> Work Orders' five (`0035_services_work_orders`).
+        # 136: Services -> Service Appointments' five (`0037`).
+        # 141: Services -> AMC Plans' five (`0038`).
+        # 146: Services -> Scheduled Maintenance's five (`0039`).
+        # 150: Masters -> AMC Types' four (`0040`).
+        # 155: Services -> Service Reports' five (`0041`, 2026-12-08).
+        assert Permission.objects.count() == 155
 
     def test_split_by_app_as_decided(self):
         """
@@ -70,20 +72,22 @@ class TestPermissions:
         Deactivate and Delete (`0023`), and 52 with Territory Management's four
         (`0024`), 53 with its Delete (`0025`), 57 with the position chart's four
         (`0027`), 56 when `main`'s `0005` took the timer calculation's, 60 with
-        Items' four (`0028`), 87 with the section tree's twenty-seven (`0029`). Each app
+        Items' four (`0028`), 87 with the section tree's twenty-seven (`0029`), 97 with
+        Invoices' three (`0032`). Each app
         is asserted separately so a change to one cannot quietly reach another.
         """
         assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 23
         # 98: Services -> Assets' four (`0032`, 2026-12-01).
         # 103: Services -> Requests' five (`0033`, 2026-12-01).
         # 99: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
-        # 104: Services -> Work Orders' five (`0035`, 2026-12-02).
-        # 109: Services -> Service Appointments' five (`0037`, 2026-12-03).
-        # 114: Services -> AMC Plans' five (`0038`, 2026-12-04).
-        # 119: Services -> Scheduled Maintenance's five (`0039`, 2026-12-07).
-        # 123: Masters -> AMC Types' four (`0040`, 2026-12-07).
-        # 128: Services -> Service Reports' five (`0041`, 2026-12-08).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 128
+        # 102: Invoices' three (`0035_invoices`).
+        # 107: Services -> Work Orders' five (`0035_services_work_orders`).
+        # 112: Services -> Service Appointments' five (`0037`).
+        # 117: Services -> AMC Plans' five (`0038`).
+        # 122: Services -> Scheduled Maintenance's five (`0039`).
+        # 126: Masters -> AMC Types' four (`0040`).
+        # 131: Services -> Service Reports' five (`0041`, 2026-12-08).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 131
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):

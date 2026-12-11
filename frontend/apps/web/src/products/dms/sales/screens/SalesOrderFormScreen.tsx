@@ -23,7 +23,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useAccess } from "../../../../shell/access";
+import { accessFor } from "../../../../shell/access";
 import type {
   AmcType,
   Customer,
@@ -117,14 +117,24 @@ const NEW_FIELDS: Fields = {
   reference_no: "",
 };
 
-export function SalesOrderFormScreen() {
+export function SalesOrderFormScreen({
+  ordersPath: customOrdersPath,
+}: {
+  ordersPath?: string;
+} = {}) {
   const { membership } = useShellContext();
   const { orderId } = useParams<{ orderId: string }>();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const ordersPath = `/${membership.org_slug}/dms/sales/orders`;
-  // Back where the person came from; the Sales Orders list when nothing says.
-  const back = search.get("back") ? safeBack(search.get("back"), membership.org_slug) : ordersPath;
+  const ordersPath = customOrdersPath ?? `/${membership.org_slug}/dms/sales/orders`;
+  const rawBack = search.get("back");
+  const back = customOrdersPath
+    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
+      ? rawBack
+      : ordersPath
+    : rawBack
+      ? safeBack(rawBack, membership.org_slug)
+      : ordersPath;
   const { data: order, isPending, isError } = useSalesOrder(orderId);
 
   if (!orderId) {
@@ -170,7 +180,8 @@ function OrderForm({
   const creating = order === undefined;
   /** A direct order: made with no quote (and so no enquiry). */
   const direct = creating || order.quotation_id === null;
-  const access = useAccess();
+  const { membership } = useShellContext();
+  const access = accessFor(membership, "dms");
   const save = useUpdateSalesOrder();
   const create = useCreateSalesOrder();
   const saving = save.isPending || create.isPending;
@@ -206,7 +217,6 @@ function OrderForm({
   const [madeCustomerId, setMadeCustomerId] = useState<string | null>(null);
 
   // A NEW order's "From" starts from the dealer profile, as a new quote's does.
-  const { membership } = useShellContext();
   const { data: dealerProfile } = useDealerProfile();
   useEffect(() => {
     if (!creating || !dealerProfile) return;

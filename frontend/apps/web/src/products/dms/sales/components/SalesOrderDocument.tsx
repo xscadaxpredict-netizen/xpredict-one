@@ -36,8 +36,9 @@ export function SalesOrderDocument({ order, onClose }: SalesOrderDocumentProps) 
       className={styles.dialog}
       onClose={onClose}
       aria-label={order ? `Sales order ${order.order_no}` : "Sales order"}
+      data-print-document={order ? "" : undefined}
     >
-      <div className={styles.toolbar}>
+      <div className={styles.toolbar} data-print-hide>
         <button type="button" className={styles.primary} onClick={() => window.print()}>
           Print / Save as PDF
         </button>

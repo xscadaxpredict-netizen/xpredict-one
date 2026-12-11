@@ -1,0 +1,237 @@
+export type VendorStatus = "ACTIVE" | "INACTIVE";
+export type PurchaseOrderStatus = "DRAFT" | "SENT" | "CANCELLED";
+export type DeliveryType = "ORGANIZATION" | "CUSTOMER";
+
+export interface VendorContact {
+  id?: string;
+  salutation: string;
+  first_name: string;
+  last_name: string;
+  name?: string;
+  email: string;
+  work_phone: string;
+  mobile: string;
+  phone?: string;
+  designation: string;
+  department: string;
+  is_primary?: boolean | null;
+}
+
+export interface VendorPurchaseOrderSummary {
+  id: string;
+  po_no: string;
+  po_date: string;
+  expected_delivery_date: string | null;
+  status: PurchaseOrderStatus;
+  total_amount: string;
+}
+
+export interface Vendor {
+  id: string;
+  name: string;
+  company_name: string;
+  salutation: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  work_phone: string;
+  mobile: string;
+  website: string;
+  gst_treatment: string;
+  gstin: string;
+  pan: string;
+  source_of_supply: string;
+  payment_terms: string;
+  billing_attention: string;
+  billing_street1: string;
+  billing_street2: string;
+  billing_city: string;
+  billing_state: string;
+  billing_zip_code: string;
+  billing_country: string;
+  billing_phone: string;
+  billing_address: string;
+  shipping_attention: string;
+  shipping_street1: string;
+  shipping_street2: string;
+  shipping_city: string;
+  shipping_state: string;
+  shipping_zip_code: string;
+  shipping_country: string;
+  shipping_phone: string;
+  shipping_address: string;
+  bank_name: string;
+  bank_account_name: string;
+  bank_account_no: string;
+  bank_ifsc: string;
+  notes: string;
+  status: VendorStatus;
+  contacts: VendorContact[];
+  purchase_orders?: VendorPurchaseOrderSummary[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VendorWritePayload {
+  name: string;
+  company_name?: string;
+  salutation?: string;
+  first_name?: string;
+  last_name?: string;
+  email?: string;
+  work_phone?: string;
+  mobile?: string;
+  website?: string;
+  gst_treatment?: string;
+  gstin?: string;
+  pan?: string;
+  source_of_supply?: string;
+  payment_terms?: string;
+  billing_attention?: string;
+  billing_street1?: string;
+  billing_street2?: string;
+  billing_city?: string;
+  billing_state?: string;
+  billing_zip_code?: string;
+  billing_country?: string;
+  billing_phone?: string;
+  shipping_attention?: string;
+  shipping_street1?: string;
+  shipping_street2?: string;
+  shipping_city?: string;
+  shipping_state?: string;
+  shipping_zip_code?: string;
+  shipping_country?: string;
+  shipping_phone?: string;
+  bank_name?: string;
+  bank_account_name?: string;
+  bank_account_no?: string;
+  bank_ifsc?: string;
+  notes?: string;
+  status?: VendorStatus;
+  contacts?: VendorContact[];
+}
+
+export interface PurchaseOrderItem {
+  id: string;
+  product_id: string | null;
+  item_name: string;
+  description: string;
+  hsn_code: string;
+  unit: string;
+  quantity: number;
+  rate: string;
+  discount_pct: string;
+  gst_rate: string;
+  taxable_amount: string;
+  gst_amount: string;
+  total_amount: string;
+  sort_order: number;
+}
+
+export interface PurchaseOrderHistoryItem {
+  id: string;
+  action: string;
+  from_status: string;
+  to_status: string;
+  actor_user_id: string | null;
+  actor_name: string;
+  reason: string;
+  created_at: string;
+}
+
+export interface PurchaseOrder {
+  id: string;
+  po_no: string;
+  vendor_id: string;
+  sales_order_id: string | null;
+  sales_order_no: string;
+  delivery_customer_id: string | null;
+  status: PurchaseOrderStatus;
+  po_date: string;
+  expected_delivery_date: string | null;
+  reference_no: string;
+  payment_terms: string;
+  shipment_preference: string;
+  delivery_type: DeliveryType;
+  from_company_name: string;
+  from_address: string;
+  from_phone: string;
+  from_email: string;
+  from_state: string;
+  from_gst: string;
+  from_pan: string;
+  vendor_name: string;
+  contact_person: string;
+  phone: string;
+  email: string;
+  vendor_gst: string;
+  vendor_pan: string;
+  source_of_supply: string;
+  vendor_billing_address: string;
+  delivery_name: string;
+  delivery_address: string;
+  delivery_phone: string;
+  tax_mode: "INTRA" | "INTER";
+  subtotal: string;
+  cgst_total: string;
+  sgst_total: string;
+  igst_total: string;
+  round_off: string;
+  total_amount: string;
+  terms_and_conditions: string;
+  notes: string;
+  cancel_reason: string;
+  sent_at: string | null;
+  cancelled_at: string | null;
+  items: PurchaseOrderItem[];
+  history: PurchaseOrderHistoryItem[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PurchaseOrderItemWrite {
+  product_id?: string | null;
+  item_name: string;
+  description?: string;
+  hsn_code?: string;
+  unit?: string;
+  quantity: number;
+  rate: string;
+  discount_pct?: string;
+  gst_rate?: string;
+}
+
+export interface PurchaseOrderWritePayload {
+  vendor_id?: string | null;
+  vendor_name?: string;
+  contact_person?: string;
+  phone?: string;
+  email?: string;
+  vendor_gst?: string;
+  vendor_pan?: string;
+  vendor_billing_address?: string;
+  sales_order_id?: string | null;
+  delivery_customer_id?: string | null;
+  po_date?: string | null;
+  expected_delivery_date?: string | null;
+  reference_no?: string;
+  payment_terms?: string;
+  shipment_preference?: string;
+  delivery_type?: DeliveryType;
+  from_company_name?: string;
+  from_address?: string;
+  from_phone?: string;
+  from_email?: string;
+  from_state?: string;
+  from_gst?: string;
+  from_pan?: string;
+  source_of_supply?: string;
+  delivery_name?: string;
+  delivery_address?: string;
+  delivery_phone?: string;
+  terms_and_conditions?: string;
+  notes?: string;
+  send_now?: boolean;
+  items: PurchaseOrderItemWrite[];
+}

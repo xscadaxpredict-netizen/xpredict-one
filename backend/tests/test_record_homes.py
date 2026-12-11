@@ -48,7 +48,6 @@ from core.api import home_for
 from core.organizations.models import TerritoryKind
 from core.organizations.services import add_territory
 from core.permissions.models import AppCode
-from products.dms.ecommerce.models import EcommerceOrder, EcommerceOrderItem
 from products.dms.homes import DEALERSHIP_RECORD
 from products.dms.sales import services
 from products.dms.sales.models import (
@@ -144,6 +143,9 @@ class TestEveryRecordTypeDeclaresItsHome:
             "Enquiry",
             "Customer",
             # A contact person follows its customer since 2026-12-01 (`home_follows`).
+            # A standalone invoice or payment is filed where its maker files.
+            "Invoice",
+            "PaymentReceived",
             # An asset (one installed machine) is filed like a company (2026-12-01).
             "Asset",
             # A service request, filed like an asset (2026-12-01).
@@ -163,6 +165,9 @@ class TestEveryRecordTypeDeclaresItsHome:
             "TechnoCommercialDocument",
             "AgentPayout",
             "ECDosingCalculation",
+            # Purchase (Nishanth, 2026-12-09): a vendor and a purchase order.
+            "Vendor",
+            "PurchaseOrder",
         }
 
 
@@ -454,9 +459,6 @@ class TestThroughTheApi:
         t, client, base = self.setup()
         with territory_scope(None), people_scope(None):
             site = make_site(t.delhi_east.pk)
-            product = ProductCatalog.objects.create(
-                territory_id=t.delhi_east.pk, name="Filter", base_price=10
-            )
         site_id = str(site.pk)
 
         made = {
@@ -487,11 +489,6 @@ class TestThroughTheApi:
                 {"site_id": site_id, "description": "Leak"},
                 format="json",
             ),
-            "store order": client.post(
-                f"{base}/ecommerce/orders/",
-                {"site_id": site_id, "items": [{"product_id": str(product.pk), "quantity": 2}]},
-                format="json",
-            ),
             # ("timer calculation" went with Timer Calculation: `main`, merged 2026-11-26.)
         }
         failed = {name: r.status_code for name, r in made.items() if r.status_code >= 300}
@@ -503,10 +500,8 @@ class TestThroughTheApi:
             ServiceReport,
             WaterReport,
             Complaint,
-            EcommerceOrder,
         ):
             assert self.homes(model, site=site) == {t.delhi_east.pk}, model.__name__
-        assert self.homes(EcommerceOrderItem, order__site=site) == {t.delhi_east.pk}
 
     def test_an_item_is_filed_where_it_is_made(self, tenant_db):
         """

@@ -148,9 +148,9 @@ class TestATerritoryWithoutACode:
         assert caught.value.code == "territory_code_missing"
         assert "Pune Branch" in caught.value.message
 
-    def test_the_organisation_starts_with_ho(self, tenant):
+    def test_the_organisation_starts_with_hof(self, tenant):
         top = Territory.objects.root_for(tenant, AppCode.DMS)
 
-        assert top.code == "HO"
-        assert services._generate_enquiry_number(top.pk) == f"ENQ/HO/{FY}/0001"
+        assert top.code == "HOF"
+        assert services._generate_enquiry_number(top.pk) == f"ENQ/HOF/{FY}/0001"
 

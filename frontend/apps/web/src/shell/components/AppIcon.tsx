@@ -41,13 +41,16 @@ export function AppIcon({ app, size = 26 }: AppIconProps) {
 
 function glyph(app: AppKey) {
   switch (app) {
-    // A car: dealership management, drawn as the thing being sold.
+    // Dealer network hub: connected HQ and dealer nodes.
     case "dms":
       return (
         <>
-          <path d="M4 13.5 5.7 8.6A2.2 2.2 0 0 1 7.8 7h8.4a2.2 2.2 0 0 1 2.1 1.6L20 13.5" />
-          <path d="M3.5 13.5h17V17a1 1 0 0 1-1 1h-1.6a1 1 0 0 1-1-1v-.6H7.1v.6a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1z" />
-          <path d="M7 15.6h.01M17 15.6h.01" />
+          <circle cx="12" cy="6" r="2.5" />
+          <circle cx="5.5" cy="18" r="2.5" />
+          <circle cx="18.5" cy="18" r="2.5" />
+          <path d="M10.4 8 7 15.8" />
+          <path d="M13.6 8 17 15.8" />
+          <path d="M8 18h8" />
         </>
       );
 
@@ -68,6 +71,40 @@ function glyph(app: AppKey) {
         <>
           <path d="M5.4 8h13.2l-1 11.2a1 1 0 0 1-1 .9H7.4a1 1 0 0 1-1-.9z" />
           <path d="M9.2 8V6.2a2.8 2.8 0 0 1 5.6 0V8" />
+        </>
+      );
+
+    // A ledger / invoice sheet: accounts & billing.
+    case "accounts":
+      return (
+        <>
+          <path d="M6 3.5h12a1.5 1.5 0 0 1 1.5 1.5v15.5l-2.5-1.6-2.5 1.6-2.5-1.6-2.5 1.6-2.5-1.6L4.5 20.5V5A1.5 1.5 0 0 1 6 3.5Z" />
+          <path d="M8.5 8.5h7" />
+          <path d="M8.5 12h7" />
+          <path d="M8.5 15.5h4.2" />
+        </>
+      );
+
+    // A 3D package cube: stock, warehouses & fulfillment.
+    case "inventory":
+      return (
+        <>
+          <path d="M12 3.2 19.5 7.4v9.2L12 20.8l-7.5-4.2V7.4z" />
+          <path d="M4.5 7.4 12 11.6l7.5-4.2" />
+          <path d="M12 11.6v9.2" />
+          <path d="M8.3 5.3 15.8 9.5" />
+        </>
+      );
+
+    // A clipboard with order lines: vendors & purchasing.
+    case "procurement":
+      return (
+        <>
+          <rect x="5" y="4.8" width="14" height="15.7" rx="1.8" />
+          <path d="M9 4.8V3.8a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1" />
+          <path d="M8.5 10.2h7" />
+          <path d="M8.5 14h7" />
+          <path d="M8.5 17.5h4" />
         </>
       );
 

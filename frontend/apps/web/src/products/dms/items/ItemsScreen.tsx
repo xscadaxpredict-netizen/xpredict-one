@@ -23,7 +23,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../shell/context";
-import { useAccess } from "../../../shell/access";
+import { accessFor } from "../../../shell/access";
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import type { Item } from "./api/items";
 import { useItems, useSetItemActive } from "./hooks/useItems";
@@ -80,9 +80,13 @@ function keeps(item: Item, filter: Filter): boolean {
   return true;
 }
 
-export function ItemsScreen() {
+export function ItemsScreen({
+  basePath: customBasePath,
+}: {
+  basePath?: string;
+} = {}) {
   const { membership } = useShellContext();
-  const access = useAccess();
+  const access = accessFor(membership, "dms");
   const canCreate = access.can("dms.item.create");
   const canUpdate = access.can("dms.item.update");
   const canDeactivate = access.can("dms.item.deactivate");
@@ -97,8 +101,15 @@ export function ItemsScreen() {
   const { itemId } = useParams<{ itemId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const basePath = `/${membership.org_slug}/dms/items`;
-  const openForm = (id?: string) =>
+  const basePath = customBasePath ?? `/${membership.org_slug}/dms/items`;
+  const openForm = (id?: string) => {
+    if (customBasePath) {
+      const formUrl = id
+        ? `${basePath}/${id}/edit?back=${encodeURIComponent(pathname)}`
+        : `${basePath}/new?back=${encodeURIComponent(pathname)}`;
+      void navigate(formUrl);
+      return;
+    }
     void navigate(
       itemFormPath({
         orgSlug: membership.org_slug,
@@ -106,6 +117,7 @@ export function ItemsScreen() {
         back: pathname,
       }),
     );
+  };
 
   /*
    * `shown` is the LIST's view (filter, search); `selected` is what the URL

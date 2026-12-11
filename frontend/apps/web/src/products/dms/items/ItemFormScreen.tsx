@@ -15,13 +15,22 @@ import { useItems } from "./hooks/useItems";
 import { ItemForm } from "./ItemForm";
 import { itemBack } from "./itemFormPath";
 
-export function ItemFormScreen() {
+export function ItemFormScreen({
+  basePath: customBasePath,
+}: {
+  basePath?: string;
+} = {}) {
   const { membership } = useShellContext();
   const { itemId } = useParams<{ itemId: string }>();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const back = itemBack(search.get("back"), membership.org_slug);
-  const list = `/${membership.org_slug}/dms/items`;
+  const list = customBasePath ?? `/${membership.org_slug}/dms/items`;
+  const rawBack = search.get("back");
+  const back = customBasePath
+    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
+      ? rawBack
+      : list
+    : itemBack(rawBack, membership.org_slug);
   const { data: items, isPending } = useItems();
   const existing = itemId
     ? items?.find((item) => item.id === itemId)

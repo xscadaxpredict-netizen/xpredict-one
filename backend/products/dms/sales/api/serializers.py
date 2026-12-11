@@ -10,18 +10,30 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from core.organizations.identifiers import is_valid_gstin
 from products.dms.owners import owner_of
 
-from .. import services
+from .. import selectors, services
 from ..models import (
     ADDRESS_PARTS,
     LIVE_ORDER_STATUSES,
     QUOTE_ZONE,
+    WON_ORDER_STATUSES,
     BankAccount,
     Contact,
     Customer,
+    DepositKind,
     Enquiry,
     Followup,
+    Invoice,
+    InvoiceItem,
+    InvoiceStatus,
+    Package,
+    PackageItem,
+    PaymentAllocation,
+    PaymentAttachment,
+    PaymentMode,
+    PaymentReceived,
     PaymentTerms,
     ProductCatalog,
     Quotation,
@@ -41,6 +53,18 @@ def _order_summary(orders) -> dict | None:
     if order is None:
         return None
     return {"id": str(order.id), "order_no": order.order_no, "status": order.status}
+
+def validated_gstin(value: str) -> str:
+    """A GSTIN in capitals, shape and check digit checked; blank stays blank."""
+    if not value or not value.strip():
+        return ""
+    gstin = value.strip().upper()
+    if not is_valid_gstin(gstin):
+        raise serializers.ValidationError(
+            "That is not a valid GSTIN. Check it against the registration certificate."
+        )
+    return gstin
+
 
 # ---- Read Serializers (Outgoing) --------------------------------------------
 
@@ -229,6 +253,9 @@ class CustomerWriteSerializer(serializers.Serializer):
     billing_address = AddressBlockSerializer(required=False)
     shipping_address = AddressBlockSerializer(required=False)
     contact_persons = ContactPersonWriteSerializer(many=True, required=False)
+
+    def validate_gstin(self, value: str) -> str:
+        return validated_gstin(value)
 
     def validate(self, attrs: dict) -> dict:
         for kind in ("billing", "shipping"):
@@ -457,7 +484,9 @@ class EnquiryReadSerializer(serializers.ModelSerializer):
 
     def get_oc_number(self, obj: Enquiry) -> str | None:
         # The confirmed sales order's number (2026-11-28); None until won.
-        order = next((o for o in obj.sales_orders.all() if o.status == "CONFIRMED"), None)
+        order = next(
+            (o for o in obj.sales_orders.all() if o.status in WON_ORDER_STATUSES), None
+        )
         return order.order_no if order else None
 
     def get_sales_order(self, obj: Enquiry) -> dict | None:
@@ -910,6 +939,11 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
     # WHO SELLS: the seller's details as its quote printed them (the quote's
     # "from" snapshot), so the order document matches the quote.
     from_details = serializers.SerializerMethodField()
+    # Its draft or issued invoice (one per order, 2026-11-30), for Create Invoice.
+    invoice = serializers.SerializerMethodField()
+    packing_status = serializers.SerializerMethodField()
+    # Whose order it is: New Invoice keeps these companies to their orders (2026-12-01).
+    company_id = serializers.UUIDField(source="enquiry.customer_id", read_only=True)
 
     class Meta:
         model = SalesOrder
@@ -919,6 +953,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "type",
             "status",
             "enquiry_id",
+            "company_id",
             "enquiry_no",
             "customer_id",
             "quotation_id",
@@ -959,6 +994,8 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "confirmed_at",
             "voided_at",
             "void_reason",
+            "invoice",
+            "packing_status",
             "created_at",
             "updated_at",
             "owner",
@@ -968,6 +1005,15 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
 
     def get_amount(self, obj: SalesOrder) -> float:
         return obj.amount
+
+    def get_invoice(self, obj: SalesOrder) -> dict | None:
+        invoice = next((i for i in obj.invoices.all() if i.status != InvoiceStatus.VOID), None)
+        if invoice is None:
+            return None
+        return {"id": str(invoice.id), "invoice_no": invoice.invoice_no, "status": invoice.status}
+
+    def get_packing_status(self, obj: SalesOrder) -> str:
+        return selectors.packing_status_for_order(obj)
 
     def get_from_details(self, obj: SalesOrder) -> dict:
         # The order's own "From" (2026-12-02) once it has one.
@@ -1063,8 +1109,428 @@ class SalesOrderConfirmSerializer(serializers.Serializer):
     site_id = serializers.UUIDField(required=False, allow_null=True, default=None)
 
 
+# ---- Invoices (2026-11-30) ---------------------------------------------------
+
+
+class InvoiceItemReadSerializer(serializers.ModelSerializer):
+    hsn = serializers.CharField(source="hsn_code")
+
+    class Meta:
+        model = InvoiceItem
+        fields = [
+            "id",
+            "product_id",
+            "description",
+            "hsn",
+            "unit",
+            "quantity",
+            "base_price",
+            "margin",
+            "rate",
+            "gst_rate",
+            "taxable_amount",
+            "cgst_amount",
+            "sgst_amount",
+            "igst_amount",
+            "total_amount",
+        ]
+        read_only_fields = fields
+
+
+class InvoiceReadSerializer(serializers.ModelSerializer):
+    """
+    An invoice as Sales -> Invoices, the review page and the printed Tax
+    Invoice need it. THE SAME SHAPE FOR THE UNSAVED PREVIEW: pass its lines as
+    `context["items"]` (an unsaved invoice has no related rows). Money goes out
+    as strings with two decimals (DRF's Decimal), never floats: paise survive.
+    """
+
+    items = serializers.SerializerMethodField()
+    order_no = serializers.SerializerMethodField()
+    order_status = serializers.SerializerMethodField()
+    enquiry_no = serializers.SerializerMethodField()
+    bank = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Invoice
+        fields = [
+            "id",
+            "invoice_no",
+            "status",
+            "sales_order_id",
+            "order_no",
+            "order_status",
+            "enquiry_id",
+            "enquiry_no",
+            "company_id",
+            "contact_id",
+            "invoice_date",
+            "tin",
+            "po_number",
+            "seller_name",
+            "seller_gstin",
+            "seller_pan",
+            "seller_address",
+            "seller_state",
+            "seller_state_code",
+            "seller_phone",
+            "seller_email",
+            "buyer_name",
+            "buyer_gstin",
+            "buyer_pan",
+            "contact_person",
+            "phone",
+            "email",
+            "billing_address",
+            "shipping_address",
+            "place_of_supply",
+            "place_of_supply_code",
+            "tax_mode",
+            "subtotal",
+            "cgst",
+            "sgst",
+            "igst",
+            "round_off",
+            "total",
+            "amount_paid",
+            "balance_due",
+            "bank_account_id",
+            "bank",
+            "terms",
+            "notes",
+            "items",
+            "issued_at",
+            "voided_at",
+            "void_reason",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_items(self, obj: Invoice) -> list:
+        items = self.context.get("items")
+        if items is None:
+            items = obj.items.all()
+        return InvoiceItemReadSerializer(items, many=True).data
+
+    def get_order_no(self, obj: Invoice) -> str | None:
+        return obj.sales_order.order_no if obj.sales_order_id else None
+
+    def get_order_status(self, obj: Invoice) -> str | None:
+        return obj.sales_order.status if obj.sales_order_id else None
+
+    def get_enquiry_no(self, obj: Invoice) -> str | None:
+        return obj.enquiry.enquiry_no if obj.enquiry_id else None
+
+    def get_bank(self, obj: Invoice) -> dict | None:
+        bank = obj.bank_account
+        if bank is None:
+            return None
+        return {
+            "bank_name": bank.bank_name,
+            "account_no": bank.account_no,
+            "ifsc_code": bank.ifsc_code,
+            "branch_name": bank.branch_name,
+        }
+
+
+class InvoiceLineSerializer(serializers.Serializer):
+    """A standalone invoice's line, typed or picked from Items."""
+
+    product_id = serializers.UUIDField(required=False, allow_null=True)
+    description = serializers.CharField(max_length=500, allow_blank=True)
+    hsn = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+    unit = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+    quantity = serializers.IntegerField(min_value=1)
+    base_price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=0)
+    margin = serializers.DecimalField(
+        max_digits=5, decimal_places=2, min_value=0, required=False, default=0
+    )
+    gst_rate = serializers.DecimalField(
+        max_digits=5, decimal_places=2, min_value=0, max_value=100, default=18
+    )
+
+
+class InvoiceToDetailsSerializer(serializers.Serializer):
+    """The customer as typed on a standalone invoice's form (To: Company / Contact)."""
+
+    buyer_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    contact_person = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    billing_address = serializers.CharField(required=False, allow_blank=True)
+    shipping_address = serializers.CharField(required=False, allow_blank=True)
+
+
+class InvoiceChoicesSerializer(serializers.Serializer):
+    """
+    What the review page sends, to PREVIEW (nothing saved) and to CREATE
+    (2026-11-30). Either `order_id` (from a confirmed sales order: its customer
+    and lines come with it) or, standalone, `lines` with the customer in
+    `to_details` -- a company and/or contact picked to fill it in, or neither
+    (the owner, 2026-12-01). The rest are the invoice's own details, plus a
+    GSTIN that was missing.
+    """
+
+    order_id = serializers.UUIDField(required=False, allow_null=True)
+    company_id = serializers.UUIDField(required=False, allow_null=True)
+    contact_id = serializers.UUIDField(required=False, allow_null=True)
+    lines = InvoiceLineSerializer(many=True, required=False)
+    to_details = InvoiceToDetailsSerializer(required=False)
+    # Ship To for this invoice only (2026-12-01); left out: the order's / company's.
+    shipping_address = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default=None
+    )
+
+    invoice_date = serializers.DateField(required=False, allow_null=True)
+    tin = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
+    po_number = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
+    place_of_supply = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    bank_account_id = serializers.UUIDField(required=False, allow_null=True)
+    terms = serializers.CharField(required=False, allow_blank=True, allow_null=True, default=None)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    seller_gstin = serializers.CharField(max_length=15, required=False, allow_blank=True)
+    buyer_gstin = serializers.CharField(max_length=15, required=False, allow_blank=True)
+
+    def validate_seller_gstin(self, value: str) -> str:
+        return validated_gstin(value)
+
+    def validate_buyer_gstin(self, value: str) -> str:
+        return validated_gstin(value)
+
+    def validate(self, attrs: dict) -> dict:
+        from_order = bool(attrs.get("order_id"))
+        if from_order and (attrs.get("company_id") or attrs.get("contact_id")):
+            raise serializers.ValidationError(
+                "An order's invoice takes the order's customer -- do not pick another."
+            )
+        if from_order and attrs.get("to_details"):
+            raise serializers.ValidationError(
+                {"to_details": "An order's invoice takes the order's customer details."}
+            )
+        if from_order and attrs.get("lines"):
+            raise serializers.ValidationError(
+                {"lines": "An order's invoice takes the order's lines. Void and redo the order "
+                 "to change them."}
+            )
+        return attrs
+
+
 class SiteChoiceSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     oc_number = serializers.CharField()
     site_name = serializers.CharField()
     address = serializers.CharField()
+
+
+class PaymentAllocationReadSerializer(serializers.ModelSerializer):
+    invoice_no = serializers.CharField(source="invoice.invoice_no", read_only=True)
+    invoice_date = serializers.DateField(source="invoice.invoice_date", read_only=True)
+    invoice_total = serializers.DecimalField(
+        source="invoice.total", max_digits=14, decimal_places=2, read_only=True
+    )
+    invoice_status = serializers.CharField(source="invoice.status", read_only=True)
+
+    class Meta:
+        model = PaymentAllocation
+        fields = [
+            "id",
+            "invoice_id",
+            "invoice_no",
+            "invoice_date",
+            "invoice_total",
+            "invoice_status",
+            "amount",
+        ]
+        read_only_fields = fields
+
+
+class PaymentAttachmentReadSerializer(serializers.ModelSerializer):
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PaymentAttachment
+        fields = ["id", "file_name", "file_size", "mime_type", "url", "created_at"]
+        read_only_fields = fields
+
+    def get_url(self, obj: PaymentAttachment) -> str:
+        return obj.file.url if obj.file else ""
+
+
+class PaymentReceivedReadSerializer(serializers.ModelSerializer):
+    allocations = PaymentAllocationReadSerializer(many=True, read_only=True)
+    attachments = PaymentAttachmentReadSerializer(many=True, read_only=True)
+    bank = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PaymentReceived
+        fields = [
+            "id",
+            "payment_no",
+            "status",
+            "payment_date",
+            "company_id",
+            "contact_id",
+            "customer_name",
+            "amount",
+            "bank_charges",
+            "mode",
+            "reference_no",
+            "deposit_kind",
+            "bank_account_id",
+            "bank",
+            "notes",
+            "allocations",
+            "attachments",
+            "recorded_at",
+            "voided_at",
+            "void_reason",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_bank(self, obj: PaymentReceived) -> dict | None:
+        bank = obj.bank_account
+        if bank is None:
+            return None
+        return {
+            "bank_name": bank.bank_name,
+            "account_no": bank.account_no,
+            "ifsc_code": bank.ifsc_code,
+            "branch_name": bank.branch_name,
+        }
+
+
+class PaymentAllocationInputSerializer(serializers.Serializer):
+    invoice_id = serializers.UUIDField()
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+
+class RecordPaymentSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+    payment_date = serializers.DateField(required=False, allow_null=True)
+    mode = serializers.ChoiceField(choices=PaymentMode.choices, default=PaymentMode.BANK_TRANSFER)
+    reference_no = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=""
+    )
+    deposit_kind = serializers.ChoiceField(choices=DepositKind.choices, default=DepositKind.BANK)
+    bank_account_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    bank_charges = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False, default=0
+    )
+    company_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    contact_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    allocations = PaymentAllocationInputSerializer(many=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class PackableOrderLineSerializer(serializers.Serializer):
+    order_item_id = serializers.UUIDField(source="id")
+    description = serializers.CharField()
+    hsn_code = serializers.CharField()
+    unit = serializers.CharField()
+    ordered_qty = serializers.IntegerField(source="quantity")
+    packed_qty = serializers.SerializerMethodField()
+    remaining_qty = serializers.SerializerMethodField()
+
+    def _packed(self, obj: SalesOrderItem) -> int:
+        packed_map = self.context.get("packed_map", {})
+        return packed_map.get(obj.id, 0)
+
+    def get_packed_qty(self, obj: SalesOrderItem) -> int:
+        return self._packed(obj)
+
+    def get_remaining_qty(self, obj: SalesOrderItem) -> int:
+        return max(0, obj.quantity - self._packed(obj))
+
+
+class PackableOrderSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    order_no = serializers.CharField()
+    order_date = serializers.DateField()
+    status = serializers.CharField()
+    customer_id = serializers.SerializerMethodField()
+    customer_name = serializers.CharField()
+    contact_person = serializers.CharField()
+    phone = serializers.CharField()
+    shipping_address = serializers.CharField()
+    billing_address = serializers.CharField()
+    lines = serializers.SerializerMethodField()
+
+    def get_customer_id(self, obj: SalesOrder) -> str | None:
+        cid = obj.customer_id or (obj.enquiry.customer_id if obj.enquiry_id else None)
+        return str(cid) if cid else None
+
+    def get_lines(self, obj: SalesOrder) -> list[dict]:
+        packed_map = selectors.packed_quantities_for_order(obj.id)
+        return PackableOrderLineSerializer(
+            obj.items.all(), many=True, context={"packed_map": packed_map}
+        ).data
+
+
+class PackageItemReadSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PackageItem
+        fields = ["id", "order_item_id", "description", "hsn_code", "unit", "quantity"]
+        read_only_fields = fields
+
+
+class PackageReadSerializer(serializers.ModelSerializer):
+    order_no = serializers.CharField(source="sales_order.order_no", read_only=True)
+    order_date = serializers.DateField(source="sales_order.order_date", read_only=True)
+    customer_name = serializers.CharField(source="customer.name", read_only=True)
+    contact_person = serializers.CharField(source="sales_order.contact_person", read_only=True)
+    phone = serializers.CharField(source="sales_order.phone", read_only=True)
+    from_company_name = serializers.CharField(
+        source="sales_order.from_company_name", read_only=True
+    )
+    from_address = serializers.CharField(source="sales_order.from_address", read_only=True)
+    from_phone = serializers.CharField(source="sales_order.from_phone", read_only=True)
+    items = PackageItemReadSerializer(many=True, read_only=True)
+    total_quantity = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Package
+        fields = [
+            "id",
+            "package_no",
+            "status",
+            "sales_order_id",
+            "order_no",
+            "order_date",
+            "customer_id",
+            "customer_name",
+            "contact_person",
+            "phone",
+            "from_company_name",
+            "from_address",
+            "from_phone",
+            "package_date",
+            "shipping_address",
+            "notes",
+            "items",
+            "total_quantity",
+            "packed_at",
+            "voided_at",
+            "void_reason",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_total_quantity(self, obj: Package) -> int:
+        return sum(item.quantity for item in obj.items.all())
+
+
+class PackageLineInputSerializer(serializers.Serializer):
+    order_item_id = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1)
+
+
+class CreatePackageSerializer(serializers.Serializer):
+    order_id = serializers.UUIDField()
+    package_date = serializers.DateField(required=False, allow_null=True)
+    shipping_address = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    lines = PackageLineInputSerializer(many=True)

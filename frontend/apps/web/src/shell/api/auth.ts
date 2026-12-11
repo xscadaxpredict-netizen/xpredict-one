@@ -18,7 +18,14 @@ import { ApiError, type Problem, request } from "@xpredict/api-client";
  * like an app (C71), and the frontend draws it as a settings area reached from
  * the topbar, not a launcher tile (C78).
  */
-export type AppKey = "dms" | "crm" | "ecommerce" | "admin";
+export type AppKey =
+  | "dms"
+  | "crm"
+  | "ecommerce"
+  | "accounts"
+  | "inventory"
+  | "procurement"
+  | "admin";
 
 /**
  * Whether one app is available, and why not when it is not.

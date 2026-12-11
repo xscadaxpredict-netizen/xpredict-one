@@ -94,6 +94,13 @@ class ECDosingCalculation(TerritoryScopedModel):
         blank=True,
         related_name="ec_calculations",
     )
+    asset = models.ForeignKey(
+        "dms_site_services.Asset",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="ec_calculations",
+    )
     site_name = models.CharField(max_length=255, blank=True, default="")
     title = models.CharField(max_length=255, default="EC Dosing Calculation")
     calculation_mode = models.CharField(max_length=40, default="TIME_FROM_DOSE")
@@ -130,6 +137,13 @@ class FeasibilityReport(BaseModel):
 
     site = models.ForeignKey(
         "dms_sales.ConfirmedSite",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="feasibility_reports",
+    )
+    asset = models.ForeignKey(
+        "dms_site_services.Asset",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

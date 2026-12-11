@@ -23,7 +23,8 @@ import { ArrowLeftIcon } from "lucide-react";
 import { asProblem } from "@xpredict/api-client";
 import { formDialogStyles as dialog, formPageStyles as page } from "@xpredict/ui";
 
-import { useAccess } from "../../../shell/access";
+import { accessFor, useAccess } from "../../../shell/access";
+import { useShellContext } from "../../../shell/context";
 import type { Item, ItemInput, ItemType } from "./api/items";
 import { useCreateItem, useUpdateItem } from "./hooks/useItems";
 import { GST_RATES, UNITS, taxCodeName } from "./itemWords";
@@ -119,7 +120,9 @@ export function ItemForm({
 }) {
   const formId = variant === "dialog" ? "item-form-dialog" : "item-form";
   const access = useAccess();
-  const allowed = access.can(existing ? "dms.item.update" : "dms.item.create");
+  const { membership } = useShellContext();
+  const perm = existing ? "dms.item.update" : "dms.item.create";
+  const allowed = access.can(perm) || accessFor(membership, "dms").can(perm);
   const [values, setValues] = useState<ItemInput>(
     existing ? inputOf(existing) : { ...EMPTY, name: initialName },
   );

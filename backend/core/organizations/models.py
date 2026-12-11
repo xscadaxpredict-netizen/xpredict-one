@@ -178,10 +178,12 @@ class TerritoryManager(AppTreeManager):
     """
 
     def _root_fields(self, app: str) -> dict:
-        # DMS's top starts with the code "HO" (2026-11-26): every number filed
-        # there carries it (ENQ/HO/26-27/0001), so an organisation's first
-        # enquiry is never refused for a missing code. The owner may change it.
-        return {"kind": TerritoryKind.ORGANISATION, "code": "HO" if app == "dms" else None}
+        # DMS's top starts with the code "HOF" (head office; "HO" until
+        # 2026-11-30, when every code became exactly 3 characters for the
+        # invoice number): every number filed there carries it
+        # (ENQ/HOF/26-27/0001), so an organisation's first enquiry is never
+        # refused for a missing code. The owner may change it.
+        return {"kind": TerritoryKind.ORGANISATION, "code": "HOF" if app == "dms" else None}
 
 
 #: THE TOP OF EVERY CHART IS THE OWNER POSITION (the owner, 2026-11-27): made

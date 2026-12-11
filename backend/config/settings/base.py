@@ -71,12 +71,17 @@ TENANT_APPS = [
     "core.events",
     # DMS --- the only unit-aware product (C5).
     "products.dms.sales",
+    "products.dms.purchase",
     "products.dms.site_services",
     "products.dms.tech_support",
-    "products.dms.ecommerce",
     "products.dms.tools",
     # CRM --- organization level, no territories yet (C72 gives it region-level ones).
     "products.crm",
+    # Separate product apps (UI structure skeletons).
+    "products.accounts",
+    "products.inventory",
+    "products.procurement",
+    "products.ecommerce",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + CONTROL_PLANE_APPS + TENANT_APPS

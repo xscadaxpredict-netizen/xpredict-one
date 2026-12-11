@@ -64,6 +64,27 @@ class ItemCodeTakenError(ConflictError):
         super().__init__(message=f"Another item already has the code “{item_code}”.")
 
 
+class InvoiceCodeNotThreeError(ConflictError):
+    """
+    An invoice is being issued at a territory whose code is not exactly three
+    letters or digits (the owner, 2026-11-30). The code is the middle of the
+    invoice number, IN/DLM/2627/0001, and GST caps that at 16 characters; codes
+    saved before the rule may be longer or shorter. Refused, naming the
+    territory, rather than a number GST would not accept.
+    """
+
+    code = "territory_code_not_three"
+
+    def __init__(self, name: str, code: str) -> None:
+        super().__init__(
+            message=(
+                f"“{name}” has the code {code!r}, and an invoice number needs exactly 3 "
+                "letters or digits (IN/DLM/2627/0001 is GST's 16 characters). Change its code "
+                "in DMS settings → Territory Management, then issue again."
+            )
+        )
+
+
 class InvalidStatusMoveError(ConflictError):
     """
     A quote or sales order was asked to move to a status its allowed-moves
@@ -74,3 +95,83 @@ class InvalidStatusMoveError(ConflictError):
 
     def __init__(self, *, document: str, from_label: str, to_label: str) -> None:
         super().__init__(message=f"A {document} that is {from_label} cannot become {to_label}.")
+
+
+class InvoiceHasPaymentsError(ConflictError):
+    """An invoice with payments applied cannot be voided until those payments are voided."""
+
+    code = "invoice_has_payments"
+    message = "This invoice has payments applied. Void its payment(s) first."
+
+
+class PaymentAlreadyVoidError(ConflictError):
+    """Raised when trying to void a payment that is already void."""
+
+    code = "payment_already_void"
+    message = "This payment is already void."
+
+
+class InvoiceNotPayableError(ConflictError):
+    """Raised when trying to allocate a payment to a void or already-paid invoice."""
+
+    code = "invoice_not_payable"
+
+    def __init__(self, invoice_no: str, status_label: str) -> None:
+        super().__init__(
+            message=f"Invoice {invoice_no} is {status_label} and cannot receive payments."
+        )
+
+
+class InvalidPaymentAllocationError(InvalidInputError):
+    """Raised when payment allocations do not match the payment amount or exceed balance due."""
+
+    code = "invalid_payment_allocation"
+
+
+class PaymentCodeNotThreeError(ConflictError):
+    """Raised when numbering a payment at a territory whose code is not 3 chars."""
+
+    code = "territory_code_not_three"
+
+    def __init__(self, name: str, code: str) -> None:
+        super().__init__(
+            message=(
+                f"“{name}” has the code {code!r}, and a payment number needs exactly 3 "
+                "letters or digits (PAY/DLM/2627/0001). Change its code in DMS settings → "
+                "Territory Management, then try again."
+            )
+        )
+
+
+class OrderNotPackableError(ConflictError):
+    """Raised when trying to pack an AMC, draft, or void sales order."""
+
+    code = "order_not_packable"
+
+
+class InvalidPackageQuantityError(InvalidInputError):
+    """Raised when packed quantities are missing, non-positive, or exceed remaining."""
+
+    code = "invalid_package_quantity"
+
+
+class PackageAlreadyVoidError(ConflictError):
+    """Raised when trying to void a package that is already void."""
+
+    code = "package_already_void"
+    message = "This package is already void."
+
+
+class PackageCodeNotThreeError(ConflictError):
+    """Raised when numbering a package at a territory whose code is not 3 chars."""
+
+    code = "territory_code_not_three"
+
+    def __init__(self, name: str, code: str) -> None:
+        super().__init__(
+            message=(
+                f"“{name}” has the code {code!r}, and a package number needs exactly 3 "
+                "letters or digits (PKG/DLM/2627/0001). Change its code in DMS settings → "
+                "Territory Management, then try again."
+            )
+        )

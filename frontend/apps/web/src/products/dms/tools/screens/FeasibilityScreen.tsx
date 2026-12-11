@@ -1,6 +1,5 @@
-﻿import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import {
   FileText,
   Save,
@@ -22,7 +21,9 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@xpredict/ui";
 import { useTools } from "../api/tools";
-import { listSites } from "../../site-services/api/siteServices";
+import { useAssets } from "../../services/assets/hooks/useAssets";
+import { SearchPicker } from "../../sales/components/SearchPicker";
+import { formatAddress } from "../../sales/components/salesWords";
 import { FeasibilityReportsTable } from "../components/FeasibilityReportsTable";
 import type { FeasibilityReport, CalculatedSpecs, AttachmentCategory } from "../api/types";
 import styles from "./FeasibilityScreen.module.css";
@@ -151,14 +152,11 @@ export function FeasibilityScreen() {
 
   const dbTemplates = feasibilityTemplate?.page_templates || {};
 
-  // Load Confirmed Sites from Sales / Site Services
-  const { data: confirmedSites = [] } = useQuery({
-    queryKey: ["confirmed-sites", orgSlug],
-    queryFn: () => listSites(orgSlug || ""),
-    enabled: Boolean(orgSlug),
-  });
+  // Load Assets
+  const { data: assets = [] } = useAssets();
 
-  const [selectedSiteId, setSelectedSiteId] = useState<string>("CUSTOM");
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [assetSearch, setAssetSearch] = useState<string>("");
   // Top View Mode: List / Table of Proposals vs Document Studio
   const [viewMode, setViewMode] = useState<"list" | "preview" | "studio">("list");
 
@@ -243,18 +241,17 @@ export function FeasibilityScreen() {
     return () => { active = false; };
   }, [capacityKld, operatingHours, electrodeMetal, targetDose, supplyVoltage, calculateLive]);
 
-  // Handle Confirmed Site Selection
-  const handleSiteSelect = (siteId: string) => {
-    setSelectedSiteId(siteId);
-    if (siteId === "CUSTOM") return;
-
-    const found = confirmedSites.find((s) => s.id === siteId);
+  // Handle Asset Selection
+  const handleAssetSelect = (assetId: string) => {
+    const found = assets.find((a) => a.id === assetId);
     if (found) {
-      setSiteName(found.site_name || found.customer_name);
-      const loc = [found.address, found.city, found.state].filter(Boolean).join(", ");
-      setSiteLocation(loc || "Peenya Industrial Area, Bengaluru");
-      if (found.installation_date) {
-        setSurveyDate(found.installation_date);
+      setSelectedAssetId(found.id);
+      setAssetSearch(found.name);
+      setSiteName(found.name || found.party_name);
+      const loc = formatAddress(found.address).replace(/\n/g, ", ");
+      setSiteLocation(loc || "");
+      if (found.installed_on) {
+        setSurveyDate(found.installed_on);
       }
     }
   };
@@ -263,7 +260,8 @@ export function FeasibilityScreen() {
   const handleSelectReport = (id: string) => {
     if (id === "NEW") {
       setReportId(null);
-      setSelectedSiteId("CUSTOM");
+      setSelectedAssetId(null);
+      setAssetSearch("");
       const def = feasibilityTemplate?.default_parameters || {};
       setSiteName(def.site_name || "Xpredict Automation Solutions Pvt Ltd");
       setSiteLocation(def.site_location || "Peenya Industrial Area, Bengaluru");
@@ -284,7 +282,7 @@ export function FeasibilityScreen() {
     if (!rep) return;
 
     setReportId(rep.id);
-    setSelectedSiteId(rep.site || "CUSTOM");
+    setSelectedAssetId(rep.asset || "");
     setSiteName(rep.site_name);
     setSiteLocation(rep.site_location);
     if (rep.survey_date) setSurveyDate(rep.survey_date);
@@ -569,7 +567,7 @@ export function FeasibilityScreen() {
     setIsSaving(true);
     try {
       const payload: Partial<FeasibilityReport> = {
-        site: selectedSiteId !== "CUSTOM" ? selectedSiteId : null,
+        asset: selectedAssetId || null,
         site_name: siteName,
         site_location: siteLocation,
         survey_date: surveyDate,
@@ -1156,27 +1154,32 @@ export function FeasibilityScreen() {
           <div className={styles.sidebarCard}>
             <div className={styles.sidebarCardTitle}>
               <MapPin size={14} style={{ color: "var(--color-primary)" }} />
-              <span>Site &amp; Client Details</span>
+              <span>Asset &amp; Client Details</span>
             </div>
             
             <div className={styles.configItem}>
-              <label className={styles.configLabel}>Select Confirmed Site</label>
-              <select
-                className={styles.configSelect}
-                value={selectedSiteId}
-                onChange={(e) => handleSiteSelect(e.target.value)}
-              >
-                <option value="CUSTOM">[ + Custom / Prospective Site ]</option>
-                {confirmedSites.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.site_name || s.customer_name} ({s.city || "Site"})
-                  </option>
-                ))}
-              </select>
+              <label className={styles.configLabel} htmlFor="feas-asset-picker">
+                Select Asset
+              </label>
+              <SearchPicker
+                inputId="feas-asset-picker"
+                items={assets}
+                value={assetSearch}
+                selectedId={selectedAssetId}
+                onType={(text) => {
+                  setAssetSearch(text);
+                  if (!text.trim()) setSelectedAssetId(null);
+                }}
+                onPick={(picked) => handleAssetSelect(picked.id)}
+                meta={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" · ")}
+                searchText={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" ")}
+                noun={{ one: "asset", many: "assets" }}
+                emptyHint="Optional: search an asset, or type details below."
+              />
             </div>
 
             <div className={styles.configItem}>
-              <label className={styles.configLabel}>Site / Client Name</label>
+              <label className={styles.configLabel}>Asset / Client Name</label>
               <input
                 type="text"
                 className={styles.configInput}

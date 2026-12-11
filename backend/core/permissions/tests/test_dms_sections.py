@@ -48,6 +48,10 @@ LINKED = {
     "dms.order.update": ("order", "update"),
     "dms.order.delete": ("order", "delete"),
     "dms.quotation.reject": ("quotation", "reject"),
+    # Invoices (`permissions/0035`).
+    "dms.invoice.view": ("invoice", "view"),
+    "dms.invoice.create": ("invoice", "create"),
+    "dms.invoice.void": ("invoice", "void"),
     # Services -> Assets (`permissions/0032`, 2026-12-01).
     "dms.asset.view": ("asset", "view"),
     "dms.asset.create": ("asset", "create"),
@@ -175,6 +179,7 @@ class TestTheTree:
             ("sub_module", "enquiry", "Enquiries", "sales"),
             ("sub_module", "quotation", "Quotations", "sales"),
             ("sub_module", "order", "Sales Orders", "sales"),
+            ("sub_module", "invoice", "Invoices", "sales"),
             ("sub_module", "techno_commercial", "Techno-Commercial", "sales"),
             ("sub_module", "commission", "Commissions", "sales"),
             ("module", "services", "Services", None),
@@ -285,8 +290,8 @@ class TestWhoHoldsThem:
 
     def test_a_manager_holds_every_sales_permission(self):
         sales = {code for code, (section, _a) in LINKED.items() if section in {
-            "customer", "enquiry", "quotation", "order", "techno_commercial",
-            "commission",
+            "customer", "enquiry", "quotation", "order", "invoice",
+            "techno_commercial", "commission",
         }}
 
         assert sales <= held("dms.manager")

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { VideoIcon, Edit2Icon, Trash2Icon, PlayCircleIcon, DownloadIcon } from "lucide-react";
+import { VideoIcon, PlayCircleIcon } from "lucide-react";
+import { RowMenu } from "@xpredict/ui";
 import type { MachineVideo } from "../api/types";
 import { PreviewModal } from "../../../../shared/components/PreviewModal";
 import styles from "./VideoList.module.css";
@@ -35,12 +36,16 @@ export function VideoList({ videos, onEdit, onDelete }: Props) {
     <div className={styles.grid}>
       {videos.map((video) => (
         <div key={video.id} className={styles.card}>
-          {(onEdit || onDelete) && (
-            <div className={styles.actions}>
-              {onEdit && <button className={styles.iconBtn} onClick={() => onEdit(video)}><Edit2Icon size={14} /></button>}
-              {onDelete && <button className={`${styles.iconBtn} ${styles.iconBtnDanger}`} onClick={() => onDelete(video.id)}><Trash2Icon size={14} /></button>}
-            </div>
-          )}
+          <div className={styles.actions} onClick={(e) => e.stopPropagation()}>
+            <RowMenu
+              label={`More actions for ${video.title}`}
+              items={[
+                { label: "Edit", onSelect: () => onEdit?.(video) },
+                { label: "Download", disabled: !video.file, onSelect: () => handleDownload(video) },
+                { label: "Delete", danger: true, onSelect: () => onDelete?.(video.id) },
+              ]}
+            />
+          </div>
           <div 
             className={styles.videoThumb} 
             onClick={() => setPreviewVideo(video)} 
@@ -68,11 +73,6 @@ export function VideoList({ videos, onEdit, onDelete }: Props) {
           </div>
           <div className={styles.meta}>{video.category} • {video.duration}</div>
           <div className={styles.desc}>{video.description}</div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: 'auto', paddingTop: '1rem' }}>
-            <button type="button" className={styles.btnSecondary} onClick={() => handleDownload(video)} style={{ flex: 1 }}>
-              <DownloadIcon size={15} /> Download
-            </button>
-          </div>
         </div>
       ))}
       <PreviewModal

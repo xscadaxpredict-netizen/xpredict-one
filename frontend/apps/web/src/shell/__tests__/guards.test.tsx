@@ -255,7 +255,7 @@ describe("module privilege", () => {
     expect(within(sidebar).getByRole("link", { name: "Enquiries" })).toBeInTheDocument();
     expect(within(sidebar).queryByRole("button", { name: "Site Services" })).not.toBeInTheDocument();
     expect(
-      within(sidebar).queryByRole("button", { name: "Installation & Tech Support" }),
+      within(sidebar).queryByRole("button", { name: "Tech Support" }),
     ).not.toBeInTheDocument();
   });
 

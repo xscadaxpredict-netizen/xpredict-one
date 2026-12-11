@@ -87,7 +87,7 @@ from core.organizations.exceptions import (
     TerritoryPlacementError,
     TransferToItselfError,
 )
-from core.organizations.identifiers import extract_pan
+from core.organizations.identifiers import extract_pan, is_valid_gstin
 from core.organizations.models import (
     SHAREABLE_SECTIONS,
     ActivationCode,
@@ -128,7 +128,13 @@ from core.permissions.models import (
     RolePermission,
     roles_for_organization,
 )
-from shared.exceptions import AuthorizationError, FieldError, InvalidInputError, not_found
+from shared.exceptions import (
+    AuthorizationError,
+    ConflictError,
+    FieldError,
+    InvalidInputError,
+    not_found,
+)
 
 # WHAT A NEW ORGANIZATION IS SUBSCRIBED TO. DMS only, because DMS is the
 # product being built (C4 commits to CRM and E-commerce; neither exists). It is
@@ -691,6 +697,43 @@ def set_root_code(*, territory: Territory, code: str) -> Territory:
     _assert_territory_code_free(territory.organization, code, excluding=territory.pk)
     territory.code = code
     territory.save(update_fields=["code", "updated_at"])
+    return territory
+
+
+@transaction.atomic
+def set_territory_gstin(*, territory: Territory, gstin: str) -> Territory:
+    """
+    GIVE A TERRITORY ITS GSTIN WHEN AN INVOICE NEEDS ONE (the owner,
+    2026-11-30): issuing a tax invoice at a territory with no GSTIN asks the
+    person issuing for it and saves it here, so the next invoice does not ask
+    again. Any territory, the organisation's box included (`update_territory`
+    refuses the root). Only ever FILLS a blank one -- changing a GSTIN a
+    territory already has stays the territory's Edit, owner only.
+
+    The PAN comes from the GSTIN when the territory has none, as on Edit.
+    """
+    gstin = (gstin or "").strip().upper()
+    if not is_valid_gstin(gstin):
+        raise InvalidInputError(
+            field_errors=[
+                FieldError(
+                    field="seller_gstin",
+                    code="invalid_gstin",
+                    detail="That is not a valid GSTIN. Check it against the registration "
+                    "certificate.",
+                )
+            ]
+        )
+    if territory.gstin and territory.gstin != gstin:
+        raise ConflictError(
+            code="territory_has_gstin",
+            message="This territory already has a GSTIN. Change it in DMS settings → "
+            "Territory Management.",
+        )
+    territory.gstin = gstin
+    if not territory.pan:
+        territory.pan = extract_pan(gstin)
+    territory.save(update_fields=["gstin", "pan", "updated_at"])
     return territory
 
 

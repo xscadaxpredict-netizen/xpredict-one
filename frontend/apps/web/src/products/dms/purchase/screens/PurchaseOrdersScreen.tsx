@@ -1,0 +1,286 @@
+import { useState } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { PlusIcon } from "lucide-react";
+import { asProblem } from "@xpredict/api-client";
+import {
+  ConfirmDialog,
+  ErrorState,
+  ListFilter,
+  RowMenu,
+  TableSkeleton,
+  listPageStyles as listStyles,
+} from "@xpredict/ui";
+
+import { accessFor } from "../../../../shell/access";
+import { useShellContext } from "../../../../shell/context";
+import { usePageSearch } from "../../../../stores/pageSearchStore";
+import { apiErrorMessage } from "../../shared/api/errorMessage";
+import type { PurchaseOrder, PurchaseOrderStatus } from "../api/types";
+import { useDeletePurchaseOrder, usePurchaseOrders } from "../hooks/usePurchase";
+import { POStatusBadge, PurchaseOrderPanel } from "../components/PurchaseOrderPanel";
+import { PurchaseOrderDocument } from "../components/PurchaseOrderDocument";
+import { CancelPODialog, SendPODialog } from "../components/PurchaseOrderDialogs";
+import { longDate, money } from "../components/purchaseWords";
+import styles from "../../sales/screens/Sales.module.css";
+
+type Filter = "all" | PurchaseOrderStatus;
+
+const FILTERS = [
+  { value: "all", label: "All purchase orders" },
+  { value: "DRAFT", label: "Draft" },
+  { value: "SENT", label: "Sent" },
+  { value: "CANCELLED", label: "Cancelled" },
+] as const;
+
+function readFilter(value: string | null): Filter {
+  return FILTERS.find((f) => f.value === value)?.value ?? "all";
+}
+
+export function PurchaseOrdersScreen({
+  basePath: customBasePath,
+}: {
+  basePath?: string;
+} = {}) {
+  const { membership } = useShellContext();
+  const access = accessFor(membership, "dms");
+  const { data: orders, isPending, isError, error, refetch } = usePurchaseOrders();
+  const deletePO = useDeletePurchaseOrder();
+  const query = usePageSearch((state) => state.query);
+  const [search] = useSearchParams();
+  const [filter, setFilter] = useState<Filter>(readFilter(search.get("status")));
+
+  const { poId } = useParams<{ poId: string }>();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const basePath = customBasePath ?? `/${membership.org_slug}/dms/purchase/orders`;
+  const canCreate = access.can("dms.order.create");
+
+  const [viewing, setViewing] = useState<PurchaseOrder | null>(null);
+  const [sending, setSending] = useState<PurchaseOrder | null>(null);
+  const [cancelling, setCancelling] = useState<PurchaseOrder | null>(null);
+  const [notice, setNotice] = useState<{
+    title: string;
+    message: string;
+    onConfirm?: () => void;
+  } | null>(null);
+
+  const shown = orders?.filter(
+    (po) => (filter === "all" || po.status === filter) && matches(po, query),
+  );
+  const selected = poId ? orders?.find((po) => po.id === poId) : undefined;
+
+  const handleDelete = (po: PurchaseOrder) =>
+    setNotice({
+      title: "Delete draft purchase order",
+      message: `Delete draft ${po.po_no}? This cannot be undone.`,
+      onConfirm: () =>
+        deletePO.mutate(po.id, {
+          onSuccess: () => {
+            if (po.id === selected?.id) void navigate(basePath);
+          },
+          onError: (err) =>
+            setNotice({ title: "Not deleted", message: apiErrorMessage(err, "Failed to delete.") }),
+        }),
+    });
+
+  const menu = (po: PurchaseOrder) => (
+    <RowMenu
+      label={`More actions for ${po.po_no}`}
+      items={[
+        { label: "View / Print PO", onSelect: () => setViewing(po) },
+        ...(po.status === "DRAFT"
+          ? [
+              {
+                label: "Edit",
+                disabled: !access.can("dms.order.update"),
+                onSelect: () =>
+                  void navigate(`${basePath}/${po.id}/edit?back=${encodeURIComponent(pathname)}`),
+              },
+              {
+                label: "Mark as Sent",
+                disabled: !access.can("dms.order.confirm"),
+                onSelect: () => setSending(po),
+              },
+              {
+                label: "Delete",
+                danger: true,
+                disabled: !access.can("dms.order.delete"),
+                onSelect: () => handleDelete(po),
+              },
+            ]
+          : []),
+        ...(po.status === "SENT"
+          ? [
+              {
+                label: "Cancel PO",
+                danger: true,
+                disabled: !access.can("dms.order.void"),
+                onSelect: () => setCancelling(po),
+              },
+            ]
+          : []),
+      ]}
+    />
+  );
+
+  return (
+    <div className={listStyles.page}>
+      <div className={listStyles.heading}>
+        <h1 className={listStyles.title}>Purchase Orders</h1>
+      </div>
+
+      <div className={listStyles.toolbar}>
+        <ListFilter id="po-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        {shown && (
+          <span className={listStyles.count} aria-live="polite">
+            {shown.length === 1 ? "1 purchase order" : `${String(shown.length)} purchase orders`}
+          </span>
+        )}
+        <span className={listStyles.spacer} />
+        <button
+          type="button"
+          className={listStyles.primaryButton}
+          aria-disabled={canCreate ? undefined : true}
+          onClick={() => {
+            if (canCreate) void navigate(`${basePath}/new?back=${encodeURIComponent(pathname)}`);
+          }}
+        >
+          <PlusIcon />
+          New Purchase Order
+        </button>
+      </div>
+
+      <div className={listStyles.split} data-detail={selected ? "" : undefined}>
+        <div className={listStyles.listArea}>
+          {isPending && (
+            <TableSkeleton label="purchase orders" columns={[180, 220, 120, 120, 96, 56]} rows={6} />
+          )}
+
+          {isError && (
+            <ErrorState
+              title="Couldn't load purchase orders"
+              code={asProblem(error).code}
+              traceId={asProblem(error).trace_id}
+              onRetry={() => void refetch()}
+            />
+          )}
+
+          {shown && shown.length === 0 && (
+            <div className={listStyles.empty}>
+              <h2>{query ? "No matching purchase orders" : "No purchase orders yet"}</h2>
+              <p>
+                {query
+                  ? `Nothing matched "${query}".`
+                  : "Create a purchase order for a vendor to generate a printable PO."}
+              </p>
+            </div>
+          )}
+
+          {shown && shown.length > 0 && (
+            <div className={listStyles.tableWrap}>
+              <table className={listStyles.table}>
+                <caption className={listStyles.visuallyHidden}>
+                  Every purchase order. Select one to see its details, items and history.
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Purchase Order</th>
+                    <th scope="col">Vendor</th>
+                    <th scope="col" className={styles.numericHead}>
+                      Amount
+                    </th>
+                    <th scope="col">PO Date</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" className={listStyles.actions}>
+                      <span className={listStyles.visuallyHidden}>Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((po) => {
+                    const isOpen = po.id === selected?.id;
+                    return (
+                      <tr
+                        key={po.id}
+                        className={listStyles.row}
+                        data-open={isOpen || undefined}
+                        onClick={() => void navigate(`${basePath}/${po.id}`)}
+                      >
+                        <th scope="row">
+                          <div className={listStyles.stack}>
+                            <Link
+                              to={`${basePath}/${po.id}`}
+                              className={`${listStyles.primary} ${styles.nowrap}`}
+                              aria-current={isOpen ? "page" : undefined}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              {po.po_no}
+                            </Link>
+                            {po.reference_no && (
+                              <span className={`${listStyles.sub} ${styles.nowrap}`}>
+                                Ref: {po.reference_no}
+                              </span>
+                            )}
+                          </div>
+                        </th>
+                        <td>{po.vendor_name}</td>
+                        <td className={styles.numericCell}>
+                          <span className={styles.amount}>{money(po.total_amount)}</span>
+                        </td>
+                        <td className={styles.nowrap}>{longDate(po.po_date)}</td>
+                        <td>
+                          <POStatusBadge status={po.status} />
+                        </td>
+                        <td
+                          className={listStyles.actions}
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {menu(po)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {selected && (
+          <div className={listStyles.panelSlot}>
+            <PurchaseOrderPanel
+              key={selected.id}
+              order={selected}
+              menu={menu(selected)}
+              onClose={() => void navigate(basePath)}
+            />
+          </div>
+        )}
+      </div>
+
+      <PurchaseOrderDocument order={viewing} onClose={() => setViewing(null)} />
+      <SendPODialog order={sending} onClose={() => setSending(null)} />
+      <CancelPODialog order={cancelling} onClose={() => setCancelling(null)} />
+      <ConfirmDialog
+        open={notice !== null}
+        title={notice?.title ?? ""}
+        message={notice?.message ?? ""}
+        intent={notice?.onConfirm ? "danger" : "primary"}
+        confirmLabel={notice?.onConfirm ? "Delete" : "OK"}
+        onConfirm={() => {
+          notice?.onConfirm?.();
+          setNotice(null);
+        }}
+        onCancel={() => setNotice(null)}
+      />
+    </div>
+  );
+}
+
+function matches(po: PurchaseOrder, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  return [po.po_no, po.vendor_name, po.reference_no].some((part) =>
+    part?.toLowerCase().includes(q),
+  );
+}

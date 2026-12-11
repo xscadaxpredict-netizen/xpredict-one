@@ -37,6 +37,7 @@ function order(overrides: Partial<SalesOrder>): SalesOrder {
     type: "STANDARD",
     status: "CONFIRMED",
     enquiry_id: "e1",
+    company_id: "c1",
     enquiry_no: "ENQ/HO/26-27/0001",
     customer_id: "c1",
     quotation_id: "q1",
@@ -76,6 +77,7 @@ function order(overrides: Partial<SalesOrder>): SalesOrder {
     confirmed_at: "2026-11-28T10:00:00Z",
     voided_at: null,
     void_reason: "",
+    invoice: null,
     created_at: "2026-11-28T10:00:00Z",
     updated_at: "2026-11-28T10:00:00Z",
     ...overrides,
@@ -222,7 +224,7 @@ describe("Sales -> Sales Orders", () => {
 
     expect(await menuOf("OC/HO/26-27/0002")).toEqual(["View document", "Edit", "Confirm", "Delete"]);
     escape();
-    expect(await menuOf("OC/HO/26-27/0001")).toEqual(["View document", "Void"]);
+    expect(await menuOf("OC/HO/26-27/0001")).toEqual(["View document", "Create invoice", "Void"]);
     escape();
     expect(await menuOf("OC/HO/26-27/0003")).toEqual(["View document"]);
   });

@@ -111,6 +111,7 @@ WHOLE_DMS = [
         sub("enquiry"),
         sub("quotation"),
         sub("order"),
+        sub("invoice"),
         sub("techno_commercial"),
         sub("commission"),
     ),
@@ -289,16 +290,15 @@ class TestTheOwner:
         # 56: Timer Calculation's permission went with the feature (`main`'s
         # `permissions/0005`, merged 2026-11-26). 60: Items' four (`permissions/0028`).
         # 87: DMS on the section tree (`permissions/0029`, 2026-11-28).
-        # 98: Services -> Assets' four (`permissions/0032`, 2026-12-01).
-        # 103: Services -> Requests' five (`permissions/0033`, 2026-12-01).
         # 99: Sales -> Contacts' four folded into customers (`permissions/0034`).
-        # 104: Services -> Work Orders' five (`permissions/0035`, 2026-12-02).
-        # 109: Services -> Service Appointments' five (`permissions/0037`, 2026-12-03).
-        # 114: Services -> AMC Plans' five (`permissions/0038`, 2026-12-04).
-        # 119: Services -> Scheduled Maintenance's five (`permissions/0039`, 2026-12-07).
-        # 123: Masters -> AMC Types' four (`permissions/0040`, 2026-12-07).
-        # 128: Services -> Service Reports' five (`permissions/0041`, 2026-12-08).
-        assert len(dms.permissions) == 128
+        # 102: Invoices' three (`permissions/0035_invoices`).
+        # 107: Services -> Work Orders' five (`permissions/0035_services_work_orders`).
+        # 112: Services -> Service Appointments' five (`permissions/0037`).
+        # 117: Services -> AMC Plans' five (`permissions/0038`).
+        # 122: Services -> Scheduled Maintenance's five (`permissions/0039`).
+        # 126: Masters -> AMC Types' four (`permissions/0040`).
+        # 131: Services -> Service Reports' five (`permissions/0041`, 2026-12-08).
+        assert len(dms.permissions) == 131
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """

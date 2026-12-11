@@ -2,7 +2,6 @@ import type { ComponentType } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAccess } from "../../../shell/access";
 import { SalesDashboardScreen } from "../sales/screens/SalesDashboardScreen";
-import { EcommerceDashboardScreen } from "../ecommerce/screens/EcommerceDashboardScreen";
 import styles from "./ConsolidatedDashboard.module.css";
 
 /**
@@ -32,8 +31,7 @@ interface PanelConfig {
 
 const PANELS: PanelConfig[] = [
   { view: "sales", module: "sales", label: "Sales", Panel: SalesDashboardScreen },
-  // The old Site Services panel was taken off with Site Services (2026-12-11).
-  { view: "ecommerce", module: "ecommerce", label: "E-Commerce", Panel: EcommerceDashboardScreen },
+  // Site Services (detached 2026-12-11) and E-Commerce (retired by Nishanth) are gone.
 ];
 
 const ALL = "all";

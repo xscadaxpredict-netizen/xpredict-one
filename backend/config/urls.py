@@ -32,16 +32,24 @@ urlpatterns = [
     path("api/v1/orgs/<slug:org_slug>/", include("core.organizations.api.urls")),
     # DMS product routes (organization-scoped).
     path("api/v1/orgs/<str:org_slug>/dms/sales/", include("products.dms.sales.api.urls")),
+    path("api/v1/orgs/<str:org_slug>/dms/purchase/", include("products.dms.purchase.api.urls")),
     path(
         "api/v1/orgs/<str:org_slug>/dms/site-services/",
         include("products.dms.site_services.api.urls"),
     ),
-    path("api/v1/orgs/<str:org_slug>/dms/ecommerce/", include("products.dms.ecommerce.api.urls")),
     path(
         "api/v1/orgs/<str:org_slug>/dms/tech-support/",
         include("products.dms.tech_support.api.urls"),
     ),
     path("api/v1/orgs/<str:org_slug>/dms/tools/", include("products.dms.tools.api.urls")),
+    # E-commerce product routes (organization-scoped).
+    path("api/v1/orgs/<str:org_slug>/ecommerce/", include("products.ecommerce.api.urls")),
+    # Accounts product routes (organization-scoped).
+    path("api/v1/orgs/<str:org_slug>/accounts/", include("products.accounts.api.urls")),
+    # Inventory product routes (organization-scoped).
+    path("api/v1/orgs/<str:org_slug>/inventory/", include("products.inventory.api.urls")),
+    # Procurement product routes (organization-scoped).
+    path("api/v1/orgs/<str:org_slug>/procurement/", include("products.procurement.api.urls")),
     # DMS settings, behind the gear (C78 amended): control-plane reads only.
     path(
         "api/v1/orgs/<str:org_slug>/dms/settings/",

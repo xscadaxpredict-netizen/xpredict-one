@@ -173,14 +173,6 @@ class TestTheDMSBaseClassDoesNotAnswerForYou:
 ROW = uuid.uuid4()
 
 GATED_WRITES = [
-    ("place a store order", "post", "dms/ecommerce/orders/", "dms.store_order.create"),
-    ("cancel a store order", "delete", f"dms/ecommerce/orders/{ROW}/", "dms.store_order.manage"),
-    (
-        "move a store order along",
-        "patch",
-        f"dms/ecommerce/orders/{ROW}/status/",
-        "dms.store_order.manage",
-    ),
     ("upload a user manual", "post", "dms/tech-support/manuals/", "dms.manual.manage"),
     ("delete a user manual", "delete", f"dms/tech-support/manuals/{ROW}/", "dms.manual.manage"),
     ("upload a machine video", "post", "dms/tech-support/videos/", "dms.video.manage"),
@@ -203,8 +195,6 @@ GATED_WRITES = [
 # Reads, which stay open to any member on purpose. Listed so that tightening
 # one by accident is a failing test rather than a support ticket.
 OPEN_READS = [
-    "dms/ecommerce/catalog/",
-    "dms/ecommerce/orders/",
     "dms/tech-support/manuals/",
     "dms/tech-support/videos/",
     "dms/tools/marketing/",

@@ -144,8 +144,9 @@ export function useTools(orgSlug: string) {
     videos: marketingData.filter(m => m.material_type === "VIDEO") as Video[],
     ads: marketingData.filter(m => m.material_type === "AD") as AdBanner[],
     marketingPending: marketingQuery.isPending,
-    uploadMaterial: uploadMarketingMutation.mutate,
-    deleteMaterial: deleteMarketingMutation.mutate,
+    uploadMaterial: uploadMarketingMutation.mutateAsync,
+    uploadPending: uploadMarketingMutation.isPending,
+    deleteMaterial: deleteMarketingMutation.mutateAsync,
 
 
     ecCalculations: ecCalculationsQuery.data ?? [],

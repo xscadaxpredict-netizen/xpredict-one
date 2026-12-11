@@ -20,17 +20,23 @@ from django.db.models import Count, Prefetch, Q
 from shared.base_models import NOT_SET, PeopleScopeMissingError, visible_people
 
 from .models import (
+    PAYABLE_INVOICE_STATUSES,
+    WON_ORDER_STATUSES,
     BankAccount,
     Contact,
     Customer,
     Enquiry,
     Followup,
+    Invoice,
+    Package,
+    PackageItem,
+    PackageStatus,
+    PaymentReceived,
     ProductCatalog,
     Quotation,
     QuotationStatus,
     QuoteType,
     SalesOrder,
-    SalesOrderStatus,
     SalesStatusChange,
     TechnoCommercialDocument,
 )
@@ -153,9 +159,140 @@ def list_sales_orders() -> QuerySet[SalesOrder]:
     return (
         SalesOrder.objects.filter(visible_orders_q())
         .select_related("enquiry", "customer", "quotation", "site")
+        .prefetch_related("items", "invoices")
+        .order_by("-created_at")
+    )
+
+
+def list_invoices() -> QuerySet[Invoice]:
+    """
+    Sales -> Invoices (2026-11-30), newest first: an ORDER'S invoice is seen
+    when its order/enquiry is; a STANDALONE one by both territory and people.
+    """
+    people = visible_people.get()
+    if people is NOT_SET:
+        raise PeopleScopeMissingError("Invoices were listed with nobody deciding whose.")
+    standalone = Q(enquiry__isnull=True, sales_order__isnull=True)
+    if people is not None:
+        standalone &= Q(created_by_user_id__in=people)
+    visible = (
+        Q(enquiry__in=visible_enquiry_ids())
+        | Q(sales_order_id__in=SalesOrder.objects.filter(visible_orders_q()).values("id"))
+        | standalone
+    )
+    return (
+        Invoice.objects.filter(visible)
+        .select_related("enquiry", "sales_order", "bank_account", "company", "contact")
         .prefetch_related("items")
         .order_by("-created_at")
     )
+
+
+def get_invoice(*, invoice_id: uuid.UUID | str) -> Invoice | None:
+    """One invoice of `list_invoices()`; None when out of reach (the view 404s)."""
+    return list_invoices().filter(pk=invoice_id).first()
+
+
+def list_open_invoices(
+    *,
+    company_id: uuid.UUID | str | None = None,
+    contact_id: uuid.UUID | str | None = None,
+    invoice_id: uuid.UUID | str | None = None,
+) -> QuerySet[Invoice]:
+    """Payable invoices (Sent / Partially paid with balance > 0) for Record Payment."""
+    qs = list_invoices().filter(status__in=PAYABLE_INVOICE_STATUSES, balance_due__gt=0)
+    if invoice_id:
+        return qs.filter(pk=invoice_id)
+    if company_id and contact_id:
+        return qs.filter(Q(company_id=company_id) | Q(contact_id=contact_id))
+    if company_id:
+        return qs.filter(company_id=company_id)
+    if contact_id:
+        return qs.filter(contact_id=contact_id)
+    return qs
+
+
+def list_payments() -> QuerySet[PaymentReceived]:
+    """
+    Sales -> Payments Received, newest first: scoped by territory (via
+    `PaymentReceived.objects`) and by the people test on `created_by_user_id`.
+    """
+    people = visible_people.get()
+    if people is NOT_SET:
+        raise PeopleScopeMissingError("Payments were listed with nobody deciding whose.")
+    qs = PaymentReceived.objects.select_related(
+        "company", "contact", "bank_account"
+    ).prefetch_related("allocations__invoice", "attachments")
+    if people is not None:
+        qs = qs.filter(created_by_user_id__in=people)
+    return qs.order_by("-payment_date", "-created_at")
+
+
+def get_payment(*, payment_id: uuid.UUID | str) -> PaymentReceived | None:
+    """One payment of `list_payments()`; None when out of reach (the view 404s)."""
+    return list_payments().filter(pk=payment_id).first()
+
+
+def list_packages() -> QuerySet[Package]:
+    """Sales -> Packaging, newest first: visible when its sales order is."""
+    return (
+        Package.objects.filter(
+            sales_order_id__in=SalesOrder.objects.filter(visible_orders_q()).values("id")
+        )
+        .select_related("sales_order", "customer")
+        .prefetch_related("items")
+        .order_by("-package_date", "-created_at")
+    )
+
+
+def get_package(*, package_id: uuid.UUID | str) -> Package | None:
+    """One package of `list_packages()`; None when out of reach (the view 404s)."""
+    return list_packages().filter(pk=package_id).first()
+
+
+def packed_quantities_for_order(order_id: uuid.UUID | str) -> dict[uuid.UUID, int]:
+    """Return {order_item_id: total_packed_qty} across non-void packages for `order_id`."""
+    totals: dict[uuid.UUID, int] = {}
+    rows = PackageItem.all_territories.filter(
+        package__sales_order_id=order_id,
+        package__status=PackageStatus.PACKED,
+    ).values_list("order_item_id", "quantity")
+    for item_id, qty in rows:
+        totals[item_id] = totals.get(item_id, 0) + qty
+    return totals
+
+
+def packing_status_for_order(order: SalesOrder) -> str:
+    """Computed packing summary: NOT_APPLICABLE / NOT_PACKED / PARTIALLY_PACKED / PACKED."""
+    if order.order_type == QuoteType.AMC or order.status not in WON_ORDER_STATUSES:
+        return "NOT_APPLICABLE"
+    items = list(order.items.all())
+    if not items:
+        return "NOT_APPLICABLE"
+    packed = packed_quantities_for_order(order.id)
+    total_packed = sum(packed.values())
+    if total_packed <= 0:
+        return "NOT_PACKED"
+    if all(packed.get(item.id, 0) >= item.quantity for item in items):
+        return "PACKED"
+    return "PARTIALLY_PACKED"
+
+
+def list_packable_orders(*, customer_id: uuid.UUID | str | None = None) -> list[SalesOrder]:
+    """Non-AMC won sales orders that still have remaining quantity to pack."""
+    qs = (
+        list_sales_orders()
+        .filter(status__in=WON_ORDER_STATUSES)
+        .exclude(order_type=QuoteType.AMC)
+    )
+    if customer_id:
+        qs = qs.filter(Q(customer_id=customer_id) | Q(enquiry__customer_id=customer_id))
+    result: list[SalesOrder] = []
+    for order in qs:
+        packed = packed_quantities_for_order(order.id)
+        if any(item.quantity - packed.get(item.id, 0) > 0 for item in order.items.all()):
+            result.append(order)
+    return result
 
 
 def visible_orders_q() -> Q:
@@ -229,7 +366,7 @@ def confirmed_amc_quotes(*, site_id: uuid.UUID) -> QuerySet[Quotation]:
             quote_type=QuoteType.AMC,
             status=QuotationStatus.CONFIRMED,
             sales_orders__site_id=site_id,
-            sales_orders__status=SalesOrderStatus.CONFIRMED,
+            sales_orders__status__in=WON_ORDER_STATUSES,
         )
         .order_by("-sales_orders__amc_start")
         .distinct()

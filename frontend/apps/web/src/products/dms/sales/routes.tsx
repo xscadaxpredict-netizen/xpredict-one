@@ -9,6 +9,12 @@ import { EnquiryListScreen } from "./screens/EnquiryListScreen";
 import { EnquiryFormScreen } from "./screens/EnquiryFormScreen";
 import { SalesOrdersScreen } from "./screens/SalesOrdersScreen";
 import { SalesOrderFormScreen } from "./screens/SalesOrderFormScreen";
+import { InvoicesScreen } from "./screens/InvoicesScreen";
+import { InvoiceFormScreen } from "./screens/InvoiceFormScreen";
+import { PaymentsScreen } from "./screens/PaymentsScreen";
+import { PaymentFormScreen } from "./screens/PaymentFormScreen";
+import { PackagesScreen } from "./screens/PackagesScreen";
+import { PackageFormScreen } from "./screens/PackageFormScreen";
 import { QuotationsScreen } from "./screens/QuotationsScreen";
 import { QuoteFormScreen } from "./screens/QuoteFormScreen";
 import { TechnoCommercialScreen } from "./screens/TechnoCommercialScreen";
@@ -49,6 +55,16 @@ const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
   { path: "orders/new", section: "order", element: <SalesOrderFormScreen /> },
   { path: "orders/:orderId/edit", section: "order", element: <SalesOrderFormScreen /> },
   { path: "orders/:orderId", section: "order", element: <SalesOrdersScreen /> },
+  // INVOICES (2026-11-30): no draft -- `new` is the one invoice form (`?order=` from a sales order).
+  { path: "invoices", section: "invoice", element: <InvoicesScreen /> },
+  { path: "invoices/new", section: "invoice", element: <InvoiceFormScreen /> },
+  { path: "invoices/:invoiceId", section: "invoice", element: <InvoicesScreen /> },
+  { path: "payments", section: "invoice", element: <PaymentsScreen /> },
+  { path: "payments/new", section: "invoice", element: <PaymentFormScreen /> },
+  { path: "payments/:paymentId", section: "invoice", element: <PaymentsScreen /> },
+  { path: "packages", section: "order", element: <PackagesScreen /> },
+  { path: "packages/new", section: "order", element: <PackageFormScreen /> },
+  { path: "packages/:packageId", section: "order", element: <PackagesScreen /> },
   { path: "techno-commercial", section: "techno_commercial", element: <TechnoCommercialScreen /> },
   {
     path: "techno-commercial/:documentId",

@@ -36,6 +36,8 @@ from .serializers import (
     MarketingAssetSerializer,
 )
 
+VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v", ".avi", ".mkv"}
+
 
 class MarketingAssetListView(TenantAPIView):
     # Organisation-wide material (`BaseModel`, no territory_id): any member may
@@ -58,6 +60,18 @@ class MarketingAssetListView(TenantAPIView):
             if "file" not in request.FILES:
                 return Response({"detail": "File is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+            uploaded = request.FILES["file"]
+            if serializer.validated_data["material_type"] == "VIDEO":
+                content_type = getattr(uploaded, "content_type", "") or ""
+                name = (uploaded.name or "").lower()
+                if not content_type.startswith("video/") and not any(
+                    name.endswith(ext) for ext in VIDEO_EXTENSIONS
+                ):
+                    return Response(
+                        {"detail": "Only video files are allowed for Demo Videos."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
             asset = create_marketing_asset(
                 title=serializer.validated_data["title"],
                 material_type=serializer.validated_data["material_type"],
@@ -66,7 +80,7 @@ class MarketingAssetListView(TenantAPIView):
                 duration=serializer.validated_data.get("duration", ""),
                 resolution=serializer.validated_data.get("resolution", ""),
                 format=serializer.validated_data.get("format", ""),
-                file=request.FILES["file"]
+                file=uploaded,
             )
             return Response(MarketingAssetSerializer(asset).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -291,6 +305,7 @@ class ECDosingCalculationListView(TenantAPIView):
         calculation = create_ec_calculation(
             territory_id=request.territory_id,
             site_id=data.get("site"),
+            asset_id=data.get("asset"),
             site_name=data.get("site_name", ""),
             title=data.get("title", "EC Dosing Calculation"),
             calculation_mode=data.get("calculation_mode", "TIME_FROM_DOSE"),
@@ -414,6 +429,7 @@ class FeasibilityReportListView(TenantAPIView):
         try:
             report = create_feasibility_report(
                 site_id=data.get("site"),
+                asset_id=data.get("asset"),
                 territory_id=data.get("territory_id"),
                 proposal_number=data.get("proposal_number", ""),
                 site_name=data.get("site_name", "Prospective Site"),

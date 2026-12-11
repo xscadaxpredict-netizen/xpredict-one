@@ -97,7 +97,9 @@
   color: #9a6700;
 }
 
-.stamp[data-status="CONFIRMED"] {
+.stamp[data-status="CONFIRMED"],
+.stamp[data-status="SENT"],
+.stamp[data-status="INVOICED"] {
   color: #1a7f37;
 }
 
@@ -206,4 +208,10 @@
     margin: 0;
     box-shadow: none;
   }
+}
+
+/* The paper drawn on a page rather than in the print dialog (the invoice
+   review page, 2026-11-30): it scrolls sideways on a narrow screen. */
+.inline {
+  overflow-x: auto;
 }

@@ -93,7 +93,6 @@ class Migration(migrations.Migration):
         # Every module with rows that point at a ConfirmedSite must be at its
         # latest state here, so step 1 can move those rows instead of losing them.
         ('dms_site_services', '0010_servicereport_approval_remarks_and_more'),
-        ('dms_ecommerce', '0001_initial'),
         ('dms_tools', '0009_ecdosingcalculation_site_name'),
     ]
 
