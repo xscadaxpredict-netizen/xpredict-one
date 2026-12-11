@@ -1035,3 +1035,79 @@ class MembershipAppTerritory(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.app_access_id} at {self.territory_id}"
+
+
+# ---------------------------------------------------------------------------
+# DATA SHARING DOWN (who-sees-what step 2, the owner 2026-12-09/11).
+# ---------------------------------------------------------------------------
+
+
+class SharingLevel(models.TextChoices):
+    """
+    How far a territory shares one sub-module with the people BELOW it (Zoho's
+    Data Sharing levels, our meaning). PRIVATE IS NO ROW, never a value: most
+    territories share nothing, and "no row" cannot be half-written.
+    """
+
+    READ = "read", "Read only"
+    READ_WRITE = "read_write", "Read / Write"
+    READ_WRITE_DELETE = "read_write_delete", "Read / Write / Delete"
+
+
+SHAREABLE_SECTIONS: dict[str, tuple[str, ...]] = {
+    # THE SUB-MODULES THAT CAN BE SHARED, per app, in ONE place (the owner,
+    # 2026-12-09, Q131): records only -- masters (items, bank accounts, AMC
+    # types) join in step 4, the held modules none. Each is the code of an
+    # `AppSection` leaf: the middle of its permission codes (`dms.enquiry.view`).
+    "dms": (
+        "customer",
+        "enquiry",
+        "quotation",
+        "order",
+        "techno_commercial",
+        "asset",
+        "request",
+        "work_order",
+        "service_appointment",
+        "amc_plan",
+        "maintenance_schedule",
+        "service_report",
+    ),
+}
+
+
+class TerritorySharing(BaseModel):
+    """
+    ONE TERRITORY SHARING ONE SUB-MODULE DOWN, at a level (who-sees-what step
+    2): the people placed BELOW `territory` -- its whole subtree -- see the
+    records filed AT it, as far as `level` says. Their role still decides what
+    they may do (sharing gives access, the role gives the ability).
+
+    THREE COLUMNS AND NO COPIES (the owner, 2026-12-11): no app column and no
+    organisation column -- the territory says both, the section its app, and a
+    copy could only disagree with them. `set_sharing()` refuses a section of
+    another app; every read filters by `territory__organization_id`.
+
+    A CLOSED territory keeps its rows and shares nothing while closed (read
+    time); deleting a territory deletes its rows (CASCADE). Written ONLY by
+    `set_sharing()`. 2a: nothing reads it for records yet -- 2b does.
+    """
+
+    territory = models.ForeignKey(Territory, on_delete=models.CASCADE, related_name="sharing")
+    section = models.ForeignKey(
+        "permissions.AppSection", on_delete=models.PROTECT, related_name="+"
+    )
+    level = models.CharField(max_length=20, choices=SharingLevel.choices)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["territory", "section"], name="sharing_one_row_per_territory_section"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(level__in=SharingLevel.values), name="sharing_level_known"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.territory_id} shares {self.section_id} at {self.level}"

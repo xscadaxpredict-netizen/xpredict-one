@@ -40,6 +40,7 @@ from core.organizations.models import (
     Position,
     Territory,
     TerritoryKind,
+    TerritorySharing,
     UnitStatus,
 )
 from core.permissions.models import (
@@ -2780,3 +2781,66 @@ def dms_people_seeing_territory(
         for m in members
     }
     return sorted(people.values(), key=lambda p: p.name.lower())
+
+
+# ---------------------------------------------------------------------------
+# DATA SHARING DOWN (who-sees-what step 2, piece 2a, the owner 2026-12-11).
+# ---------------------------------------------------------------------------
+
+
+def sharing_of(territory: Territory) -> dict[str, str]:
+    """
+    What one territory shares down: sub-module code -> level. A sub-module
+    missing from the answer is Private. Filtered by organisation, always.
+    """
+    return dict(
+        TerritorySharing.objects.filter(
+            territory=territory, territory__organization_id=territory.organization_id
+        ).values_list("section__code", "level")
+    )
+
+
+def shared_down_to(membership: Membership, app: str) -> dict[str, dict[uuid.UUID, str]]:
+    """
+    WHAT IS SHARED DOWN TO THIS PERSON in this app: sub-module code ->
+    {territory id: level}, for every territory ABOVE their places that shares
+    that sub-module (who-sees-what step 2). 2b's record filters read it.
+
+    - ONLY TERRITORIES ABOVE: a place's ancestors, up to the root. Never a
+      sibling (that is a sharing RULE, step 3), never anything below (already
+      theirs), never a territory inside their own area -- placed at North and
+      at Delhi, North is already seen.
+    - A CLOSED territory shares nothing (its rows are kept for reopening).
+    - Nothing for the owner, nobody placed at the root, an app without
+      territories, or no active grant: they already see everything, or nothing.
+
+    ONE QUERY: a place's ancestors are the paths that are PREFIXES of its own,
+    so they are worked out from the paths, not fetched. Filtered by
+    organisation (every organisation's roots share one path sequence).
+    """
+    if not is_unit_aware(app) or membership.is_owner:
+        return {}
+    grant = next((g for g in membership.grants.all() if g.app_id == app and g.is_active), None)
+    if grant is None:
+        return {}
+    places = [placement.territory for placement in grant.territories.all()]
+    if not places or any(territory.is_root for territory in places):
+        return {}
+    step = Territory.steplen
+    above = {
+        territory.path[: step * depth]
+        for territory in places
+        for depth in range(1, len(territory.path) // step)
+    }
+    rows = TerritorySharing.objects.filter(
+        territory__organization_id=membership.organization_id,
+        territory__app_id=app,
+        territory__path__in=above,
+        territory__status=UnitStatus.ACTIVE,
+    ).values_list("section__code", "territory_id", "territory__path", "level")
+    shared: dict[str, dict[uuid.UUID, str]] = {}
+    for code, territory_id, path, level in rows:
+        if any(path.startswith(place.path) for place in places):
+            continue  # inside their own area: already seen
+        shared.setdefault(code, {})[territory_id] = level
+    return shared

@@ -72,6 +72,8 @@ from core.organizations.exceptions import (
     RoleNameTakenError,
     RoleNotInAppError,
     RoleScopeMismatchError,
+    SharingLevelUnknownError,
+    SharingSectionUnknownError,
     SignInAddressLockedError,
     TerritoryAlreadyClosedError,
     TerritoryAlreadyOpenError,
@@ -87,6 +89,7 @@ from core.organizations.exceptions import (
 )
 from core.organizations.identifiers import extract_pan
 from core.organizations.models import (
+    SHAREABLE_SECTIONS,
     ActivationCode,
     Invitation,
     InvitationAppGrant,
@@ -98,8 +101,10 @@ from core.organizations.models import (
     MembershipStatus,
     Organization,
     Position,
+    SharingLevel,
     Territory,
     TerritoryKind,
+    TerritorySharing,
     UnitStatus,
 )
 from core.organizations.selectors import (
@@ -116,6 +121,7 @@ from core.permissions.models import (
     VIEW_ACTION,
     App,
     AppCode,
+    AppSection,
     Permission,
     Role,
     RoleLevel,
@@ -3105,3 +3111,61 @@ def unassign_admin_role(
     person, _current = _admin_to_act_on(actor, organization, person_id)
     revoke_app_access(membership=person, app=AppCode.ADMIN)
     return person
+
+
+# ---------------------------------------------------------------------------
+# DATA SHARING DOWN (who-sees-what step 2, piece 2a, the owner 2026-12-11).
+# ---------------------------------------------------------------------------
+
+#: What "no sharing" is called when it is chosen: no row, never a stored value.
+SHARING_PRIVATE = "private"
+
+
+@transaction.atomic
+def set_sharing(
+    *,
+    organization: Organization,
+    territory_id: uuid.UUID | str,
+    section_code: str,
+    level: str | None,
+    actor_user_id: uuid.UUID | None = None,
+) -> TerritorySharing | None:
+    """
+    THE ONE WAY A TERRITORY'S SHARING CHANGES: `territory` shares the
+    sub-module `section_code` with the people below it at `level` -- or stops
+    sharing it (`level` Private / None), which deletes the row. Answers with
+    the row, or None for Private.
+
+    - The territory must be this organisation's (another's is a 404, as every
+      tree question here).
+    - The sub-module must be one its APP shares (`SHAREABLE_SECTIONS`) -- so a
+      section of another app, or a territory of an app that shares nothing,
+      is refused (422). There is no app column to agree with: the territory's
+      tree IS the app.
+    - Any territory may share, the organisation (the root) included -- that is
+      Zoho's organisation-wide "Public"; one with nothing below reaches nobody
+      yet. A CLOSED one may be set too: it shares nothing while closed.
+    """
+    territory = Territory.objects.filter(id=territory_id, organization=organization).first()
+    if territory is None:
+        raise not_found("Territory")
+    if section_code not in SHAREABLE_SECTIONS.get(territory.app_id, ()):
+        raise SharingSectionUnknownError()
+    section = AppSection.objects.filter(app_id=territory.app_id, code=section_code).first()
+    if section is None:
+        # The list names a sub-module the section tree does not have.
+        raise SharingSectionUnknownError()
+    if level in (None, "", SHARING_PRIVATE):
+        TerritorySharing.objects.filter(territory=territory, section=section).delete()
+        return None
+    if level not in SharingLevel.values:
+        raise SharingLevelUnknownError()
+    row = TerritorySharing.objects.filter(territory=territory, section=section).first()
+    if row is None:
+        row = TerritorySharing(
+            territory=territory, section=section, created_by_user_id=actor_user_id
+        )
+    row.level = level
+    row.updated_by_user_id = actor_user_id
+    row.save()
+    return row
