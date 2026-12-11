@@ -18,7 +18,7 @@ export function CommissioningDocumentsScreen() {
   return (
     <div className={listStyles.page}>
       <div className={listStyles.heading}>
-        <h1 className={listStyles.title}>Commissioning Documents</h1>
+        <h1 className={listStyles.title}>Documents</h1>
       </div>
 
       <div className={listStyles.toolbar}>

@@ -291,11 +291,11 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "wrench",
         items: [
           {
-            label: "Commissioning Documents",
+            label: "Documents",
             path: "installation/commissioning-documents",
             icon: "file-text",
             section: "asset",
-            search: "commissioning documents",
+            search: "documents",
           },
         ],
       },
