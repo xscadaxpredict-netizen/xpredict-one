@@ -75,10 +75,14 @@ class VendorStatusView(TenantAPIView):
 
 
 class PurchaseOrderListView(TenantAPIView):
-    """Purchase -> Purchase Orders."""
+    """
+    Purchase -> Purchase Orders. ITS OWN PERMISSIONS since `permissions/0044`
+    (2026-12-11): `dms.purchase_order.*`, owner only at first -- it borrowed
+    Sales Orders' `dms.order.*` before.
+    """
 
-    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.create"]}
+    required_permissions: ClassVar[list[str]] = ["dms.purchase_order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.purchase_order.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         status_filter = request.query_params.get("status")
@@ -91,6 +95,9 @@ class PurchaseOrderListView(TenantAPIView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         send_now = bool(data.pop("send_now", False))
+        if send_now:
+            # Made AND sent in one go: sending is its own permission.
+            self.require_permissions("dms.purchase_order.send")
         po = services.create_purchase_order(
             territory_id=self.home_for(PurchaseOrder),
             actor_user_id=request.user.id,
@@ -101,10 +108,10 @@ class PurchaseOrderListView(TenantAPIView):
 
 
 class PurchaseOrderDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.purchase_order.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": ["dms.order.update"],
-        "DELETE": ["dms.order.delete"],
+        "PATCH": ["dms.purchase_order.update"],
+        "DELETE": ["dms.purchase_order.delete"],
     }
 
     def get(self, request: Request, org_slug: str, po_id: str) -> Response:
@@ -131,7 +138,11 @@ class PurchaseOrderDetailView(TenantAPIView):
 
 
 class PurchaseOrderSendView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+    # The page's `view` beside the action (C81: a write-only view needs it).
+    required_permissions: ClassVar[list[str]] = [
+        "dms.purchase_order.view",
+        "dms.purchase_order.send",
+    ]
 
     def post(self, request: Request, org_slug: str, po_id: str) -> Response:
         po = services.send_purchase_order(po_id=po_id, actor_user_id=request.user.id)
@@ -139,7 +150,10 @@ class PurchaseOrderSendView(TenantAPIView):
 
 
 class PurchaseOrderCancelView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.void"]
+    required_permissions: ClassVar[list[str]] = [
+        "dms.purchase_order.view",
+        "dms.purchase_order.cancel",
+    ]
 
     def post(self, request: Request, org_slug: str, po_id: str) -> Response:
         payload = CancelPurchaseOrderSerializer(data=request.data)
@@ -153,7 +167,7 @@ class PurchaseOrderCancelView(TenantAPIView):
 
 
 class PurchaseOrderHistoryView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.purchase_order.view"]
 
     def get(self, request: Request, org_slug: str, po_id: str) -> Response:
         po = selectors.get_purchase_order(po_id=po_id)

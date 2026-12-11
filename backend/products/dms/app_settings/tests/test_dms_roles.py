@@ -144,6 +144,8 @@ class TestTheBuilder:
             "home",
             "items",
             "sales",
+            # Purchase (`permissions/0044`, 2026-12-11): a role may carry `dms.purchase_order.*`.
+            "purchase",
             # Services -> Assets (`permissions/0032`, 2026-12-01): a role may carry `dms.asset.*`.
             "services",
             "users_and_roles",

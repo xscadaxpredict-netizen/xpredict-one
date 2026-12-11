@@ -291,6 +291,50 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "Service Reports",
         "Reopen a signed service report",
     ),
+    # Purchase -> Purchase Orders (`permissions/0044`, 2026-12-11): owner only at first;
+    # Purchase borrowed `dms.order.*` before. Vendors are the Procurement app's.
+    (
+        "dms.purchase_order.view",
+        "dms",
+        "purchase",
+        "Purchase Orders",
+        "See purchase orders and their history",
+    ),
+    (
+        "dms.purchase_order.create",
+        "dms",
+        "purchase",
+        "Purchase Orders",
+        "Make a purchase order",
+    ),
+    (
+        "dms.purchase_order.update",
+        "dms",
+        "purchase",
+        "Purchase Orders",
+        "Edit a draft purchase order",
+    ),
+    (
+        "dms.purchase_order.delete",
+        "dms",
+        "purchase",
+        "Purchase Orders",
+        "Delete a draft purchase order",
+    ),
+    (
+        "dms.purchase_order.send",
+        "dms",
+        "purchase",
+        "Purchase Orders",
+        "Send a purchase order to its vendor",
+    ),
+    (
+        "dms.purchase_order.cancel",
+        "dms",
+        "purchase",
+        "Purchase Orders",
+        "Cancel a purchase order",
+    ),
     # --- DMS on the section tree (`permissions/0029`, 2026-11-28): what the
     # Sales screens do and nothing checked separately before.
     ("dms.dashboard.view", "dms", "home", "Dashboard", "See the dashboard"),
@@ -572,6 +616,12 @@ _OWNER_ONLY = [
     "dms.service_report.update",
     "dms.service_report.sign",
     "dms.service_report.reopen",
+    "dms.purchase_order.view",
+    "dms.purchase_order.create",
+    "dms.purchase_order.update",
+    "dms.purchase_order.delete",
+    "dms.purchase_order.send",
+    "dms.purchase_order.cancel",
 ]
 
 _DMS_READS = [

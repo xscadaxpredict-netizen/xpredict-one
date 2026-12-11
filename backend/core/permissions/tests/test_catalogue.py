@@ -57,7 +57,8 @@ class TestPermissions:
         # 146: Services -> Scheduled Maintenance's five (`0039`).
         # 150: Masters -> AMC Types' four (`0040`).
         # 155: Services -> Service Reports' five (`0041`, 2026-12-08).
-        assert Permission.objects.count() == 155
+        # 161: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
+        assert Permission.objects.count() == 161
 
     def test_split_by_app_as_decided(self):
         """
@@ -87,7 +88,8 @@ class TestPermissions:
         # 122: Services -> Scheduled Maintenance's five (`0039`).
         # 126: Masters -> AMC Types' four (`0040`).
         # 131: Services -> Service Reports' five (`0041`, 2026-12-08).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 131
+        # 137: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 137
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
@@ -335,7 +337,8 @@ class TestModulesAreDerived:
         # Items too (2026-11-27), until DMS roles are re-mapped (C73 hold).
         # Masters -> Bank Accounts too (`0029`), like the rest of the gear.
         # Services -> Assets too (`0032`, 2026-12-01): the owner alone at first.
-        by_owner_alone = {"territories", "positions", "items", "masters", "services"}
+        # Purchase too (`0044`, 2026-12-11): its own permissions, owner only.
+        by_owner_alone = {"territories", "positions", "items", "masters", "services", "purchase"}
 
         assert all_modules == by_role | by_standing | by_owner_alone
 

@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { safeBack } from "../../sales/quoteFormPath";
@@ -232,6 +233,8 @@ export function PurchaseOrderFormScreen({
   };
 
   const busy = createPO.isPending || updatePO.isPending;
+  // Saving AND sending needs its own permission (`permissions/0044`).
+  const canSend = useAccess().can("dms.purchase_order.send");
 
   return (
     <div className={page.page}>
@@ -424,7 +427,7 @@ export function PurchaseOrderFormScreen({
             <button
               type="button"
               className={page.btnPrimary}
-              disabled={busy}
+              disabled={busy || !canSend}
               onClick={() => save(true)}
             >
               Save &amp; Mark Sent

@@ -53,6 +53,8 @@ export const DMS_TREE: AppModule[] = [
       { code: "commission", tabs: [] },
     ],
   },
+  // Purchase -> Purchase Orders (`permissions/0044`, 2026-12-11): after Sales.
+  { code: "purchase", sub_modules: [{ code: "purchase_order", tabs: [] }] },
   // Services -> Assets (`permissions/0032`, 2026-12-01).
   {
     code: "services",
@@ -160,6 +162,12 @@ export const DMS_TREE_PERMISSIONS: string[] = [
   "dms.order.delete",
   "dms.order.confirm",
   "dms.order.void",
+  "dms.purchase_order.view",
+  "dms.purchase_order.create",
+  "dms.purchase_order.update",
+  "dms.purchase_order.delete",
+  "dms.purchase_order.send",
+  "dms.purchase_order.cancel",
   "dms.invoice.view",
   "dms.invoice.create",
   "dms.invoice.void",
