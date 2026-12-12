@@ -12,7 +12,6 @@ from rest_framework import serializers
 
 from core.organizations.identifiers import is_valid_gstin
 from products.dms.owners import owner_of
-from products.dms.sharing import SharedMarkerMixin
 
 from .. import selectors, services
 from ..models import (
@@ -156,7 +155,7 @@ class CustomerSerializer(serializers.ModelSerializer):
         return ContactSerializer(people, many=True).data
 
 
-class CustomerRecordSerializer(SharedMarkerMixin, CustomerSerializer):
+class CustomerRecordSerializer(CustomerSerializer):
     """A customer on Sales -> Customers: the details, and what points at it."""
 
     owner = serializers.SerializerMethodField()
@@ -302,7 +301,7 @@ class QuotationItemReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class QuotationReadSerializer(SharedMarkerMixin, serializers.ModelSerializer):
+class QuotationReadSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     items = QuotationItemReadSerializer(many=True)
     from_details = serializers.SerializerMethodField()
@@ -477,7 +476,7 @@ class QuotationReadSerializer(SharedMarkerMixin, serializers.ModelSerializer):
         return owner_of(self, obj)
 
 
-class EnquiryReadSerializer(SharedMarkerMixin, serializers.ModelSerializer):
+class EnquiryReadSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     def get_confirmed_quote_id(self, obj: Enquiry) -> str | None:
         quote = obj.confirmed_quote
@@ -819,7 +818,7 @@ class QuotationCreateSerializer(serializers.Serializer):
     )
 
 
-class TechnoCommercialDocumentReadSerializer(SharedMarkerMixin, serializers.ModelSerializer):
+class TechnoCommercialDocumentReadSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     file_url = serializers.SerializerMethodField()
 
@@ -926,7 +925,7 @@ class SalesOrderItemReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class SalesOrderReadSerializer(SharedMarkerMixin, serializers.ModelSerializer):
+class SalesOrderReadSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     items = SalesOrderItemReadSerializer(many=True)
     amount = serializers.SerializerMethodField()

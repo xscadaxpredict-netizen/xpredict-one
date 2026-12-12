@@ -58,7 +58,6 @@ class Asset(TerritoryScopedModel, OwnedRecord):
     """
 
     home_kinds = DEALERSHIP_RECORD
-    sharing_section = "asset"  # who-sees-what step 2 (2b-2c)
 
     name = models.CharField(max_length=255)
     item = models.ForeignKey(
@@ -199,7 +198,6 @@ class ServiceRequest(TerritoryScopedModel, OwnedRecord):
     """
 
     home_kinds = DEALERSHIP_RECORD
-    sharing_section = "request"  # who-sees-what step 2 (2b-2c)
 
     request_no = models.CharField(max_length=50, unique=True)
     summary = models.CharField(max_length=255)
@@ -277,7 +275,6 @@ class RequestAsset(TerritoryScopedModel):
     """
 
     home_follows = ("request",)
-    sharing_section = "request"  # who-sees-what step 2 (2b-2c)
 
     request = models.ForeignKey(
         ServiceRequest, on_delete=models.CASCADE, related_name="request_assets"
@@ -340,7 +337,6 @@ class WorkOrder(TerritoryScopedModel, OwnedRecord):
     """
 
     home_kinds = DEALERSHIP_RECORD
-    sharing_section = "work_order"  # who-sees-what step 2 (2b-2c)
 
     wo_no = models.CharField(max_length=50, unique=True)
     # The request it was made from, if any. PROTECT: a request with a work
@@ -446,7 +442,6 @@ class WorkOrderAsset(TerritoryScopedModel):
     """One asset a work order is for. PROTECT: `delete_asset()` refuses first, by name."""
 
     home_follows = ("work_order",)
-    sharing_section = "work_order"  # who-sees-what step 2 (2b-2c)
 
     work_order = models.ForeignKey(
         WorkOrder, on_delete=models.CASCADE, related_name="work_order_assets"
@@ -487,7 +482,6 @@ class WorkOrderItem(TerritoryScopedModel):
     """
 
     home_follows = ("work_order",)
-    sharing_section = "work_order"  # who-sees-what step 2 (2b-2c)
 
     work_order = models.ForeignKey(WorkOrder, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
@@ -573,7 +567,6 @@ class ServiceAppointment(TerritoryScopedModel, OwnedRecord):
     """
 
     home_kinds = DEALERSHIP_RECORD
-    sharing_section = "service_appointment"  # who-sees-what step 2 (2b-2c)
 
     sa_no = models.CharField(max_length=50, unique=True)
     work_order = models.ForeignKey(
@@ -629,7 +622,6 @@ class ServiceAppointmentLine(TerritoryScopedModel):
     """
 
     home_follows = ("appointment",)
-    sharing_section = "service_appointment"  # who-sees-what step 2 (2b-2c)
 
     appointment = models.ForeignKey(
         ServiceAppointment, on_delete=models.CASCADE, related_name="lines"
@@ -717,7 +709,6 @@ class AppointmentReport(TerritoryScopedModel, OwnedRecord):
     """
 
     home_follows = ("appointment",)
-    sharing_section = "service_report"  # who-sees-what step 2 (2b-2c)
 
     sr_no = models.CharField(max_length=50, unique=True)
     appointment = models.OneToOneField(
@@ -792,7 +783,6 @@ class AppointmentReportItem(TerritoryScopedModel):
     """
 
     home_follows = ("report",)
-    sharing_section = "service_report"  # who-sees-what step 2 (2b-2c)
 
     report = models.ForeignKey(
         AppointmentReport, on_delete=models.CASCADE, related_name="items"
@@ -821,7 +811,6 @@ class AppointmentReportPhoto(TerritoryScopedModel):
     """A photo on a service report, in the PRIVATE store (Q48)."""
 
     home_follows = ("report",)
-    sharing_section = "service_report"  # who-sees-what step 2 (2b-2c)
 
     report = models.ForeignKey(
         AppointmentReport, on_delete=models.CASCADE, related_name="photos"
@@ -1012,7 +1001,6 @@ class AmcPlan(TerritoryScopedModel, OwnedRecord):
     """
 
     home_kinds = DEALERSHIP_RECORD
-    sharing_section = "amc_plan"  # who-sees-what step 2 (2b-2c)
 
     amc_no = models.CharField(max_length=50, unique=True)
     customer = models.ForeignKey(
@@ -1078,7 +1066,6 @@ class AmcPlanClause(TerritoryScopedModel):
     """
 
     home_follows = ("plan",)
-    sharing_section = "amc_plan"  # who-sees-what step 2 (2b-2c)
 
     plan = models.ForeignKey(AmcPlan, on_delete=models.CASCADE, related_name="clauses")
     text = models.TextField()
@@ -1095,7 +1082,6 @@ class AmcPlanAsset(TerritoryScopedModel):
     """One asset a plan covers. PROTECT: `delete_asset()` refuses first, by name."""
 
     home_follows = ("plan",)
-    sharing_section = "amc_plan"  # who-sees-what step 2 (2b-2c)
 
     plan = models.ForeignKey(AmcPlan, on_delete=models.CASCADE, related_name="plan_assets")
     asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="amc_plan_links")
@@ -1154,7 +1140,6 @@ class MaintenanceSchedule(TerritoryScopedModel):
     """
 
     home_follows = ("plan",)
-    sharing_section = "maintenance_schedule"  # who-sees-what step 2 (2b-2c)
 
     sm_no = models.CharField(max_length=50, unique=True)
     plan = models.ForeignKey(AmcPlan, on_delete=models.PROTECT, related_name="schedules")
@@ -1246,7 +1231,6 @@ class MaintenanceScheduleItem(TerritoryScopedModel):
     """
 
     home_follows = ("schedule",)
-    sharing_section = "maintenance_schedule"  # who-sees-what step 2 (2b-2c)
 
     schedule = models.ForeignKey(
         MaintenanceSchedule, on_delete=models.CASCADE, related_name="items"

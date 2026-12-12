@@ -1393,9 +1393,9 @@ def sync_enquiry_status(
     """
     if enquiry is None:
         return None
-    # A SYSTEM CONSEQUENCE (step 2): acting on a quote shared down may move an
-    # enquiry the caller sees read only, or not at all -- so the status is
-    # worked out and saved over the whole deal, past the sharing lock.
+    # A SYSTEM CONSEQUENCE: acting on a quote one may see (its own people,
+    # piece 2-0) may move an enquiry one does not see -- so the status is
+    # worked out over the WHOLE deal, every quote and order of it.
     with whole_deal():
         return _sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
 

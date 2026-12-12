@@ -334,8 +334,8 @@ def _apply_po_fields(
 
     delivery_customer_id = data.get("delivery_customer_id")
     if po.delivery_type == DeliveryType.CUSTOMER and delivery_customer_id:
-        # What the order already names is kept as it is (2b-2c: an editor of a
-        # shared order may not see it); a new pick is one they can see.
+        # What the order already names is kept as it is (an editor of the
+        # order may not see it); a new pick is one they can see.
         customer = (
             po.delivery_customer
             if str(delivery_customer_id) == str(po.delivery_customer_id)
@@ -459,10 +459,10 @@ def update_purchase_order(
     vendor_id = data.get("vendor_id") if "vendor_id" in data else po.vendor_id
     vendor: Vendor | None = None
     if vendor_id and str(vendor_id) == str(po.vendor_id):
-        # THE ORDER KEEPS ITS OWN VENDOR (2b-2c): a purchase order shared down
-        # Read / Write is edited by people who may not see its vendor --
-        # vendors are not shared in DMS -- so an unchanged vendor is not looked
-        # up again. Picking a DIFFERENT vendor still needs one they can see.
+        # THE ORDER KEEPS ITS OWN VENDOR (2026-12-11): somebody who may edit a
+        # purchase order may not see its vendor (filed at another territory),
+        # so an unchanged vendor is not looked up again. Picking a DIFFERENT
+        # vendor still needs one they can see.
         vendor = po.vendor
     elif vendor_id:
         vendor = Vendor.objects.prefetch_related("contacts").filter(pk=vendor_id).first()

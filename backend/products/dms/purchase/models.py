@@ -189,7 +189,6 @@ class PurchaseOrder(TerritoryScopedModel, OwnedRecord):
     """
 
     home_kinds = DEALERSHIP_RECORD
-    sharing_section = "purchase_order"  # who-sees-what step 2 (2b-2c)
 
     po_no = models.CharField(max_length=50)
     vendor = models.ForeignKey(
@@ -299,7 +298,6 @@ class PurchaseOrderItem(TerritoryScopedModel):
     """A line item on a purchase order."""
 
     home_follows = ("purchase_order",)
-    sharing_section = "purchase_order"  # who-sees-what step 2 (2b-2c)
 
     purchase_order = models.ForeignKey(
         PurchaseOrder,
@@ -359,7 +357,6 @@ class PurchaseOrderHistory(TerritoryScopedModel):
     """Audit trail of every PurchaseOrder lifecycle change."""
 
     home_follows = ("purchase_order",)
-    sharing_section = "purchase_order"  # who-sees-what step 2 (2b-2c)
 
     purchase_order = models.ForeignKey(
         PurchaseOrder,

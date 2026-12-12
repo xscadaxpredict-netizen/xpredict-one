@@ -98,7 +98,6 @@ class Customer(TerritoryScopedModel, OwnedRecord):
     """
 
     home_kinds = DEALERSHIP_RECORD
-    sharing_section = "customer"  # who-sees-what step 2
 
     customer_type = models.CharField(
         max_length=10, choices=CustomerType.choices, default=CustomerType.BUSINESS
@@ -192,7 +191,6 @@ class Contact(TerritoryScopedModel):
     """
 
     home_follows = ("customer",)
-    sharing_section = "customer"  # who-sees-what step 2
 
     customer = models.ForeignKey(
         Customer,
@@ -312,7 +310,6 @@ class Enquiry(TerritoryScopedModel, OwnedRecord):
     """
 
     home_kinds = DEALERSHIP_RECORD
-    sharing_section = "enquiry"  # who-sees-what step 2
 
     # AN ENQUIRY IS FOR A CUSTOMER (the owner, 2026-12-01; Zoho Inventory's kind),
     # and may name one of its contact persons (`contact`).
@@ -443,7 +440,6 @@ class Followup(TerritoryScopedModel):
 
     # Lives wherever its enquiry lives, whoever adds it.
     home_follows = ("enquiry",)
-    sharing_section = "enquiry"  # who-sees-what step 2
 
     enquiry = models.ForeignKey(
         Enquiry,
@@ -680,7 +676,6 @@ class Quotation(TerritoryScopedModel, OwnedRecord):
     # Lives wherever its enquiry lives; a quote with no enquiry, wherever its
     # customer lives (the first parent that is set wins).
     home_follows = ("enquiry", "customer")
-    sharing_section = "quotation"  # who-sees-what step 2
 
     # THE ENQUIRY IT WAS MADE FROM, IF ANY (optional since 2026-12-02). A quote
     # is tied to an enquiry only by being made from it -- "Create quote" on the
@@ -874,7 +869,6 @@ class QuotationItem(TerritoryScopedModel):
 
     # Lives wherever its quotation lives.
     home_follows = ("quotation",)
-    sharing_section = "quotation"  # who-sees-what step 2
 
     quotation = models.ForeignKey(
         Quotation,
@@ -1092,7 +1086,6 @@ class SalesOrder(TerritoryScopedModel, OwnedRecord):
 
     # Lives wherever its enquiry lives -- or, with none, its customer.
     home_follows = ("enquiry", "customer")
-    sharing_section = "order"  # who-sees-what step 2
 
     enquiry = models.ForeignKey(
         Enquiry, on_delete=models.PROTECT, null=True, blank=True, related_name="sales_orders"
@@ -1223,7 +1216,6 @@ class SalesOrderItem(TerritoryScopedModel):
     """A line on a sales order, copied from its quote and editable while a draft."""
 
     home_follows = ("sales_order",)
-    sharing_section = "order"  # who-sees-what step 2
 
     sales_order = models.ForeignKey(SalesOrder, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
@@ -1531,7 +1523,6 @@ class TechnoCommercialDocument(TerritoryScopedModel, OwnedRecord):
 
     # Filed where its author works: its site and quotation are both optional (merge, 2026-11-23).
     home_kinds = DEALERSHIP_RECORD
-    sharing_section = "techno_commercial"  # who-sees-what step 2
 
     title = models.CharField(max_length=255)
     file = models.FileField(upload_to="sales/techno_commercial/%Y/%m/")

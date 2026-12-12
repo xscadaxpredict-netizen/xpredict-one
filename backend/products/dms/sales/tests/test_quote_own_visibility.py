@@ -215,6 +215,9 @@ class TestTheDealStaysWhole:
                     enquiry_id=ravis.pk, quote_id=second.pk, actor_user_id=w.sunil.user_id
                 )
         assert refused.value.code == "enquiry_has_order"
+        # ...without naming an order Sunil may not see (`_order_named`).
+        assert order.order_no not in refused.value.message
+        assert "a sales order" in refused.value.message
 
 
 class TestASalesOrdersOwnPeople:

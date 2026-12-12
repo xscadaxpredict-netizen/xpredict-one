@@ -2,7 +2,6 @@ from rest_framework import serializers
 
 from products.dms.owners import owner_of
 from products.dms.sales.models import GstTreatment, PaymentTerms
-from products.dms.sharing import SharedMarkerMixin
 
 from ..models import (
     DeliveryType,
@@ -238,7 +237,7 @@ class PurchaseOrderHistorySerializer(serializers.ModelSerializer):
         ]
 
 
-class PurchaseOrderReadSerializer(SharedMarkerMixin, serializers.ModelSerializer):
+class PurchaseOrderReadSerializer(serializers.ModelSerializer):
     vendor_id = serializers.UUIDField(read_only=True)
     sales_order_id = serializers.UUIDField(read_only=True, allow_null=True)
     sales_order_no = serializers.CharField(
