@@ -1,3 +1,4 @@
+import type { RecordOwner } from "../../sales/api/types";
 export type VendorStatus = "ACTIVE" | "INACTIVE";
 export type PurchaseOrderStatus = "DRAFT" | "SENT" | "CANCELLED";
 export type DeliveryType = "ORGANIZATION" | "CUSTOMER";
@@ -142,6 +143,10 @@ export interface PurchaseOrderHistoryItem {
 
 export interface PurchaseOrder {
   id: string;
+  /** Its owner (2b-2b, 2026-12-11): the maker unless the form named somebody. */
+  owner?: RecordOwner | null;
+  /** Where it is filed: the Owner picker offers those who can see it. */
+  territory_id?: string;
   po_no: string;
   vendor_id: string;
   sales_order_id: string | null;

@@ -5,6 +5,8 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.api import TenantAPIView
+from products.dms.owners import owner_choices, territory_of, with_checked_owner
+from shared.exceptions import ConflictError
 
 from .. import selectors, services
 from ..exceptions import PurchaseOrderNotFoundError, VendorNotFoundError
@@ -75,10 +77,14 @@ class VendorStatusView(TenantAPIView):
 
 
 class PurchaseOrderListView(TenantAPIView):
-    """Purchase -> Purchase Orders."""
+    """
+    Purchase -> Purchase Orders. ITS OWN PERMISSIONS since `permissions/0044`
+    (2026-12-11): `dms.purchase_order.*`, owner only at first -- it borrowed
+    Sales Orders' `dms.order.*` before.
+    """
 
-    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.create"]}
+    required_permissions: ClassVar[list[str]] = ["dms.purchase_order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.purchase_order.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         status_filter = request.query_params.get("status")
@@ -91,20 +97,25 @@ class PurchaseOrderListView(TenantAPIView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         send_now = bool(data.pop("send_now", False))
+        if send_now:
+            # Made AND sent in one go: sending is its own permission.
+            self.require_permissions("dms.purchase_order.send")
+        territory_id = self.home_for(PurchaseOrder)
         po = services.create_purchase_order(
-            territory_id=self.home_for(PurchaseOrder),
+            territory_id=territory_id,
             actor_user_id=request.user.id,
-            data=data,
+            # Its owner (2b-2b): somebody who can see where it is filed.
+            data=with_checked_owner(self.organization, data, territory_id=territory_id),
             send_now=send_now,
         )
         return Response(PurchaseOrderReadSerializer(po).data, status=status.HTTP_201_CREATED)
 
 
 class PurchaseOrderDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.purchase_order.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": ["dms.order.update"],
-        "DELETE": ["dms.order.delete"],
+        "PATCH": ["dms.purchase_order.update"],
+        "DELETE": ["dms.purchase_order.delete"],
     }
 
     def get(self, request: Request, org_slug: str, po_id: str) -> Response:
@@ -121,7 +132,9 @@ class PurchaseOrderDetailView(TenantAPIView):
         po = services.update_purchase_order(
             po_id=po_id,
             actor_user_id=request.user.id,
-            data=data,
+            data=with_checked_owner(
+                self.organization, data, territory_id=territory_of(PurchaseOrder, po_id)
+            ),
         )
         return Response(PurchaseOrderReadSerializer(po).data)
 
@@ -131,7 +144,11 @@ class PurchaseOrderDetailView(TenantAPIView):
 
 
 class PurchaseOrderSendView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+    # The page's `view` beside the action (C81: a write-only view needs it).
+    required_permissions: ClassVar[list[str]] = [
+        "dms.purchase_order.view",
+        "dms.purchase_order.send",
+    ]
 
     def post(self, request: Request, org_slug: str, po_id: str) -> Response:
         po = services.send_purchase_order(po_id=po_id, actor_user_id=request.user.id)
@@ -139,7 +156,10 @@ class PurchaseOrderSendView(TenantAPIView):
 
 
 class PurchaseOrderCancelView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.void"]
+    required_permissions: ClassVar[list[str]] = [
+        "dms.purchase_order.view",
+        "dms.purchase_order.cancel",
+    ]
 
     def post(self, request: Request, org_slug: str, po_id: str) -> Response:
         payload = CancelPurchaseOrderSerializer(data=request.data)
@@ -153,10 +173,34 @@ class PurchaseOrderCancelView(TenantAPIView):
 
 
 class PurchaseOrderHistoryView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.purchase_order.view"]
 
     def get(self, request: Request, org_slug: str, po_id: str) -> Response:
         po = selectors.get_purchase_order(po_id=po_id)
         if not po:
             raise PurchaseOrderNotFoundError()
         return Response(PurchaseOrderHistorySerializer(po.history.all(), many=True).data)
+
+
+class PurchaseOwnerChoicesView(TenantAPIView):
+    """
+    GET: who the purchase order form's OWNER picker offers (2b-2b) -- the people
+    who can see the order's territory (`?territory_id=`), else where a new one of
+    the caller's would be filed. Opened by making or editing purchase orders.
+    """
+
+    # Nothing required on its own: either write below opens it.
+    required_permissions: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.purchase_order.create",
+        "dms.purchase_order.update",
+    ]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        territory_id = request.query_params.get("territory_id") or None
+        if territory_id is None:
+            try:
+                territory_id = self.home_for(PurchaseOrder)
+            except ConflictError:
+                territory_id = None
+        return Response(owner_choices(self.organization, territory_id))

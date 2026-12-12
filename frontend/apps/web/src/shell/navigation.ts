@@ -250,7 +250,8 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Purchase",
         icon: "store",
         items: [
-          { label: "Purchase Orders", path: "purchase/orders", icon: "file-text", section: "order", search: "purchase orders" },
+          // Its own section since `permissions/0044` (2026-12-11); it borrowed Sales Orders' before.
+          { label: "Purchase Orders", path: "purchase/orders", icon: "file-text", section: "purchase_order", search: "purchase orders" },
         ],
       },
       // SERVICES (the owner, 2026-12-01): rebuilt after Zoho FSM, starting from

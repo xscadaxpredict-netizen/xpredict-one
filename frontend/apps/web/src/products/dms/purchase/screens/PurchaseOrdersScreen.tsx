@@ -53,7 +53,7 @@ export function PurchaseOrdersScreen({
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const basePath = customBasePath ?? `/${membership.org_slug}/dms/purchase/orders`;
-  const canCreate = access.can("dms.order.create");
+  const canCreate = access.can("dms.purchase_order.create");
 
   const [viewing, setViewing] = useState<PurchaseOrder | null>(null);
   const [sending, setSending] = useState<PurchaseOrder | null>(null);
@@ -92,19 +92,19 @@ export function PurchaseOrdersScreen({
           ? [
               {
                 label: "Edit",
-                disabled: !access.can("dms.order.update"),
+                disabled: !access.can("dms.purchase_order.update"),
                 onSelect: () =>
                   void navigate(`${basePath}/${po.id}/edit?back=${encodeURIComponent(pathname)}`),
               },
               {
                 label: "Mark as Sent",
-                disabled: !access.can("dms.order.confirm"),
+                disabled: !access.can("dms.purchase_order.send"),
                 onSelect: () => setSending(po),
               },
               {
                 label: "Delete",
                 danger: true,
-                disabled: !access.can("dms.order.delete"),
+                disabled: !access.can("dms.purchase_order.delete"),
                 onSelect: () => handleDelete(po),
               },
             ]
@@ -114,7 +114,7 @@ export function PurchaseOrdersScreen({
               {
                 label: "Cancel PO",
                 danger: true,
-                disabled: !access.can("dms.order.void"),
+                disabled: !access.can("dms.purchase_order.cancel"),
                 onSelect: () => setCancelling(po),
               },
             ]

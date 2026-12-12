@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Count, Prefetch, Q
 
-from shared.base_models import NOT_SET, PeopleScopeMissingError, visible_people
+from shared.base_models import NOT_SET, PeopleScopeMissingError, shared_ids, visible_people
 
 from .models import (
     PAYABLE_INVOICE_STATUSES,
@@ -75,9 +75,17 @@ def list_enquiries() -> QuerySet[Enquiry]:
 
 def visible_enquiry_ids() -> QuerySet[Enquiry]:
     """
-    The ids of the enquiries the caller may see, as a SUBQUERY (both walls).
-    For a record that is seen when its enquiry is -- a quote, an order, a
-    payout -- and is read without going through `list_enquiries()`.
+    The ids of the enquiries the caller may see, as a SUBQUERY (both walls,
+    and those shared down to them) -- for a record seen when its enquiry is (a
+    quote, an order, a payout, an invoice) and for the customers' counts.
+
+    SHARED ENQUIRIES ARE IN IT, AND THAT DOES NOT SHARE THEIR QUOTES (who-sees-
+    what step 2): a deal lives at ONE territory (`home_follows`), so a quote of
+    North's shared enquiry is North's too, and `Quotation.objects` shows it only
+    when Quotations are shared as well -- each sub-module's sharing stands alone
+    by the territory wall, not by this list. (Revert-checked 2026-12-11: limiting
+    this to the caller's own area changed which quotes are seen in no case; it
+    only undercounted a shared customer's enquiries.)
     """
     return Enquiry.objects.values("pk")
 
@@ -87,23 +95,18 @@ def get_enquiry(*, enquiry_id: uuid.UUID | str) -> Enquiry | None:
     return list_enquiries().filter(pk=enquiry_id).first()
 
 
-def visible_quotes_q() -> Q:
+def own_quotes_q() -> Q:
     """
-    WHICH QUOTES THE CALLER MAY SEE (who-sees-what step 2, piece 2-0, the owner
-    2026-12-09; closes Q130). The territory wall is the manager's; on top of it
-    a quote is seen by:
+    THE QUOTES A CALLER REACHES THROUGH THEIR OWN AREA (piece 2-0, the owner
+    2026-12-09; closes Q130): the territory wall is the manager's; on top of it
+    a quote is seen by ITS OWN PEOPLE -- its owner or its creator, or somebody
+    above either on DMS's chart -- OR whoever sees ITS ENQUIRY (through their
+    own area, `visible_enquiry_ids()`). Q() for the owner (everybody's).
 
-    - ITS OWN PEOPLE -- its owner or its creator, or somebody above either on
-      DMS's chart (`visible_people`, as `PeopleScopedManager` does); or
-    - whoever may see ITS ENQUIRY (a quote of an enquiry, as always).
-
-    Before this, a quote made from an enquiry was seen ONLY through its
-    enquiry, so handing it to an owner who could not see the enquiry did not
-    let them open it. `Quotation.objects` stays the territory wall alone ON
-    PURPOSE: the checks that keep a deal whole (one live order per enquiry,
-    revision numbers, the enquiry's status) must read every quote of the deal,
-    not only the caller's -- so the people test is applied where a quote is
-    LOOKED UP, never in the manager.
+    `Quotation.objects` stays the territory wall alone ON PURPOSE: the checks
+    that keep a deal whole must read every quote of the deal (`whole_deal()`),
+    so the people test is applied where a quote is LOOKED UP, never in the
+    manager.
     """
     people = visible_people.get()
     if people is NOT_SET:
@@ -117,6 +120,20 @@ def visible_quotes_q() -> Q:
         | Q(owner_user_id__in=people)
         | Q(enquiry__in=visible_enquiry_ids())
     )
+
+
+def visible_quotes_q() -> Q:
+    """
+    WHICH QUOTES THE CALLER MAY SEE: their own (`own_quotes_q()`) OR those
+    filed at a territory above that SHARES QUOTATIONS down to them at the level
+    this request needs (who-sees-what step 2, piece 2b-1) -- whoever's they
+    are, and whether or not the enquiry is shared too.
+    """
+    own = own_quotes_q()
+    if visible_people.get() is None:
+        return own
+    shared = shared_ids("quotation")
+    return own | Q(territory_id__in=shared) if shared else own
 
 
 def list_quotations() -> QuerySet[Quotation]:
@@ -177,7 +194,7 @@ def list_invoices() -> QuerySet[Invoice]:
         standalone &= Q(created_by_user_id__in=people)
     visible = (
         Q(enquiry__in=visible_enquiry_ids())
-        | Q(sales_order_id__in=SalesOrder.objects.filter(visible_orders_q()).values("id"))
+        | Q(sales_order_id__in=own_order_ids())
         | standalone
     )
     return (
@@ -237,7 +254,7 @@ def list_packages() -> QuerySet[Package]:
     """Sales -> Packaging, newest first: visible when its sales order is."""
     return (
         Package.objects.filter(
-            sales_order_id__in=SalesOrder.objects.filter(visible_orders_q()).values("id")
+            sales_order_id__in=own_order_ids()
         )
         .select_related("sales_order", "customer")
         .prefetch_related("items")
@@ -295,18 +312,13 @@ def list_packable_orders(*, customer_id: uuid.UUID | str | None = None) -> list[
     return result
 
 
-def visible_orders_q() -> Q:
+def own_orders_q() -> Q:
     """
-    WHICH SALES ORDERS THE CALLER MAY SEE (the territory wall is the manager's,
-    which -- as `Quotation.objects` -- stays the wall alone so a deal's checks
-    read all of it). An order is seen by:
-
-    - ITS OWN PEOPLE -- its owner or creator, or somebody above either; or
-    - whoever may see ITS ENQUIRY; or
-    - whoever may see ITS QUOTE (`visible_quotes_q()`).
-
-    Piece 2-0 (2026-12-09): before it, an order of an enquiry was seen only
-    through that enquiry, whoever owned the order.
+    THE SALES ORDERS A CALLER REACHES THROUGH THEIR OWN AREA (the territory
+    wall is the manager's, which -- as `Quotation.objects` -- stays the wall
+    alone so a deal's checks read all of it). An order is seen by ITS OWN
+    PEOPLE (owner, creator, or above either), OR whoever sees ITS ENQUIRY or
+    ITS QUOTE through their own area. Q() for the owner.
     """
     people = visible_people.get()
     if people is NOT_SET:
@@ -319,8 +331,31 @@ def visible_orders_q() -> Q:
         Q(created_by_user_id__in=people)
         | Q(owner_user_id__in=people)
         | Q(enquiry__in=visible_enquiry_ids())
-        | Q(quotation__in=Quotation.objects.filter(visible_quotes_q()).values("pk"))
+        | Q(quotation__in=Quotation.objects.own().filter(own_quotes_q()).values("pk"))
     )
+
+
+def visible_orders_q() -> Q:
+    """
+    WHICH SALES ORDERS THE CALLER MAY SEE: their own (`own_orders_q()`) OR
+    those filed at a territory above that SHARES SALES ORDERS down to them at
+    the level this request needs (who-sees-what step 2, piece 2b-1).
+    """
+    own = own_orders_q()
+    if visible_people.get() is None:
+        return own
+    shared = shared_ids("order")
+    return own | Q(territory_id__in=shared) if shared else own
+
+
+def own_order_ids() -> QuerySet[SalesOrder]:
+    """
+    The orders the caller sees through their own area, as a SUBQUERY -- for a
+    record seen when its order is (an invoice, a package). Invoices, payments
+    and packaging are NOT shared (the owner, 2026-12-11: they leave Sales), so
+    a shared order does not bring them along.
+    """
+    return SalesOrder.objects.own().filter(own_orders_q()).values("id")
 
 
 def party_sites(record: Enquiry | SalesOrder) -> Q:
@@ -338,8 +373,15 @@ def get_sales_order(*, order_id: uuid.UUID | str) -> SalesOrder | None:
 
 
 def status_history(*, document_id: uuid.UUID) -> QuerySet[SalesStatusChange]:
-    """A document's status changes, newest first (its enquiry is already checked)."""
-    return SalesStatusChange.objects.filter(document_id=document_id).order_by("-created_at")
+    """
+    A document's status changes, newest first. The CALLER checks the document
+    first (its view 404s otherwise); read past the walls, because a document
+    shared down from a territory above keeps its history there (who-sees-what
+    step 2) -- and a history row is never shared on its own.
+    """
+    return SalesStatusChange.all_territories.filter(document_id=document_id).order_by(
+        "-created_at"
+    )
 
 
 def amc_site_choices(*, order: SalesOrder):

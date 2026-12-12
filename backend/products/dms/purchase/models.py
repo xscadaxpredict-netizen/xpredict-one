@@ -20,7 +20,7 @@ from products.dms.sales.models import (
     SalesOrder,
     TaxMode,
 )
-from shared.base_models import TerritoryScopedModel
+from shared.base_models import OwnedRecord, PeopleScopedManager, TerritoryScopedModel
 
 
 class VendorStatus(models.TextChoices):
@@ -181,7 +181,7 @@ class DeliveryType(models.TextChoices):
     CUSTOMER = "CUSTOMER", "Customer"
 
 
-class PurchaseOrder(TerritoryScopedModel):
+class PurchaseOrder(TerritoryScopedModel, OwnedRecord):
     """
     A formal Purchase Order (PO/<CODE>/<FY>/<NNNN>) sent to a vendor.
 
@@ -189,6 +189,7 @@ class PurchaseOrder(TerritoryScopedModel):
     """
 
     home_kinds = DEALERSHIP_RECORD
+    sharing_section = "purchase_order"  # who-sees-what step 2 (2b-2c)
 
     po_no = models.CharField(max_length=50)
     vendor = models.ForeignKey(
@@ -269,6 +270,14 @@ class PurchaseOrder(TerritoryScopedModel):
     sent_at = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)
 
+    # A PURCHASE ORDER IS SOMEBODY'S (the owner, 2026-12-11, who-sees-what 2b-2b):
+    # its OWNER and its MAKER, as a quote -- seen by them and those above either
+    # on DMS's chart (the people test), inside the territory wall.
+    people_fields = ("owner_user_id", "created_by_user_id")
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
+
     class Meta:
         indexes = [
             models.Index(fields=["territory_id", "status", "-po_date"]),
@@ -290,6 +299,7 @@ class PurchaseOrderItem(TerritoryScopedModel):
     """A line item on a purchase order."""
 
     home_follows = ("purchase_order",)
+    sharing_section = "purchase_order"  # who-sees-what step 2 (2b-2c)
 
     purchase_order = models.ForeignKey(
         PurchaseOrder,
@@ -349,6 +359,7 @@ class PurchaseOrderHistory(TerritoryScopedModel):
     """Audit trail of every PurchaseOrder lifecycle change."""
 
     home_follows = ("purchase_order",)
+    sharing_section = "purchase_order"  # who-sees-what step 2 (2b-2c)
 
     purchase_order = models.ForeignKey(
         PurchaseOrder,

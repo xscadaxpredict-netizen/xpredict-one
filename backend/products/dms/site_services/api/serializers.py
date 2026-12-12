@@ -7,6 +7,7 @@ from rest_framework import serializers
 from products.dms.owners import owner_of
 from products.dms.sales.api.serializers import FollowupReadSerializer, QuotationReadSerializer
 from products.dms.sales.models import ConfirmedSite, quote_today
+from products.dms.sharing import SharedMarkerMixin
 
 from ..models import (
     ASSET_ADDRESS_PARTS,
@@ -340,7 +341,7 @@ class AssetWriteSerializer(serializers.Serializer):
     notes = serializers.CharField(required=False, allow_blank=True)
 
 
-class AssetRecordSerializer(serializers.ModelSerializer):
+class AssetRecordSerializer(SharedMarkerMixin, serializers.ModelSerializer):
     """
     An asset on Services -> Assets: the machine, which item it is, whose it
     is, where it stands. `in_warranty` is worked out on every read against
@@ -672,7 +673,7 @@ class AmcPlanStatusSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, default="")
 
 
-class AmcPlanRecordSerializer(serializers.ModelSerializer):
+class AmcPlanRecordSerializer(SharedMarkerMixin, serializers.ModelSerializer):
     """
     An AMC plan on Services -> AMC Plans: the contract, whose it is and the
     assets it covers. `state` (Upcoming / Active / Expired / Cancelled) is worked
@@ -859,7 +860,7 @@ def _visible_work_orders(serializer, work_order_ids) -> set[str]:
     return {wid for wid, ok in cache.items() if ok}
 
 
-class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
+class MaintenanceScheduleRecordSerializer(SharedMarkerMixin, serializers.ModelSerializer):
     """
     A schedule on Services -> Scheduled Maintenance: its plan and customer, its
     asset, how often, both templates, and its VISITS -- worked out on every
@@ -1052,7 +1053,7 @@ class MaintenancePlanChoiceSerializer(serializers.Serializer):
         return {"id": str(obj.customer.id), "name": obj.customer.name}
 
 
-class RequestRecordSerializer(serializers.ModelSerializer):
+class RequestRecordSerializer(SharedMarkerMixin, serializers.ModelSerializer):
     """
     A request on Services -> Requests. `is_overdue` is worked out on every read
     (an open request whose due date has passed, on India's date); `history`
@@ -1184,7 +1185,7 @@ class WorkOrderStatusSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, default="")
 
 
-class WorkOrderRecordSerializer(serializers.ModelSerializer):
+class WorkOrderRecordSerializer(SharedMarkerMixin, serializers.ModelSerializer):
     """
     A work order on Services -> Work Orders: the job, whose it is, where, its
     request, its services & parts with their amounts, and its history.
@@ -1364,7 +1365,7 @@ class AppointmentStatusSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, default="")
 
 
-class AppointmentRecordSerializer(serializers.Serializer):
+class AppointmentRecordSerializer(SharedMarkerMixin, serializers.Serializer):
     """
     An appointment on Services -> Service Appointments: the visit, what it is
     for (its work order's number, summary, customer, assets and address, read
@@ -1579,7 +1580,7 @@ def _report_line(line) -> dict:
     }
 
 
-class AppointmentReportRecordSerializer(serializers.ModelSerializer):
+class AppointmentReportRecordSerializer(SharedMarkerMixin, serializers.ModelSerializer):
     """
     A service report on Services -> Service Reports (2026-12-08): the visit it
     records (appointment, work order, customer, assets, address, technician,

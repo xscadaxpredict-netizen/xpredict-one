@@ -48,7 +48,7 @@ const routes: ModuleRoute[] = [
   // Items (2026-11-27): owner only for now (`dms.item.*` held by no role).
   { path: "items/*", section: "item", element: <ItemsRoutes /> },
   { path: "sales/*", module: "sales", element: <SalesRoutes /> },
-  { path: "purchase/*", section: "order", element: <PurchaseRoutes /> },
+  { path: "purchase/*", section: "purchase_order", element: <PurchaseRoutes /> },
   { path: "installation/*", section: "asset", element: <InstallationRoutes /> },
   // Services (2026-12-01): Requests and Assets, owner only for now (`dms.request.*`,
   // `dms.asset.*` held by no role). The module opens; each page gates on its section.

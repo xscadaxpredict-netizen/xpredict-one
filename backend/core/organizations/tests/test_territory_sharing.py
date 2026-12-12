@@ -213,6 +213,7 @@ class TestSetSharing:
             "quotation",
             "order",
             "techno_commercial",
+            "purchase_order",
             "asset",
             "request",
             "work_order",
@@ -222,7 +223,7 @@ class TestSetSharing:
             "service_report",
         ):
             share(w, w.north, section, READ)
-        assert len(sharing_of(w.north)) == 12
+        assert len(sharing_of(w.north)) == 13
 
 
 class TestSharedDownTo:

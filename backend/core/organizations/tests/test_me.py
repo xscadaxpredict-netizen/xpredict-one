@@ -115,6 +115,8 @@ WHOLE_DMS = [
         sub("techno_commercial"),
         sub("commission"),
     ),
+    # Purchase, after Sales (`permissions/0044`, 2026-12-11).
+    module("purchase", sub("purchase_order")),
     # Assets, Requests, Work Orders (`permissions/0036`, 2026-12-03).
     # Service Appointments fourth (`permissions/0037`, 2026-12-03); AMC Plans fifth (`0038`).
     module(
@@ -298,7 +300,8 @@ class TestTheOwner:
         # 122: Services -> Scheduled Maintenance's five (`permissions/0039`).
         # 126: Masters -> AMC Types' four (`permissions/0040`).
         # 131: Services -> Service Reports' five (`permissions/0041`, 2026-12-08).
-        assert len(dms.permissions) == 131
+        # 137: Purchase -> Purchase Orders' six (`permissions/0044`, 2026-12-11).
+        assert len(dms.permissions) == 137
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """

@@ -93,6 +93,13 @@ LINKED = {
     "dms.service_report.update": ("service_report", "update"),
     "dms.service_report.sign": ("service_report", "sign"),
     "dms.service_report.reopen": ("service_report", "reopen"),
+    # Purchase -> Purchase Orders (`permissions/0044`, 2026-12-11).
+    "dms.purchase_order.view": ("purchase_order", "view"),
+    "dms.purchase_order.create": ("purchase_order", "create"),
+    "dms.purchase_order.update": ("purchase_order", "update"),
+    "dms.purchase_order.delete": ("purchase_order", "delete"),
+    "dms.purchase_order.send": ("purchase_order", "send"),
+    "dms.purchase_order.cancel": ("purchase_order", "cancel"),
     "dms.techno_commercial.view": ("techno_commercial", "view"),
     "dms.techno_commercial.create": ("techno_commercial", "create"),
     "dms.techno_commercial.update": ("techno_commercial", "update"),
@@ -182,6 +189,9 @@ class TestTheTree:
             ("sub_module", "invoice", "Invoices", "sales"),
             ("sub_module", "techno_commercial", "Techno-Commercial", "sales"),
             ("sub_module", "commission", "Commissions", "sales"),
+            # Purchase, after Sales (`permissions/0044`, 2026-12-11).
+            ("module", "purchase", "Purchase", None),
+            ("sub_module", "purchase_order", "Purchase Orders", "purchase"),
             ("module", "services", "Services", None),
             # Assets, Requests, Work Orders (`permissions/0036`, 2026-12-03).
             ("sub_module", "asset", "Assets", "services"),

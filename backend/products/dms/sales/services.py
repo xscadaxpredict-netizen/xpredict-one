@@ -32,6 +32,7 @@ from products.dms.numbering import (
     territory_code,
 )
 from products.dms.owners import OWNER_FIELD, set_owner
+from shared.base_models import whole_deal
 from shared.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -514,7 +515,7 @@ def update_enquiry(
     if (
         customer_given
         and str(customer_id or "") != str(enquiry.customer_id or "")
-        and SalesOrder.objects.filter(enquiry=enquiry, status__in=WON_ORDER_STATUSES).exists()
+        and _has_won_order(enquiry)
     ):
         # A WON ENQUIRY KEEPS ITS CUSTOMER (the owner, 2026-11-27): its order
         # reads the customer through it, so changing it would hand the order,
@@ -545,8 +546,20 @@ def update_enquiry(
     # ITS QUOTES ARE FOR ITS CUSTOMER (2026-12-02): they carry the customer and
     # contact themselves now, kept in step here as they used to be read through
     # the enquiry. Their printed "To" block is a snapshot and is not touched.
-    enquiry.quotations.update(customer=enquiry.customer, contact=enquiry.contact)
+    # EVERY quote of the enquiry, also those the caller does not see (step 2).
+    with whole_deal():
+        Quotation.objects.filter(enquiry=enquiry).update(
+            customer=enquiry.customer, contact=enquiry.contact
+        )
     return enquiry
+
+
+def _has_won_order(enquiry: Enquiry) -> bool:
+    """Whether ANY order of the enquiry is won -- read whole, not through the caller's view."""
+    with whole_deal():
+        return SalesOrder.objects.filter(
+            enquiry=enquiry, status__in=WON_ORDER_STATUSES
+        ).exists()
 
 
 @tenant_atomic
@@ -557,7 +570,14 @@ def delete_enquiry(*, enquiry_id: uuid.UUID) -> None:
     draft orders, quotes, follow-ups and status history go with it.
     """
     enquiry = _locked_enquiry(enquiry_id)
+    # THE WHOLE DEAL from here (who-sees-what step 2): its orders, quotes,
+    # payouts and follow-ups are counted and deleted whoever's view they are in
+    # -- the caller may delete the enquiry, and what it holds goes with it.
+    with whole_deal():
+        _delete_whole_enquiry(enquiry)
 
+
+def _delete_whole_enquiry(enquiry: Enquiry) -> None:
     if SalesOrder.objects.filter(enquiry=enquiry).exclude(
         status=SalesOrderStatus.DRAFT
     ).exists():
@@ -1026,6 +1046,12 @@ _UPCOMING_VISIT_STATUSES = ("SCHEDULED", "IN_PROGRESS")
 
 
 def _quotation_dependencies(enquiry: Enquiry | None, quote: Quotation) -> dict:
+    """What hangs off a quote, counted WHOLE -- also what the caller cannot see (step 2)."""
+    with whole_deal():
+        return _count_quotation_dependencies(enquiry, quote)
+
+
+def _count_quotation_dependencies(enquiry: Enquiry | None, quote: Quotation) -> dict:
     # Read through the reverse relation: counting needs no import of site_services.
     visits = quote.service_schedules.all()
     upcoming = visits.filter(status__in=_UPCOMING_VISIT_STATUSES).count()
@@ -1143,7 +1169,7 @@ def _restore_revised(previous: Quotation, *, deleted: Quotation, actor_user_id) 
     `QUOTE_MOVES`: no action on a quote may take a revised one anywhere.
     """
     revised = (
-        SalesStatusChange.objects.filter(
+        SalesStatusChange.all_territories.filter(
             document=SalesDocument.QUOTATION,
             document_id=previous.id,
             to_status=QuotationStatus.REVISED,
@@ -1341,14 +1367,16 @@ def enquiry_status_for(enquiry: Enquiry) -> str:
     Closed if it has a confirmed sales order; Lost if it has quotes and every
     one is rejected; Quoted if any is a draft or sent; Open otherwise. Only
     each quote's LATEST version counts (2026-11-30): a revised one is history.
+    Read WHOLE (step 2): every quote and order of the enquiry, seen or not.
     """
-    if SalesOrder.objects.filter(enquiry=enquiry, status__in=WON_ORDER_STATUSES).exists():
+    if _has_won_order(enquiry):
         return EnquiryStatus.CLOSED
-    statuses = set(
-        Quotation.objects.filter(enquiry=enquiry)
-        .exclude(status=QuotationStatus.REVISED)
-        .values_list("status", flat=True)
-    )
+    with whole_deal():
+        statuses = set(
+            Quotation.objects.filter(enquiry=enquiry)
+            .exclude(status=QuotationStatus.REVISED)
+            .values_list("status", flat=True)
+        )
     if not statuses:
         return EnquiryStatus.OPEN
     if statuses == {QuotationStatus.REJECTED}:
@@ -1365,6 +1393,14 @@ def sync_enquiry_status(
     """
     if enquiry is None:
         return None
+    # A SYSTEM CONSEQUENCE (step 2): acting on a quote shared down may move an
+    # enquiry the caller sees read only, or not at all -- so the status is
+    # worked out and saved over the whole deal, past the sharing lock.
+    with whole_deal():
+        return _sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+
+
+def _sync_enquiry_status(enquiry: Enquiry, *, actor_user_id: uuid.UUID | None) -> Enquiry:
     status = enquiry_status_for(enquiry)
     if status != enquiry.status:
         was = enquiry.status
@@ -1460,14 +1496,27 @@ def _lock_order_deal(order: SalesOrder) -> Enquiry | None:
     return None
 
 
+def _order_named(order: SalesOrder) -> str:
+    """'sales order OC/...' -- or just 'a sales order' when the caller may not see it (step 2)."""
+    if SalesOrder.objects.filter(pk=order.pk).filter(visible_orders_q()).exists():
+        return f"sales order {order.order_no}"
+    return "a sales order"
+
+
 def _live_order(*, enquiry: Enquiry | None = None, quote: Quotation | None = None):
-    """The draft or confirmed sales order of this enquiry (or quote), if any."""
-    orders = SalesOrder.objects.filter(status__in=LIVE_ORDER_STATUSES)
-    if enquiry is not None:
-        orders = orders.filter(enquiry=enquiry)
-    if quote is not None:
-        orders = orders.filter(quotation=quote)
-    return orders.first()
+    """
+    The draft or confirmed sales order of this enquiry (or quote), if any --
+    WHOLE (step 2): "one live order per enquiry" counts an order the caller
+    cannot see, or a Delhi rep allowed to convert North's quote would make a
+    second one behind North's back.
+    """
+    with whole_deal():
+        orders = SalesOrder.objects.filter(status__in=LIVE_ORDER_STATUSES)
+        if enquiry is not None:
+            orders = orders.filter(enquiry=enquiry)
+        if quote is not None:
+            orders = orders.filter(quotation=quote)
+        return orders.first()
 
 
 # ---------------------------------------------------------------------------
@@ -1563,7 +1612,9 @@ def revise_quotation(
             code="quote_has_order",
             message="This quote has a draft sales order. Delete the draft first.",
         )
-    if quote.payouts.exists():
+    with whole_deal():
+        has_payouts = quote.payouts.exists()
+    if has_payouts:
         raise ConflictError(
             code="quote_has_payouts",
             message="Commission has been paid on this quote, so it cannot be revised.",
@@ -1730,8 +1781,8 @@ def create_sales_order(
     if existing is not None:
         raise ConflictError(
             code="enquiry_has_order",
-            message=f"This {'enquiry' if enquiry is not None else 'quote'} already has sales "
-            f"order {existing.order_no}. Delete that draft or void that order first.",
+            message=f"This {'enquiry' if enquiry is not None else 'quote'} already has "
+            f"{_order_named(existing)}. Delete that draft or void that order first.",
         )
 
     customer = enquiry.customer if enquiry is not None else quote.customer
@@ -2038,7 +2089,8 @@ def confirm_sales_order(
     enquiry = _lock_order_deal(order)
     order.refresh_from_db()
     # None on a DIRECT order (2026-12-02): nothing else moves with it.
-    quote = Quotation.objects.filter(id=order.quotation_id).first() if order.quotation_id else None
+    # The order's OWN quote, by the order's key: read whole (step 2).
+    quote = _order_quote(order)
     if order.status != SalesOrderStatus.DRAFT:
         raise InvalidStatusMoveError(
             document="sales order",
@@ -2085,8 +2137,20 @@ def confirm_sales_order(
 _DELIVERED_VISIT_STATUSES = ("IN_PROGRESS", "COMPLETED")
 
 
+def _order_quote(order: SalesOrder) -> Quotation | None:
+    """An order's OWN quote, by the order's key -- read whole (step 2). None for a direct order."""
+    if not order.quotation_id:
+        return None
+    return Quotation.all_territories.filter(id=order.quotation_id).first()
+
+
 def _void_blockers(order: SalesOrder, quote: Quotation | None) -> list[str]:
-    """What stops a confirmed order being voided: records that happened under it."""
+    """What stops a confirmed order being voided: records that happened under it -- WHOLE."""
+    with whole_deal():
+        return _count_void_blockers(order, quote)
+
+
+def _count_void_blockers(order: SalesOrder, quote: Quotation | None) -> list[str]:
     reasons = []
     if quote is None:
         # A DIRECT order (2026-12-02): no commission, no AMC visits, no site of its own.
@@ -2132,7 +2196,8 @@ def void_sales_order(
     order = _get_order(order_id)
     enquiry = _lock_order_deal(order)
     order.refresh_from_db()
-    quote = Quotation.objects.filter(id=order.quotation_id).first() if order.quotation_id else None
+    # The order's OWN quote, by the order's key: read whole (step 2).
+    quote = _order_quote(order)
     invoice = _live_invoice(order)
     if invoice is not None:
         # INVOICED ORDERS ARE NOT VOIDED (Q100): the invoice is a legal document.
@@ -2160,7 +2225,7 @@ def void_sales_order(
                 message=f"{upcoming} scheduled visit(s) under this AMC will be cancelled.",
             )
     elif order.site is not None and order.site.enquiry_id == order.enquiry_id:
-        ConfirmedSite.objects.filter(id=order.site_id).update(is_active=False)
+        ConfirmedSite.all_territories.filter(id=order.site_id).update(is_active=False)
 
     order.voided_at = timezone.now()
     order.void_reason = reason or ""

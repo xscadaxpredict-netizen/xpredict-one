@@ -108,6 +108,7 @@ function DetailsTab({ order }: { order: PurchaseOrder }) {
         <POStatusBadge status={order.status} />
       </Fact>
       <Fact label="PO Date">{longDate(order.po_date)}</Fact>
+      <Fact label="Owner">{order.owner?.name ?? ""}</Fact>
       <Fact label="Reference #">{order.reference_no}</Fact>
       <Fact label="Payment Terms">
         {order.payment_terms ? (PAYMENT_TERMS_LABEL[order.payment_terms] ?? order.payment_terms) : ""}
