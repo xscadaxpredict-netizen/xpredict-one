@@ -133,7 +133,7 @@ class TestAllOrNothing:
         already = holding_dms(
             result,
             "dms.fleet_viewer",
-            Territory.objects.root_for(result.organization, AppCode.DMS),
+            Territory.objects.root_for(result.organization),
             "already@acme.test",
         )
 
@@ -220,7 +220,7 @@ class TestPermissions:
         return holding_dms(
             result,
             "dms.test_assigner",
-            Territory.objects.root_for(result.organization, AppCode.DMS),
+            Territory.objects.root_for(result.organization),
             "actor@acme.test",
         )
 

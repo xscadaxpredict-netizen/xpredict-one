@@ -72,7 +72,7 @@ def holding(result, role_code, place=None, email="someone@acme.test") -> Members
         membership=membership,
         app=AppCode.DMS,
         role=Role.objects.get(code=role_code),
-        territories=[place or Territory.objects.root_for(result.organization, AppCode.DMS)],
+        territories=[place or Territory.objects.root_for(result.organization)],
     )
     return membership
 
@@ -238,7 +238,7 @@ class TestWhoMayAssign:
             membership=admin,
             app=AppCode.ADMIN,
             role=Role.objects.get(code="admin.org_admin"),
-            territories=[Territory.objects.root_for(result.organization, AppCode.ADMIN)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
         asha = newcomer(result)
 
@@ -258,7 +258,7 @@ class TestWhoMayAssign:
             membership=them,
             app=AppCode.DMS,
             role=role,
-            territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
         asha = newcomer(result)
 

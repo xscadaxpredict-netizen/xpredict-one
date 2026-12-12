@@ -903,7 +903,6 @@ def _summary(app: str, membership: Membership) -> str | None:
     # `main`'s head offices until they are retired (`is_head_office`).
     count = Territory.objects.filter(
         organization_id=membership.organization_id,
-        app_id=AppCode.DMS,
         kind=TerritoryKind.DEALER,
         is_head_office__isnull=True,
         status=UnitStatus.ACTIVE,
@@ -1047,18 +1046,21 @@ def territory_tree(organization: Organization) -> list[Territory]:
     `user_count`. What is under a box, and the people there, the screen adds up
     from the tree itself.
 
-    DMS GRANTS ONLY: the tree is DMS's, and only DMS grants sit in it
-    (`grant_app_access()` refuses a place in another app's tree).
+    DMS GRANTS ONLY, until T3 makes the People tab per app: since T2 (one tree
+    per organisation, 2026-12-12) the organisation's root also holds the Admin
+    panel's and other apps' organisation-wide people, who are not counted here.
     """
     people = (
-        MembershipAppTerritory.objects.filter(territory=OuterRef("pk"))
+        MembershipAppTerritory.objects.filter(
+            territory=OuterRef("pk"), app_access__app_id=AppCode.DMS
+        )
         .order_by()
         .values("territory")
         .annotate(total=Count("app_access__membership", distinct=True))
         .values("total")
     )
     territories = list(
-        Territory.objects.of(organization, AppCode.DMS)
+        Territory.objects.of(organization)
         .select_related("organization")
         .annotate(people_count=Coalesce(Subquery(people, output_field=IntegerField()), Value(0)))
         .order_by("path")
@@ -1089,13 +1091,14 @@ class TerritoryPersonData:
 
 def territory_people(organization: Organization, territory: Territory) -> list[TerritoryPersonData]:
     """
-    The people placed AT this territory in its app's tree -- not under it --
-    by name. Only people who have joined: an invitation sits nowhere (C83).
-    The owner is never listed: they are everywhere by rule and placed nowhere.
+    The people placed AT this territory in DMS -- not under it -- by name (DMS
+    only until T3 makes the People tab per app). Only people who have joined:
+    an invitation sits nowhere (C83). The owner is never listed: they are
+    everywhere by rule and placed nowhere.
     """
     grants = (
         MembershipAppAccess.objects.filter(
-            app_id=territory.app_id,
+            app_id=AppCode.DMS,
             membership__organization=organization,
             territories__territory=territory,
         )
@@ -2597,7 +2600,7 @@ def dms_place_within(
     as placed at the root). The same people `dms_people_for_territory(...,
     include_below=True)` offers.
     """
-    territory = Territory.objects.of(organization, AppCode.DMS).filter(id=territory_id).first()
+    territory = Territory.objects.of(organization).filter(id=territory_id).first()
     if territory is None:
         return None
     inside = [
@@ -2659,7 +2662,7 @@ def dms_people_for_territory(
         return []
     try:
         territory = (
-            Territory.objects.of(organization, AppCode.DMS).filter(id=territory_id).first()
+            Territory.objects.of(organization).filter(id=territory_id).first()
         )
     except (DjangoValidationError, ValueError):
         return []
@@ -2716,7 +2719,7 @@ def dms_people(*, organization: Organization) -> list[UnitPerson]:
     the owner, who holds DMS by rule. By name. No territory rule yet -- the owner
     is to decide who may own what.
     """
-    root = Territory.objects.root_for(organization, AppCode.DMS)
+    root = Territory.objects.root_for(organization)
     return dms_people_for_territory(
         organization=organization, territory_id=root.id, include_below=True
     )
@@ -2739,7 +2742,7 @@ def dms_people_seeing_territory(
         return []
     try:
         territory = (
-            Territory.objects.of(organization, AppCode.DMS).filter(id=territory_id).first()
+            Territory.objects.of(organization).filter(id=territory_id).first()
         )
     except (DjangoValidationError, ValueError):
         return []

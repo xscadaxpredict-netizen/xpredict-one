@@ -26,7 +26,7 @@ from core.organizations.models import (
     TerritoryKind,
     UnitStatus,
 )
-from core.organizations.selectors import is_shut_out_by_closure
+from core.organizations.selectors import is_shut_out_by_closure, territory_people
 from core.organizations.services import (
     add_territory,
     close_territory,
@@ -71,7 +71,7 @@ def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME"):
 
 
 def root(result, app=AppCode.DMS):
-    return Territory.objects.root_for(result.organization, app)
+    return Territory.objects.root_for(result.organization)
 
 
 def box(result, name, kind=TerritoryKind.REGION, parent=None, **details):
@@ -208,15 +208,25 @@ class TestTheTree:
         # Placed AT a box, not under it: the screen adds the subtree up itself.
         assert counts["North"] == 0
 
-    def test_only_dms_s_tree(self, client):
+    def test_the_root_counts_and_lists_dms_people_only(self, client):
+        # One tree since T2 (2026-12-12): the root also holds the Admin panel's
+        # organisation-wide people, who are not DMS's People (until T3).
         result = found()
-        # The Admin panel's own root exists (it holds organisation admins).
-        root(result, AppCode.ADMIN)
+        before = {row["kind"]: row["people_count"] for row in tree(client, result)}
+        admin = member(
+            result,
+            email="admin@acme.test",
+            app=AppCode.ADMIN,
+            role_code="admin.org_admin",
+            place=root(result),
+        )
 
         body = tree(client, result)
 
         assert [row["kind"] for row in body] == ["organisation"]
-        assert body[0]["id"] == str(root(result).pk)
+        assert body[0]["people_count"] == before["organisation"]
+        listed = territory_people(result.organization, root(result))
+        assert admin.pk not in {person.id for person in listed}
 
     def test_never_another_organisation_s_territories(self, client):
         ours = found()
@@ -358,7 +368,6 @@ class TestNewTerritory:
         assert body["postal_code"] == "110001"
         assert body["status"] == "active"
         assert body["people_count"] == 0
-        assert Territory.objects.get(pk=body["id"]).app_id == AppCode.DMS
 
     def test_the_new_box_is_the_tree_s_own_row(self, client):
         result = found()
@@ -505,14 +514,6 @@ class TestNewTerritory:
         assert response.status_code == 404
         assert not Territory.objects.filter(name="Delhi Motors").exists()
 
-    def test_a_parent_in_another_app_s_tree_is_not_found(self, client):
-        result = found()
-
-        response = as_owner(client, result).post(
-            url(result), a_new(parent_id=str(root(result, AppCode.ADMIN).pk)), format="json"
-        )
-
-        assert response.status_code == 404
 
 
 # --- Edit -------------------------------------------------------------------------
@@ -846,7 +847,6 @@ class TestTheServices:
 
         assert delhi.pan == GSTIN_PAN
         assert delhi.code is None
-        assert delhi.app_id == AppCode.DMS
 
     def test_add_territory_refuses_a_dealer_with_no_gstin(self):
         result = found()

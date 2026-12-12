@@ -48,9 +48,8 @@ D = datetime.date
 def dms_root():
     """The test's one organisation's DMS root (the head office)."""
     from core.organizations.models import Territory
-    from core.permissions.models import AppCode
 
-    roots = list(Territory.objects.filter(app_id=AppCode.DMS, is_root=True))
+    roots = list(Territory.objects.filter(is_root=True))
     assert len(roots) == 1, "amc_type() needs exactly one organisation; pass `territory`."
     return roots[0]
 

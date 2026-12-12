@@ -252,9 +252,7 @@ def _territory(organization, territory_id: str) -> Territory:
     same 404, so a 400 cannot confirm the shape of what is being looked up.
     """
     try:
-        return Territory.objects.get(
-            id=territory_id, organization=organization, app_id=AppCode.DMS
-        )
+        return Territory.objects.get(id=territory_id, organization=organization)
     except (Territory.DoesNotExist, ValidationError, ValueError):
         raise not_found("Territory") from None
 

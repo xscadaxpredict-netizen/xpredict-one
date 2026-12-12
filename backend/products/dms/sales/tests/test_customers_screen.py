@@ -612,7 +612,7 @@ class TestTheEnquiryPicker:
     def _manager_at_the_top(self, world):
         from core.organizations.models import Territory
 
-        root = Territory.objects.root_for(world["org"], AppCode.DMS)
+        root = Territory.objects.root_for(world["org"])
         return _person(
             world["org"],
             root,

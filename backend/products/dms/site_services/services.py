@@ -3482,10 +3482,9 @@ def closed_territory_ids(organization) -> frozenset:
     the daily run, and the public sign link.
     """
     from core.organizations.models import Territory, UnitStatus
-    from core.permissions.models import AppCode
 
     return frozenset(
-        Territory.objects.of(organization, AppCode.DMS)
+        Territory.objects.of(organization)
         .filter(status=UnitStatus.DISABLED)
         .values_list("pk", flat=True)
     )

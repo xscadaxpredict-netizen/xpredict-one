@@ -64,7 +64,7 @@ def job(world):  # noqa: F811
     work order with two services and a part.
     """
     org = Organization.objects.get(slug="requests-org")
-    head_office = Territory.objects.root_for(org, AppCode.DMS)
+    head_office = Territory.objects.root_for(org)
     branch = add_territory(
         organization=org,
         kind="branch",

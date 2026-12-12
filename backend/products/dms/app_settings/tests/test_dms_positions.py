@@ -50,7 +50,7 @@ def member(result, *, email, role_code="dms.manager", position=None, place=None)
         membership=membership,
         app=AppCode.DMS,
         role=Role.objects.get(code=role_code),
-        territories=[place or Territory.objects.root_for(result.organization, AppCode.DMS)],
+        territories=[place or Territory.objects.root_for(result.organization)],
         position=position,
     )
     return membership

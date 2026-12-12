@@ -76,7 +76,7 @@ def tenant():
 
 
 def root(result, app=AppCode.DMS):
-    return Territory.objects.root_for(result.organization, app)
+    return Territory.objects.root_for(result.organization)
 
 
 def box(result, name, kind=TerritoryKind.REGION, parent=None):

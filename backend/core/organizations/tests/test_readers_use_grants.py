@@ -77,7 +77,7 @@ class TestTheNewTablesAloneOpenTheApp:
             membership=member,
             app=AppCode.DMS,
             role=Role.objects.get(code="dms.fleet_viewer"),
-            territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
 
         assert dms(me(member.user)).accessible is True
@@ -90,7 +90,7 @@ class TestTheNewTablesAloneOpenTheApp:
             membership=member,
             app=AppCode.DMS,
             role=Role.objects.get(code="dms.fleet_viewer"),
-            territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
 
         row = next(

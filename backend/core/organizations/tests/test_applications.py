@@ -188,7 +188,7 @@ class TestWhoMayAsk:
             result,
             app=AppCode.ADMIN,
             role_code="admin.org_admin",
-            place=Territory.objects.root_for(result.organization, AppCode.ADMIN),
+            place=Territory.objects.root_for(result.organization),
             email="admin@acme.test",
         )
         client.force_authenticate(user=admin.user)
@@ -374,7 +374,7 @@ class TestAnAppsMembers:
             membership=membership,
             app=AppCode.ADMIN,
             role=lister,
-            territories=[Territory.objects.root_for(result.organization, AppCode.ADMIN)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
         client.force_authenticate(user=user)
 

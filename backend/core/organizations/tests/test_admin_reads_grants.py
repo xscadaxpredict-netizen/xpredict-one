@@ -70,7 +70,7 @@ def org_admin_grant(result, membership) -> None:
         membership=membership,
         app=AppCode.ADMIN,
         role=Role.objects.get(code="admin.org_admin"),
-        territories=[Territory.objects.root_for(result.organization, AppCode.ADMIN)],
+        territories=[Territory.objects.root_for(result.organization)],
     )
 
 
@@ -199,7 +199,7 @@ class TestWhoseAdministratorTheyAre:
         wide = person(result, "wide@apex.test")
         dms_at(
             wide,
-            [Territory.objects.root_for(result.organization, AppCode.DMS)],
+            [Territory.objects.root_for(result.organization)],
             code="dms.fleet_viewer",
         )
         wide = fresh(wide)
@@ -260,7 +260,7 @@ class TestAClosure:
         wide = person(result, "wide@apex.test")
         dms_at(
             wide,
-            [Territory.objects.root_for(result.organization, AppCode.DMS)],
+            [Territory.objects.root_for(result.organization)],
             code="dms.fleet_viewer",
         )
         self.close(delhi)

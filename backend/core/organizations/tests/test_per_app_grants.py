@@ -140,7 +140,7 @@ class TestTheRules:
 
     def test_the_role_must_belong_to_the_app(self):
         result = found()
-        root = Territory.objects.root_for(result.organization, AppCode.DMS)
+        root = Territory.objects.root_for(result.organization)
 
         with pytest.raises(RoleNotInAppError):
             grant_app_access(
@@ -219,7 +219,7 @@ class TestADealershipsPeopleGetDmsOnly:
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
         member = join(result, email="meera@apex.test", unit=delhi)
-        root = Territory.objects.root_for(result.organization, AppCode.CRM)
+        root = Territory.objects.root_for(result.organization)
 
         with pytest.raises(DealerScopedAppError):
             grant_app_access(
@@ -229,7 +229,7 @@ class TestADealershipsPeopleGetDmsOnly:
     def test_crm_first_then_dms_at_a_dealer_is_refused(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
-        root = Territory.objects.root_for(result.organization, AppCode.CRM)
+        root = Territory.objects.root_for(result.organization)
         grant_app_access(
             membership=result.membership, app="crm", role=role("crm.member"), territories=[root]
         )
@@ -250,7 +250,7 @@ class TestADealershipsPeopleGetDmsOnly:
         holds DMS only, so "both" means the organisation, in each app's tree.
         """
         result = found()
-        crm_root = Territory.objects.root_for(result.organization, AppCode.CRM)
+        crm_root = Territory.objects.root_for(result.organization)
 
         grant_app_access(
             membership=result.membership, app="crm", role=role("crm.member"), territories=[crm_root]
@@ -268,7 +268,7 @@ class TestTheGrantsAreTheWholeRecord:
 
     def test_sign_up_places_the_owner_at_the_root(self):
         result = found()
-        root = Territory.objects.root_for(result.organization, AppCode.DMS)
+        root = Territory.objects.root_for(result.organization)
 
         assert granted(result.membership) == {
             ("dms", role("dms.group_operations").pk, frozenset({root.pk}))

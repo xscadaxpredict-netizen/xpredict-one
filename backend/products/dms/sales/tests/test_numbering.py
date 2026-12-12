@@ -13,7 +13,6 @@ from django.utils import timezone
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS, a_customer
 from core.organizations.models import Organization, OrganizationStatus, Territory
-from core.permissions.models import AppCode
 from products.dms.sales import services
 from products.dms.sales.exceptions import TerritoryNeedsACodeError
 from products.dms.sales.models import Enquiry, Quotation
@@ -149,7 +148,7 @@ class TestATerritoryWithoutACode:
         assert "Pune Branch" in caught.value.message
 
     def test_the_organisation_starts_with_hof(self, tenant):
-        top = Territory.objects.root_for(tenant, AppCode.DMS)
+        top = Territory.objects.root_for(tenant)
 
         assert top.code == "HOF"
         assert services._generate_enquiry_number(top.pk) == f"ENQ/HOF/{FY}/0001"

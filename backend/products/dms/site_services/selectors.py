@@ -267,7 +267,7 @@ def amc_type_homes(
     from core.organizations.models import Territory, UnitStatus
 
     places = (
-        Territory.objects.of(organization, app)
+        Territory.objects.of(organization)
         .filter(kind__in=AmcPlanType.home_kinds)
         .exclude(status=UnitStatus.DISABLED)
         .select_related("organization")

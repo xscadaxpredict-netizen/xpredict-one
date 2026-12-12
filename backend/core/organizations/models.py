@@ -60,58 +60,29 @@ class TerritoryKind(models.TextChoices):
 _ROOT_PATH_ATTEMPTS = 3
 
 
-class AppTreeManager(MP_NodeManager):
+class _RootedTreeManager(MP_NodeManager):
     """
-    A tree per organisation PER APP, with the organisation at each root: what
-    the territory tree (WHERE) and the position chart (WHOSE) share. Born in
-    `TerritoryManager`; lifted here when `PositionManager` became its second
-    user (2026-11-25). Every method is the territory tree's, unchanged -- the
-    explanation is on `TerritoryManager` below.
-
-    A subclass says what else a root holds (`_root_fields`): a territory root
-    is of kind `organisation`, a position root holds nothing more.
+    Treebeard's manager plus the one place a ROOT is added (`_add_root_with_retry`),
+    shared by the territory tree (one per organisation) and the position charts
+    (one per organisation per app).
     """
 
-    def _root_fields(self, app: str) -> dict:
-        return {}
-
-    def root_for(self, organization, app: str):
+    def _locked_root(self, organization, find, create_kwargs: dict):
         """
-        `app`'s top box in this organisation. NO DEFAULT APP: a root asked for
-        without saying whose tree is exactly the ambiguity per-app trees end.
+        The root `find()` names, or a new one: serialised by a lock on the
+        organisation row, so two first uses cannot make two roots.
         """
-        root = self.filter(organization=organization, app_id=app, is_root=True).first()
+        root = find().first()
         if root is not None:
             return root
-
         with transaction.atomic():
             # Lock the organisation, then look again: whoever waited behind the
             # lock finds the root the first caller made.
             type(organization).objects.select_for_update().get(pk=organization.pk)
-            root = self.filter(organization=organization, app_id=app, is_root=True).first()
+            root = find().first()
             if root is not None:
                 return root
-            return self._add_root_with_retry(
-                {
-                    "organization": organization,
-                    "app_id": app,
-                    "name": "",
-                    "is_root": True,
-                    **self._root_fields(app),
-                }
-            )
-
-    def of(self, organization, app: str):
-        """One app's tree in one organisation -- what every tree question asks."""
-        return self.filter(organization=organization, app_id=app)
-
-    def create(self, **kwargs):
-        # DMS's unless said otherwise: only DMS draws trees below a root today
-        # (C82). The code as a literal: `AppCode` lives in `core.permissions`,
-        # which this models module does not import.
-        app = kwargs.pop("app", None) or kwargs.pop("app_id", None) or "dms"
-        kwargs["app_id"] = app
-        return self.add_child(self.root_for(kwargs["organization"], app), kwargs)
+            return self._add_root_with_retry(create_kwargs)
 
     def _add_root_with_retry(self, create_kwargs: dict):
         """
@@ -142,48 +113,102 @@ class AppTreeManager(MP_NodeManager):
         raise AssertionError("unreachable")  # pragma: no cover
 
 
-class TerritoryManager(AppTreeManager):
+class AppTreeManager(_RootedTreeManager):
+    """
+    A tree per organisation PER APP, with the organisation at each root: the
+    position charts (WHOSE) -- every app keeps its own chart (the owner,
+    2026-12-12). The territory tree was one too from 2026-11-24 until T2
+    (2026-12-12), when it became ONE PER ORGANISATION again.
+
+    A subclass says what else a root holds (`_root_fields`).
+    """
+
+    def _root_fields(self, app: str) -> dict:
+        return {}
+
+    def root_for(self, organization, app: str):
+        """
+        `app`'s top box in this organisation. NO DEFAULT APP: a root asked for
+        without saying whose chart is exactly the ambiguity per-app charts end.
+        """
+        return self._locked_root(
+            organization,
+            lambda: self.filter(organization=organization, app_id=app, is_root=True),
+            {
+                "organization": organization,
+                "app_id": app,
+                "name": "",
+                "is_root": True,
+                **self._root_fields(app),
+            },
+        )
+
+    def of(self, organization, app: str):
+        """One app's chart in one organisation -- what every chart question asks."""
+        return self.filter(organization=organization, app_id=app)
+
+    def create(self, **kwargs):
+        # DMS's unless said otherwise. The code as a literal: `AppCode` lives in
+        # `core.permissions`, which this models module does not import.
+        app = kwargs.pop("app", None) or kwargs.pop("app_id", None) or "dms"
+        kwargs["app_id"] = app
+        return self.add_child(self.root_for(kwargs["organization"], app), kwargs)
+
+
+class TerritoryManager(_RootedTreeManager):
     """
     Treebeard's manager -- which since treebeard 6.0 a tree model's default
     manager MUST be -- plus the organisation's root.
 
-    EVERY APP HAS ITS OWN TREE (the owner, 2026-11-24, amending C72's "one
-    tree per organisation"): each territory belongs to one app, and each app
-    has its own root in each organisation. DMS's is the tree that existed before
-    (`organizations/0025` marked it); the Admin panel and CRM have a root each,
-    where their organisation-wide people are placed.
+    ONE TREE PER ORGANISATION (C72; again since T2, the owner 2026-12-12, after
+    a fortnight of one tree per app): every app uses it; which apps run at a
+    territory is T3's question, not the tree's.
 
-    `root_for(organization, app)` IS THAT APP'S TOP BOX, created on first use.
-    Sign-up creates DMS's; the lazy path covers every other app and anything
-    made another way (tests, the shell), serialised by a lock on the
-    organisation row, so two first uses cannot make two roots -- and the
-    database refuses a second one anyway (`territory_one_root_per_org_app`).
+    `root_for(organization)` IS THE ORGANISATION'S TOP BOX, created on first
+    use. Sign-up creates it; the lazy path covers anything made another way
+    (tests, the shell), serialised by a lock on the organisation row, so two
+    first uses cannot make two roots -- and the database refuses a second one
+    anyway (`territory_one_root_per_org`).
 
-    `create()` ADDS A TERRITORY DIRECTLY UNDER AN APP'S ROOT -- DMS'S, unless
-    `app` says otherwise: only DMS draws territories below the root today
-    (C82). A box in a materialised-path tree cannot simply be inserted: it
-    needs a `path` saying where it sits. So `create()` goes through
-    treebeard's `add_child()` on the root, and a territory under any other
-    parent goes through `add_child(parent, {...})`, which takes the parent's
-    app (`Territory.save()`). Tests that make a dealership with nothing above
+    `create()` ADDS A TERRITORY DIRECTLY UNDER THE ROOT. A box in a
+    materialised-path tree cannot simply be inserted: it needs a `path` saying
+    where it sits. So `create()` goes through treebeard's `add_child()` on the
+    root, and a territory under any other parent goes through
+    `add_child(parent, {...})`. Tests that make a dealership with nothing above
     it but the organisation use exactly that.
 
     TREEBEARD SORTS BY `path`, NOT BY NAME. Anything that needs alphabetical
     order says `.order_by("name")`; the model's `Meta.ordering` is overridden
     by this manager and must not be relied on.
 
-    The methods themselves are `AppTreeManager`'s, shared with the position
-    chart since 2026-11-25; a territory root is additionally of kind
-    `organisation`.
+    The root is of kind `organisation`.
     """
 
-    def _root_fields(self, app: str) -> dict:
-        # DMS's top starts with the code "HOF" (head office; "HO" until
-        # 2026-11-30, when every code became exactly 3 characters for the
-        # invoice number): every number filed there carries it
-        # (ENQ/HOF/26-27/0001), so an organisation's first enquiry is never
-        # refused for a missing code. The owner may change it.
-        return {"kind": TerritoryKind.ORGANISATION, "code": "HOF" if app == "dms" else None}
+    def root_for(self, organization):
+        """The organisation's top box -- the head office (C82 amended)."""
+        return self._locked_root(
+            organization,
+            lambda: self.filter(organization=organization, is_root=True),
+            {
+                "organization": organization,
+                "name": "",
+                "is_root": True,
+                "kind": TerritoryKind.ORGANISATION,
+                # The top starts with the code "HOF" (head office; "HO" until
+                # 2026-11-30, when every code became exactly 3 characters for
+                # the invoice number): every number filed there carries it
+                # (ENQ/HOF/26-27/0001), so an organisation's first enquiry is
+                # never refused for a missing code. The owner may change it.
+                "code": "HOF",
+            },
+        )
+
+    def of(self, organization):
+        """The organisation's tree -- what every tree question asks."""
+        return self.filter(organization=organization)
+
+    def create(self, **kwargs):
+        return self.add_child(self.root_for(kwargs["organization"]), kwargs)
 
 
 #: THE TOP OF EVERY CHART IS THE OWNER POSITION (the owner, 2026-11-27): made
@@ -418,21 +443,6 @@ class Territory(MP_Node, BaseModel):
         Organization, on_delete=models.CASCADE, related_name="territories"
     )
 
-    app = models.ForeignKey(
-        "permissions.App",
-        to_field="code",
-        db_column="app",
-        on_delete=models.PROTECT,
-        related_name="+",
-        help_text="Whose tree this is: every app has its own (2026-11-24).",
-    )
-    """
-    THE APP WHOSE TREE THIS BOX IS IN (the owner, 2026-11-24). A box and its
-    parent are always in the same app's tree -- `save()` takes the parent's
-    app when none is given and refuses a different one -- and a person's
-    places in an app are always in that app's tree (`grant_app_access()`).
-    """
-
     name = models.CharField(max_length=200)
     # NULL, not the empty string, and ruff DJ001 is wrong about this one.
     # The unique constraint below is (organization, code). MySQL treats every
@@ -502,12 +512,11 @@ class Territory(MP_Node, BaseModel):
         # that reads `_meta` (the admin, `latest()`). Order by name explicitly.
         ordering = ["name"]
         constraints = [
-            # EXACTLY ONE ROOT PER ORGANISATION AND APP -- every app has its
-            # own tree (2026-11-24). "At most one" here, and "at least one"
-            # because `root_for()` creates it on first use.
+            # EXACTLY ONE ROOT PER ORGANISATION (T2, 2026-12-12). "At most
+            # one" here, and "at least one" because `root_for()` creates it on
+            # first use.
             models.UniqueConstraint(
-                fields=["organization", "app", "is_root"],
-                name="territory_one_root_per_org_app",
+                fields=["organization", "is_root"], name="territory_one_root_per_org"
             ),
             # THE ROOT IS THE ORGANISATION, AT THE TOP, AND NOTHING ELSE IS.
             # A root that is not kind `organisation`, an `organisation` box
@@ -528,9 +537,8 @@ class Territory(MP_Node, BaseModel):
             models.UniqueConstraint(
                 fields=["organization", "is_head_office"], name="unit_one_head_office"
             ),
-            # Per app's tree (2026-11-24): two apps may each have a "CBE-01".
             models.UniqueConstraint(
-                fields=["organization", "app", "code"], name="territory_unique_org_app_code"
+                fields=["organization", "code"], name="territory_unique_org_code"
             ),
             # NAME IS UNIQUE TOO, and case-insensitively, which costs nothing
             # here: MySQL's `utf8mb4_0900_ai_ci` collation compares that way, so
@@ -540,12 +548,8 @@ class Territory(MP_Node, BaseModel):
             #
             # Unlike `code` this is NOT nullable, so there is no NULL-is-distinct
             # subtlety -- every dealership has a name and every name is checked.
-            #
-            # PER APP'S TREE (2026-11-24) -- and it has to be: every root is
-            # named "" (it shows the organisation's name), so a second app's
-            # root would collide with the first's on an organisation-wide rule.
             models.UniqueConstraint(
-                fields=["organization", "app", "name"], name="territory_unique_org_app_name"
+                fields=["organization", "name"], name="territory_unique_org_name"
             ),
         ]
 
@@ -578,33 +582,7 @@ class Territory(MP_Node, BaseModel):
                 "Territory.objects.create() (directly under the organisation) or "
                 "Territory.objects.add_child(parent, {...})."
             )
-        if not self.is_root:
-            self._take_or_check_parent_app()
         super().save(*args, **kwargs)
-
-    def _take_or_check_parent_app(self) -> None:
-        """
-        A BOX IS IN ITS PARENT'S APP'S TREE (2026-11-24). Given none, it takes
-        the parent's; given a different one, it is refused -- loudly, at the
-        line that tried, rather than a DMS dealership quietly hanging off the
-        Admin panel's root.
-        """
-        parent_path = self.path[: -self.steplen]
-        parent_app = (
-            type(self)
-            .objects.filter(path=parent_path)
-            .values_list("app_id", flat=True)
-            .first()
-        )
-        if parent_app is None:
-            return  # No parent yet (treebeard is writing it): nothing to compare.
-        if self.app_id is None:
-            self.app_id = parent_app
-        elif self.app_id != parent_app:
-            raise ValueError(
-                f"A territory in {self.app_id!r}'s tree cannot sit under "
-                f"{parent_app!r}'s: every app has its own tree."
-            )
 
 
 class Position(MP_Node, BaseModel):

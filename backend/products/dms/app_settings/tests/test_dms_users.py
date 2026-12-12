@@ -58,7 +58,7 @@ def dealer(result, name="Delhi East"):
 
 
 def root(result, app=AppCode.DMS):
-    return Territory.objects.root_for(result.organization, app)
+    return Territory.objects.root_for(result.organization)
 
 
 def member(

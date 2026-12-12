@@ -81,7 +81,6 @@ from core.organizations.exceptions import (
     TerritoryIsTheOrganisationError,
     TerritoryMoveIntoItselfError,
     TerritoryNameTakenError,
-    TerritoryOfAnotherAppError,
     TerritoryPlacementError,
     TransferToItselfError,
 )
@@ -223,7 +222,7 @@ def sign_up(
     # DMS'S TERRITORY TREE STARTS HERE (C72; per app since 2026-11-24): its
     # root box, kind `organisation`, created with the organisation in the same
     # transaction. Every other app's root is made on first use (`root_for`).
-    Territory.objects.root_for(organization, AppCode.DMS)
+    Territory.objects.root_for(organization)
     # AND ITS POSITION CHART (2026-11-27): the top is the Owner position, which
     # the owner about to be made holds by rule.
     Position.objects.root_for(organization, AppCode.DMS)
@@ -415,7 +414,7 @@ def _subscribe_and_grant(
         membership=membership,
         app=app,
         role=role,
-        territories=[Territory.objects.root_for(organization, app)],
+        territories=[Territory.objects.root_for(organization)],
         actor_id=actor_id,
     )
 
@@ -489,11 +488,11 @@ def _resolve_parent(organization: Organization, parent_id: uuid.UUID | None) -> 
     customer's tree.
     """
     if parent_id is None:
-        return Territory.objects.root_for(organization, AppCode.DMS)
+        return Territory.objects.root_for(organization)
     try:
         # DMS'S TREE: territories are drawn in DMS only (C82); a box in another
         # app's tree is "no such territory" here, the same 404.
-        return Territory.objects.get(id=parent_id, organization=organization, app_id=AppCode.DMS)
+        return Territory.objects.get(id=parent_id, organization=organization)
     except (Territory.DoesNotExist, DjangoValidationError, ValueError):
         raise not_found("Territory") from None
 
@@ -522,7 +521,7 @@ def _add_territory(organization: Organization, parent: Territory, fields: dict) 
 def _assert_territory_name_free(
     organization: Organization, name: str, excluding: uuid.UUID | None = None
 ) -> None:
-    existing = Territory.objects.of(organization, AppCode.DMS).filter(name=name)
+    existing = Territory.objects.of(organization).filter(name=name)
     if excluding is not None:
         existing = existing.exclude(pk=excluding)
     if existing.exists():
@@ -581,7 +580,7 @@ def _assert_territory_code_free(
     # Optional, so only a GIVEN code can collide; any number may have none.
     if not code:
         return
-    existing = Territory.objects.of(organization, AppCode.DMS).filter(code=code)
+    existing = Territory.objects.of(organization).filter(code=code)
     if excluding is not None:
         existing = existing.exclude(pk=excluding)
     if existing.exists():
@@ -760,12 +759,11 @@ def edit_territory(
     if parent_id is not _PARENT_UNCHANGED:
         current = Territory.objects.filter(
             organization=territory.organization,
-            app_id=territory.app_id,
             path=territory.path[: -Territory.steplen],
         ).first()
         wanted = parent_id
         if wanted is None:
-            wanted = Territory.objects.root_for(territory.organization, territory.app_id).pk
+            wanted = Territory.objects.root_for(territory.organization).pk
         if current is None or current.pk != wanted:
             move_territory(territory=territory, parent_id=parent_id)
     return Territory.objects.get(pk=territory.pk)
@@ -830,9 +828,12 @@ def territories_under(territory: Territory) -> int:
 
 
 def _people_at(territory: Territory):
-    return MembershipAppAccess.objects.filter(
-        app_id=territory.app_id, territories__territory=territory
-    ).select_related("membership__user").distinct()
+    """Every grant placed AT this territory, in any app (one tree since T2)."""
+    return (
+        MembershipAppAccess.objects.filter(territories__territory=territory)
+        .select_related("membership__user")
+        .distinct()
+    )
 
 
 def check_territory_deletion(
@@ -846,7 +847,7 @@ def check_territory_deletion(
     if territories_under(territory):
         raise TerritoryHasChildrenError
     try:
-        target = Territory.objects.of(territory.organization, territory.app_id).get(
+        target = Territory.objects.of(territory.organization).get(
             pk=transfer_to_id
         )
     except (Territory.DoesNotExist, DjangoValidationError, ValueError):
@@ -1208,12 +1209,6 @@ def grant_app_access(
         ).select_related("territory")
     ):
         raise DealerScopedAppError
-    if any(t.app_id != app for t in territories):
-        # EVERY APP HAS ITS OWN TREE (2026-11-24): a DMS grant placed at the
-        # Admin panel's root, say, is refused -- here, the one place every
-        # placement is written, so nothing gets round it. After C27, so a CRM
-        # grant at a dealership is still refused by the dealership rule.
-        raise TerritoryOfAnotherAppError
 
     if position is not _POSITION_UNCHANGED:
         position = _checked_position(membership, app, position)
@@ -1268,7 +1263,7 @@ def _placement(
     # everything is possible only when a territory is assigned."
     if App.objects.filter(code=app, unit_aware=True).exists():
         return []
-    return [Territory.objects.root_for(organization, app)]
+    return [Territory.objects.root_for(organization)]
 
 
 def _assert_organisation_wide(standing: str, unit_id: uuid.UUID | None) -> None:
@@ -1313,7 +1308,7 @@ def _grant_administration_if_admin(
             membership=membership,
             app=AppCode.ADMIN,
             role=Role.objects.get(app_id=AppCode.ADMIN, code=ORGANISATION_ADMIN_ROLE),
-            territories=[Territory.objects.root_for(membership.organization, AppCode.ADMIN)],
+            territories=[Territory.objects.root_for(membership.organization)],
             actor_id=actor_id,
         )
 
@@ -1445,7 +1440,6 @@ def _resolve_unit(organization: Organization, unit_id: uuid.UUID | None) -> Terr
         return Territory.objects.get(
             id=unit_id,
             organization=organization,
-            app_id=AppCode.DMS,
             kind=TerritoryKind.DEALER,
             is_head_office__isnull=True,
         )
@@ -2062,12 +2056,10 @@ def unassign_app(
 # ---------------------------------------------------------------------------
 
 
-def _territories_in_app(
-    organization: Organization, app: str, territory_ids: list[uuid.UUID]
-) -> list[Territory]:
-    """These territories of this organisation's tree for `app`, or 404 (C49)."""
+def _territories_of(organization: Organization, territory_ids: list[uuid.UUID]) -> list[Territory]:
+    """These territories of this organisation's tree, or 404 (C49)."""
     wanted = list(dict.fromkeys(territory_ids))
-    found = {t.pk: t for t in Territory.objects.of(organization, app).filter(pk__in=wanted)}
+    found = {t.pk: t for t in Territory.objects.of(organization).filter(pk__in=wanted)}
     if len(found) != len(wanted):
         raise not_found("Territory")
     return [found[pk] for pk in wanted]
@@ -2123,7 +2115,7 @@ def set_app_places(
     never placed at a dealership.
     """
     person, grant = _places_grant(actor, organization, person_id, app)
-    places = _territories_in_app(organization, app, territory_ids)
+    places = _territories_of(organization, territory_ids)
     _write_places(actor, person, grant, places)
     return person
 
@@ -2148,7 +2140,7 @@ def assign_to_territory(
             field_errors=[FieldError(field="users", code="required", detail="Choose somebody.")]
         )
     for person_id in wanted:
-        person, grant = _places_grant(actor, organization, person_id, territory.app_id)
+        person, grant = _places_grant(actor, organization, person_id, AppCode.DMS)
         places = _current_places(grant)
         if any(place.pk == territory.pk for place in places):
             raise AlreadyInTerritoryError
@@ -2168,7 +2160,7 @@ def remove_from_territory(
     go: they then see no records until one is assigned. 404 if they do not
     work here.
     """
-    person, grant = _places_grant(actor, organization, person_id, territory.app_id)
+    person, grant = _places_grant(actor, organization, person_id, AppCode.DMS)
     places = _current_places(grant)
     if not any(place.pk == territory.pk for place in places):
         raise not_found("User")
@@ -2189,8 +2181,8 @@ def move_to_territory(
     for another, their other places and their role untouched. 404 if they do
     not work here; a destination they already work at simply stays.
     """
-    person, grant = _places_grant(actor, organization, person_id, territory.app_id)
-    [destination] = _territories_in_app(organization, territory.app_id, [to_territory_id])
+    person, grant = _places_grant(actor, organization, person_id, AppCode.DMS)
+    [destination] = _territories_of(organization, [to_territory_id])
     places = _current_places(grant)
     if not any(place.pk == territory.pk for place in places):
         raise not_found("User")
@@ -3024,7 +3016,7 @@ def assign_admin_role(
             "You cannot give a role with permissions you do not hold yourself."
         )
 
-    root = Territory.objects.root_for(organization, AppCode.ADMIN)
+    root = Territory.objects.root_for(organization)
     for person_id in person_ids:
         person = find_person(organization, person_id)
         _assert_can_manage_person(actor, person)
@@ -3129,7 +3121,7 @@ def change_admin_role(
         membership=person,
         app=AppCode.ADMIN,
         role=role,
-        territories=[Territory.objects.root_for(organization, AppCode.ADMIN)],
+        territories=[Territory.objects.root_for(organization)],
         actor_id=actor.user_id,
     )
     return person

@@ -10,10 +10,7 @@ Assigning people to territories (the owner, 2026-11-24; C82 amended):
 
 from __future__ import annotations
 
-import importlib
-
 import pytest
-from django.apps import apps as django_apps
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -60,7 +57,7 @@ def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME"):
 
 
 def root(result, app=AppCode.DMS):
-    return Territory.objects.root_for(result.organization, app)
+    return Territory.objects.root_for(result.organization)
 
 
 def box(result, name, kind=TerritoryKind.REGION, parent=None):
@@ -459,23 +456,6 @@ class TestEditTerritories:
         )
         assert places_of(meera) == []
 
-    def test_another_app_s_territory_is_not_found_and_nothing_is_saved(self, client):
-        result = found()
-        meera = member(result, email="meera@acme.test", role_code="dms.service_advisor")
-
-        response = as_owner(client, result).put(
-            user_url(result, meera.pk),
-            an_edit(
-                result, first_name="Changed", territories=[str(root(result, AppCode.ADMIN).pk)]
-            ),
-            format="json",
-        )
-
-        assert response.status_code == 404
-        meera.user.refresh_from_db()
-        assert meera.user.first_name != "Changed"
-
-
 # --- Who may ------------------------------------------------------------------------
 
 
@@ -552,23 +532,6 @@ class TestPlacingIsItsOwnPermission:
 
 
 # --- The migration that unplaced the old automatic root placements -----------------
-
-
-class TestUnplaceMigration:
-    def test_removes_dms_root_places_except_the_owner_s_and_keeps_the_rest(self):
-        result = found()
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER)
-        at_root = member(result, email="root@acme.test", places=[root(result)])
-        at_both = member(result, email="both@acme.test", places=[root(result), delhi])
-        owner = Membership.objects.get(user=result.user)
-        owner_before = places_of(owner)
-
-        migration = importlib.import_module("core.organizations.migrations.0027_unplace_dms_root")
-        migration.unplace(django_apps, None)
-
-        assert places_of(at_root) == []
-        assert places_of(at_both) == ["Delhi Motors"]
-        assert places_of(owner) == owner_before
 
 
 # --- A territory's people hold DMS only (the owner, 2026-11-24) ----------------------

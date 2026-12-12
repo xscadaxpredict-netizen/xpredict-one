@@ -83,13 +83,13 @@ def admin_holding(result, role: Role, email="ravi@acme.test", with_dms=False) ->
             membership=membership,
             app=AppCode.DMS,
             role=Role.objects.get(code="dms.group_operations"),
-            territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
     grant_app_access(
         membership=membership,
         app=AppCode.ADMIN,
         role=role,
-        territories=[Territory.objects.root_for(result.organization, AppCode.ADMIN)],
+        territories=[Territory.objects.root_for(result.organization)],
     )
     return membership
 
