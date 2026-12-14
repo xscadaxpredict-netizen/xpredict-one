@@ -1,7 +1,7 @@
 /*
  * DMS settings -> Position and Sharing -> Position (2026-11-27). The chart's
  * boxes, lines and fold buttons are Territory Management's
- * (`TerritoryManagement.module.css`); this adds what only positions have.
+ * (`Chart.module.css`); this adds what only positions have.
  */
 
 /* The Position tab fills what the page has left, like a list page: the chart

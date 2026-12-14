@@ -12,6 +12,15 @@ from __future__ import annotations
 
 from django.urls import include, path
 
+from core.organizations.api.territory_views import (
+    TerritoriesView,
+    TerritoryDeletePreviewView,
+    TerritoryDetailView,
+    TerritoryPeopleView,
+    TerritoryPersonMoveView,
+    TerritoryPersonView,
+    TerritoryStatusView,
+)
 from core.organizations.api.views import (
     AdminDetailView,
     AdminsView,
@@ -125,5 +134,40 @@ urlpatterns = [
     # `Invitation`, never a membership -- the person may not have an account at
     # all -- so posting to /users/ would name a row this request does not make.
     path("admin/invitations/", UsersView.as_view(), name="invitations"),
+    # Security & Controls -> Territory Management (T2b, 2026-12-14; moved from
+    # DMS settings): the organisation's one territory tree.
+    path("admin/territories/", TerritoriesView.as_view(), name="territories"),
+    path(
+        "admin/territories/<str:territory_id>/",
+        TerritoryDetailView.as_view(),
+        name="territory",
+    ),
+    # Delete territory's summary, before the generic `<action>/`.
+    path(
+        "admin/territories/<str:territory_id>/delete-preview/",
+        TerritoryDeletePreviewView.as_view(),
+        name="territory-delete-preview",
+    ),
+    # A territory's People tab, before the generic `<action>/`.
+    path(
+        "admin/territories/<str:territory_id>/people/",
+        TerritoryPeopleView.as_view(),
+        name="territory-people",
+    ),
+    path(
+        "admin/territories/<str:territory_id>/people/<str:person_id>/",
+        TerritoryPersonView.as_view(),
+        name="territory-person",
+    ),
+    path(
+        "admin/territories/<str:territory_id>/people/<str:person_id>/move/",
+        TerritoryPersonMoveView.as_view(),
+        name="territory-person-move",
+    ),
+    path(
+        "admin/territories/<str:territory_id>/<str:action>/",
+        TerritoryStatusView.as_view(),
+        name="territory-status",
+    ),
     path("admin/", include("core.permissions.api.urls")),
 ]

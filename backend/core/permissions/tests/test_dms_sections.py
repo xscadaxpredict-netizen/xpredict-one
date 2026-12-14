@@ -116,11 +116,6 @@ LINKED = {
     "dms.role.create": ("role", "create"),
     "dms.role.update": ("role", "update"),
     "dms.role.delete": ("role", "delete"),
-    "dms.territory.view": ("territory", "view"),
-    "dms.territory.create": ("territory", "create"),
-    "dms.territory.update": ("territory", "update"),
-    "dms.territory.set_status": ("territory", "set_status"),
-    "dms.territory.delete": ("territory", "delete"),
     "dms.position.view": ("position", "view"),
     "dms.position.create": ("position", "create"),
     "dms.position.update": ("position", "update"),
@@ -143,7 +138,7 @@ OWNER_ONLY = {
     code
     for code, (section, _action) in LINKED.items()
     if section
-    in {"item", "user", "role", "territory", "position", "sharing", "bank_account", "amc_type",
+    in {"item", "user", "role", "position", "sharing", "bank_account", "amc_type",
         "asset",
         "request", "work_order", "service_appointment", "amc_plan",
         "maintenance_schedule", "service_report"}
@@ -210,7 +205,7 @@ class TestTheTree:
             ("sub_module", "user", "Users", "users_and_roles"),
             ("sub_module", "role", "Roles", "users_and_roles"),
             ("module", "security_and_controls", "Security & Controls", None),
-            ("sub_module", "territory", "Territory Management", "security_and_controls"),
+            # Territory Management went to the Admin panel (T2b, `permissions/0045`, 2026-12-14).
             (
                 "sub_module",
                 "position_and_sharing",

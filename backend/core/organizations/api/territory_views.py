@@ -1,0 +1,295 @@
+"""
+The Admin panel's Security & Controls -> Territory Management endpoints (T2b,
+the owner 2026-12-14; moved from DMS settings). Permission -> deserialise ->
+call the service or selector -> serialise; nothing else.
+
+Under `/orgs/<slug>/admin/territories/`. Control plane, except Delete's record
+transfer, which runs on the organisation's own database (the URL binds it).
+"""
+
+from __future__ import annotations
+
+from typing import ClassVar
+
+from django.core.exceptions import ValidationError
+from rest_framework import status
+from rest_framework.request import Request
+from rest_framework.response import Response
+
+from core.organizations.api.base import OrgScopedAPIView
+from core.organizations.api.territory_serializers import (
+    AssignPeopleSerializer,
+    DeleteTerritorySerializer,
+    MovePersonSerializer,
+    RootCodeSerializer,
+    TerritoryEditSerializer,
+    TerritoryNewSerializer,
+    TerritoryPersonSerializer,
+    TerritorySerializer,
+)
+from core.organizations.models import Territory
+from core.organizations.selectors import territory_people, territory_tree
+from core.organizations.services import (
+    add_territory,
+    assign_to_territory,
+    check_territory_deletion,
+    close_territory,
+    delete_territory,
+    edit_territory,
+    move_to_territory,
+    people_placed_at,
+    remove_from_territory,
+    reopen_territory,
+    set_root_code,
+    territories_under,
+)
+from core.organizations.territory_records import (
+    count_territory_records,
+    transfer_territory_records,
+)
+from shared.exceptions import not_found
+
+# ---------------------------------------------------------------------------
+# Security & Controls -> Territory Management (the owner, 2026-11-24).
+#
+# DMS's territory tree: see it, add to it, edit a box's details, close and
+# reopen a box. `admin.territory.*`, HELD BY NO ROLE (`permissions/0024`): the
+# owner alone, like the rest of DMS settings, until the app-admin role is
+# designed (Q63). Moving a box comes in a later step.
+# ---------------------------------------------------------------------------
+
+
+def _territory(organization, territory_id: str) -> Territory:
+    """
+    A box of THIS organisation's tree, or 404. Paths are unique across every
+    organisation, so an id alone would reach another customer's tree. A
+    malformed id is the same 404, so a 400 cannot confirm the shape of what is
+    being looked up.
+    """
+    try:
+        return Territory.objects.get(id=territory_id, organization=organization)
+    except (Territory.DoesNotExist, ValidationError, ValueError):
+        raise not_found("Territory") from None
+
+
+def _territory_row(organization, territory_id) -> dict:
+    """The box as the tree draws it, after a change -- so the two cannot disagree."""
+    box = next(t for t in territory_tree(organization) if str(t.pk) == str(territory_id))
+    return TerritorySerializer(box).data
+
+
+class TerritoriesView(OrgScopedAPIView):
+    """
+    `GET .../admin/territories/` -- the organisation's whole tree, in tree order,
+    every box with its details and the people placed at it.
+
+    `POST` -- New Territory: a region, dealer, branch or warehouse under a
+    parent its kind may sit in (`add_territory()`). 201 with the new box.
+
+    Control plane only (`OrgScopedAPIView`): territories are not tenant rows.
+    The page's view, and the write named (C81).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.territory.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["admin.territory.create"],
+    }
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(TerritorySerializer(territory_tree(self.organization), many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = TerritoryNewSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        territory = add_territory(organization=self.organization, **payload.validated_data)
+        return Response(
+            _territory_row(self.organization, territory.pk), status=status.HTTP_201_CREATED
+        )
+
+
+class TerritoryDetailView(OrgScopedAPIView):
+    """
+    `PUT .../territories/<id>/` -- Edit: name, code, GSTIN, PAN, contact,
+    address AND its parent territory (`edit_territory()`; a new parent moves it
+    and everything under it -- no separate Move, the owner 2026-11-24). Not the
+    kind or the status, and never the root (409: it is the organisation).
+    Answers with the box.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.territory.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PUT": ["admin.territory.update"],
+        "DELETE": ["admin.territory.delete"],
+    }
+
+    def delete(self, request: Request, org_slug: str, territory_id: str) -> Response:
+        """
+        Delete territory (2026-11-24) `{transfer_to}`: its DMS records are
+        transferred, its people move to the same territory, then it goes.
+        Checked FIRST, so a refused delete transfers nothing. 204.
+        """
+        territory = _territory(self.organization, territory_id)
+        payload = DeleteTerritorySerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        target = check_territory_deletion(
+            territory=territory, transfer_to_id=payload.validated_data["transfer_to"]
+        )
+
+        transfer_territory_records(from_id=territory.pk, to_id=target.pk)
+        delete_territory(actor=self.membership, territory=territory, transfer_to_id=target.pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def put(self, request: Request, org_slug: str, territory_id: str) -> Response:
+        territory = _territory(self.organization, territory_id)
+
+        # The organisation's own box takes its code and nothing else (2026-11-26).
+        if territory.is_root:
+            root = RootCodeSerializer(data=request.data)
+            root.is_valid(raise_exception=True)
+            set_root_code(territory=territory, code=root.validated_data["code"])
+            return Response(_territory_row(self.organization, territory.pk))
+
+        payload = TerritoryEditSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        data = dict(payload.validated_data)
+        if "parent_id" in data:
+            edit_territory(territory=territory, parent_id=data.pop("parent_id"), **data)
+        else:
+            edit_territory(territory=territory, **data)
+        return Response(_territory_row(self.organization, territory.pk))
+
+
+class TerritoryDeletePreviewView(OrgScopedAPIView):
+    """
+    `GET .../territories/<id>/delete-preview/` -- what Delete would move: its
+    DMS records, its people, and the territories under it (which refuse it).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.territory.view", "admin.territory.delete"]
+
+    def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
+        territory = _territory(self.organization, territory_id)
+        return Response(
+            {
+                "records": count_territory_records(territory.pk),
+                "people": people_placed_at(territory),
+                "children": territories_under(territory),
+            }
+        )
+
+
+class TerritoryStatusView(OrgScopedAPIView):
+    """
+    `POST .../territories/<id>/close/` or `.../reopen/` -- any kind but the
+    root (`close_territory()` / `reopen_territory()`). One URL per act, as the
+    Dealers screen's; anything else is a URL that does not exist.
+    """
+
+    required_permissions: ClassVar[list[str]] = [
+        "admin.territory.view",
+        "admin.territory.set_status",
+    ]
+
+    _ACTIONS: ClassVar[dict[str, object]] = {
+        "close": close_territory,
+        "reopen": reopen_territory,
+    }
+
+    def post(self, request: Request, org_slug: str, territory_id: str, action: str) -> Response:
+        if action not in self._ACTIONS:
+            raise not_found("Territory")
+
+        territory = _territory(self.organization, territory_id)
+        self._ACTIONS[action](territory=territory)
+        return Response(_territory_row(self.organization, territory.pk))
+
+
+# ---------------------------------------------------------------------------
+# A territory's People tab (the owner, 2026-11-24): who works here, Assign
+# users (adds this place), Remove, Move. DMS PEOPLE ONLY UNTIL T3 (people per
+# app). Placing somebody changes THEIR DMS, so it is `dms.user.update` -- the
+# same act as DMS Users -> Edit's Territory field. Seeing the tab needs the
+# tree's view and DMS users' view.
+# ---------------------------------------------------------------------------
+
+_PEOPLE_VIEW = ["admin.territory.view", "dms.user.view"]
+
+
+class TerritoryPeopleView(OrgScopedAPIView):
+    """
+    `GET .../territories/<id>/people/` -- the people placed AT this territory.
+    `POST` `{users: [ids]}` -- Assign users: ADD this territory to where each
+    works (`assign_to_territory()`), all or nothing. Answers with the list.
+    """
+
+    required_permissions: ClassVar[list[str]] = _PEOPLE_VIEW
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["dms.user.update"],
+    }
+
+    def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
+        territory = _territory(self.organization, territory_id)
+        people = territory_people(self.organization, territory)
+        return Response(TerritoryPersonSerializer(people, many=True).data)
+
+    def post(self, request: Request, org_slug: str, territory_id: str) -> Response:
+        territory = _territory(self.organization, territory_id)
+        payload = AssignPeopleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        assign_to_territory(
+            actor=self.membership,
+            organization=self.organization,
+            territory=territory,
+            person_ids=payload.validated_data["users"],
+        )
+        people = territory_people(self.organization, territory)
+        return Response(TerritoryPersonSerializer(people, many=True).data)
+
+
+class TerritoryPersonView(OrgScopedAPIView):
+    """
+    `DELETE .../territories/<id>/people/<person>/` -- Remove: this territory
+    comes off where they work; their last place may go. 204.
+    """
+
+    required_permissions: ClassVar[list[str]] = [*_PEOPLE_VIEW, "dms.user.update"]
+
+    def delete(
+        self, request: Request, org_slug: str, territory_id: str, person_id: str
+    ) -> Response:
+        territory = _territory(self.organization, territory_id)
+        remove_from_territory(
+            actor=self.membership,
+            organization=self.organization,
+            territory=territory,
+            person_id=person_id,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class TerritoryPersonMoveView(OrgScopedAPIView):
+    """
+    `POST .../territories/<id>/people/<person>/move/` `{to: id}` -- Move: this
+    place swapped for another, their role and other places untouched. 204.
+    """
+
+    required_permissions: ClassVar[list[str]] = [*_PEOPLE_VIEW, "dms.user.update"]
+
+    def post(
+        self, request: Request, org_slug: str, territory_id: str, person_id: str
+    ) -> Response:
+        territory = _territory(self.organization, territory_id)
+        payload = MovePersonSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        move_to_territory(
+            actor=self.membership,
+            organization=self.organization,
+            territory=territory,
+            person_id=person_id,
+            to_territory_id=payload.validated_data["to"],
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)

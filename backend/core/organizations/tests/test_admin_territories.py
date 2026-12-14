@@ -1,10 +1,11 @@
 """
-DMS settings -> Security & Controls -> Territory Management (the owner,
-2026-11-24; C78 and C82 amended).
+The Admin panel's Security & Controls -> Territory Management (the owner,
+2026-11-24; moved from DMS settings in T2b, 2026-12-14 -- one tree per
+organisation).
 
-`/api/v1/orgs/<slug>/dms/settings/territories/`: DMS's tree (GET), New
+`/api/v1/orgs/<slug>/admin/territories/`: the organisation's tree (GET), New
 Territory (POST), Edit (PUT `<id>/`), Close / Reopen (POST `<id>/close|reopen/`).
-Gated on `dms.territory.*`, which no role holds: the owner alone, for now.
+Gated on `admin.territory.*`: the owner by rule and the Organisation admin role.
 """
 
 from __future__ import annotations
@@ -47,11 +48,11 @@ OTHER_GSTIN = "29AAGCB7383J1Z4"
 OTHER_GSTIN_PAN = "AAGCB7383J"
 
 PERMISSIONS = [
-    "dms.territory.view",
-    "dms.territory.create",
-    "dms.territory.update",
-    "dms.territory.set_status",
-    "dms.territory.delete",
+    "admin.territory.view",
+    "admin.territory.create",
+    "admin.territory.update",
+    "admin.territory.set_status",
+    "admin.territory.delete",
 ]
 
 
@@ -99,7 +100,7 @@ def member(result, *, email, app=AppCode.DMS, role_code="dms.manager", place):
 
 
 def url(result, rest=""):
-    return f"/api/v1/orgs/{result.organization.slug}/dms/settings/territories/{rest}"
+    return f"/api/v1/orgs/{result.organization.slug}/admin/territories/{rest}"
 
 
 def as_owner(client, result):
@@ -242,27 +243,40 @@ class TestTheTree:
 
 
 class TestWhoMayAsk:
-    """THE OWNER ALONE, for now (Q63): no role holds `dms.territory.*`."""
+    """
+    THE OWNER AND ORGANISATION ADMINS (T2b, the owner 2026-12-12/14): the
+    built-in Organisation admin role holds `admin.territory.*`; the owner holds
+    everything by rule. Nobody else, until a custom Admin panel role gives them.
+    """
 
-    def test_no_role_holds_any_of_the_permissions(self):
+    def test_only_the_organisation_admin_role_holds_the_permissions(self):
         assert Permission.objects.filter(code__in=PERMISSIONS).count() == 5
-        assert not Role.objects.filter(permissions__code__in=PERMISSIONS).exists()
+        holders = set(
+            Role.objects.filter(permissions__code__in=PERMISSIONS).values_list("code", flat=True)
+        )
+        assert holders == {"admin.org_admin"}
+        for code in PERMISSIONS:
+            assert Role.objects.filter(code="admin.org_admin", permissions__code=code).exists()
 
-    def test_an_organisation_admin_is_refused(self, client):
+    def test_the_dms_permissions_are_gone(self):
+        assert not Permission.objects.filter(code__startswith="dms.territory.").exists()
+
+    def test_an_organisation_admin_manages_the_tree(self, client):
         result = found()
         admin = member(
             result,
             email="admin@acme.test",
             app=AppCode.ADMIN,
             role_code="admin.org_admin",
-            place=root(result, AppCode.ADMIN),
+            place=root(result),
         )
 
         client.force_authenticate(user=admin.user)
 
-        assert client.get(url(result)).status_code == 403
-        assert client.post(url(result), a_new(), format="json").status_code == 403
-        assert not Territory.objects.filter(name="Delhi Motors").exists()
+        assert client.get(url(result)).status_code == 200
+        made = client.post(url(result), a_new(), format="json")
+        assert made.status_code == 201, made.content
+        assert Territory.objects.filter(name="Delhi Motors").exists()
 
     @pytest.mark.parametrize("role_code", ["dms.group_operations", "dms.fleet_viewer"])
     def test_an_organisation_level_dms_role_is_refused(self, client, role_code):
@@ -307,17 +321,23 @@ class TestEachActIsItsOwnPermission:
     def looker(self, client):
         result = found()
         role = Role.objects.create(
-            code="dms.tree_looker",
+            code="admin.tree_looker",
             name="Tree looker",
-            app_id=AppCode.DMS,
+            app_id=AppCode.ADMIN,
             level="org",
-            summary="Sees DMS's territory tree.",
+            summary="Sees the territory tree.",
             organization_id=result.organization.pk,
         )
         RolePermission.objects.create(
-            role=role, permission=Permission.objects.get(code="dms.territory.view")
+            role=role, permission=Permission.objects.get(code="admin.territory.view")
         )
-        person = member(result, email="looker@acme.test", role_code=role.code, place=root(result))
+        person = member(
+            result,
+            email="looker@acme.test",
+            app=AppCode.ADMIN,
+            role_code=role.code,
+            place=root(result),
+        )
         north = box(result, "North")
         client.force_authenticate(user=person.user)
         return result, north

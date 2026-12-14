@@ -15,28 +15,34 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { asProblem } from "@xpredict/api-client";
+import {
+  ancestorsOf,
+  asProblem,
+  buildTree,
+  countsLine,
+  KIND_LABEL,
+  matchesSearch,
+  useTerritories,
+  type TreeNode,
+} from "@xpredict/api-client";
 import { ErrorState, InfoHint } from "@xpredict/ui";
 
-import { useAccess } from "../../../shell/access";
-import { useShellContext } from "../../../shell/context";
+import { useAccess } from "../../../access";
+import { useShellContext } from "../../../context";
 import { listPageStyles as listStyles } from "@xpredict/ui";
-import { usePageSearch } from "../../../stores/pageSearchStore";
-import { KIND_LABEL } from "./territories";
+import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { TerritoryDetailPanel } from "./TerritoryDetailPanel";
-import { ancestorsOf, buildTree, countsLine, matchesSearch, type TreeNode } from "./territoryTree";
-import { useDmsTerritories } from "./useTerritories";
 import styles from "./TerritoryManagement.module.css";
 
 export function TerritoryManagementScreen() {
   const { membership } = useShellContext();
-  const { data: territories, isPending, isError, error, refetch } = useDmsTerritories();
+  const { data: territories, isPending, isError, error, refetch } = useTerritories();
   const query = usePageSearch((state) => state.query);
-  const canCreate = useAccess().can("dms.territory.create");
+  const canCreate = useAccess().can("admin.territory.create");
 
   const { territoryId } = useParams<{ territoryId: string }>();
   const navigate = useNavigate();
-  const basePath = `/${membership.org_slug}/dms/settings/territories`;
+  const basePath = `/${membership.org_slug}/admin/territories`;
 
   const tree = useMemo(() => buildTree(territories ?? []), [territories]);
   const selected = territoryId ? tree.byId.get(territoryId) : undefined;

@@ -1,0 +1,54 @@
+/*
+ * DMS Users -> Edit's Territory field: the chips of the places chosen. A copy of
+ * the territory People tab's rules (T2b, 2026-12-14): that tab moved to the Admin
+ * panel, which DMS may not import from.
+ */
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-1) 2px var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-050);
+  color: var(--color-primary-800);
+  font-size: var(--text-sm);
+}
+
+.chip button {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.chip button:hover {
+  background: var(--color-primary-100);
+}
+
+.none {
+  font-size: var(--text-sm);
+  color: var(--color-text-3);
+}

@@ -94,7 +94,7 @@ def role_of(membership, app=AppCode.DMS):
 
 def url(result, territory, rest=""):
     return (
-        f"/api/v1/orgs/{result.organization.slug}/dms/settings/territories/{territory.pk}/"
+        f"/api/v1/orgs/{result.organization.slug}/admin/territories/{territory.pk}/"
         f"people/{rest}"
     )
 
@@ -476,7 +476,7 @@ class TestPlacingIsItsOwnPermission:
             summary="Sees territories and users.",
             organization_id=result.organization.pk,
         )
-        for code in ("dms.territory.view", "dms.user.view"):
+        for code in ("admin.territory.view", "dms.user.view"):
             RolePermission.objects.create(role=role, permission=Permission.objects.get(code=code))
         person = member(
             result, email="looker@acme.test", role_code=role.code, places=[root(result)]
@@ -523,15 +523,12 @@ class TestPlacingIsItsOwnPermission:
             organization_id=result.organization.pk,
         )
         RolePermission.objects.create(
-            role=role, permission=Permission.objects.get(code="dms.territory.view")
+            role=role, permission=Permission.objects.get(code="admin.territory.view")
         )
         person = member(result, email="tree@acme.test", role_code=role.code, places=[root(result)])
         client.force_authenticate(user=person.user)
 
         assert client.get(url(result, box(result, "North"))).status_code == 403
-
-
-# --- The migration that unplaced the old automatic root placements -----------------
 
 
 # --- A territory's people hold DMS only (the owner, 2026-11-24) ----------------------

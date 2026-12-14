@@ -3,11 +3,11 @@ Delete territory (the owner, 2026-11-24; C82 amended): "before deleting a
 territory the records in that territory must be transferred to a different
 territory".
 
-`DELETE .../dms/settings/territories/<id>/ {transfer_to}` -- its DMS records
+`DELETE .../admin/territories/<id>/ {transfer_to}` -- its DMS records
 are transferred (the organisation's own database), its people move to the same
 territory, then it goes. Refused while it has territories under it, never the
 organisation, and checked BEFORE anything moves. `GET .../delete-preview/`
-counts what would move. `dms.territory.delete`, held by no role.
+counts what would move. `admin.territory.delete`: the owner and Organisation admin.
 """
 
 from __future__ import annotations
@@ -30,11 +30,11 @@ from core.organizations.models import (
     TerritoryKind,
 )
 from core.organizations.services import add_territory, grant_app_access, sign_up
-from core.permissions.models import AppCode, Permission, Role, RolePermission
-from products.dms.app_settings.services import (
+from core.organizations.territory_records import (
     count_territory_records,
     territory_record_models,
 )
+from core.permissions.models import AppCode, Permission, Role, RolePermission
 from products.dms.sales.models import Enquiry
 from shared.base_models import people_scope, territory_scope
 
@@ -109,12 +109,12 @@ def territory_of(enquiry):
         return Enquiry.all_territories.get(pk=enquiry.pk).territory_id
 
 
-def member(result, *, email, places, role_code="dms.manager"):
+def member(result, *, email, places, role_code="dms.manager", app=AppCode.DMS):
     user = User.objects.create_user(email=email, password="x")
     membership = Membership.objects.create(user=user, organization=result.organization)
     grant_app_access(
         membership=membership,
-        app=AppCode.DMS,
+        app=app,
         role=Role.objects.get(code=role_code),
         territories=list(places),
     )
@@ -127,7 +127,7 @@ def places_of(membership):
 
 
 def url(result, territory, rest=""):
-    return f"/api/v1/orgs/{result.organization.slug}/dms/settings/territories/{territory.pk}/{rest}"
+    return f"/api/v1/orgs/{result.organization.slug}/admin/territories/{territory.pk}/{rest}"
 
 
 def as_owner(client, result):
@@ -281,16 +281,22 @@ class TestDeletingIsItsOwnPermission:
     def test_editing_territories_does_not_let_you_delete_one(self, client):
         result = found()
         role = Role.objects.create(
-            code="dms.tree_editor",
+            code="admin.tree_editor",
             name="Tree editor",
-            app_id=AppCode.DMS,
+            app_id=AppCode.ADMIN,
             level="org",
             summary="Sees and edits territories.",
             organization_id=result.organization.pk,
         )
-        for code in ("dms.territory.view", "dms.territory.update"):
+        for code in ("admin.territory.view", "admin.territory.update"):
             RolePermission.objects.create(role=role, permission=Permission.objects.get(code=code))
-        editor = member(result, email="ed@acme.test", places=[root(result)], role_code=role.code)
+        editor = member(
+            result,
+            email="ed@acme.test",
+            places=[root(result)],
+            role_code=role.code,
+            app=AppCode.ADMIN,
+        )
         north = box(result, "North")
         enquiry = enquiries_at(north)[0]
         client.force_authenticate(user=editor.user)
@@ -303,6 +309,7 @@ class TestDeletingIsItsOwnPermission:
         assert territory_of(enquiry) == north.pk
         assert Territory.objects.filter(pk=north.pk).exists()
 
-    def test_no_role_holds_it(self):
-        assert not Role.objects.filter(permissions__code="dms.territory.delete").exists()
+    def test_only_the_organisation_admin_role_holds_it(self):
+        holders = Role.objects.filter(permissions__code="admin.territory.delete")
+        assert set(holders.values_list("code", flat=True)) == {"admin.org_admin"}
         assert count_territory_records  # imported for the preview; used above via the API

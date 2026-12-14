@@ -23,12 +23,16 @@ import {
 } from "lucide-react";
 
 import { recordPanelStyles as panel } from "@xpredict/ui";
-import styles from "../../../shell/admin/components/UserDetailPanel.module.css";
-import { KIND_LABEL } from "./territories";
+import styles from "../../components/UserDetailPanel.module.css";
+import {
+  initialsOf,
+  KIND_LABEL,
+  type Tree,
+  type TreeNode,
+} from "@xpredict/api-client";
 import own from "./TerritoryManagement.module.css";
 import { TerritoryActions } from "./TerritoryActions";
 import { TerritoryPeopleTab } from "./TerritoryPeopleTab";
-import { initialsOf, type Tree, type TreeNode } from "./territoryTree";
 
 interface TerritoryDetailPanelProps {
   node: TreeNode;

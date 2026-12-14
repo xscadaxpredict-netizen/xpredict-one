@@ -1,8 +1,10 @@
 """
-DMS settings' work in the ORGANISATION'S OWN DATABASE (the tenant): moving
-DMS records from one territory to another, for Delete territory (the owner,
+A territory's RECORDS in the ORGANISATION'S OWN DATABASE (the tenant): moving
+them from one territory to another, for Delete territory (the owner,
 2026-11-24: "before deleting a territory the records in that territory must be
-transferred to a different territory").
+transferred to a different territory"). In core since T2b (2026-12-14), when
+Territory Management moved to the Admin panel: it names no product -- it FINDS
+every `TerritoryScopedModel` -- so core may hold it (products depend on core).
 
 Every record type that carries a territory is a `TerritoryScopedModel`; they
 are FOUND, not listed, so a record type added later is transferred too.

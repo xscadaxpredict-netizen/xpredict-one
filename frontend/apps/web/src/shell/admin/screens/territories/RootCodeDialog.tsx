@@ -9,11 +9,13 @@
  */
 
 import { useState } from "react";
-import { asProblem } from "@xpredict/api-client";
+import {
+  asProblem,
+  useUpdateRootCode,
+  type Territory,
+} from "@xpredict/api-client";
 import { ConfirmDialog } from "@xpredict/ui";
 
-import type { DmsTerritory } from "./territories";
-import { useUpdateRootCode } from "./useTerritories";
 import styles from "./TerritoryForm.module.css";
 
 // Exactly 3 letters or digits (the owner, 2026-11-30): the middle of every
@@ -24,7 +26,7 @@ export function RootCodeDialog({
   territory,
   onClose,
 }: {
-  territory: DmsTerritory;
+  territory: Territory;
   onClose: () => void;
 }) {
   const [code, setCode] = useState(territory.code ?? "");

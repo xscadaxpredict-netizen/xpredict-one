@@ -18,7 +18,23 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { asProblem } from "@xpredict/api-client";
+import {
+  ALLOWED_PARENTS,
+  asProblem,
+  buildTree,
+  KIND_LABEL,
+  NEW_KINDS,
+  PARENT_HINT,
+  territoryLabel,
+  useCreateTerritory,
+  useTerritories,
+  useUpdateTerritory,
+  type NewTerritoryKind,
+  type Territory,
+  type TerritoryDetails,
+  type Tree,
+  type TreeNode,
+} from "@xpredict/api-client";
 import { ErrorState } from "@xpredict/ui";
 import { ArrowLeftIcon } from "lucide-react";
 
@@ -27,23 +43,12 @@ import {
   isValidGstin,
   isValidPan,
   normaliseIdentifier,
-} from "../../../shell/admin/gstin";
-import page from "../../../shell/admin/screens/NewRoleScreen.module.css";
+} from "../../gstin";
+import page from "../NewRoleScreen.module.css";
 import { listPageStyles as listStyles } from "@xpredict/ui";
-import { Button } from "../../../shell/components/Button";
-import { FormBanner } from "../../../shell/components/FormBanner";
-import { useShellContext } from "../../../shell/context";
-import {
-  ALLOWED_PARENTS,
-  KIND_LABEL,
-  NEW_KINDS,
-  PARENT_HINT,
-  type DmsTerritory,
-  type NewTerritoryKind,
-  type TerritoryDetails,
-} from "./territories";
-import { buildTree, territoryLabel, type Tree, type TreeNode } from "./territoryTree";
-import { useCreateTerritory, useDmsTerritories, useUpdateTerritory } from "./useTerritories";
+import { Button } from "../../../components/Button";
+import { FormBanner } from "../../../components/FormBanner";
+import { useShellContext } from "../../../context";
 import styles from "./TerritoryForm.module.css";
 
 interface TerritoryFormScreenProps {
@@ -53,10 +58,10 @@ interface TerritoryFormScreenProps {
 export function TerritoryFormScreen({ mode }: TerritoryFormScreenProps) {
   const { membership } = useShellContext();
   const { territoryId } = useParams<{ territoryId: string }>();
-  const { data: territories, isPending, isError, error, refetch } = useDmsTerritories();
+  const { data: territories, isPending, isError, error, refetch } = useTerritories();
   const tree = useMemo(() => buildTree(territories ?? []), [territories]);
 
-  const treePath = `/${membership.org_slug}/dms/settings/territories`;
+  const treePath = `/${membership.org_slug}/admin/territories`;
   const editing = mode === "edit";
   const node = territoryId ? tree.byId.get(territoryId) : undefined;
   const backPath = editing && territoryId ? `${treePath}/${territoryId}` : treePath;
@@ -140,7 +145,7 @@ const EMPTY: Fields = {
   postal_code: "",
 };
 
-function fieldsOf(territory: DmsTerritory): Fields {
+function fieldsOf(territory: Territory): Fields {
   return {
     name: territory.name,
     code: territory.code ?? "",

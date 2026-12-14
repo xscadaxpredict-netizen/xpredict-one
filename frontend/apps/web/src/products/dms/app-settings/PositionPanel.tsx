@@ -30,7 +30,7 @@ import { useAccess } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { peopleWord, personName, type PositionNode } from "./positions";
 import { useDeletePosition, usePositionPeople } from "./usePositions";
-import peopleStyles from "./TerritoryPeople.module.css";
+import peopleStyles from "./ChartPeople.module.css";
 import styles from "./Positions.module.css";
 
 type Tab = "info" | "people";

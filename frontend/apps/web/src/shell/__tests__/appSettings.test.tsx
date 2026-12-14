@@ -238,6 +238,20 @@ describe("DMS settings", () => {
     );
   });
 
+  it("points Territory Management to the Admin panel (T2b)", async () => {
+    mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
+
+    renderRoute({ path: "/acme-motors/dms/settings/territories", children: screens });
+
+    expect(
+      await screen.findByRole("heading", { name: "Territories are managed in the Admin panel" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Territory Management" })).toHaveAttribute(
+      "href",
+      "/acme-motors/admin/territories",
+    );
+  });
+
   it("draws Masters, one sub-module per master", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
 

@@ -133,7 +133,6 @@ WHOLE_DMS = [
     module("users_and_roles", sub("user"), sub("role")),
     module(
         "security_and_controls",
-        sub("territory"),
         sub("position_and_sharing", "position", "sharing"),
     ),
     # AMC Types second (`permissions/0040`, 2026-12-07).
@@ -152,6 +151,8 @@ WHOLE_ADMIN_PANEL = [
         sub("user"),
         sub("admins_and_roles", "admin", "app_admin", "role"),
     ),
+    # Security & Controls -> Territory Management (T2b, `permissions/0045`, 2026-12-14).
+    module("security_and_controls", sub("territory")),
 ]
 
 
@@ -241,7 +242,8 @@ class TestTheOwner:
 
         assert admin.subscribed is True
         assert admin.accessible is True
-        assert len(admin.permissions) == 23
+        # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14).
+        assert len(admin.permissions) == 28
         # The Admin panel's whole tree (C79): the old `dealers` word is gone
         # with the rest of the flat list -- Dealers is not in the tree (Q64).
         assert tree(admin.modules) == WHOLE_ADMIN_PANEL
@@ -301,7 +303,9 @@ class TestTheOwner:
         # 126: Masters -> AMC Types' four (`permissions/0040`).
         # 131: Services -> Service Reports' five (`permissions/0041`, 2026-12-08).
         # 137: Purchase -> Purchase Orders' six (`permissions/0044`, 2026-12-11).
-        assert len(dms.permissions) == 137
+        # 132: Territory Management's five left for the Admin panel
+        # (T2b, `permissions/0045`, 2026-12-14).
+        assert len(dms.permissions) == 132
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """

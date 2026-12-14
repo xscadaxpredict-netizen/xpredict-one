@@ -14,18 +14,22 @@
 
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { asProblem } from "@xpredict/api-client";
+import {
+  asProblem,
+  territoryLabel,
+  useDeletePreview,
+  useDeleteTerritory,
+  type Territory,
+  type Tree,
+} from "@xpredict/api-client";
 
-import { Button } from "../../../shell/components/Button";
-import { FormBanner } from "../../../shell/components/FormBanner";
-import confirm from "../../../shell/admin/components/RemoveUserDialog.module.css";
-import pickerStyles from "../../../shell/admin/components/RolePicker.module.css";
-import type { DmsTerritory } from "./territories";
-import { territoryLabel, type Tree } from "./territoryTree";
-import { useDeletePreview, useDeleteTerritory } from "./useTerritories";
+import { Button } from "../../../components/Button";
+import { FormBanner } from "../../../components/FormBanner";
+import confirm from "../../components/RemoveUserDialog.module.css";
+import pickerStyles from "../../components/RolePicker.module.css";
 
 interface DeleteTerritoryDialogProps {
-  territory: DmsTerritory;
+  territory: Territory;
   tree: Tree;
   open: boolean;
   onOpenChange: (open: boolean) => void;

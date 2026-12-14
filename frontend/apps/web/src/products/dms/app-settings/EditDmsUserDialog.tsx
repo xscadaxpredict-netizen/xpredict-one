@@ -19,7 +19,13 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { asProblem } from "@xpredict/api-client";
+import {
+  asProblem,
+  buildTree,
+  namesOf,
+  territoryLabel,
+  useTerritories,
+} from "@xpredict/api-client";
 
 import { Button } from "../../../shell/components/Button";
 import { FormBanner } from "../../../shell/components/FormBanner";
@@ -27,12 +33,9 @@ import { TextField } from "../../../shell/components/TextField";
 import styles from "../../../shell/admin/components/EditUserDialog.module.css";
 import pickerStyles from "../../../shell/admin/components/RolePicker.module.css";
 import type { AppUser } from "./api";
-import { namesOf } from "./territories";
-import { buildTree, territoryLabel } from "./territoryTree";
 import { PositionSelect } from "./PositionSelect";
 import { useDmsPersonRoles, useUpdateDmsUser } from "./useDmsUsers";
-import { useDmsTerritories } from "./useTerritories";
-import own from "./TerritoryPeople.module.css";
+import own from "./DmsUserTerritories.module.css";
 
 const editSchema = z.object({
   first_name: z.string().trim().min(1, "Enter a first name."),
@@ -74,7 +77,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
   const [formError, setFormError] = useState<{ message: string; traceId?: string } | null>(null);
   const { data: roles, isPending: rolesLoading, isError: rolesFailed } = useDmsPersonRoles(user.id);
   const { mutateAsync: update, isPending: saving } = useUpdateDmsUser();
-  const { data: territories } = useDmsTerritories();
+  const { data: territories } = useTerritories();
   const [places, setPlaces] = useState(user.places);
   const tree = buildTree(territories ?? []);
   const addable = [...tree.byId.values()].filter(

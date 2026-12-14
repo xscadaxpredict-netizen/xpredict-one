@@ -6,16 +6,18 @@
 
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { asProblem } from "@xpredict/api-client";
+import {
+  asProblem,
+  useSetTerritoryStatus,
+  type Territory,
+} from "@xpredict/api-client";
 
-import { Button } from "../../../shell/components/Button";
-import { FormBanner } from "../../../shell/components/FormBanner";
-import styles from "../../../shell/admin/components/RemoveUserDialog.module.css";
-import type { DmsTerritory } from "./territories";
-import { useSetTerritoryStatus } from "./useTerritories";
+import { Button } from "../../../components/Button";
+import { FormBanner } from "../../../components/FormBanner";
+import styles from "../../components/RemoveUserDialog.module.css";
 
 interface CloseTerritoryDialogProps {
-  territory: DmsTerritory;
+  territory: Territory;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }

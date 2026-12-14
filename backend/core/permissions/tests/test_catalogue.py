@@ -77,7 +77,8 @@ class TestPermissions:
         Invoices' three (`0032`). Each app
         is asserted separately so a change to one cannot quietly reach another.
         """
-        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 23
+        # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14).
+        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 28
         # 98: Services -> Assets' four (`0032`, 2026-12-01).
         # 103: Services -> Requests' five (`0033`, 2026-12-01).
         # 99: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
@@ -89,7 +90,9 @@ class TestPermissions:
         # 126: Masters -> AMC Types' four (`0040`).
         # 131: Services -> Service Reports' five (`0041`, 2026-12-08).
         # 137: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 137
+        # 132: Territory Management's five left for the Admin panel
+        # (T2b, `permissions/0045`, 2026-12-14).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 132
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
@@ -338,7 +341,8 @@ class TestModulesAreDerived:
         # Masters -> Bank Accounts too (`0029`), like the rest of the gear.
         # Services -> Assets too (`0032`, 2026-12-01): the owner alone at first.
         # Purchase too (`0044`, 2026-12-11): its own permissions, owner only.
-        by_owner_alone = {"territories", "positions", "items", "masters", "services", "purchase"}
+        # `territories` went to the Admin panel (T2b): held by Organisation admin there.
+        by_owner_alone = {"positions", "items", "masters", "services", "purchase"}
 
         assert all_modules == by_role | by_standing | by_owner_alone
 

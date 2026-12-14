@@ -164,12 +164,30 @@ describe("the Admin panel's accordion", () => {
     const rows = within(sidebar())
       .getAllByRole("button")
       .map((button) => button.textContent);
-    expect(rows).toEqual(["Organization", "App Management", "User Management", "Collapse"]);
+    expect(rows).toEqual([
+      "Organization",
+      "App Management",
+      "User Management",
+      "Security & Controls",
+      "Collapse",
+    ]);
 
     const dashboard = within(sidebar()).getByText("Dashboard").closest("[aria-disabled]");
     expect(dashboard).toHaveAttribute("aria-disabled", "true");
     expect(dashboard).toHaveTextContent("Soon");
     expect(within(sidebar()).queryByRole("link", { name: /Dashboard/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps Territory Management under Security & Controls (T2b)", async () => {
+    renderRoute({ path: "/acme-motors/admin/profile", children: withAdmin });
+    await screen.findByRole("heading", { name: "Acme Motors" });
+
+    fireEvent.click(moduleRow("Security & Controls"));
+
+    expect(within(sidebar()).getByRole("link", { name: "Territory Management" })).toHaveAttribute(
+      "href",
+      "/acme-motors/admin/territories",
+    );
   });
 
   it("goes to Profile from the front door, with Organization open", async () => {

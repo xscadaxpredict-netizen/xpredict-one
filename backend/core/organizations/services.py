@@ -807,7 +807,7 @@ def reopen_territory(*, territory: Territory) -> Territory:
 # ---------------------------------------------------------------------------
 # DELETING A TERRITORY (the owner, 2026-11-24; C82 amended). Before it goes,
 # everything at it goes somewhere else: its DMS RECORDS are transferred (the
-# tenant database -- `products/dms/app_settings/services.py`, the view runs it
+# tenant database -- `core/organizations/territory_records.py`, the view runs it
 # first) and its PEOPLE move to the same territory (here). Refused while it has
 # territories under it, and never the organisation.
 #

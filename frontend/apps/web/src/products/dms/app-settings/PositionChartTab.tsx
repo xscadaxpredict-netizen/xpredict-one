@@ -27,7 +27,7 @@ import {
   type PositionNode,
 } from "./positions";
 import { useDmsPositions } from "./usePositions";
-import chartStyles from "./TerritoryManagement.module.css";
+import chartStyles from "./Chart.module.css";
 import styles from "./Positions.module.css";
 
 export function PositionChartTab() {

@@ -23,7 +23,7 @@ import DmsSettingsRoutes from "../../products/dms/app-settings/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
 import type * as usersApi from "../admin/api/users";
-import type * as territoriesApi from "../../products/dms/app-settings/territories";
+import type * as territoriesApi from "../../../../../packages/api-client/src/territories/api";
 import { appAccess, me, membership, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
@@ -50,7 +50,7 @@ vi.mock("../../products/dms/app-settings/api", () => ({
 }));
 
 // Edit's Territory field reads DMS's tree (2026-11-24); the rules stay real.
-vi.mock("../../products/dms/app-settings/territories", async (importOriginal) => ({
+vi.mock("../../../../../packages/api-client/src/territories/api", async (importOriginal) => ({
   ...(await importOriginal<typeof territoriesApi>()),
   fetchTerritories: vi.fn().mockResolvedValue([
     {

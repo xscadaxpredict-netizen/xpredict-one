@@ -3,10 +3,10 @@
  * list comes in tree order, every box after its parent. No React here.
  */
 
-import { KIND_LABEL, type DmsTerritory } from "./territories";
+import { KIND_LABEL, type Territory } from "./api";
 
 export interface TreeNode {
-  territory: DmsTerritory;
+  territory: Territory;
   parent: TreeNode | null;
   children: TreeNode[];
   /** Every territory under this one, at any depth. */
@@ -20,7 +20,7 @@ export interface Tree {
   byId: Map<string, TreeNode>;
 }
 
-export function buildTree(territories: DmsTerritory[]): Tree {
+export function buildTree(territories: Territory[]): Tree {
   const byId = new Map<string, TreeNode>();
   let root: TreeNode | null = null;
 
@@ -58,7 +58,7 @@ export function ancestorsOf(node: TreeNode): string[] {
 }
 
 /** Does this box answer to the search: its name or its code, ignoring case. */
-export function matchesSearch(territory: DmsTerritory, query: string): boolean {
+export function matchesSearch(territory: Territory, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return false;
   return `${territory.name} ${territory.code ?? ""}`.toLowerCase().includes(needle);

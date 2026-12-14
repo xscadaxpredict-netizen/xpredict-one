@@ -9,22 +9,28 @@
 
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { asProblem } from "@xpredict/api-client";
+import {
+  asProblem,
+  namesOf,
+  territoryLabel,
+  useMovePerson,
+  useRemovePerson,
+  type Territory,
+  type TerritoryPerson,
+  type Tree,
+} from "@xpredict/api-client";
 
-import { Button } from "../../../shell/components/Button";
-import { FormBanner } from "../../../shell/components/FormBanner";
-import confirm from "../../../shell/admin/components/RemoveUserDialog.module.css";
-import pickerStyles from "../../../shell/admin/components/RolePicker.module.css";
-import { namesOf, type DmsTerritory, type TerritoryPerson } from "./territories";
-import { territoryLabel, type Tree } from "./territoryTree";
-import { useMovePerson, useRemovePerson } from "./useTerritories";
+import { Button } from "../../../components/Button";
+import { FormBanner } from "../../../components/FormBanner";
+import confirm from "../../components/RemoveUserDialog.module.css";
+import pickerStyles from "../../components/RolePicker.module.css";
 
 export function personName(person: Pick<TerritoryPerson, "first_name" | "last_name" | "email">) {
   return `${person.first_name} ${person.last_name}`.trim() || person.email;
 }
 
 interface DialogProps {
-  territory: DmsTerritory;
+  territory: Territory;
   person: TerritoryPerson;
   open: boolean;
   onOpenChange: (open: boolean) => void;

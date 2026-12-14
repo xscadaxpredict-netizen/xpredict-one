@@ -1,13 +1,16 @@
 /**
- * DMS settings -> Security & Controls -> Territory Management (the owner,
- * 2026-11-24): DMS's territory tree. `/api/v1/orgs/<slug>/dms/settings/territories/`.
+ * The organisation's territory tree (the owner, 2026-11-24; ONE tree per
+ * organisation and managed in the Admin panel -> Security & Controls ->
+ * Territory Management since T2b, 2026-12-14). `/api/v1/orgs/<slug>/admin/territories/`.
+ * Here, in the shared package, because both the Admin panel and DMS's pickers
+ * (Users -> Edit's Territory, AMC Types) read it -- and neither may import the other.
  *
  * Also the tree's rules the screens need before a round trip: what each kind
  * is called, and what it may sit under. THE BACKEND DECIDES (C19); these only
  * keep the form from offering what the server would refuse.
  */
 
-import { request } from "@xpredict/api-client";
+import { request } from "../request";
 
 export type TerritoryKind = "organisation" | "region" | "dealer" | "branch" | "warehouse";
 
@@ -15,11 +18,11 @@ export type TerritoryKind = "organisation" | "region" | "dealer" | "branch" | "w
 export type NewTerritoryKind = Exclude<TerritoryKind, "organisation">;
 
 /**
- * One box of DMS's tree. Mirrors `DmsTerritorySerializer` in
- * `backend/products/dms/app_settings/api/serializers.py`. The list comes in
+ * One box of the organisation's tree. Mirrors `TerritorySerializer` in
+ * `backend/core/organizations/api/territory_serializers.py`. The list comes in
  * TREE ORDER: every box after its parent.
  */
-export interface DmsTerritory {
+export interface Territory {
   id: string;
   kind: TerritoryKind;
   /** The root's is the organisation's name. */
@@ -95,13 +98,13 @@ export const PARENT_HINT: Record<NewTerritoryKind, string> = {
   warehouse: "A warehouse's parent is the organisation, a region, a dealer or a branch.",
 };
 
-export async function fetchTerritories(orgSlug: string): Promise<DmsTerritory[]> {
-  return request<DmsTerritory[]>(`/api/v1/orgs/${orgSlug}/dms/settings/territories/`);
+export async function fetchTerritories(orgSlug: string): Promise<Territory[]> {
+  return request<Territory[]>(`/api/v1/orgs/${orgSlug}/admin/territories/`);
 }
 
 /** New Territory; answers with the new box. */
-export async function createTerritory(orgSlug: string, body: NewTerritory): Promise<DmsTerritory> {
-  return request<DmsTerritory>(`/api/v1/orgs/${orgSlug}/dms/settings/territories/`, {
+export async function createTerritory(orgSlug: string, body: NewTerritory): Promise<Territory> {
+  return request<Territory>(`/api/v1/orgs/${orgSlug}/admin/territories/`, {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -113,8 +116,8 @@ export async function updateTerritory(
   territoryId: string,
   /** `parent_id`: a new parent moves it and everything under it (no separate Move). */
   body: TerritoryDetails & { parent_id?: string | null },
-): Promise<DmsTerritory> {
-  return request<DmsTerritory>(`/api/v1/orgs/${orgSlug}/dms/settings/territories/${territoryId}/`, {
+): Promise<Territory> {
+  return request<Territory>(`/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/`, {
     method: "PUT",
     body: JSON.stringify(body),
   });
@@ -128,8 +131,8 @@ export async function updateRootCode(
   orgSlug: string,
   territoryId: string,
   code: string,
-): Promise<DmsTerritory> {
-  return request<DmsTerritory>(`/api/v1/orgs/${orgSlug}/dms/settings/territories/${territoryId}/`, {
+): Promise<Territory> {
+  return request<Territory>(`/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/`, {
     method: "PUT",
     body: JSON.stringify({ code }),
   });
@@ -140,9 +143,9 @@ export async function setTerritoryStatus(
   orgSlug: string,
   territoryId: string,
   action: "close" | "reopen",
-): Promise<DmsTerritory> {
-  return request<DmsTerritory>(
-    `/api/v1/orgs/${orgSlug}/dms/settings/territories/${territoryId}/${action}/`,
+): Promise<Territory> {
+  return request<Territory>(
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/${action}/`,
     { method: "POST" },
   );
 }
@@ -176,7 +179,7 @@ export async function fetchTerritoryPeople(
   territoryId: string,
 ): Promise<TerritoryPerson[]> {
   return request<TerritoryPerson[]>(
-    `/api/v1/orgs/${orgSlug}/dms/settings/territories/${territoryId}/people/`,
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/`,
   );
 }
 
@@ -187,7 +190,7 @@ export async function assignPeople(
   users: string[],
 ): Promise<TerritoryPerson[]> {
   return request<TerritoryPerson[]>(
-    `/api/v1/orgs/${orgSlug}/dms/settings/territories/${territoryId}/people/`,
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/`,
     { method: "POST", body: JSON.stringify({ users }) },
   );
 }
@@ -199,7 +202,7 @@ export async function removePerson(
   personId: string,
 ): Promise<void> {
   await request<void>(
-    `/api/v1/orgs/${orgSlug}/dms/settings/territories/${territoryId}/people/${personId}/`,
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/${personId}/`,
     { method: "DELETE" },
   );
 }
@@ -212,7 +215,7 @@ export async function movePerson(
   to: string,
 ): Promise<void> {
   await request<void>(
-    `/api/v1/orgs/${orgSlug}/dms/settings/territories/${territoryId}/people/${personId}/move/`,
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/${personId}/move/`,
     { method: "POST", body: JSON.stringify({ to }) },
   );
 }
@@ -230,7 +233,7 @@ export async function fetchDeletePreview(
   territoryId: string,
 ): Promise<DeletePreview> {
   return request<DeletePreview>(
-    `/api/v1/orgs/${orgSlug}/dms/settings/territories/${territoryId}/delete-preview/`,
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/delete-preview/`,
   );
 }
 
@@ -240,8 +243,29 @@ export async function deleteTerritory(
   territoryId: string,
   transferTo: string,
 ): Promise<void> {
-  await request<void>(`/api/v1/orgs/${orgSlug}/dms/settings/territories/${territoryId}/`, {
+  await request<void>(`/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/`, {
     method: "DELETE",
     body: JSON.stringify({ transfer_to: transferTo }),
   });
+}
+
+/**
+ * Somebody the People tab's Assign users may place: a DMS holder, as DMS
+ * settings -> Users lists them (`/dms/settings/users/` -- the same list, the
+ * same cache). DMS PEOPLE ONLY until T3 makes the People tab per app.
+ */
+export interface TerritoryCandidate {
+  id: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  is_owner: boolean;
+  role: { code: string; name: string } | null;
+  places: { id: string; name: string }[];
+  other_apps: string[];
+  status: string;
+}
+
+export async function fetchTerritoryCandidates(orgSlug: string): Promise<TerritoryCandidate[]> {
+  return request<TerritoryCandidate[]>(`/api/v1/orgs/${orgSlug}/dms/settings/users/`);
 }

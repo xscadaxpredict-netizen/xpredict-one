@@ -222,6 +222,8 @@ export const ADMIN_PANEL_TREE: AppModule[] = [
       { code: "admins_and_roles", tabs: ["admin", "app_admin", "role"] },
     ],
   },
+  // Security & Controls -> Territory Management (T2b, `permissions/0045`).
+  { code: "security_and_controls", sub_modules: [{ code: "territory", tabs: [] }] },
 ];
 
 /** Users alone, under User Management: what `/me` sends a dealer admin (C79). */

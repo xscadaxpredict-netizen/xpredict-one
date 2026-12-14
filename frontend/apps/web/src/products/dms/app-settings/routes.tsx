@@ -30,8 +30,7 @@ import { DmsRolesScreen } from "./DmsRolesScreen";
 import { DmsUsersScreen } from "./DmsUsersScreen";
 import { PositionFormScreen } from "./PositionFormScreen";
 import { PositionSharingScreen } from "./PositionSharingScreen";
-import { TerritoryFormScreen } from "./TerritoryFormScreen";
-import { TerritoryManagementScreen } from "./TerritoryManagementScreen";
+import { TerritoriesMovedScreen } from "./TerritoriesMovedScreen";
 
 /**
  * The pages that are BUILT, by their path in the catalogue. Every other
@@ -41,7 +40,8 @@ const BUILT: Record<string, ReactElement> = {
   users: <DmsUsersScreen />,
   // Users & Roles -> Roles (2026-11-28): DMS's own role builder.
   roles: <DmsRolesScreen />,
-  territories: <TerritoryManagementScreen />,
+  // Territory Management moved to the Admin panel (T2b, 2026-12-14): a pointer there.
+  territories: <TerritoriesMovedScreen />,
   // Masters (2026-11-25): Load Master Data's old tabs, one page each, in the
   // shared list format.
   "bank-accounts": <BankAccountsPage />,
@@ -103,12 +103,6 @@ export default function DmsSettingsRoutes() {
         path="position-sharing/positions/:positionId"
         element={<PositionSharingScreen tab="position" />}
       />
-      {/* Territory Management (2026-11-24): New and Edit are their own pages
-          (Q78); a box opens beside the tree. `new` is a fixed segment, so it
-          wins over `:territoryId`. */}
-      <Route path="territories/new" element={<TerritoryFormScreen mode="new" />} />
-      <Route path="territories/:territoryId/edit" element={<TerritoryFormScreen mode="edit" />} />
-      <Route path="territories/:territoryId" element={<TerritoryManagementScreen />} />
       <Route path="*" element={<NotFoundScreen />} />
     </Routes>
   );

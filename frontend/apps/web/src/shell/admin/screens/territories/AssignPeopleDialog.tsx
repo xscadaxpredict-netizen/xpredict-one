@@ -11,22 +11,35 @@
 
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { asProblem } from "@xpredict/api-client";
+import {
+  asProblem,
+  namesOf,
+  useAssignPeople,
+  useTerritoryCandidates,
+  type Territory,
+  type TerritoryCandidate,
+  type TerritoryPerson,
+} from "@xpredict/api-client";
 import { SearchIcon, XIcon } from "lucide-react";
 
-import { Button } from "../../../shell/components/Button";
-import { FormBanner } from "../../../shell/components/FormBanner";
-import dialog from "../../../shell/admin/components/InviteUserDialog.module.css";
-import styles from "../../../shell/admin/components/AssignAppsDialog.module.css";
-import type { AppUser } from "./api";
-import { displayName } from "./DmsUserActions";
-import { initials } from "./DmsUserDetailPanel";
-import { namesOf, type DmsTerritory, type TerritoryPerson } from "./territories";
-import { useDmsUsers } from "./useDmsUsers";
-import { useAssignPeople } from "./useTerritories";
+import { Button } from "../../../components/Button";
+import { FormBanner } from "../../../components/FormBanner";
+import dialog from "../../components/InviteUserDialog.module.css";
+import styles from "../../components/AssignAppsDialog.module.css";
+
+function displayName(user: Pick<TerritoryCandidate, "first_name" | "last_name" | "email">): string {
+  return `${user.first_name} ${user.last_name}`.trim() || user.email;
+}
+
+function initials(user: Pick<TerritoryCandidate, "first_name" | "last_name" | "email">): string {
+  const letters = [user.first_name, user.last_name]
+    .map((part) => part.trim()[0])
+    .filter((letter): letter is string => Boolean(letter));
+  return (letters.length > 0 ? letters.join("") : user.email.slice(0, 2)).toUpperCase();
+}
 
 interface AssignPeopleDialogProps {
-  territory: DmsTerritory;
+  territory: Territory;
   /** Who works here already: shown greyed. */
   here: TerritoryPerson[];
   open: boolean;
@@ -54,11 +67,11 @@ function AssignPeople({
   here,
   onDone,
 }: {
-  territory: DmsTerritory;
+  territory: Territory;
   here: TerritoryPerson[];
   onDone: () => void;
 }) {
-  const { data: users = [], isPending: loading } = useDmsUsers();
+  const { data: users = [], isPending: loading } = useTerritoryCandidates();
   const { mutateAsync: assign, isPending: saving } = useAssignPeople();
   const [chosen, setChosen] = useState<string[]>([]);
   const [query, setQuery] = useState("");
@@ -74,7 +87,7 @@ function AssignPeople({
       user.email.toLowerCase().includes(needle),
   );
 
-  function whyNot(user: AppUser): string | null {
+  function whyNot(user: TerritoryCandidate): string | null {
     if (hereIds.has(user.id)) return `Already at ${territory.name}`;
     if (user.status === "pending") return "Not joined yet — assign them once they have";
     // A TERRITORY'S PEOPLE HOLD DMS ONLY (2026-11-24): the organisation takes anyone.
@@ -84,7 +97,7 @@ function AssignPeople({
     return null;
   }
 
-  function whereNow(user: AppUser): string {
+  function whereNow(user: TerritoryCandidate): string {
     const role = user.role?.name ?? "No role";
     return user.places.length > 0
       ? `${role} · at ${user.places.map((place) => place.name).join(", ")}`

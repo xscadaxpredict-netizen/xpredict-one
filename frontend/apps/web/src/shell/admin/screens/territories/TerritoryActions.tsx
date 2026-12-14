@@ -3,9 +3,9 @@
  * Reopen.
  *
  *   Edit    -- its own page, the New Territory form filled in (Q78: a page)
- *                                                      (`dms.territory.update`)
+ *                                                      (`admin.territory.update`)
  *   Close   -- asks first; its people whose every place is closed lose DMS,
- *              what is under it stays open             (`dms.territory.set_status`)
+ *              what is under it stays open             (`admin.territory.set_status`)
  *   Reopen  -- no question: it gives back exactly what was there
  *
  * GREYED, NOT HIDDEN: the organisation itself (the root) is changed by
@@ -15,16 +15,19 @@
 
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { asProblem } from "@xpredict/api-client";
+import {
+  asProblem,
+  useSetTerritoryStatus,
+  type Tree,
+  type TreeNode,
+} from "@xpredict/api-client";
 
-import { useAccess } from "../../../shell/access";
-import { useShellContext } from "../../../shell/context";
+import { useAccess } from "../../../access";
+import { useShellContext } from "../../../context";
 import { RowMenu } from "@xpredict/ui";
 import { CloseTerritoryDialog } from "./CloseTerritoryDialog";
 import { RootCodeDialog } from "./RootCodeDialog";
 import { DeleteTerritoryDialog } from "./DeleteTerritoryDialog";
-import type { Tree, TreeNode } from "./territoryTree";
-import { useSetTerritoryStatus } from "./useTerritories";
 
 interface TerritoryActionsProps {
   node: TreeNode;
@@ -41,9 +44,9 @@ export function TerritoryActions({ node, tree, onStatusError }: TerritoryActions
   const [opened, setOpened] = useState<"close" | "delete" | "code" | null>(null);
   const { mutate: setStatus, isPending } = useSetTerritoryStatus();
   const access = useAccess();
-  const canEdit = access.can("dms.territory.update");
-  const canSetStatus = access.can("dms.territory.set_status");
-  const canDelete = access.can("dms.territory.delete");
+  const canEdit = access.can("admin.territory.update");
+  const canSetStatus = access.can("admin.territory.set_status");
+  const canDelete = access.can("admin.territory.delete");
   const hasChildren = node.children.length > 0;
 
   const isClosed = territory.status === "disabled";
@@ -63,7 +66,7 @@ export function TerritoryActions({ node, tree, onStatusError }: TerritoryActions
                 disabled: !canEdit,
                 onSelect: () =>
                   void navigate(
-                    `/${membership.org_slug}/dms/settings/territories/${territory.id}/edit`,
+                    `/${membership.org_slug}/admin/territories/${territory.id}/edit`,
                   ),
               },
           isClosed
@@ -118,7 +121,7 @@ export function TerritoryActions({ node, tree, onStatusError }: TerritoryActions
           tree={tree}
           open
           onOpenChange={(open) => !open && setOpened(null)}
-          onDeleted={() => void navigate(`/${membership.org_slug}/dms/settings/territories`)}
+          onDeleted={() => void navigate(`/${membership.org_slug}/admin/territories`)}
         />
       )}
     </>

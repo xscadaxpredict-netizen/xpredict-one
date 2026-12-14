@@ -349,11 +349,11 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "shield-check",
         items: [
           {
+            // A pointer to the Admin panel since T2b (2026-12-14): nothing to search here.
             label: "Territory Management",
             path: "territories",
             icon: "compass",
             module: null,
-            search: "territories",
           },
           // C72's reporting chart (WHOSE) and sharing, one sub-module with two tabs:
           // Position (`position-sharing`) and Sharing (`position-sharing/sharing`).
@@ -586,7 +586,8 @@ export const APP_CATALOG: AppDefinition[] = [
      * WHOLE organisation.
      *
      * NO DEALERS HERE: its screen went on 2026-11-25 (Q79). Dealers are
-     * territories, managed in DMS settings -> Territory Management.
+     * territories, managed in Security & Controls -> Territory Management
+     * (here since T2b, 2026-12-14).
      */
     nav: [
       { label: "Dashboard", icon: "gauge", comingSoon: true, items: [] },
@@ -626,6 +627,22 @@ export const APP_CATALOG: AppDefinition[] = [
               { label: "App Admins", path: "app-admins", section: "app_admin", comingSoon: true },
               { label: "Roles", path: "roles", section: "role" },
             ],
+          },
+        ],
+      },
+      {
+        // T2b (the owner, 2026-12-14): the organisation's one territory tree,
+        // managed here by the owner and Organisation admins -- moved from DMS
+        // settings, where Territory Management now points here.
+        label: "Security & Controls",
+        icon: "shield-check",
+        items: [
+          {
+            label: "Territory Management",
+            path: "territories",
+            icon: "compass",
+            section: "territory",
+            search: "territories",
           },
         ],
       },

@@ -25,6 +25,8 @@ import { AssignAdminScreen } from "./screens/AssignAdminScreen";
 import { ApplicationsScreen } from "./screens/ApplicationsScreen";
 import { EditRoleScreen, NewRoleScreen } from "./screens/NewRoleScreen";
 import { ProfileScreen } from "./screens/ProfileScreen";
+import { TerritoryFormScreen } from "./screens/territories/TerritoryFormScreen";
+import { TerritoryManagementScreen } from "./screens/territories/TerritoryManagementScreen";
 import { UsersScreen } from "./screens/UsersScreen";
 
 /*
@@ -77,6 +79,21 @@ const routes: ModuleRoute[] = [
   { path: "admins-and-roles/admin/:personId", section: "admin", element: <AdminsAndRolesScreen /> },
   // The old Roles address, kept for links and bookmarks: now the Roles tab.
   { path: "roles", section: "role", element: <Navigate to="../admins-and-roles/roles" replace /> },
+  // Security & Controls -> Territory Management (T2b, the owner 2026-12-14;
+  // moved from DMS settings): the organisation's one tree. New and Edit are
+  // their own pages (Q78), each on its own right; `new` wins over `:territoryId`.
+  { path: "territories", section: "territory", element: <TerritoryManagementScreen /> },
+  {
+    path: "territories/new",
+    permission: "admin.territory.create",
+    element: <TerritoryFormScreen mode="new" />,
+  },
+  {
+    path: "territories/:territoryId/edit",
+    permission: "admin.territory.update",
+    element: <TerritoryFormScreen mode="edit" />,
+  },
+  { path: "territories/:territoryId", section: "territory", element: <TerritoryManagementScreen /> },
 ];
 
 export default function AdminRoutes() {

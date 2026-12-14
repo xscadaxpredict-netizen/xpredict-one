@@ -89,6 +89,7 @@ class TestTheGrid:
             "Organization",
             "App Management",
             "User Management",
+            "Security & Controls",
         ]
         rows = {r["name"]: r for m in body["modules"] for r in m["rows"]}
         assert list(rows) == [
@@ -98,6 +99,7 @@ class TestTheGrid:
             "Admins",
             "App Admins",
             "Roles",
+            "Territory Management",
         ]
         users = {a["code"]: a for a in rows["Users"]["actions"]}
         assert users["view"] == {

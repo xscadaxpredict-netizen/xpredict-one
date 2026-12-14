@@ -1,7 +1,8 @@
 /**
- * DMS settings -> Security & Controls -> Territory Management (the owner,
- * 2026-11-24): DMS's territory tree as a chart, a box's side panel, New
- * Territory and Edit on their own page, Close and Reopen.
+ * The Admin panel's Security & Controls -> Territory Management (the owner,
+ * 2026-11-24; moved from DMS settings in T2b, 2026-12-14): the organisation's
+ * territory tree as a chart, a box's side panel, New Territory and Edit on
+ * their own page, Close and Reopen.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,12 +22,13 @@ import {
   removePerson,
   setTerritoryStatus,
   updateTerritory,
-  type DmsTerritory,
+  fetchTerritoryCandidates,
+  type Territory as DmsTerritory,
+  type TerritoryCandidate as AppUser,
   type TerritoryPerson,
-} from "../../products/dms/app-settings/territories";
-import { fetchDmsUsers, type AppUser } from "../../products/dms/app-settings/api";
-import type * as territoriesApi from "../../products/dms/app-settings/territories";
-import DmsSettingsRoutes from "../../products/dms/app-settings/routes";
+} from "../../../../../packages/api-client/src/territories/api";
+import type * as territoriesApi from "../../../../../packages/api-client/src/territories/api";
+import AdminRoutes from "../admin/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
 import { me, ownerMembership } from "./factories";
@@ -38,7 +40,8 @@ vi.mock("../api/auth", async (importOriginal) => ({
 }));
 
 // The rules (kinds, what may sit under what) are real; only the calls are mocked.
-vi.mock("../../products/dms/app-settings/territories", async (importOriginal) => ({
+// The package's own file: its hooks call it directly, so the mock must be there.
+vi.mock("../../../../../packages/api-client/src/territories/api", async (importOriginal) => ({
   ...(await importOriginal<typeof territoriesApi>()),
   fetchTerritories: vi.fn(),
   createTerritory: vi.fn(),
@@ -50,11 +53,8 @@ vi.mock("../../products/dms/app-settings/territories", async (importOriginal) =>
   movePerson: vi.fn(),
   fetchDeletePreview: vi.fn(),
   deleteTerritory: vi.fn(),
-}));
-
-// Assign users lists DMS's users.
-vi.mock("../../products/dms/app-settings/api", () => ({
-  fetchDmsUsers: vi.fn(),
+  // Assign users lists DMS's users.
+  fetchTerritoryCandidates: vi.fn(),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -76,7 +76,7 @@ const mockFetchPeople = vi.mocked(fetchTerritoryPeople);
 const mockAssignPeople = vi.mocked(assignPeople);
 const mockRemovePerson = vi.mocked(removePerson);
 const mockMovePerson = vi.mocked(movePerson);
-const mockFetchDmsUsers = vi.mocked(fetchDmsUsers);
+const mockFetchDmsUsers = vi.mocked(fetchTerritoryCandidates);
 const mockFetchDeletePreview = vi.mocked(fetchDeletePreview);
 const mockDeleteTerritory = vi.mocked(deleteTerritory);
 
@@ -89,21 +89,21 @@ function realOwner() {
   return {
     ...owner,
     apps: owner.apps.map((app) =>
-      app.key === "dms"
+      app.key === "admin"
         ? {
             ...app,
             permissions: [
               ...app.permissions,
-              "dms.territory.view",
-              "dms.territory.create",
-              "dms.territory.update",
-              "dms.territory.set_status",
-              "dms.territory.delete",
-              "dms.user.view",
-              "dms.user.update",
+              "admin.territory.view",
+              "admin.territory.create",
+              "admin.territory.update",
+              "admin.territory.set_status",
+              "admin.territory.delete",
             ],
           }
-        : app,
+        : app.key === "dms"
+          ? { ...app, permissions: [...app.permissions, "dms.user.view", "dms.user.update"] }
+          : app,
     ),
   };
 }
@@ -156,8 +156,8 @@ const TREE: DmsTerritory[] = [
   box({ id: "south", name: "South" }),
 ];
 
-const screens = [{ path: "dms/settings/*", element: <DmsSettingsRoutes /> }];
-const PAGE = "/acme-motors/dms/settings/territories";
+const screens = [{ path: "admin/*", element: <AdminRoutes /> }];
+const PAGE = "/acme-motors/admin/territories";
 
 beforeEach(() => {
   mockFetchMe.mockReset();
@@ -579,12 +579,9 @@ function dmsUser(overrides: Partial<AppUser>): AppUser {
     email: "u@acme.test",
     is_owner: false,
     role: { code: "dms.technician", name: "Technician" },
-    territories: [],
     places: [],
     other_apps: [],
     status: "active",
-    access_status: "active",
-    position: null,
     ...overrides,
   };
 }
@@ -594,7 +591,7 @@ const DMS_USERS: AppUser[] = [
   dmsUser({ id: "ravi", first_name: "Ravi", last_name: "Sharma", places: [{ id: "delhi", name: "Delhi Motors" }] }),
   dmsUser({ id: "arjun", first_name: "Arjun", last_name: "Kumar" }),
   dmsUser({ id: "meera", first_name: "Meera", last_name: "Iyer", places: [{ id: "jaipur", name: "Jaipur Motors" }] }),
-  dmsUser({ id: "mehul", first_name: "Mehul", last_name: "E", status: "pending", access_status: null }),
+  dmsUser({ id: "mehul", first_name: "Mehul", last_name: "E", status: "pending" }),
   dmsUser({ id: "nish", first_name: "Nishanth", last_name: "S", other_apps: ["the Admin panel"] }),
 ];
 

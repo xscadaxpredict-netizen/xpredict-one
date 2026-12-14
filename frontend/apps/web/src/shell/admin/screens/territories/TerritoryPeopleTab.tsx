@@ -10,17 +10,21 @@
  */
 
 import { useState } from "react";
-import { asProblem } from "@xpredict/api-client";
+import {
+  asProblem,
+  useTerritoryPeople,
+  type TerritoryPerson,
+  type Tree,
+  type TreeNode,
+} from "@xpredict/api-client";
 import { ErrorState } from "@xpredict/ui";
 import { SearchIcon } from "lucide-react";
 
-import { useAccess } from "../../../shell/access";
+import { accessFor } from "../../../access";
+import { useShellContext } from "../../../context";
 import { RowMenu } from "@xpredict/ui";
 import { AssignPeopleDialog } from "./AssignPeopleDialog";
 import { MovePersonDialog, personName, RemovePersonDialog } from "./PersonPlaceDialogs";
-import type { TerritoryPerson } from "./territories";
-import type { Tree, TreeNode } from "./territoryTree";
-import { useTerritoryPeople } from "./useTerritories";
 import styles from "./TerritoryPeople.module.css";
 
 interface TerritoryPeopleTabProps {
@@ -31,7 +35,11 @@ interface TerritoryPeopleTabProps {
 export function TerritoryPeopleTab({ node, tree }: TerritoryPeopleTabProps) {
   const { territory } = node;
   const { data: people, isPending, isError, error, refetch } = useTerritoryPeople(territory.id);
-  const canPlace = useAccess().can("dms.user.update");
+  // DMS'S OWN PERMISSION, asked of DMS (T2b): the People tab places DMS people
+  // until T3 makes it per app, and `useAccess()` here answers for the Admin
+  // panel, where `dms.user.update` never is.
+  const { membership } = useShellContext();
+  const canPlace = accessFor(membership, "dms").can("dms.user.update");
   const [assigning, setAssigning] = useState(false);
   const [query, setQuery] = useState("");
 

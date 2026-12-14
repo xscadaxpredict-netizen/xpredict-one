@@ -43,6 +43,12 @@ FINAL = {
     "admin.role.create": ("role", "create"),
     "admin.role.update": ("role", "update"),
     "admin.role.delete": ("role", "delete"),
+    # Territory Management (T2b, `permissions/0045`, 2026-12-14): moved from DMS settings.
+    "admin.territory.view": ("territory", "view"),
+    "admin.territory.create": ("territory", "create"),
+    "admin.territory.update": ("territory", "update"),
+    "admin.territory.set_status": ("territory", "set_status"),
+    "admin.territory.delete": ("territory", "delete"),
 }
 
 
@@ -114,6 +120,9 @@ class TestTheAdminPanelsSections:
             ("tab", "admin", "Admins", "admins_and_roles"),
             ("tab", "app_admin", "App Admins", "admins_and_roles"),
             ("tab", "role", "Roles", "admins_and_roles"),
+            # Security & Controls -> Territory Management (T2b, `permissions/0045`, 2026-12-14).
+            ("module", "security_and_controls", "Security & Controls", None),
+            ("sub_module", "territory", "Territory Management", "security_and_controls"),
         ]
 
 

@@ -54,9 +54,45 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "People",
         "Send an invitation again",
     ),
-    # `admin.dealer.*` and `admin.territory.*` WENT with the Dealers screen
-    # (`permissions/0026`, 2026-11-25): dealers are territories, managed in DMS
-    # settings -> Territory Management.
+    # `admin.dealer.*` WENT with the Dealers screen (`permissions/0026`,
+    # 2026-11-25): dealers are territories. `admin.territory.*` CAME BACK with
+    # the one tree per organisation (T2b, `permissions/0045`, 2026-12-14):
+    # Security & Controls -> Territory Management, held by Organisation admin.
+    (
+        "admin.territory.view",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "See the organisation's territory tree",
+    ),
+    (
+        "admin.territory.create",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Add a territory",
+    ),
+    (
+        "admin.territory.update",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Edit a territory's details, or move it",
+    ),
+    (
+        "admin.territory.set_status",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Close a territory, or reopen it",
+    ),
+    (
+        "admin.territory.delete",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Delete a territory, moving its records and people",
+    ),
     ("admin.role.view", "admin", "roles", "Roles", "Read what each role grants"),
     # The Admin panel's Organization -> Profile page (C78, `permissions/0012`).
     (
@@ -456,26 +492,8 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.user.update", "dms", "users", "Users", "Edit somebody's details and DMS role"),
     ("dms.user.deactivate", "dms", "users", "Users", "Switch somebody's DMS off or back on"),
     ("dms.user.delete", "dms", "users", "Users", "Take DMS away from somebody"),
-    # Security & Controls -> Territory Management (`permissions/0024`,
-    # 2026-11-24): DMS's territory tree. Owner only too.
-    ("dms.territory.view", "dms", "territories", "Territories", "See DMS's territory tree"),
-    ("dms.territory.create", "dms", "territories", "Territories", "Add a territory to DMS's tree"),
-    ("dms.territory.update", "dms", "territories", "Territories", "Edit a territory's details"),
-    (
-        "dms.territory.set_status",
-        "dms",
-        "territories",
-        "Territories",
-        "Close a territory, or reopen it",
-    ),
-    # Delete territory (`permissions/0025`, 2026-11-24): records and people move first.
-    (
-        "dms.territory.delete",
-        "dms",
-        "territories",
-        "Territories",
-        "Delete a territory, moving its records and people",
-    ),
+    # `dms.territory.*` (`permissions/0024`-`0025`) WENT to the Admin panel as
+    # `admin.territory.*` (T2b, `permissions/0045`): one tree per organisation.
     # Security & Controls -> Position and Sharing -> Position (`permissions/0027`,
     # 2026-11-25): DMS's reporting chart. Owner only too. Placing people at a
     # position is `dms.user.update`.
@@ -555,11 +573,6 @@ _OWNER_ONLY = [
     "dms.user.update",
     "dms.user.deactivate",
     "dms.user.delete",
-    "dms.territory.view",
-    "dms.territory.create",
-    "dms.territory.update",
-    "dms.territory.set_status",
-    "dms.territory.delete",
     "dms.position.view",
     "dms.position.create",
     "dms.position.update",

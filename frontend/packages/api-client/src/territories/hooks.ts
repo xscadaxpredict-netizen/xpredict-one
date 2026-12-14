@@ -1,7 +1,8 @@
-import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
+import { useOrgMutation, useOrgQuery } from "../orgQuery";
 
 import {
   assignPeople,
+  fetchTerritoryCandidates,
   createTerritory,
   deleteTerritory,
   fetchDeletePreview,
@@ -14,25 +15,32 @@ import {
   updateTerritory,
   type NewTerritory,
   type TerritoryDetails,
-} from "./territories";
-import { dmsSettingsKeys } from "./useDmsUsers";
+} from "./api";
 
 export const territoryKeys = {
-  all: () => ["dms", "settings", "territories"] as const,
-  people: (territoryId: string) =>
-    ["dms", "settings", "territories", territoryId, "people"] as const,
-  deletePreview: (territoryId: string) =>
-    ["dms", "settings", "territories", territoryId, "delete-preview"] as const,
+  all: () => ["territories"] as const,
+  people: (territoryId: string) => ["territories", territoryId, "people"] as const,
+  deletePreview: (territoryId: string) => ["territories", territoryId, "delete-preview"] as const,
+  /** DMS settings -> Users' own key: the same list, so the same cache entry. */
+  candidates: () => ["dms", "settings", "users"] as const,
 };
 
 /*
  * A change here is also seen on DMS settings -> Users (each person's
  * territory names), so that list refreshes with the tree.
  */
-const TERRITORIES_CHANGED = [territoryKeys.all(), dmsSettingsKeys.users()];
+const TERRITORIES_CHANGED = [territoryKeys.all(), territoryKeys.candidates()];
 
-/** DMS's whole territory tree, in tree order. */
-export function useDmsTerritories() {
+/** Who Assign users may place: DMS holders (DMS settings -> Users' list). */
+export function useTerritoryCandidates() {
+  return useOrgQuery({
+    key: territoryKeys.candidates(),
+    queryFn: (orgSlug) => fetchTerritoryCandidates(orgSlug),
+  });
+}
+
+/** The organisation's whole territory tree, in tree order. */
+export function useTerritories() {
   return useOrgQuery({
     key: territoryKeys.all(),
     queryFn: (orgSlug) => fetchTerritories(orgSlug),
