@@ -1137,8 +1137,6 @@ class TerritoryPersonData:
     """Where else they work in this app, by name."""
     access_status: str
     """Their grant: `active`, or `disabled` after a Deactivate."""
-    other_apps: list[str]
-    """ALWAYS EMPTY since T3 (a territory's people no longer hold DMS only); goes in T3b."""
 
 
 def _territory_person(grant: MembershipAppAccess, territory: Territory) -> TerritoryPersonData:
@@ -1156,7 +1154,6 @@ def _territory_person(grant: MembershipAppAccess, territory: Territory) -> Terri
             if p.territory_id != territory.pk
         ),
         access_status=str(grant.status),
-        other_apps=[],
     )
 
 
@@ -1938,12 +1935,6 @@ class AppUserData:
     places: list[PlaceData]
     """The same places with their ids, for Edit's Territory field (2026-11-24)."""
 
-    other_apps: list[str]
-    """
-    The apps they hold that do not use territories, by name (2026-11-24): while
-    they hold any, they can be placed only at the organisation -- a territory's
-    people hold DMS only.
-    """
 
     status: str
     """
@@ -2032,10 +2023,6 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
         invitation__accepted_at__isnull=True,
     ).select_related("invitation", "role", "position")
 
-    # `other_apps` IS ALWAYS EMPTY since T3: a territory's people no longer
-    # hold DMS only, so no app stands in the way of a place. Goes in T3b.
-    others_of: dict = {}
-
     people: list[AppUserData] = []
     for grant in grants:
         membership = grant.membership
@@ -2061,7 +2048,6 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
                     ),
                     key=lambda place: place.name,
                 ),
-                other_apps=sorted(others_of.get(membership.pk, [])),
                 position=_position_data(grant.position),
                 status=APP_USER_ACTIVE if can_open else APP_USER_INACTIVE,
                 access_status=str(grant.status),
@@ -2081,7 +2067,6 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
                 # AN INVITATION SITS NOWHERE (C83): placed when they join.
                 territories=[],
                 places=[],
-                other_apps=sorted(others_of.get(invitation.pk, [])),
                 position=_position_data(invitation_grant.position),
                 status=APP_USER_PENDING,
                 access_status=None,
@@ -2104,7 +2089,6 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
         role=None,
         territories=[],
         places=[],
-        other_apps=[],
         # The Owner position, by rule (2026-11-27) -- only DMS has a chart.
         position=(
             _position_data(Position.objects.root_for(organization, app.code))

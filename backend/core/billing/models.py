@@ -110,7 +110,7 @@ def _refuse_while_running(organization_id, app: str) -> None:
     if running:
         raise AppRunsAtTerritoriesError(
             f"{', '.join(running)} still {'runs' if len(running) == 1 else 'run'} this app. "
-            "Switch it off there first.",
+            "Remove it from them first.",
             organization_id=str(organization_id),
             app=app,
         )

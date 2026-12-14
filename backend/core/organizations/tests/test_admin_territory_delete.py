@@ -183,7 +183,8 @@ class TestDelete:
 
         # Two enquiries and their two customers: every enquiry is for a customer
         # (2026-11-27), and both are records at North that would move.
-        assert body == {"records": 4, "people": 1, "children": 1}
+        # `apps` (T3b): what its people and records are in -- the target must run each.
+        assert body == {"records": 4, "people": 1, "children": 1, "apps": ["dms"]}
         assert delhi.pk  # it is the child counted
 
     def test_every_record_type_that_lives_at_a_territory_is_counted(self):

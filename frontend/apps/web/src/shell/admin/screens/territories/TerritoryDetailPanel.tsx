@@ -2,8 +2,9 @@
  * A territory opened beside the tree (the owner, 2026-11-24): the same side
  * panel as DMS settings -> Users' person (`RecordPanel.module.css`) -- badge,
  * name, a line saying what and where it is, the ⋮ (`TerritoryActions`) -- and
- * two tabs: Basic Info, in two foldable sections (Territory details, Tax and
- * contact), and PEOPLE (2026-11-24): who works here (`TerritoryPeopleTab`).
+ * three tabs: Basic Info, in two foldable sections (Territory details, Tax and
+ * contact); APPS (T3): the apps that run here (`TerritoryAppsTab`); and PEOPLE
+ * (2026-11-24, per app since T3): who works here (`TerritoryPeopleTab`).
  */
 
 import { useState, type ReactNode } from "react";
@@ -32,6 +33,7 @@ import {
 } from "@xpredict/api-client";
 import own from "./TerritoryManagement.module.css";
 import { TerritoryActions } from "./TerritoryActions";
+import { TerritoryAppsTab } from "./TerritoryAppsTab";
 import { TerritoryPeopleTab } from "./TerritoryPeopleTab";
 
 interface TerritoryDetailPanelProps {
@@ -41,7 +43,7 @@ interface TerritoryDetailPanelProps {
   onClose: () => void;
 }
 
-type Tab = "info" | "people";
+type Tab = "info" | "apps" | "people";
 
 export function TerritoryDetailPanel({ node, tree, onClose }: TerritoryDetailPanelProps) {
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -84,6 +86,17 @@ export function TerritoryDetailPanel({ node, tree, onClose }: TerritoryDetailPan
         <button
           type="button"
           role="tab"
+          id="territory-tab-apps"
+          aria-selected={tab === "apps"}
+          aria-controls="territory-panel"
+          className={panel.tab}
+          onClick={() => setTab("apps")}
+        >
+          Apps ({String(territory.apps.length)})
+        </button>
+        <button
+          type="button"
+          role="tab"
           id="territory-tab-people"
           aria-selected={tab === "people"}
           aria-controls="territory-panel"
@@ -97,7 +110,7 @@ export function TerritoryDetailPanel({ node, tree, onClose }: TerritoryDetailPan
       <div
         role="tabpanel"
         id="territory-panel"
-        aria-labelledby={tab === "info" ? "territory-tab-info" : "territory-tab-people"}
+        aria-labelledby={`territory-tab-${tab}`}
         className={panel.panel}
       >
         <div className={panel.scroll}>
@@ -109,6 +122,8 @@ export function TerritoryDetailPanel({ node, tree, onClose }: TerritoryDetailPan
 
           {tab === "people" ? (
             <TerritoryPeopleTab node={node} tree={tree} />
+          ) : tab === "apps" ? (
+            <TerritoryAppsTab node={node} />
           ) : (
           <div className={own.sections}>
             <Section id="territory-details" title="Territory details">

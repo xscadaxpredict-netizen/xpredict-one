@@ -22,7 +22,7 @@ import { z } from "zod";
 import {
   asProblem,
   buildTree,
-  namesOf,
+  runsApp,
   territoryLabel,
   useTerritories,
 } from "@xpredict/api-client";
@@ -260,21 +260,21 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
                   }}
                 >
                   <option value="">{territories ? "+ Add a place…" : "Loading territories…"}</option>
-                  {addable.map((node) => (
-                    <option
-                      key={node.territory.id}
-                      value={node.territory.id}
-                      // A territory's people hold DMS only (2026-11-24).
-                      disabled={user.other_apps.length > 0 && !node.territory.is_root}
-                    >
-                      {territoryLabel(node)}
-                    </option>
-                  ))}
+                  {addable.map((node) => {
+                    // People are placed only where DMS runs (T3).
+                    const runs = runsApp(node.territory, "dms");
+                    return (
+                      <option key={node.territory.id} value={node.territory.id} disabled={!runs}>
+                        {runs
+                          ? territoryLabel(node)
+                          : `${territoryLabel(node)} — doesn't run DMS`}
+                      </option>
+                    );
+                  })}
                 </select>
                 <p className={pickerStyles.hint}>
-                  {user.other_apps.length > 0
-                    ? `They also hold ${namesOf(user.other_apps)}, so they can be placed only at the organisation. People at a territory hold DMS only — remove the other apps in the Admin panel first.`
-                    : "Where they work in DMS: they see the records there and below. With none, they see no records."}
+                  Where they work in DMS: they see the records there and below. With none, they see
+                  no records. Only territories where DMS runs.
                 </p>
               </>
             )}

@@ -2,15 +2,17 @@ import { useOrgMutation, useOrgQuery } from "../orgQuery";
 
 import {
   assignPeople,
-  fetchTerritoryCandidates,
   createTerritory,
   deleteTerritory,
   fetchDeletePreview,
   fetchTerritories,
+  fetchTerritoryCandidates,
   fetchTerritoryPeople,
   movePerson,
   removePerson,
   setTerritoryStatus,
+  switchOffApp,
+  switchOnApp,
   updateRootCode,
   updateTerritory,
   type NewTerritory,
@@ -19,23 +21,27 @@ import {
 
 export const territoryKeys = {
   all: () => ["territories"] as const,
-  people: (territoryId: string) => ["territories", territoryId, "people"] as const,
+  people: (territoryId: string, app: string) =>
+    ["territories", territoryId, "people", app] as const,
+  candidates: (territoryId: string, app: string) =>
+    ["territories", territoryId, "candidates", app] as const,
   deletePreview: (territoryId: string) => ["territories", territoryId, "delete-preview"] as const,
-  /** DMS settings -> Users' own key: the same list, so the same cache entry. */
-  candidates: () => ["dms", "settings", "users"] as const,
+  /** DMS settings -> Users' own list: its Territory column follows every place change. */
+  dmsUsers: () => ["dms", "settings", "users"] as const,
 };
 
 /*
  * A change here is also seen on DMS settings -> Users (each person's
- * territory names), so that list refreshes with the tree.
+ * territory names), so that list refreshes with the tree. Every People tab and
+ * candidates list sits under the tree's key, so they refresh too.
  */
-const TERRITORIES_CHANGED = [territoryKeys.all(), territoryKeys.candidates()];
+const TERRITORIES_CHANGED = [territoryKeys.all(), territoryKeys.dmsUsers()];
 
-/** Who Assign users may place: DMS holders (DMS settings -> Users' list). */
-export function useTerritoryCandidates() {
+/** Who Assign users may place here in `app`: its holders, not placed here yet. */
+export function useTerritoryCandidates(territoryId: string, app: string) {
   return useOrgQuery({
-    key: territoryKeys.candidates(),
-    queryFn: (orgSlug) => fetchTerritoryCandidates(orgSlug),
+    key: territoryKeys.candidates(territoryId, app),
+    queryFn: (orgSlug) => fetchTerritoryCandidates(orgSlug, territoryId, app),
   });
 }
 
@@ -84,48 +90,69 @@ export function useSetTerritoryStatus() {
   });
 }
 
+/** Switch an app on at a box (T3): one of its parent's apps. */
+export function useSwitchOnApp() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, variables: { territoryId: string; app: string }) =>
+      switchOnApp(orgSlug, variables.territoryId, variables.app),
+    invalidates: TERRITORIES_CHANGED,
+  });
+}
+
+/** Switch an app off at a box (T3); the server refuses while anything needs it there. */
+export function useSwitchOffApp() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, variables: { territoryId: string; app: string }) =>
+      switchOffApp(orgSlug, variables.territoryId, variables.app),
+    invalidates: TERRITORIES_CHANGED,
+  });
+}
+
 /*
  * PLACING SOMEBODY changes the tree's counts, every People tab that lists them
- * (the territory key is a prefix of each one), DMS Users' Territory column and
- * the Admin panel's Dealers counts -- the same set as a territory change.
+ * (the territory key is a prefix of each one) and DMS Users' Territory column
+ * -- the same set as a territory change.
  */
 
-/** Who works at this territory (its People tab). */
-export function useTerritoryPeople(territoryId: string) {
+/** Who works at this territory in `app` (its People tab). */
+export function useTerritoryPeople(territoryId: string, app: string) {
   return useOrgQuery({
-    key: territoryKeys.people(territoryId),
-    queryFn: (orgSlug) => fetchTerritoryPeople(orgSlug, territoryId),
+    key: territoryKeys.people(territoryId, app),
+    queryFn: (orgSlug) => fetchTerritoryPeople(orgSlug, territoryId, app),
   });
 }
 
-/** Assign users: add this territory to where each works. */
+/** Assign users: add this territory to where each works in `app`. */
 export function useAssignPeople() {
   return useOrgMutation({
-    mutationFn: (orgSlug, variables: { territoryId: string; users: string[] }) =>
-      assignPeople(orgSlug, variables.territoryId, variables.users),
+    mutationFn: (orgSlug, variables: { territoryId: string; app: string; users: string[] }) =>
+      assignPeople(orgSlug, variables.territoryId, variables.app, variables.users),
     invalidates: TERRITORIES_CHANGED,
   });
 }
 
-/** Remove somebody from this territory. */
+/** Remove somebody from this territory, in `app`. */
 export function useRemovePerson() {
   return useOrgMutation({
-    mutationFn: (orgSlug, variables: { territoryId: string; personId: string }) =>
-      removePerson(orgSlug, variables.territoryId, variables.personId),
+    mutationFn: (orgSlug, variables: { territoryId: string; app: string; personId: string }) =>
+      removePerson(orgSlug, variables.territoryId, variables.app, variables.personId),
     invalidates: TERRITORIES_CHANGED,
   });
 }
 
-/** Move somebody from this territory to another. */
+/** Move somebody from this territory to another, in `app`. */
 export function useMovePerson() {
   return useOrgMutation({
-    mutationFn: (orgSlug, variables: { territoryId: string; personId: string; to: string }) =>
-      movePerson(orgSlug, variables.territoryId, variables.personId, variables.to),
+    mutationFn: (
+      orgSlug,
+      variables: { territoryId: string; app: string; personId: string; to: string },
+    ) =>
+      movePerson(orgSlug, variables.territoryId, variables.app, variables.personId, variables.to),
     invalidates: TERRITORIES_CHANGED,
   });
 }
 
-/** What Delete would move: records, people, territories under it. */
+/** What Delete would move: records, people, territories under it, and their apps. */
 export function useDeletePreview(territoryId: string) {
   return useOrgQuery({
     key: territoryKeys.deletePreview(territoryId),

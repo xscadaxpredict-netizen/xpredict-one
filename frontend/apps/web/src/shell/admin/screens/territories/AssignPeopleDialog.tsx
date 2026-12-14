@@ -1,23 +1,24 @@
 /**
- * A territory's Assign users (the owner, 2026-11-24): pick DMS users and ADD
- * this territory to where each works. NO ROLE -- they got it with DMS -- and
- * NO "current place" choice: it only adds (moving is the People tab's Move, or
- * DMS Users -> Edit). One request, all or nothing.
+ * A territory's Assign users (the owner, 2026-11-24; per app since T3): pick
+ * people who hold the app and ADD this territory to where each works in it.
+ * NO ROLE -- they got it with the app -- and NO "current place" choice: it
+ * only adds (moving is the People tab's Move, or DMS Users -> Edit). One
+ * request, all or nothing.
  *
- * Only people who hold DMS, not the owner (everywhere by rule). Greyed, with
- * why: somebody already here, and somebody pending (placed once they join).
- * NONE OF THIS IS SECURITY: the server applies every rule again (C27 too).
+ * The list is the server's (`people/candidates/?app=`): everybody who has
+ * joined and holds the app, not placed here yet -- never the owner (everywhere
+ * by rule), never somebody pending (placed once they join). NONE OF THIS IS
+ * SECURITY: the server applies every rule again.
  */
 
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   asProblem,
-  namesOf,
   useAssignPeople,
   useTerritoryCandidates,
   type Territory,
-  type TerritoryCandidate,
+  type TerritoryApp,
   type TerritoryPerson,
 } from "@xpredict/api-client";
 import { SearchIcon, XIcon } from "lucide-react";
@@ -27,11 +28,11 @@ import { FormBanner } from "../../../components/FormBanner";
 import dialog from "../../components/InviteUserDialog.module.css";
 import styles from "../../components/AssignAppsDialog.module.css";
 
-function displayName(user: Pick<TerritoryCandidate, "first_name" | "last_name" | "email">): string {
+function displayName(user: Pick<TerritoryPerson, "first_name" | "last_name" | "email">): string {
   return `${user.first_name} ${user.last_name}`.trim() || user.email;
 }
 
-function initials(user: Pick<TerritoryCandidate, "first_name" | "last_name" | "email">): string {
+function initials(user: Pick<TerritoryPerson, "first_name" | "last_name" | "email">): string {
   const letters = [user.first_name, user.last_name]
     .map((part) => part.trim()[0])
     .filter((letter): letter is string => Boolean(letter));
@@ -40,13 +41,13 @@ function initials(user: Pick<TerritoryCandidate, "first_name" | "last_name" | "e
 
 interface AssignPeopleDialogProps {
   territory: Territory;
-  /** Who works here already: shown greyed. */
-  here: TerritoryPerson[];
+  /** The app they are placed in. */
+  app: TerritoryApp;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-export function AssignPeopleDialog({ territory, here, open, onOpenChange }: AssignPeopleDialogProps) {
+export function AssignPeopleDialog({ territory, app, open, onOpenChange }: AssignPeopleDialogProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -54,7 +55,7 @@ export function AssignPeopleDialog({ territory, here, open, onOpenChange }: Assi
         <Dialog.Content className={dialog.dialog} aria-describedby={undefined}>
           {/* Remounted on each open, so nobody ticked last time lingers. */}
           {open && (
-            <AssignPeople territory={territory} here={here} onDone={() => onOpenChange(false)} />
+            <AssignPeople territory={territory} app={app} onDone={() => onOpenChange(false)} />
           )}
         </Dialog.Content>
       </Dialog.Portal>
@@ -64,21 +65,22 @@ export function AssignPeopleDialog({ territory, here, open, onOpenChange }: Assi
 
 function AssignPeople({
   territory,
-  here,
+  app,
   onDone,
 }: {
   territory: Territory;
-  here: TerritoryPerson[];
+  app: TerritoryApp;
   onDone: () => void;
 }) {
-  const { data: users = [], isPending: loading } = useTerritoryCandidates();
+  const { data: candidates = [], isPending: loading } = useTerritoryCandidates(
+    territory.id,
+    app.code,
+  );
   const { mutateAsync: assign, isPending: saving } = useAssignPeople();
   const [chosen, setChosen] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const hereIds = new Set(here.map((person) => person.id));
-  const candidates = users.filter((user) => !user.is_owner);
   const needle = query.trim().toLowerCase();
   const shown = candidates.filter(
     (user) =>
@@ -87,27 +89,17 @@ function AssignPeople({
       user.email.toLowerCase().includes(needle),
   );
 
-  function whyNot(user: TerritoryCandidate): string | null {
-    if (hereIds.has(user.id)) return `Already at ${territory.name}`;
-    if (user.status === "pending") return "Not joined yet — assign them once they have";
-    // A TERRITORY'S PEOPLE HOLD DMS ONLY (2026-11-24): the organisation takes anyone.
-    if (!territory.is_root && user.other_apps.length > 0) {
-      return `Also holds ${namesOf(user.other_apps)} — remove it in the Admin panel first`;
-    }
-    return null;
-  }
-
-  function whereNow(user: TerritoryCandidate): string {
+  function whereNow(user: TerritoryPerson): string {
     const role = user.role?.name ?? "No role";
-    return user.places.length > 0
-      ? `${role} · at ${user.places.map((place) => place.name).join(", ")}`
+    return user.other_places.length > 0
+      ? `${role} · at ${user.other_places.join(", ")}`
       : `${role} · not placed yet`;
   }
 
   async function onAssign() {
     setError(null);
     try {
-      await assign({ territoryId: territory.id, users: chosen });
+      await assign({ territoryId: territory.id, app: app.code, users: chosen });
       onDone();
     } catch (failure) {
       setError(asProblem(failure).detail);
@@ -121,7 +113,9 @@ function AssignPeople({
       <div className={styles.header}>
         <div className={styles.heading}>
           <Dialog.Title className={dialog.title}>Assign users</Dialog.Title>
-          <p className={dialog.description}>to {territory.name}</p>
+          <p className={dialog.description}>
+            to {territory.name}, in {app.name}
+          </p>
         </div>
         <Dialog.Close className={styles.iconButton} aria-label="Close">
           <XIcon size={18} aria-hidden="true" />
@@ -133,34 +127,38 @@ function AssignPeople({
 
         {loading ? (
           <p className={styles.hint} role="status">
-            Loading DMS users…
+            Loading {app.name} users…
           </p>
         ) : candidates.length === 0 ? (
-          <p className={styles.empty}>Nobody holds DMS yet. Add people in DMS settings → Users.</p>
+          <p className={styles.empty}>
+            Everybody who holds {app.name} already works here, or nobody holds it yet. Give people
+            {` ${app.name}`} in the Admin panel's Users.
+          </p>
         ) : (
           <>
             <label className={styles.search}>
               <SearchIcon size={16} aria-hidden="true" />
-              <span className={styles.visuallyHidden}>Search DMS users</span>
+              <span className={styles.visuallyHidden}>Search {app.name} users</span>
               <input
                 type="search"
-                placeholder="Search DMS users"
+                placeholder={`Search ${app.name} users`}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
 
-            <ul className={styles.list} aria-label={`DMS users who can work at ${territory.name}`}>
+            <ul
+              className={styles.list}
+              aria-label={`${app.name} users who can work at ${territory.name}`}
+            >
               {shown.map((user) => {
-                const reason = whyNot(user);
                 const ticked = chosen.includes(user.id);
                 return (
                   <li key={user.id} className={styles.row} data-chosen={ticked ? "" : undefined}>
-                    <label className={styles.rowLabel} aria-disabled={reason ? "true" : undefined}>
+                    <label className={styles.rowLabel}>
                       <input
                         type="checkbox"
                         checked={ticked}
-                        disabled={reason !== null}
                         onChange={() =>
                           setChosen((current) =>
                             ticked ? current.filter((id) => id !== user.id) : [...current, user.id],
@@ -171,11 +169,8 @@ function AssignPeople({
                         {initials(user)}
                       </span>
                       <span className={styles.rowText}>
-                        <span className={styles.rowName}>
-                          {displayName(user)}
-                          {user.status === "pending" && <span className={styles.tag}>Pending</span>}
-                        </span>
-                        <span className={styles.rowSub}>{reason ?? whereNow(user)}</span>
+                        <span className={styles.rowName}>{displayName(user)}</span>
+                        <span className={styles.rowSub}>{whereNow(user)}</span>
                       </span>
                     </label>
                   </li>
@@ -187,8 +182,9 @@ function AssignPeople({
             </ul>
 
             <p className={styles.hint}>
-              Only people who hold DMS. They keep their role; {territory.name} is added to where
-              they work. To move somebody, use Move on the People tab or Edit in DMS Users.
+              People who hold {app.name} and do not work here yet. They keep their role;{" "}
+              {territory.name} is added to where they work. To move somebody, use Move on the
+              People tab.
             </p>
           </>
         )}

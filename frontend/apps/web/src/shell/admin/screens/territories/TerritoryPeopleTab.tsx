@@ -1,45 +1,105 @@
 /**
- * A territory's PEOPLE tab (the owner, 2026-11-24): who works AT this
- * territory -- not under it -- with their DMS role, and where else they work.
+ * A territory's PEOPLE tab (the owner, 2026-11-24), PER APP since T3: an App
+ * dropdown of the apps running here (the owner, 2026-12-14: a dropdown, not a
+ * row of buttons), then who works AT this territory in that
+ * app -- not under it -- with their role there, and where else they work in it.
  *
  *   + Assign users -- adds this territory to where the chosen people work
  *   each row's ⋮   -- Move to another territory, Remove from this one
  *
- * All three change somebody's DMS, so they are `dms.user.update`, the same as
- * DMS Users -> Edit's Territory field; greyed without it.
+ * Placing people is the Admin panel's own act, `admin.territory.assign_people`
+ * (Organisation admin holds it); greyed without it. The Admin panel's own
+ * people sit at the organisation and are shown there, read only: their role is
+ * given on Admins and Roles.
  */
 
 import { useState } from "react";
 import {
   asProblem,
   useTerritoryPeople,
+  type TerritoryApp,
   type TerritoryPerson,
   type Tree,
   type TreeNode,
 } from "@xpredict/api-client";
-import { ErrorState } from "@xpredict/ui";
+import { ErrorState, RowMenu } from "@xpredict/ui";
 import { SearchIcon } from "lucide-react";
 
-import { accessFor } from "../../../access";
-import { useShellContext } from "../../../context";
-import { RowMenu } from "@xpredict/ui";
+import { useAccess } from "../../../access";
+import pickerStyles from "../../components/RolePicker.module.css";
 import { AssignPeopleDialog } from "./AssignPeopleDialog";
 import { MovePersonDialog, personName, RemovePersonDialog } from "./PersonPlaceDialogs";
 import styles from "./TerritoryPeople.module.css";
+
+const ADMIN_PANEL: TerritoryApp = { code: "admin", name: "Admin panel" };
 
 interface TerritoryPeopleTabProps {
   node: TreeNode;
   tree: Tree;
 }
 
+/** The apps whose people this box can list: what runs here, and at the top the Admin panel. */
+function appsOf(node: TreeNode): TerritoryApp[] {
+  const { territory } = node;
+  return territory.is_root ? [...territory.apps, ADMIN_PANEL] : territory.apps;
+}
+
 export function TerritoryPeopleTab({ node, tree }: TerritoryPeopleTabProps) {
   const { territory } = node;
-  const { data: people, isPending, isError, error, refetch } = useTerritoryPeople(territory.id);
-  // DMS'S OWN PERMISSION, asked of DMS (T2b): the People tab places DMS people
-  // until T3 makes it per app, and `useAccess()` here answers for the Admin
-  // panel, where `dms.user.update` never is.
-  const { membership } = useShellContext();
-  const canPlace = accessFor(membership, "dms").can("dms.user.update");
+  const apps = appsOf(node);
+  const [chosen, setChosen] = useState<string>(
+    () => (apps.find((app) => app.code === "dms") ?? apps[0])?.code ?? "",
+  );
+  // A switched-off app's button goes; fall back to the first that is left.
+  const app = apps.find((option) => option.code === chosen) ?? apps[0];
+
+  if (!app) {
+    return (
+      <div className={styles.tab}>
+        <p className={styles.empty}>
+          No app runs at {territory.name} yet, so nobody can be placed here. Assign one in the
+          Apps tab.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className={styles.tab}>
+      <div className={pickerStyles.field}>
+        <label className={pickerStyles.label} htmlFor="territory-people-app">
+          App
+        </label>
+        <select
+          id="territory-people-app"
+          className={pickerStyles.select}
+          value={app.code}
+          onChange={(event) => setChosen(event.target.value)}
+        >
+          {apps.map((option) => (
+            <option key={option.code} value={option.code}>
+              {option.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {/* Remounted per app, so a search or an open dialog never carries over. */}
+      <AppPeople key={app.code} node={node} tree={tree} app={app} />
+    </div>
+  );
+}
+
+function AppPeople({ node, tree, app }: { node: TreeNode; tree: Tree; app: TerritoryApp }) {
+  const { territory } = node;
+  const { data: people, isPending, isError, error, refetch } = useTerritoryPeople(
+    territory.id,
+    app.code,
+  );
+  const readOnly = app.code === ADMIN_PANEL.code;
+  const canPlace = useAccess().can("admin.territory.assign_people") && !readOnly;
+  const whyNot = readOnly
+    ? "Admin panel roles are given on Admins and Roles"
+    : "Your role lets you see people, not place them";
   const [assigning, setAssigning] = useState(false);
   const [query, setQuery] = useState("");
 
@@ -50,10 +110,9 @@ export function TerritoryPeopleTab({ node, tree }: TerritoryPeopleTabProps) {
       personName(person).toLowerCase().includes(needle) ||
       person.email.toLowerCase().includes(needle),
   );
-  const below = node.people - territory.people_count;
 
   return (
-    <div className={styles.tab}>
+    <>
       <div className={styles.toolbar}>
         <label className={styles.search}>
           <SearchIcon size={16} aria-hidden="true" />
@@ -69,20 +128,14 @@ export function TerritoryPeopleTab({ node, tree }: TerritoryPeopleTabProps) {
           type="button"
           className={styles.assign}
           aria-disabled={canPlace ? undefined : "true"}
-          title={canPlace ? undefined : "Your role lets you see people, not place them"}
+          title={canPlace ? undefined : whyNot}
           onClick={() => canPlace && setAssigning(true)}
         >
           + Assign users
         </button>
       </div>
 
-      <p className={styles.caption}>
-        {territory.is_root
-          ? "Placed at the organisation: they see every DMS record."
-          : `Placed at ${territory.name}. They see its records${
-              node.below > 0 ? " and everything under it" : ""
-            }.`}
-      </p>
+      <p className={styles.caption}>{captionFor(node, app)}</p>
 
       {isPending && <p className={styles.caption}>Loading people…</p>}
       {isError && (
@@ -97,18 +150,25 @@ export function TerritoryPeopleTab({ node, tree }: TerritoryPeopleTabProps) {
       {shown && people && (
         <>
           {people.length === 0 ? (
-            <p className={styles.empty}>Nobody works at {territory.name} yet.</p>
+            <p className={styles.empty}>
+              Nobody works at {territory.name} in {app.name} yet.
+            </p>
           ) : shown.length === 0 ? (
             <p className={styles.empty}>Nobody here matches “{query.trim()}”.</p>
           ) : (
-            <ul className={styles.list} aria-label={`People at ${territory.name}`}>
+            <ul
+              className={styles.list}
+              aria-label={`People at ${territory.name} in ${app.name}`}
+            >
               {shown.map((person) => (
                 <PersonRow
                   key={person.id}
                   node={node}
                   tree={tree}
+                  app={app}
                   person={person}
                   canPlace={canPlace}
+                  whyNot={whyNot}
                 />
               ))}
             </ul>
@@ -116,33 +176,41 @@ export function TerritoryPeopleTab({ node, tree }: TerritoryPeopleTabProps) {
         </>
       )}
 
-      {below > 0 && (
-        <p className={styles.caption}>
-          {below === 1 ? "1 more person works" : `${String(below)} more people work`} in the
-          territories under it.
-        </p>
-      )}
-
-      {people && (
+      {assigning && (
         <AssignPeopleDialog
           territory={territory}
-          here={people}
-          open={assigning}
-          onOpenChange={setAssigning}
+          app={app}
+          open
+          onOpenChange={(open) => !open && setAssigning(false)}
         />
       )}
-    </div>
+    </>
   );
+}
+
+function captionFor(node: TreeNode, app: TerritoryApp): string {
+  const { territory } = node;
+  if (app.code === ADMIN_PANEL.code) {
+    return "The Admin panel's people sit at the organisation.";
+  }
+  if (app.code !== "dms") return `Placed at ${territory.name} in ${app.name}.`;
+  return territory.is_root
+    ? "Placed at the organisation in DMS: they see every DMS record."
+    : `Placed at ${territory.name} in DMS. They see its records${
+        node.below > 0 ? " and everything under it" : ""
+      }.`;
 }
 
 interface PersonRowProps {
   node: TreeNode;
   tree: Tree;
+  app: TerritoryApp;
   person: TerritoryPerson;
   canPlace: boolean;
+  whyNot: string;
 }
 
-function PersonRow({ node, tree, person, canPlace }: PersonRowProps) {
+function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps) {
   const [opened, setOpened] = useState<"move" | "remove" | null>(null);
   const { territory } = node;
   const name = personName(person);
@@ -159,12 +227,18 @@ function PersonRow({ node, tree, person, canPlace }: PersonRowProps) {
           {person.other_places.length > 0 && ` · also at ${person.other_places.join(", ")}`}
         </span>
       </span>
-      {person.access_status === "disabled" && <span className={styles.off}>DMS off</span>}
+      {person.access_status === "disabled" && (
+        <span className={styles.off}>{app.name} off</span>
+      )}
       <span className={styles.role}>{person.role?.name ?? "—"}</span>
       <RowMenu
         label={`More actions for ${name}`}
         items={[
-          { label: "Move to another territory", disabled: !canPlace, onSelect: () => setOpened("move") },
+          {
+            label: "Move to another territory",
+            disabled: !canPlace,
+            onSelect: () => setOpened("move"),
+          },
           {
             label: "Remove from territory",
             danger: true,
@@ -172,12 +246,13 @@ function PersonRow({ node, tree, person, canPlace }: PersonRowProps) {
             onSelect: () => setOpened("remove"),
           },
         ]}
-        note={canPlace ? undefined : "Your role lets you see people, not place them."}
+        note={canPlace ? undefined : `${whyNot}.`}
       />
 
       {opened === "move" && (
         <MovePersonDialog
           territory={territory}
+          app={app}
           person={person}
           tree={tree}
           open
@@ -187,6 +262,7 @@ function PersonRow({ node, tree, person, canPlace }: PersonRowProps) {
       {opened === "remove" && (
         <RemovePersonDialog
           territory={territory}
+          app={app}
           person={person}
           open
           onOpenChange={(open) => !open && setOpened(null)}

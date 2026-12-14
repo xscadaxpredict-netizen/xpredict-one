@@ -2,7 +2,8 @@
  * The Admin panel's Security & Controls -> Territory Management (the owner,
  * 2026-11-24; moved from DMS settings in T2b, 2026-12-14): the organisation's
  * territory tree as a chart, a box's side panel, New Territory and Edit on
- * their own page, Close and Reopen.
+ * their own page, Close and Reopen; apps per territory and the People tab per
+ * app (T3b, 2026-12-14).
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,10 +22,11 @@ import {
   movePerson,
   removePerson,
   setTerritoryStatus,
+  switchOffApp,
+  switchOnApp,
   updateTerritory,
   fetchTerritoryCandidates,
   type Territory as DmsTerritory,
-  type TerritoryCandidate as AppUser,
   type TerritoryPerson,
 } from "../../../../../packages/api-client/src/territories/api";
 import type * as territoriesApi from "../../../../../packages/api-client/src/territories/api";
@@ -53,8 +55,10 @@ vi.mock("../../../../../packages/api-client/src/territories/api", async (importO
   movePerson: vi.fn(),
   fetchDeletePreview: vi.fn(),
   deleteTerritory: vi.fn(),
-  // Assign users lists DMS's users.
+  // Assign users lists the app's holders not placed here yet.
   fetchTerritoryCandidates: vi.fn(),
+  switchOnApp: vi.fn(),
+  switchOffApp: vi.fn(),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -76,7 +80,9 @@ const mockFetchPeople = vi.mocked(fetchTerritoryPeople);
 const mockAssignPeople = vi.mocked(assignPeople);
 const mockRemovePerson = vi.mocked(removePerson);
 const mockMovePerson = vi.mocked(movePerson);
-const mockFetchDmsUsers = vi.mocked(fetchTerritoryCandidates);
+const mockFetchCandidates = vi.mocked(fetchTerritoryCandidates);
+const mockSwitchOn = vi.mocked(switchOnApp);
+const mockSwitchOff = vi.mocked(switchOffApp);
 const mockFetchDeletePreview = vi.mocked(fetchDeletePreview);
 const mockDeleteTerritory = vi.mocked(deleteTerritory);
 
@@ -99,6 +105,7 @@ function realOwner() {
               "admin.territory.update",
               "admin.territory.set_status",
               "admin.territory.delete",
+              "admin.territory.assign_people",
             ],
           }
         : app.key === "dms"
@@ -131,9 +138,25 @@ function box(overrides: Partial<DmsTerritory>): DmsTerritory {
   };
 }
 
+/** The same tree with one box's apps changed (T3). */
+function treeWith(id: string, apps: DmsTerritory["apps"]): DmsTerritory[] {
+  return TREE.map((territory) => (territory.id === id ? { ...territory, apps } : territory));
+}
+
 /** In tree order, as the server sends it. */
 const TREE: DmsTerritory[] = [
-  box({ id: "root", kind: "organisation", name: "Acme Motors", parent_id: null, is_root: true }),
+  box({
+    id: "root",
+    kind: "organisation",
+    name: "Acme Motors",
+    parent_id: null,
+    is_root: true,
+    // The organisation runs every app it subscribes to (T3).
+    apps: [
+      { code: "crm", name: "CRM" },
+      { code: "dms", name: "DMS" },
+    ],
+  }),
   box({ id: "north", name: "North", people_count: 1 }),
   box({
     id: "delhi",
@@ -174,7 +197,9 @@ beforeEach(() => {
   mockAssignPeople.mockReset();
   mockRemovePerson.mockReset();
   mockMovePerson.mockReset();
-  mockFetchDmsUsers.mockReset();
+  mockFetchCandidates.mockReset();
+  mockSwitchOn.mockReset();
+  mockSwitchOff.mockReset();
 });
 
 /** A box: its accessible name starts with its kind, which the fold button's does not. */
@@ -417,9 +442,36 @@ describe("New Territory", () => {
         city: "Chandigarh",
         state: "",
         postal_code: "",
+        apps: [],
       }),
     );
     await waitFor(() => expect(router.state.location.pathname).toBe(`${PAGE}/chd`));
+  });
+
+  it("offers its parent's apps, none ticked, and keeps only those the parent runs", async () => {
+    mockCreateTerritory.mockResolvedValue(box({ id: "east", name: "East" }));
+    await openNew();
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "East" } });
+    fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "EST" } });
+
+    // Under the organisation: every app it subscribes to, nothing ticked.
+    expect(screen.getByRole("checkbox", { name: "CRM" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "DMS" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("checkbox", { name: "CRM" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "DMS" }));
+
+    // North runs DMS only: CRM is no longer offered, and not sent.
+    fireEvent.change(screen.getByLabelText(/Parent territory/), { target: { value: "north" } });
+    expect(screen.queryByRole("checkbox", { name: "CRM" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(mockCreateTerritory).toHaveBeenCalledWith(
+        "acme-motors",
+        expect.objectContaining({ parent_id: "north", apps: ["dms"] }),
+      ),
+    );
   });
 
   it("needs a code, since every number filed there carries it", async () => {
@@ -534,6 +586,17 @@ describe("Edit territory", () => {
     );
   });
 
+  it("greys a parent that does not run all of its apps, saying which", async () => {
+    mockFetchTerritories.mockResolvedValue(treeWith("south", []));
+    renderRoute({ path: `${PAGE}/delhi/edit`, children: screens });
+    const parent = await screen.findByLabelText(/Parent territory/);
+
+    expect(
+      within(parent).getByRole("option", { name: "South (Region) — doesn't run DMS" }),
+    ).toBeDisabled();
+    expect(within(parent).getByRole("option", { name: "North (Region)" })).toBeEnabled();
+  });
+
   it("does not edit the organisation itself", async () => {
     renderRoute({ path: `${PAGE}/root/edit`, children: screens });
 
@@ -544,7 +607,7 @@ describe("Edit territory", () => {
   });
 });
 
-// --- A territory's People tab (2026-11-24) -------------------------------------------
+// --- A territory's People tab (2026-11-24; per app since T3) -------------------------
 
 function personAt(overrides: Partial<TerritoryPerson>): TerritoryPerson {
   return {
@@ -555,7 +618,6 @@ function personAt(overrides: Partial<TerritoryPerson>): TerritoryPerson {
     role: { code: "dms.manager", name: "Manager" },
     other_places: [],
     access_status: "active",
-    other_apps: [],
     ...overrides,
   };
 }
@@ -572,60 +634,100 @@ const AT_DELHI: TerritoryPerson[] = [
   }),
 ];
 
-function dmsUser(overrides: Partial<AppUser>): AppUser {
-  return {
-    id: "u",
-    first_name: "",
-    last_name: "",
-    email: "u@acme.test",
-    is_owner: false,
+/** Who Assign users may place: the server's own list (holders, not here yet). */
+const CANDIDATES: TerritoryPerson[] = [
+  personAt({
+    id: "arjun",
+    first_name: "Arjun",
+    last_name: "Kumar",
     role: { code: "dms.technician", name: "Technician" },
-    places: [],
-    other_apps: [],
-    status: "active",
-    ...overrides,
-  };
-}
-
-const DMS_USERS: AppUser[] = [
-  dmsUser({ id: "owner", first_name: "Asha", last_name: "Rao", is_owner: true, role: null }),
-  dmsUser({ id: "ravi", first_name: "Ravi", last_name: "Sharma", places: [{ id: "delhi", name: "Delhi Motors" }] }),
-  dmsUser({ id: "arjun", first_name: "Arjun", last_name: "Kumar" }),
-  dmsUser({ id: "meera", first_name: "Meera", last_name: "Iyer", places: [{ id: "jaipur", name: "Jaipur Motors" }] }),
-  dmsUser({ id: "mehul", first_name: "Mehul", last_name: "E", status: "pending" }),
-  dmsUser({ id: "nish", first_name: "Nishanth", last_name: "S", other_apps: ["the Admin panel"] }),
+  }),
+  personAt({
+    id: "meera",
+    first_name: "Meera",
+    last_name: "Iyer",
+    role: { code: "dms.technician", name: "Technician" },
+    other_places: ["Jaipur Motors"],
+  }),
 ];
 
-async function openPeople() {
-  mockFetchPeople.mockResolvedValue(AT_DELHI);
-  const rendered = await showTree(`${PAGE}/delhi`);
-  const panel = await screen.findByRole("complementary", { name: "Delhi Motors" });
-  fireEvent.click(within(panel).getByRole("tab", { name: /People/ }));
-  await within(panel).findByText("Ravi Sharma");
+async function openTab(id: string, name: string, tab: RegExp) {
+  const rendered = await showTree(`${PAGE}/${id}`);
+  const panel = await screen.findByRole("complementary", { name });
+  fireEvent.click(within(panel).getByRole("tab", { name: tab }));
   return { ...rendered, panel };
 }
 
+async function openPeople() {
+  mockFetchPeople.mockResolvedValue(AT_DELHI);
+  const opened = await openTab("delhi", "Delhi Motors", /People/);
+  await within(opened.panel).findByText("Ravi Sharma");
+  return opened;
+}
+
+async function rowAction(person: string, action: string) {
+  fireEvent.keyDown(screen.getByRole("button", { name: `More actions for ${person}` }), {
+    key: "Enter",
+  });
+  fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: action }));
+}
+
 describe("a territory's People tab", () => {
-  it("lists who works here, with their role and where else", async () => {
+  it("lists who works here in one app, with their role and where else", async () => {
     const { panel } = await openPeople();
 
     expect(within(panel).getByRole("tab", { name: "People (3)" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(mockFetchPeople).toHaveBeenCalledWith("acme-motors", "delhi");
-    const list = within(panel).getByRole("list", { name: "People at Delhi Motors" });
+    // An App dropdown of the apps running here; DMS first.
+    expect(within(panel).getByLabelText("App")).toHaveValue("dms");
+    expect(mockFetchPeople).toHaveBeenCalledWith("acme-motors", "delhi", "dms");
+    const list = within(panel).getByRole("list", { name: "People at Delhi Motors in DMS" });
     expect(within(list).getByText("Sales representative")).toBeInTheDocument();
     expect(within(list).getByText(/also at Jaipur Motors/)).toBeInTheDocument();
     expect(
-      within(panel).getByText("Placed at Delhi Motors. They see its records and everything under it."),
+      within(panel).getByText(
+        "Placed at Delhi Motors in DMS. They see its records and everything under it.",
+      ),
     ).toBeInTheDocument();
-    // Noida's two people.
-    expect(within(panel).getByText(/2 more people work in the territories under it/)).toBeInTheDocument();
   });
 
-  it("assigns DMS users, greying who is here already and who has not joined", async () => {
-    mockFetchDmsUsers.mockResolvedValue(DMS_USERS);
+  it("switches between the apps that run here", async () => {
+    mockFetchPeople.mockResolvedValue([]);
+    const { panel } = await openTab("root", "Acme Motors", /People/);
+
+    fireEvent.change(await within(panel).findByLabelText("App"), { target: { value: "crm" } });
+
+    await waitFor(() => expect(mockFetchPeople).toHaveBeenCalledWith("acme-motors", "root", "crm"));
+    expect(await within(panel).findByText("Nobody works at Acme Motors in CRM yet.")).toBeInTheDocument();
+  });
+
+  it("shows the Admin panel's people at the organisation, read only", async () => {
+    mockFetchPeople.mockResolvedValue([]);
+    const { panel } = await openTab("root", "Acme Motors", /People/);
+
+    fireEvent.change(await within(panel).findByLabelText("App"), { target: { value: "admin" } });
+
+    await waitFor(() =>
+      expect(mockFetchPeople).toHaveBeenCalledWith("acme-motors", "root", "admin"),
+    );
+    expect(within(panel).getByRole("button", { name: "+ Assign users" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("says nobody can be placed where no app runs", async () => {
+    mockFetchTerritories.mockResolvedValue(treeWith("south", []));
+    const { panel } = await openTab("south", "South", /People/);
+
+    expect(within(panel).getByText(/No app runs at South yet/)).toBeInTheDocument();
+    expect(mockFetchPeople).not.toHaveBeenCalled();
+  });
+
+  it("assigns people who hold the app, from the server's own list", async () => {
+    mockFetchCandidates.mockResolvedValue(CANDIDATES);
     mockAssignPeople.mockResolvedValue(AT_DELHI);
     const { panel } = await openPeople();
 
@@ -633,25 +735,49 @@ describe("a territory's People tab", () => {
     const dialog = await screen.findByRole("dialog", { name: "Assign users" });
     await within(dialog).findByText("Arjun Kumar");
 
-    // Never the owner; no role field, no "current place" choice.
-    expect(within(dialog).queryByText("Asha Rao")).not.toBeInTheDocument();
+    expect(mockFetchCandidates).toHaveBeenCalledWith("acme-motors", "delhi", "dms");
+    // No role field, no "current place" choice.
     expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
-    expect(within(dialog).getByRole("checkbox", { name: /Ravi Sharma/ })).toBeDisabled();
-    expect(within(dialog).getByText("Already at Delhi Motors")).toBeInTheDocument();
-    expect(within(dialog).getByRole("checkbox", { name: /Mehul E/ })).toBeDisabled();
     expect(within(dialog).getByText(/Technician · at Jaipur Motors/)).toBeInTheDocument();
-    // A territory's people hold DMS only (2026-11-24).
-    expect(within(dialog).getByRole("checkbox", { name: /Nishanth S/ })).toBeDisabled();
-    expect(
-      within(dialog).getByText("Also holds the Admin panel — remove it in the Admin panel first"),
-    ).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Arjun Kumar/ }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Meera Iyer/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign (2)" }));
 
     await waitFor(() =>
-      expect(mockAssignPeople).toHaveBeenCalledWith("acme-motors", "delhi", ["arjun", "meera"]),
+      expect(mockAssignPeople).toHaveBeenCalledWith("acme-motors", "delhi", "dms", [
+        "arjun",
+        "meera",
+      ]),
+    );
+  });
+
+  it("is greyed without the Admin panel's assign_people", async () => {
+    const owner = realOwner();
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          {
+            ...owner,
+            apps: owner.apps.map((app) =>
+              app.key === "admin"
+                ? {
+                    ...app,
+                    permissions: app.permissions.filter(
+                      (code) => code !== "admin.territory.assign_people",
+                    ),
+                  }
+                : app,
+            ),
+          },
+        ],
+      }),
+    );
+    const { panel } = await openPeople();
+
+    expect(within(panel).getByRole("button", { name: "+ Assign users" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
     );
   });
 
@@ -659,14 +785,7 @@ describe("a territory's People tab", () => {
     mockRemovePerson.mockResolvedValue(undefined);
     await openPeople();
 
-    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for Ravi Sharma" }), {
-      key: "Enter",
-    });
-    fireEvent.click(
-      within(await screen.findByRole("menu")).getByRole("menuitem", {
-        name: "Remove from territory",
-      }),
-    );
+    await rowAction("Ravi Sharma", "Remove from territory");
     const dialog = await screen.findByRole("dialog", {
       name: "Remove Ravi Sharma from Delhi Motors?",
     });
@@ -675,77 +794,93 @@ describe("a territory's People tab", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
 
     await waitFor(() =>
-      expect(mockRemovePerson).toHaveBeenCalledWith("acme-motors", "delhi", "ravi"),
+      expect(mockRemovePerson).toHaveBeenCalledWith("acme-motors", "delhi", "dms", "ravi"),
     );
   });
 
-  it("moves somebody to another territory", async () => {
+  it("moves somebody only where the app runs", async () => {
+    mockFetchTerritories.mockResolvedValue(treeWith("south", []));
     mockMovePerson.mockResolvedValue(undefined);
     await openPeople();
 
-    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for Priya Mehta" }), {
-      key: "Enter",
-    });
-    fireEvent.click(
-      within(await screen.findByRole("menu")).getByRole("menuitem", {
-        name: "Move to another territory",
-      }),
-    );
+    await rowAction("Priya Mehta", "Move to another territory");
     const dialog = await screen.findByRole("dialog", { name: "Move Priya Mehta" });
-    // Anywhere but here.
+    // Anywhere but here; greyed where DMS does not run.
     expect(within(dialog).queryByRole("option", { name: /^Delhi Motors/ })).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("option", { name: "South (Region) — doesn't run DMS" }),
+    ).toBeDisabled();
 
-    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: "south" } });
+    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: "north" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
 
     await waitFor(() =>
-      expect(mockMovePerson).toHaveBeenCalledWith("acme-motors", "delhi", "priya", "south"),
+      expect(mockMovePerson).toHaveBeenCalledWith("acme-motors", "delhi", "dms", "priya", "north"),
     );
   });
 });
 
-describe("a territory's people hold DMS only", () => {
-  it("lets somebody holding another app be assigned to the organisation", async () => {
-    mockFetchDmsUsers.mockResolvedValue(DMS_USERS);
-    mockFetchPeople.mockResolvedValue([]);
-    await showTree(`${PAGE}/root`);
-    const panel = await screen.findByRole("complementary", { name: "Acme Motors" });
-    fireEvent.click(within(panel).getByRole("tab", { name: /People/ }));
+// --- Apps per territory (T3) -------------------------------------------------------
 
-    fireEvent.click(await within(panel).findByRole("button", { name: "+ Assign users" }));
-    const dialog = await screen.findByRole("dialog", { name: "Assign users" });
-    await within(dialog).findByText("Nishanth S");
+describe("a territory's Apps tab", () => {
+  it("lists what the organisation subscribes to, with nothing to switch", async () => {
+    const { panel } = await openTab("root", "Acme Motors", /Apps/);
 
-    expect(within(dialog).getByRole("checkbox", { name: /Nishanth S/ })).toBeEnabled();
+    const list = within(panel).getByRole("list", { name: "Apps at Acme Motors" });
+    expect(within(list).getByText("CRM")).toBeInTheDocument();
+    expect(within(list).getByText("DMS")).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "+ Assign app" })).not.toBeInTheDocument();
   });
 
-  it("offers only the organisation in Move to somebody holding another app", async () => {
-    mockFetchPeople.mockResolvedValue([
-      personAt({
-        id: "nish",
-        first_name: "Nishanth",
-        last_name: "S",
-        email: "nish@acme.test",
-        other_apps: ["the Admin panel"],
-      }),
-    ]);
-    await showTree(`${PAGE}/root`);
-    const panel = await screen.findByRole("complementary", { name: "Acme Motors" });
-    fireEvent.click(within(panel).getByRole("tab", { name: /People/ }));
-    await within(panel).findByText("Nishanth S");
+  it("assigns one of the parent's apps that is not on yet", async () => {
+    mockSwitchOn.mockResolvedValue(TREE[1]!);
+    const { panel } = await openTab("north", "North", /Apps \(1\)/);
 
-    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for Nishanth S" }), {
-      key: "Enter",
-    });
-    fireEvent.click(
-      within(await screen.findByRole("menu")).getByRole("menuitem", {
-        name: "Move to another territory",
+    fireEvent.click(within(panel).getByRole("button", { name: "+ Assign app" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign an app to North" });
+    // Only the organisation's apps that North does not run yet.
+    expect(
+      within(within(dialog).getByLabelText("App"))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["CRM"]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
+
+    await waitFor(() => expect(mockSwitchOn).toHaveBeenCalledWith("acme-motors", "north", "crm"));
+  });
+
+  it("greys Assign app when every app the parent runs already runs here", async () => {
+    const { panel } = await openTab("delhi", "Delhi Motors", /Apps/);
+
+    const button = within(panel).getByRole("button", { name: "+ Assign app" });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveAttribute("title", "Every app North runs already runs here");
+  });
+
+  it("asks before removing an app, and shows the server's refusal", async () => {
+    mockSwitchOff.mockRejectedValue(
+      new ApiError({
+        type: "about:blank",
+        title: "Conflict",
+        status: 409,
+        detail: "DMS is still in use at Delhi Motors: 3 people placed here in it and 0 records filed here. Move them first.",
+        code: "app_in_use_here",
+        trace_id: "t-1",
       }),
     );
-    const dialog = await screen.findByRole("dialog", { name: "Move Nishanth S" });
+    await openTab("delhi", "Delhi Motors", /Apps/);
 
-    expect(within(dialog).getByRole("option", { name: /North \(Region\)/ })).toBeDisabled();
-    expect(within(dialog).getByText(/can be placed only at the organisation/)).toBeInTheDocument();
+    await rowAction("DMS", "Remove app");
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove DMS from Delhi Motors?",
+    });
+    expect(mockSwitchOff).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+
+    await waitFor(() =>
+      expect(mockSwitchOff).toHaveBeenCalledWith("acme-motors", "delhi", "dms"),
+    );
+    expect(await within(dialog).findByText(/3 people placed here in it/)).toBeInTheDocument();
   });
 });
 
@@ -766,7 +901,8 @@ describe("Delete territory", () => {
   });
 
   it("transfers its records and people to the chosen territory, then goes back to the tree", async () => {
-    mockFetchDeletePreview.mockResolvedValue({ records: 12, people: 2, children: 0 });
+    mockFetchTerritories.mockResolvedValue(treeWith("south", []));
+    mockFetchDeletePreview.mockResolvedValue({ records: 12, people: 2, children: 0, apps: ["dms"] });
     mockDeleteTerritory.mockResolvedValue(undefined);
     const { router } = await showTree(`${PAGE}/noida`);
 
@@ -783,8 +919,11 @@ describe("Delete territory", () => {
     ).toBeInTheDocument();
     // Nothing chosen yet: nothing to confirm.
     expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
-    // Anywhere but itself; no dashes.
-    expect(within(dialog).getByRole("option", { name: "Delhi Motors (Dealer)" })).toBeInTheDocument();
+    // Anywhere but itself; no dashes -- greyed where its people's and records' apps do not run.
+    expect(within(dialog).getByRole("option", { name: "Delhi Motors (Dealer)" })).toBeEnabled();
+    expect(
+      within(dialog).getByRole("option", { name: "South (Region) — doesn't run DMS" }),
+    ).toBeDisabled();
     expect(within(dialog).queryByRole("option", { name: /^Noida/ })).not.toBeInTheDocument();
 
     fireEvent.change(within(dialog).getByLabelText("Transfer to"), { target: { value: "delhi" } });

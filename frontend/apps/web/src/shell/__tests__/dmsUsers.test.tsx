@@ -56,17 +56,23 @@ vi.mock("../../../../../packages/api-client/src/territories/api", async (importO
     {
       id: "root", kind: "organisation", name: "Acme Motors", parent_id: null, is_root: true,
       status: "active", code: null, gstin: "", pan: "", contact_person: "", email: "",
-      phone: "", city: "", state: "", postal_code: "", people_count: 0,
+      phone: "", city: "", state: "", postal_code: "", people_count: 0, apps: [{ code: "dms", name: "DMS" }],
     },
     {
       id: "t-guindy", kind: "dealer", name: "Chennai — Guindy", parent_id: "root",
       is_root: false, status: "active", code: null, gstin: "", pan: "", contact_person: "",
-      email: "", phone: "", city: "", state: "", postal_code: "", people_count: 1,
+      email: "", phone: "", city: "", state: "", postal_code: "", people_count: 1, apps: [{ code: "dms", name: "DMS" }],
     },
     {
       id: "t-delhi", kind: "dealer", name: "Delhi East", parent_id: "root", is_root: false,
       status: "active", code: null, gstin: "", pan: "", contact_person: "", email: "",
-      phone: "", city: "", state: "", postal_code: "", people_count: 1,
+      phone: "", city: "", state: "", postal_code: "", people_count: 1, apps: [{ code: "dms", name: "DMS" }],
+    },
+    // Runs no app (T3): offered greyed, never chosen.
+    {
+      id: "t-kochi", kind: "dealer", name: "Kochi", parent_id: "root", is_root: false,
+      status: "active", code: null, gstin: "", pan: "", contact_person: "", email: "",
+      phone: "", city: "", state: "", postal_code: "", people_count: 0, apps: [],
     },
   ]),
 }));
@@ -147,7 +153,6 @@ function person(overrides: Partial<AppUser>): AppUser {
     role: { code: "dms.manager", name: "Manager" },
     territories: [],
     places: [],
-    other_apps: [],
     status: "active",
     access_status: "active",
     position: null,
@@ -336,7 +341,6 @@ describe("Add User", () => {
       role: { code: "dms.fleet_viewer", name: "Fleet viewer" },
       territories: [],
       places: [],
-      other_apps: [],
       status: "pending",
       access_status: null,
       position: null,
@@ -641,6 +645,16 @@ describe("Edit", () => {
         expect.objectContaining({ territories: ["t-delhi"] }),
       ),
     );
+  });
+
+  it("greys a territory where DMS does not run (T3)", async () => {
+    mockFetchPersonRoles.mockResolvedValue(ROLES);
+    const dialog = await openEdit();
+
+    expect(
+      await within(dialog).findByRole("option", { name: "Kochi (Dealer) — doesn't run DMS" }),
+    ).toBeDisabled();
+    expect(within(dialog).getByRole("option", { name: /Delhi East/ })).toBeEnabled();
   });
 
   it("says somebody pending is placed once they join, and sends no places", async () => {

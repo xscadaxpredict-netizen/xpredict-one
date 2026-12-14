@@ -567,7 +567,7 @@ def move_territory(*, territory: Territory, parent_id: uuid.UUID | None) -> Terr
         names = _app_names_of(missing)
         raise MoveLosesAppError(
             f"{parent.display_name} does not run {names}, which {territory.name} runs. "
-            f"Switch it on at {parent.display_name} first, or switch it off at "
+            f"Assign it to {parent.display_name} first, or remove it from "
             f"{territory.name}.",
             territory_id=str(territory.pk),
             parent_id=str(parent.pk),
@@ -884,7 +884,7 @@ def _assert_parent_runs(parent: Territory, apps: list[str]) -> None:
             f"The organisation does not subscribe to {names}.", apps=sorted(missing)
         )
     raise AppNotRunByParentError(
-        f"{parent.display_name} does not run {names}. Switch it on there first.",
+        f"{parent.display_name} does not run {names}. Assign it there first.",
         apps=sorted(missing),
     )
 
@@ -942,7 +942,7 @@ def switch_off_app(*, territory: Territory, app: str) -> None:
         raise AppRunsBelowError(
             f"{', '.join(below)} "
             f"{'still runs' if len(below) == 1 else 'still run'} {name}. "
-            "Switch it off there first.",
+            "Remove it from there first.",
             territory_id=str(territory.pk),
         )
 
@@ -1004,21 +1004,29 @@ def check_territory_deletion(
     # APPS PER TERRITORY (T3), before anything moves: its people go to the
     # target in their apps, and its records in theirs -- each app must run
     # there. Checked whole, so nothing moves while anything would be refused.
-    needed = {grant.app_id for grant in _people_at(territory)}
-    needed |= {
-        app for app in record_apps() if count_territory_records(territory.pk, app=app)
-    }
+    needed = apps_in_use_at(territory)
     missing = needed - apps_running_at(target)
     if missing:
         names = _app_names_of(missing)
         raise AppNotRunningHereError(
             f"{names} {'does' if len(missing) == 1 else 'do'} not run at "
             f"{target.display_name}, so {territory.name}'s people and records cannot move "
-            "there. Switch it on there first, or choose another territory.",
+            "there. Assign it there first, or choose another territory.",
             territory_id=str(territory.pk),
             target_id=str(target.pk),
         )
     return target
+
+
+def apps_in_use_at(territory: Territory) -> set[str]:
+    """
+    The apps somebody is placed here in, or records are filed here in (the
+    organisation's own database -- the request has bound it). Delete's target
+    must run every one; its dialog greys the territories that do not.
+    """
+    needed = {grant.app_id for grant in _people_at(territory)}
+    needed |= {app for app in record_apps() if count_territory_records(territory.pk, app=app)}
+    return needed
 
 
 def people_placed_at(territory: Territory) -> int:
@@ -1344,7 +1352,7 @@ def grant_app_access(
             if territory.pk in below and territory.pk not in running:
                 raise AppNotRunningHereError(
                     f"{_app_names_of([app])} does not run at {territory.display_name}. "
-                    "Switch it on there first.",
+                    "Assign it there first.",
                     app=app,
                     territory_id=str(territory.pk),
                 )

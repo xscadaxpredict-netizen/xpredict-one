@@ -200,7 +200,6 @@ class TerritoryPersonSerializer(serializers.Serializer):
     role = RoleNameSerializer(read_only=True, allow_null=True)
     other_places = serializers.ListField(child=serializers.CharField(), read_only=True)
     access_status = serializers.CharField(read_only=True)
-    other_apps = serializers.ListField(child=serializers.CharField(), read_only=True)
 
 
 class AppChoiceSerializer(serializers.Serializer):

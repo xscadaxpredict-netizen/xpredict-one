@@ -124,7 +124,6 @@ class TestTheList:
             "role",
             "territories",
             "places",
-            "other_apps",
             "status",
             "access_status",
             # Their DMS position (step 5, 2026-11-27).

@@ -10,6 +10,9 @@
  *
  * Only reached for a territory with nothing under it: the ⋮ greys Delete
  * otherwise (the server refuses it too).
+ *
+ * THE TARGET MUST RUN THE APPS its people and records are in (T3): the
+ * preview names them, and a territory lacking one is greyed, saying which.
  */
 
 import { useState } from "react";
@@ -27,6 +30,7 @@ import { Button } from "../../../components/Button";
 import { FormBanner } from "../../../components/FormBanner";
 import confirm from "../../components/RemoveUserDialog.module.css";
 import pickerStyles from "../../components/RolePicker.module.css";
+import { lackingNote } from "./territoryApps";
 
 interface DeleteTerritoryDialogProps {
   territory: Territory;
@@ -99,11 +103,14 @@ export function DeleteTerritoryDialog({
               onChange={(event) => setTo(event.target.value)}
             >
               <option value="">Choose a territory…</option>
-              {options.map((node) => (
-                <option key={node.territory.id} value={node.territory.id}>
-                  {territoryLabel(node)}
-                </option>
-              ))}
+              {options.map((node) => {
+                const note = lackingNote(tree, node.territory, preview?.apps ?? []);
+                return (
+                  <option key={node.territory.id} value={node.territory.id} disabled={note !== null}>
+                    {note ? `${territoryLabel(node)} — ${note}` : territoryLabel(node)}
+                  </option>
+                );
+              })}
             </select>
           </div>
 

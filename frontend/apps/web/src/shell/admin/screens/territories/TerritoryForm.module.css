@@ -111,3 +111,21 @@
   color: var(--color-danger-700);
   font-size: var(--text-sm);
 }
+
+/* New Territory's apps (T3): tick boxes of the parent's apps, in a row that wraps. */
+.appChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  min-height: 36px;
+  align-items: center;
+}
+
+.appChoice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  cursor: pointer;
+}

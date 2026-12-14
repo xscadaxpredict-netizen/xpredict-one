@@ -70,11 +70,13 @@ export interface TerritoryDetails {
   postal_code: string;
 }
 
-/** What New Territory sends: the details, its kind and where it sits. */
+/** What New Territory sends: the details, its kind, where it sits and its apps. */
 export interface NewTerritory extends TerritoryDetails {
   kind: NewTerritoryKind;
   /** Null = directly under the organisation. */
   parent_id: string | null;
+  /** The apps it runs from the start (T3), each one its parent runs. */
+  apps: string[];
 }
 
 export const KIND_LABEL: Record<TerritoryKind, string> = {
@@ -162,23 +164,38 @@ export async function setTerritoryStatus(
 }
 
 /**
- * Somebody placed AT a territory -- its People tab (2026-11-24). Mirrors
- * `TerritoryPersonSerializer`. `id` is their membership id, as in DMS Users.
+ * APPS PER TERRITORY (T3): Switch on -- `app` runs here from now on, one of its
+ * parent's apps. Answers with the box.
  */
-export interface TerritoryPerson {
-  id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
-  role: { code: string; name: string } | null;
-  /** Where else they work in DMS, by name. */
-  other_places: string[];
-  access_status: "active" | "disabled";
-  /** Apps they hold that ignore territories: while held, only the organisation. */
-  other_apps: string[];
+export async function switchOnApp(
+  orgSlug: string,
+  territoryId: string,
+  app: string,
+): Promise<Territory> {
+  return request<Territory>(`/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/apps/`, {
+    method: "POST",
+    body: JSON.stringify({ app }),
+  });
 }
 
-/** "the Admin panel and CRM" */
+/** Switch off: refused, with the names and counts, while anything still needs it here. */
+export async function switchOffApp(
+  orgSlug: string,
+  territoryId: string,
+  app: string,
+): Promise<Territory> {
+  return request<Territory>(
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/apps/${app}/`,
+    { method: "DELETE" },
+  );
+}
+
+/** Does `app` run at this box? The organisation runs every app it subscribes to. */
+export function runsApp(territory: Territory, app: string): boolean {
+  return territory.apps.some((running) => running.code === app);
+}
+
+/** "DMS and CRM" */
 export function namesOf(apps: string[]): string {
   return apps.length <= 1
     ? (apps[0] ?? "")
@@ -186,55 +203,83 @@ export function namesOf(apps: string[]): string {
 }
 
 /**
- * The People tab is PER APP on the server since T3; until its screen asks
- * which app (T3b) it shows DMS's people, as it always has.
+ * Somebody placed AT a territory in ONE app -- its People tab (2026-11-24; per
+ * app since T3). Mirrors `TerritoryPersonSerializer`. `id` is their membership
+ * id, as in DMS Users.
  */
-const PEOPLE_APP = "dms";
+export interface TerritoryPerson {
+  id: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  /** Their role in that app. */
+  role: { code: string; name: string } | null;
+  /** Where else they work in that app, by name. */
+  other_places: string[];
+  access_status: "active" | "disabled";
+}
+
+function peopleUrl(orgSlug: string, territoryId: string, rest = ""): string {
+  return `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/${rest}`;
+}
 
 export async function fetchTerritoryPeople(
   orgSlug: string,
   territoryId: string,
+  app: string,
 ): Promise<TerritoryPerson[]> {
-  return request<TerritoryPerson[]>(
-    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/?app=${PEOPLE_APP}`,
-  );
+  return request<TerritoryPerson[]>(`${peopleUrl(orgSlug, territoryId)}?app=${app}`);
 }
 
-/** Assign users: ADD this territory to where each works. Answers with the list. */
+/**
+ * Who Assign users may place here in `app`: everybody who has joined and holds
+ * it, not placed here yet. `other_places` is everywhere they work in it now.
+ */
+export async function fetchTerritoryCandidates(
+  orgSlug: string,
+  territoryId: string,
+  app: string,
+): Promise<TerritoryPerson[]> {
+  return request<TerritoryPerson[]>(`${peopleUrl(orgSlug, territoryId, "candidates/")}?app=${app}`);
+}
+
+/** Assign users: ADD this territory to where each works in `app`. Answers with the list. */
 export async function assignPeople(
   orgSlug: string,
   territoryId: string,
+  app: string,
   users: string[],
 ): Promise<TerritoryPerson[]> {
-  return request<TerritoryPerson[]>(
-    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/`,
-    { method: "POST", body: JSON.stringify({ app: PEOPLE_APP, users }) },
-  );
+  return request<TerritoryPerson[]>(peopleUrl(orgSlug, territoryId), {
+    method: "POST",
+    body: JSON.stringify({ app, users }),
+  });
 }
 
-/** Remove: this territory comes off where they work (their last may go). */
+/** Remove: this territory comes off where they work in `app` (their last may go). */
 export async function removePerson(
   orgSlug: string,
   territoryId: string,
+  app: string,
   personId: string,
 ): Promise<void> {
-  await request<void>(
-    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/${personId}/?app=${PEOPLE_APP}`,
-    { method: "DELETE" },
-  );
+  await request<void>(`${peopleUrl(orgSlug, territoryId, `${personId}/`)}?app=${app}`, {
+    method: "DELETE",
+  });
 }
 
-/** Move: this place swapped for another, their role and other places kept. */
+/** Move: this place swapped for another in `app`, their role and other places kept. */
 export async function movePerson(
   orgSlug: string,
   territoryId: string,
+  app: string,
   personId: string,
   to: string,
 ): Promise<void> {
-  await request<void>(
-    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/${personId}/move/`,
-    { method: "POST", body: JSON.stringify({ app: PEOPLE_APP, to }) },
-  );
+  await request<void>(peopleUrl(orgSlug, territoryId, `${personId}/move/`), {
+    method: "POST",
+    body: JSON.stringify({ app, to }),
+  });
 }
 
 /** What Delete would move -- the counts its dialog says (2026-11-24). */
@@ -243,6 +288,8 @@ export interface DeletePreview {
   people: number;
   /** Territories under it: Delete is refused while there are any. */
   children: number;
+  /** The apps its people and records are in: the target must run every one (T3). */
+  apps: string[];
 }
 
 export async function fetchDeletePreview(
@@ -264,25 +311,4 @@ export async function deleteTerritory(
     method: "DELETE",
     body: JSON.stringify({ transfer_to: transferTo }),
   });
-}
-
-/**
- * Somebody the People tab's Assign users may place: a DMS holder, as DMS
- * settings -> Users lists them (`/dms/settings/users/` -- the same list, the
- * same cache). DMS PEOPLE ONLY until T3 makes the People tab per app.
- */
-export interface TerritoryCandidate {
-  id: string;
-  first_name: string;
-  last_name: string;
-  email: string;
-  is_owner: boolean;
-  role: { code: string; name: string } | null;
-  places: { id: string; name: string }[];
-  other_apps: string[];
-  status: string;
-}
-
-export async function fetchTerritoryCandidates(orgSlug: string): Promise<TerritoryCandidate[]> {
-  return request<TerritoryCandidate[]>(`/api/v1/orgs/${orgSlug}/dms/settings/users/`);
 }

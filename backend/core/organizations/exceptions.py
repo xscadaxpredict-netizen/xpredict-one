@@ -258,7 +258,7 @@ class AppNotRunningHereError(ConflictError):
     """Somebody placed, or a record filed, at a territory where that app is not switched on."""
 
     code = "app_not_running_here"
-    message = "That app does not run at this territory. Switch it on there first."
+    message = "That app does not run at this territory. Assign it there first."
 
 
 class AppAlreadyRunsHereError(ConflictError):
@@ -277,7 +277,7 @@ class AppRunsBelowError(ConflictError):
     """Switching an app off at a parent while a territory below still runs it."""
 
     code = "app_runs_below"
-    message = "A territory below this one still runs that app. Switch it off there first."
+    message = "A territory below this one still runs that app. Remove it from there first."
 
 
 class AppInUseHereError(ConflictError):
@@ -298,7 +298,7 @@ class AppRunsAtTerritoriesError(ConflictError):
     """Unsubscribing from an app while any territory still runs it."""
 
     code = "app_runs_at_territories"
-    message = "Territories still run this app. Switch it off there first."
+    message = "Territories still run this app. Remove it from them first."
 
 
 class TerritoryHasChildrenError(ConflictError):

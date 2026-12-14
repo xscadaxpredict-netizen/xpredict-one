@@ -239,7 +239,6 @@ class TestPeopleTab:
             "role",
             "other_places",
             "access_status",
-            "other_apps",
         }
 
     def test_assign_adds_the_place_and_keeps_the_others_and_the_role(self, client):
@@ -676,18 +675,18 @@ class TestPlacedOnlyWhereTheAppRuns:
         assert response.status_code == 409
         assert not person.grants.filter(app_id=AppCode.ADMIN).exists()
 
-    def test_dms_users_rows_name_no_other_apps_any_more(self, client):
+    def test_dms_users_rows_no_longer_name_other_apps(self, client):
+        """T3b: `other_apps` (what stood in the way of a place) is gone with its rule."""
         result = found()
         with_admin_panel(result, member(result, email="both@acme.test"))
 
-        rows = {
-            row["email"]: row["other_apps"]
-            for row in as_owner(client, result)
+        rows = (
+            as_owner(client, result)
             .get(f"/api/v1/orgs/{result.organization.slug}/dms/settings/users/")
             .json()
-        }
+        )
 
-        assert rows["both@acme.test"] == []
+        assert all("other_apps" not in row for row in rows)
 
     def test_the_admin_panel_is_not_placed_from_a_territory(self, client):
         result = found()

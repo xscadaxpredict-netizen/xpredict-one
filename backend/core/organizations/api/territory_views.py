@@ -36,6 +36,7 @@ from core.organizations.selectors import (
 )
 from core.organizations.services import (
     add_territory,
+    apps_in_use_at,
     assign_to_territory,
     check_territory_deletion,
     close_territory,
@@ -172,7 +173,9 @@ class TerritoryDetailView(OrgScopedAPIView):
 class TerritoryDeletePreviewView(OrgScopedAPIView):
     """
     `GET .../territories/<id>/delete-preview/` -- what Delete would move: its
-    DMS records, its people, and the territories under it (which refuse it).
+    DMS records, its people, and the territories under it (which refuse it);
+    and `apps`, the apps those people and records are in -- the target must run
+    every one (T3), so the dialog greys the territories that do not.
     """
 
     required_permissions: ClassVar[list[str]] = ["admin.territory.view", "admin.territory.delete"]
@@ -184,6 +187,7 @@ class TerritoryDeletePreviewView(OrgScopedAPIView):
                 "records": count_territory_records(territory.pk),
                 "people": people_placed_at(territory),
                 "children": territories_under(territory),
+                "apps": sorted(apps_in_use_at(territory)),
             }
         )
 

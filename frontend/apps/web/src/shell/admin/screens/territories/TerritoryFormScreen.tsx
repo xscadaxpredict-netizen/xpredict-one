@@ -8,9 +8,14 @@
  * `ALLOWED_PARENTS`), code; then GSTIN (a dealer needs one), PAN (taken from
  * the GSTIN unless typed), contact and address.
  *
- * Edit: the same, but kind and place are SHOWN, not changed -- a kind never
- * changes, and moving a territory comes in a later step. The organisation
- * itself is never edited here.
+ * New also picks its APPS (T3, the owner 2026-12-14): tick boxes of the
+ * parent's apps, NONE ticked -- it runs only what is chosen; changing the
+ * parent keeps only the ticks the new parent runs.
+ *
+ * Edit: the same, but the kind is SHOWN, not changed; a new parent moves it
+ * (2026-11-24). A parent that does not run all of its apps is GREYED, saying
+ * which (the owner, 2026-12-14: grey it and say why). Its apps change on the
+ * Apps tab, not here. The organisation itself is never edited here.
  *
  * THE SERVER DECIDES (C19). These checks only say early what it would refuse;
  * whatever it refuses anyway is shown on the field it names, or above the form.
@@ -50,6 +55,7 @@ import { Button } from "../../../components/Button";
 import { FormBanner } from "../../../components/FormBanner";
 import { useShellContext } from "../../../context";
 import styles from "./TerritoryForm.module.css";
+import { lackingNote } from "./territoryApps";
 
 interface TerritoryFormScreenProps {
   mode: "new" | "edit";
@@ -88,7 +94,7 @@ export function TerritoryFormScreen({ mode }: TerritoryFormScreenProps) {
                 ? node
                   ? whereItIs(node)
                   : " "
-                : "Add a region, dealer, branch or warehouse to your DMS tree."}
+                : "Add a region, dealer, branch or warehouse to your territory tree."}
             </p>
           </div>
         </div>
@@ -189,6 +195,8 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
     return asked && tree.byId.has(asked) ? asked : (tree.root?.territory.id ?? "");
   });
   // The PAN follows the GSTIN until somebody types in it (the Dealers form's rule).
+  // New Territory's apps (T3): only those its parent runs count.
+  const [apps, setApps] = useState<string[]>([]);
   const [panOverridden, setPanOverridden] = useState(
     () => values.pan !== "" && values.pan !== extractPan(normaliseIdentifier(values.gstin)),
   );
@@ -200,6 +208,10 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
 
   const theKind = editing ? editing.territory.kind : kind;
   const isDealer = theKind === "dealer";
+  const parentApps = tree.byId.get(parentId)?.territory.apps ?? [];
+  const chosenApps = apps.filter((code) => parentApps.some((app) => app.code === code));
+  // Edit: a new parent must run every app this territory runs (the server refuses otherwise).
+  const ownApps = editing ? editing.territory.apps.map((app) => app.code) : [];
 
   // Only the places this kind may sit, in tree order, indented by depth. When
   // editing, never itself or anything under it: that would cut it off the tree.
@@ -297,7 +309,7 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
         });
         void navigate(backPath);
       } else {
-        const created = await create({ ...details, kind, parent_id: parentId });
+        const created = await create({ ...details, kind, parent_id: parentId, apps: chosenApps });
         // Straight to the new box, open beside the tree.
         void navigate(`${treePath}/${created.id}`);
       }
@@ -405,11 +417,18 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
                     {...invalid("territory-parent", errors.parent_id)}
                   >
                     {parentOptions.length === 0 && <option value="">Nothing to choose yet</option>}
-                    {parentOptions.map((option) => (
-                      <option key={option.territory.id} value={option.territory.id}>
-                        {territoryLabel(option)}
-                      </option>
-                    ))}
+                    {parentOptions.map((option) => {
+                      const note = editing ? lackingNote(tree, option.territory, ownApps) : null;
+                      return (
+                        <option
+                          key={option.territory.id}
+                          value={option.territory.id}
+                          disabled={note !== null && option.territory.id !== parentId}
+                        >
+                          {note ? `${territoryLabel(option)} — ${note}` : territoryLabel(option)}
+                        </option>
+                      );
+                    })}
                   </select>
                 </Field>
 
@@ -430,6 +449,37 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
                   {...invalid("territory-code", errors.code)}
                 />
               </Field>
+
+              {!editing && (
+                <Field
+                  id="territory-apps"
+                  label="Apps"
+                  hint={
+                    parentApps.length > 0
+                      ? `Only apps ${tree.byId.get(parentId)?.territory.name ?? "its parent"} runs. None ticked: it runs nothing until an app is assigned in its Apps tab.`
+                      : `${tree.byId.get(parentId)?.territory.name ?? "Its parent"} runs no app yet, so this one can run none.`
+                  }
+                >
+                  <div id="territory-apps" className={styles.appChoices} role="group">
+                    {parentApps.map((app) => (
+                      <label key={app.code} className={styles.appChoice}>
+                        <input
+                          type="checkbox"
+                          checked={chosenApps.includes(app.code)}
+                          onChange={(event) =>
+                            setApps((current) =>
+                              event.target.checked
+                                ? [...current, app.code]
+                                : current.filter((code) => code !== app.code),
+                            )
+                          }
+                        />
+                        {app.name}
+                      </label>
+                    ))}
+                  </div>
+                </Field>
+              )}
             </div>
           </section>
 
