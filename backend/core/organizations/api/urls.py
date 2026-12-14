@@ -13,6 +13,7 @@ from __future__ import annotations
 from django.urls import include, path
 
 from core.organizations.api.territory_views import (
+    PersonCanSeeView,
     TerritoriesView,
     TerritoryAppsView,
     TerritoryAppView,
@@ -105,6 +106,12 @@ urlpatterns = [
     # Assign applications (C83). BEFORE the <str:action> route, for the reason
     # above: "apps" would otherwise reach the status view as a status.
     path("admin/users/<str:user_id>/apps/", UserAppsView.as_view(), name="user-apps"),
+    # "Can see records of" (T4), before the generic `<app>/<action>/`.
+    path(
+        "admin/users/<str:user_id>/apps/<str:app>/can-see/",
+        PersonCanSeeView.as_view(),
+        name="user-app-can-see",
+    ),
     # The app tile (the owner, 2026-11-20): Edit (PUT) and Unassign (DELETE)
     # on one app, and Disable / Enable as their own actions.
     path(

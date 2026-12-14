@@ -20,6 +20,7 @@ from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.api.territory_serializers import (
     AppChoiceSerializer,
     AssignPeopleSerializer,
+    CanSeeSerializer,
     DeleteTerritorySerializer,
     MovePersonSerializer,
     RootCodeSerializer,
@@ -46,6 +47,7 @@ from core.organizations.services import (
     people_placed_at,
     remove_from_territory,
     reopen_territory,
+    set_can_see,
     set_root_code,
     switch_off_app,
     switch_on_app,
@@ -310,6 +312,7 @@ class TerritoryPeopleView(OrgScopedAPIView):
             territory=territory,
             person_ids=payload.validated_data["users"],
             app=app,
+            can_see=payload.validated_data["can_see"],
         )
         people = territory_people(self.organization, territory, app)
         return Response(TerritoryPersonSerializer(people, many=True).data)
@@ -376,3 +379,38 @@ class TerritoryPersonMoveView(OrgScopedAPIView):
             app=payload.validated_data["app"],
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PersonCanSeeView(OrgScopedAPIView):
+    """
+    `PUT .../admin/users/<person>/apps/<app>/can-see/` `{territories: [ids]}`
+    -- "Can see records of" (T4): EXACTLY these territories beside their places,
+    in that app (`set_can_see()`). Each must run the app; their own places are
+    seen by rule. Answers with the ticks now stored: `{can_see: [{id, name}]}`.
+
+    Placing people and choosing what they see are one Admin panel act,
+    `admin.territory.assign_people`; with the tree's view beside it (C81).
+    """
+
+    required_permissions: ClassVar[list[str]] = _PEOPLE_WRITE
+
+    def put(self, request: Request, org_slug: str, user_id: str, app: str) -> Response:
+        payload = CanSeeSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        person = set_can_see(
+            actor=self.membership,
+            organization=self.organization,
+            person_id=user_id,
+            app=app,
+            territory_ids=payload.validated_data["territories"],
+        )
+        grant = person.grants.get(app_id=app)
+        ticks = sorted(
+            (
+                {"id": str(view.territory_id), "name": view.territory.display_name}
+                for view in grant.view_territories.select_related("territory__organization")
+            ),
+            key=lambda row: row["name"],
+        )
+        return Response({"can_see": ticks})

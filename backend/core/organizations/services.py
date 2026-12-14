@@ -98,6 +98,7 @@ from core.organizations.models import (
     MembershipAppAccess,
     MembershipAppRole,
     MembershipAppTerritory,
+    MembershipAppViewTerritory,
     MembershipRole,
     MembershipStatus,
     Organization,
@@ -961,6 +962,12 @@ def switch_off_app(*, territory: Territory, app: str) -> None:
             people=people,
             records=records,
         )
+    # NOBODY SEES IT THERE IN THAT APP ANY MORE (T4): a tick is only ever where
+    # the app runs. Nothing is lost -- no record of the app is filed here (the
+    # count above), so the ticks showed nothing.
+    MembershipAppViewTerritory.objects.filter(
+        territory=territory, app_access__app_id=app
+    ).delete()
     switch.delete()
 
 
@@ -2279,12 +2286,17 @@ def assign_to_territory(
     territory: Territory,
     person_ids: list[uuid.UUID],
     app: str,
+    can_see: list[uuid.UUID] | None = None,
 ) -> None:
     """
     A territory's Assign users: ADD this territory to where each person works.
     Their role and their other places stay (the owner: "this will add the user
     to this territory, that's all"). ALL OR NOTHING: one person who cannot be
     placed (pending, already here, C27) assigns nobody.
+
+    `can_see` (T4): territories each of them may ALSO see in the app, ADDED to
+    what is ticked for them already (never replacing it). Their new place is
+    seen by rule; ticking it is harmless and not stored.
     """
     wanted = list(dict.fromkeys(person_ids))
     if not wanted:
@@ -2297,6 +2309,9 @@ def assign_to_territory(
         if any(place.pk == territory.pk for place in places):
             raise AlreadyInTerritoryError
         _write_places(actor, person, grant, [*places, territory])
+        if can_see:
+            already = [view.territory_id for view in grant.view_territories.all()]
+            _write_ticks(actor, organization, grant, [*already, *can_see])
 
 
 @transaction.atomic
@@ -2346,6 +2361,70 @@ def move_to_territory(
     _write_places(actor, person, grant, kept)
 
 
+# ---------------------------------------------------------------------------
+# THE TERRITORIES A PERSON CAN SEE (T4, the manager's review, the owner
+# 2026-12-12/14): their places + the territories ticked for them, EXACTLY, per
+# app. Only territories where that app runs may be ticked; their own places are
+# seen by rule and never stored as ticks.
+# ---------------------------------------------------------------------------
+
+
+def _write_ticks(
+    actor: Membership,
+    organization: Organization,
+    grant: MembershipAppAccess,
+    territory_ids: list[uuid.UUID],
+) -> None:
+    """Exactly these ticks on this grant -- each of this organisation, each running the app."""
+    wanted = _territories_of(organization, list(territory_ids))
+    places = {place.territory_id for place in grant.territories.all()}
+    wanted = [t for t in wanted if t.pk not in places]
+    below = [t for t in wanted if _is_below_the_organisation(t)]
+    running = set(
+        TerritoryApp.objects.filter(
+            territory_id__in=[t.pk for t in below], app_id=grant.app_id
+        ).values_list("territory_id", flat=True)
+    )
+    for territory in below:
+        if territory.pk not in running:
+            raise AppNotRunningHereError(
+                f"{_app_names_of([grant.app_id])} does not run at {territory.display_name}, "
+                "so nobody can see its records there. Assign it there first.",
+                app=grant.app_id,
+                territory_id=str(territory.pk),
+            )
+    grant.view_territories.all().delete()
+    MembershipAppViewTerritory.objects.bulk_create(
+        [
+            MembershipAppViewTerritory(
+                app_access=grant, territory=territory, created_by_user_id=actor.user_id
+            )
+            for territory in wanted
+        ]
+    )
+
+
+@transaction.atomic
+def set_can_see(
+    *,
+    actor: Membership,
+    organization: Organization,
+    person_id: uuid.UUID,
+    app: str,
+    territory_ids: list[uuid.UUID],
+) -> Membership:
+    """
+    "Can see records of": EXACTLY these territories, beside their places, in
+    one app. A tick gives that territory only. Refused, naming it, for a
+    territory where the app does not run; another organisation's is a 404; the
+    Admin panel is never ticked (it has no territory records). Somebody pending
+    has no grant to tick yet: they are given it once they have joined.
+    """
+    person, grant = _places_grant(actor, organization, person_id, app)
+    _write_ticks(actor, organization, grant, territory_ids)
+    return person
+
+
 @transaction.atomic
 def update_app_user(
     *,
@@ -2359,6 +2438,7 @@ def update_app_user(
     role: str,
     territory_ids: list[uuid.UUID] | None = None,
     position: uuid.UUID | None = None,
+    can_see: list[uuid.UUID] | None = None,
 ) -> Membership | Invitation:
     """
     AN APP'S OWN EDIT (the owner, 2026-11-24: DMS settings -> Users -> Edit):
@@ -2408,6 +2488,19 @@ def update_app_user(
                 person_id=person_id,
                 app=app,
                 territory_ids=territory_ids,
+            )
+    # WHAT THEY CAN SEE (T4), when the form sends it -- exactly these ticks.
+    if can_see is not None:
+        if isinstance(person, Invitation):
+            if can_see:
+                raise PendingPersonCannotBePlacedError
+        else:
+            set_can_see(
+                actor=actor,
+                organization=organization,
+                person_id=person_id,
+                app=app,
+                territory_ids=can_see,
             )
     return person
 

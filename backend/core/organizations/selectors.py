@@ -15,7 +15,7 @@ the source and the types are the bug.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -34,6 +34,7 @@ from core.organizations.models import (
     MembershipAppAccess,
     MembershipAppRole,
     MembershipAppTerritory,
+    MembershipAppViewTerritory,
     MembershipRole,
     MembershipStatus,
     Organization,
@@ -72,6 +73,8 @@ GRANTS_PREFETCH: tuple[str | Prefetch, ...] = (
     Prefetch("grants__roles", queryset=MembershipAppRole.objects.select_related("role")),
     "grants__roles__role__permissions",
     Prefetch("grants__territories",queryset=MembershipAppTerritory.objects.select_related("territory"),),
+    # The territories ticked for them (T4): ids only, for the territory wall.
+    Prefetch("grants__view_territories", queryset=MembershipAppViewTerritory.objects.all()),
 )
 
 
@@ -85,18 +88,21 @@ def resolve_allowed_territories(membership: Membership, app: str) -> frozenset[u
     directly, so returning the wrong one is the difference between a fleet
     manager seeing everything and seeing nothing.
 
-    Two independent reasons to be unrestricted, and both are normal:
+    Two reasons to be unrestricted, and both are normal:
 
     - **The app has no dealerships** (CRM, E-commerce). A unit-scoped person's
       CRM queries must not be filtered by a column CRM does not have (C5).
-    - **The person is organization-wide**: their grant for this app places
-      them AT the organisation's root (C72) -- every owner, and org-level roles
-      like Fleet viewer.
+    - **The owner**, everywhere by rule (C72).
 
-    READ FROM THE PER-APP GRANT (C72 step 2b). The grant's territories are
-    where this person sits in this app: the root means everything; otherwise
-    EACH PLACE AND EVERYTHING BELOW IT (C72 piece 3 step 2) -- placed at North,
-    you see North, Delhi, Delhi's branches and Jaipur, not Chennai.
+    EXACTLY THEIR PLACES + THE TERRITORIES TICKED FOR THEM (T4, the manager's
+    review, the owner 2026-12-12/14) -- read from the per-app grant. A tick
+    gives that territory only, never what is under it; a territory added later
+    is seen by nobody but the owner until it is ticked. This REPLACES "each
+    place and everything below it" (C72 piece 3 step 2) and "the root means
+    everything": somebody placed at the organisation sees the organisation's
+    own records and what is ticked, like anybody else (exact ticks for
+    everybody). `organizations/0036` ticked everything below each place at
+    switch-over, so nobody lost sight that day.
 
     NO GRANT FOR THIS APP IS AN EMPTY SET, never None: restricted to nothing,
     so a missing grant fails closed. (The permission layer refuses such a
@@ -113,10 +119,9 @@ def resolve_allowed_territories(membership: Membership, app: str) -> frozenset[u
     grant = next((g for g in membership.grants.all() if g.app_id == app and g.is_active), None)
     if grant is None:
         return frozenset()
-    placed = [placement.territory for placement in grant.territories.all()]
-    if any(territory.is_root for territory in placed):
-        return None
-    return with_subtrees(membership.organization_id, placed)
+    placed = {placement.territory_id for placement in grant.territories.all()}
+    ticked = {view.territory_id for view in grant.view_territories.all()}
+    return frozenset(placed | ticked)
 
 
 def with_subtrees(
@@ -183,13 +188,13 @@ def resolve_territories_with_ancestors(
 ) -> frozenset[uuid.UUID] | None:
     """
     WHAT A PERSON SEES OF RECORDS THAT ARE INHERITED DOWN THE TREE: their area
-    (`resolve_allowed_territories()`: each place and everything below it) AND
+    (`resolve_allowed_territories()`: their places and ticks, T4) AND
     every box above their places -- so a dealership's people see the types
     made at their dealership, their region and the organisation, but never a
     sibling dealership's (the owner, 2026-12-08, AMC types).
 
-    `None` means everything (the owner; anybody placed at the root), exactly
-    as in `resolve_allowed_territories()`; no grant is an empty set.
+    `None` means everything (the owner), exactly as in
+    `resolve_allowed_territories()`; no grant is an empty set.
     """
     allowed = resolve_allowed_territories(membership, app)
     if allowed is None:
@@ -1137,6 +1142,19 @@ class TerritoryPersonData:
     """Where else they work in this app, by name."""
     access_status: str
     """Their grant: `active`, or `disabled` after a Deactivate."""
+    can_see: list[PlaceData] = field(default_factory=list)
+    """The territories ticked for them in this app (T4), beside their places."""
+
+
+def _ticks(grant: MembershipAppAccess) -> list[PlaceData]:
+    """The territories ticked for this grant (T4), by name."""
+    return sorted(
+        (
+            PlaceData(view.territory.pk, view.territory.display_name)
+            for view in grant.view_territories.all()
+        ),
+        key=lambda place: place.name,
+    )
 
 
 def _territory_person(grant: MembershipAppAccess, territory: Territory) -> TerritoryPersonData:
@@ -1154,6 +1172,7 @@ def _territory_person(grant: MembershipAppAccess, territory: Territory) -> Terri
             if p.territory_id != territory.pk
         ),
         access_status=str(grant.status),
+        can_see=_ticks(grant),
     )
 
 
@@ -1167,6 +1186,12 @@ def _grants_with_places(**filters):
             Prefetch(
                 "territories",
                 queryset=MembershipAppTerritory.objects.select_related("territory__organization"),
+            ),
+            Prefetch(
+                "view_territories",
+                queryset=MembershipAppViewTerritory.objects.select_related(
+                    "territory__organization"
+                ),
             ),
         )
         .distinct()
@@ -1935,7 +1960,6 @@ class AppUserData:
     places: list[PlaceData]
     """The same places with their ids, for Edit's Territory field (2026-11-24)."""
 
-
     status: str
     """
     `active`, `inactive` or `pending` -- whether they can open THIS app now.
@@ -1958,6 +1982,9 @@ class AppUserData:
 
     position: AppPositionData | None = None
     """Their place on this app's chart (step 5); "Owner" for the owner, by rule."""
+
+    can_see: list[PlaceData] = field(default_factory=list)
+    """The territories ticked for them in this app (T4), beside their places."""
 
 
 APP_USER_ACTIVE = "active"
@@ -2015,6 +2042,12 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
                     "territory__organization"
                 ),
             ),
+            Prefetch(
+                "view_territories",
+                queryset=MembershipAppViewTerritory.objects.select_related(
+                    "territory__organization"
+                ),
+            ),
         )
     )
     invitation_grants = InvitationAppGrant.objects.filter(
@@ -2052,6 +2085,7 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
                 status=APP_USER_ACTIVE if can_open else APP_USER_INACTIVE,
                 access_status=str(grant.status),
                 created_at=membership.created_at,
+                can_see=_ticks(grant),
             )
         )
     for invitation_grant in invitation_grants:
@@ -2762,10 +2796,10 @@ def dms_people_seeing_territory(
 ) -> list[UnitPerson]:
     """
     WHO MAY BE RESPONSIBLE FOR A RECORD FILED AT `territory_id` (Scheduled
-    Maintenance's owner, the owner, 2026-12-08): the people whose
-    ACTIVE DMS grant places them THERE OR ANYWHERE ABOVE IT (open territories
-    only) -- so the territory wall lets them see what is filed there -- and the
-    owner, who sees everything. By name.
+    Maintenance's owner, the owner, 2026-12-08): the people whose ACTIVE DMS
+    grant places them THERE or has it TICKED (T4: exactly what the territory
+    wall lets them see; it must be open) -- and the owner, who sees everything.
+    By name.
 
     The opposite direction from `dms_people_for_territory(include_below=True)`
     (who can be SENT to do the work): this is who can SEE it.
@@ -2780,19 +2814,24 @@ def dms_people_seeing_territory(
         return []
     if territory is None:
         return []
-    above = with_ancestors(organization.id, [territory])
-    members = list(
-        Membership.objects.filter(
-            organization=organization,
-            status=MembershipStatus.ACTIVE,
-            user__is_active=True,
-            grants__app_id=AppCode.DMS,
-            grants__status=GrantStatus.ACTIVE,
-            grants__territories__territory__in=above,
-            grants__territories__territory__status=UnitStatus.ACTIVE,
+    seeing = MembershipAppAccess.objects.filter(
+        app_id=AppCode.DMS,
+        status=GrantStatus.ACTIVE,
+        membership__organization=organization,
+    ).filter(Q(territories__territory=territory) | Q(view_territories__territory=territory))
+    members = (
+        list(
+            Membership.objects.filter(
+                organization=organization,
+                status=MembershipStatus.ACTIVE,
+                user__is_active=True,
+                grants__in=seeing,
+            )
+            .distinct()
+            .select_related("user")
         )
-        .distinct()
-        .select_related("user")
+        if territory.status == UnitStatus.ACTIVE
+        else []
     )
     owner = (
         Membership.objects.filter(

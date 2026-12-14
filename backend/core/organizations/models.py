@@ -1059,3 +1059,39 @@ class MembershipAppTerritory(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.app_access_id} at {self.territory_id}"
+
+
+class MembershipAppViewTerritory(BaseModel):
+    """
+    ONE MORE TERRITORY WHOSE RECORDS THIS PERSON SEES IN THAT APP (T4, the
+    manager's review, the owner 2026-12-12/14) -- beside where they are placed.
+
+    What somebody sees in an app = THEIR PLACES + THESE TICKS, EXACTLY: a tick
+    gives that territory only, never what is under it, and a territory added
+    later is seen by nobody but the owner until it is ticked for them. Their
+    own places are never stored here -- they are always seen, by rule, so a
+    Move or a Remove changes what they see on its own.
+
+    PER APP, on the grant (like places, role and position): her DMS ticks never
+    open another app's records. A tick is only ever at a territory where that
+    app runs (`set_can_see()`), and goes when the app is removed there.
+
+    CASCADE both ways: taking the app away takes its ticks; deleting a
+    territory takes the ticks at it (its records have moved to the target,
+    whose own viewers see them).
+    """
+
+    app_access = models.ForeignKey(
+        MembershipAppAccess, on_delete=models.CASCADE, related_name="view_territories"
+    )
+    territory = models.ForeignKey(Territory, on_delete=models.CASCADE, related_name="viewers")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["app_access", "territory"], name="grant_unique_view_territory"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.app_access_id} sees {self.territory_id}"

@@ -192,6 +192,13 @@ class TerritoryNewSerializer(TerritoryEditSerializer):
 # ---------------------------------------------------------------------------
 
 
+class PlaceRowSerializer(serializers.Serializer):
+    """A territory as a person's lists show it: id and name."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
 class TerritoryPersonSerializer(serializers.Serializer):
     id = serializers.UUIDField(read_only=True)
     first_name = serializers.CharField(read_only=True)
@@ -200,6 +207,8 @@ class TerritoryPersonSerializer(serializers.Serializer):
     role = RoleNameSerializer(read_only=True, allow_null=True)
     other_places = serializers.ListField(child=serializers.CharField(), read_only=True)
     access_status = serializers.CharField(read_only=True)
+    # The territories ticked for them in this app (T4), beside their places.
+    can_see = PlaceRowSerializer(many=True, read_only=True)
 
 
 class AppChoiceSerializer(serializers.Serializer):
@@ -209,9 +218,21 @@ class AppChoiceSerializer(serializers.Serializer):
 
 
 class AssignPeopleSerializer(AppChoiceSerializer):
-    """Assign users: who, in which app. Their role and position come with the app."""
+    """
+    Assign users: who, in which app. Their role and position come with the app.
+    `can_see` (T4): territories each may ALSO see, added to what they have.
+    """
 
     users = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
+    can_see = serializers.ListField(
+        child=serializers.UUIDField(), required=False, allow_empty=True, default=list
+    )
+
+
+class CanSeeSerializer(serializers.Serializer):
+    """"Can see records of" (T4): EXACTLY these territories, beside their places."""
+
+    territories = serializers.ListField(child=serializers.UUIDField(), allow_empty=True)
 
 
 class MovePersonSerializer(AppChoiceSerializer):

@@ -194,3 +194,95 @@ def territories_run_nothing():
     _AUTO_DMS["on"] = False
     yield
     _AUTO_DMS["on"] = True
+
+
+# ---------------------------------------------------------------------------
+# A PLACE STILL COVERS EVERYTHING BELOW IT IN THE TESTS WRITTEN BEFORE T4, as it
+# did in production until `organizations/0036` (which ticked everything below
+# each place at switch-over). Hundreds of tests place somebody at a region and
+# expect its dealers' records; this keeps them saying what they always said by
+# TICKING what is below a place, wherever the app runs -- when the place is
+# made, and when a territory is added under it or the app is switched on there.
+# PRODUCTION HAS NO SUCH HOOK: ticks are exact and chosen. T4's own tests ask
+# for `exact_sight`.
+# ---------------------------------------------------------------------------
+
+_AUTO_SIGHT = {"on": True}
+
+
+def _tick(grant, territory) -> None:
+    from core.organizations.models import MembershipAppViewTerritory, TerritoryApp
+
+    if territory.is_root:
+        return
+    if not TerritoryApp.objects.filter(territory=territory, app_id=grant.app_id).exists():
+        return
+    if grant.territories.filter(territory=territory).exists():
+        return
+    MembershipAppViewTerritory.objects.get_or_create(app_access=grant, territory=territory)
+
+
+def _place_sees_below(sender, instance, created, raw=False, **kwargs):
+    if not created or raw or not _AUTO_SIGHT["on"]:
+        return
+    from core.organizations.models import Territory
+
+    place = instance.territory
+    for territory in Territory.objects.filter(
+        organization_id=place.organization_id, path__startswith=place.path
+    ).exclude(pk=place.pk):
+        _tick(instance.app_access, territory)
+
+
+def _seen_from_above(territory, app=None) -> None:
+    from core.organizations.models import MembershipAppTerritory, Territory
+
+    above = [
+        territory.path[:end]
+        for end in range(Territory.steplen, len(territory.path), Territory.steplen)
+    ]
+    placements = MembershipAppTerritory.objects.filter(
+        territory__organization_id=territory.organization_id, territory__path__in=above
+    ).select_related("app_access")
+    if app is not None:
+        placements = placements.filter(app_access__app_id=app)
+    for placement in placements:
+        _tick(placement.app_access, territory)
+
+
+def _new_territory_seen_from_above(sender, instance, created, raw=False, **kwargs):
+    if created and not raw and _AUTO_SIGHT["on"] and not instance.is_root:
+        _seen_from_above(instance)
+
+
+def _new_app_seen_from_above(sender, instance, created, raw=False, **kwargs):
+    if created and not raw and _AUTO_SIGHT["on"]:
+        _seen_from_above(instance.territory, instance.app_id)
+
+
+@pytest.fixture(autouse=True)
+def places_see_below(territories_run_dms):
+    from django.db.models.signals import post_save
+
+    from core.organizations.models import MembershipAppTerritory, Territory, TerritoryApp
+
+    post_save.connect(
+        _place_sees_below, sender=MembershipAppTerritory, dispatch_uid="tests-sight-place"
+    )
+    post_save.connect(
+        _new_territory_seen_from_above, sender=Territory, dispatch_uid="tests-sight-territory"
+    )
+    post_save.connect(_new_app_seen_from_above, sender=TerritoryApp, dispatch_uid="tests-sight-app")
+    _AUTO_SIGHT["on"] = True
+    yield
+    post_save.disconnect(sender=MembershipAppTerritory, dispatch_uid="tests-sight-place")
+    post_save.disconnect(sender=Territory, dispatch_uid="tests-sight-territory")
+    post_save.disconnect(sender=TerritoryApp, dispatch_uid="tests-sight-app")
+
+
+@pytest.fixture
+def exact_sight():
+    """A person in this test sees exactly their places and their ticks (T4)."""
+    _AUTO_SIGHT["on"] = False
+    yield
+    _AUTO_SIGHT["on"] = True

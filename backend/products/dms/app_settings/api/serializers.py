@@ -80,7 +80,8 @@ class AppUserSerializer(serializers.Serializer):
     territories = serializers.ListField(child=serializers.CharField(), read_only=True)
     # The same places with their ids, for Edit's Territory field (2026-11-24).
     places = PlaceSerializer(many=True, read_only=True)
-    # Apps that do not use territories: while held, only the organisation (2026-11-24).
+    # The territories ticked for them (T4): what they see beside their places.
+    can_see = PlaceSerializer(many=True, read_only=True)
     status = serializers.CharField(read_only=True)
     access_status = serializers.CharField(read_only=True, allow_null=True)
 
@@ -141,6 +142,11 @@ class DmsEditSerializer(serializers.Serializer):
     )
     # Their DMS position (step 5): changing it is this Edit (the owner, 2026-11-27).
     position = serializers.UUIDField(required=False, allow_null=True, default=None)
+    # WHAT THEY CAN SEE (T4): exactly these territories beside their places.
+    # Left out, their ticks stay as they are.
+    can_see = serializers.ListField(
+        child=serializers.UUIDField(), required=False, allow_empty=True
+    )
 
     def validate(self, attrs: dict) -> dict:
         unexpected = sorted(set(self.initial_data) - set(self.fields))
@@ -148,7 +154,8 @@ class DmsEditSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 dict.fromkeys(
                     unexpected,
-                    "Edit takes first name, last name, email, role and territories only.",
+                    "Edit takes first name, last name, email, role, position, territories "
+                    "and what they can see only.",
                 )
             )
         return attrs

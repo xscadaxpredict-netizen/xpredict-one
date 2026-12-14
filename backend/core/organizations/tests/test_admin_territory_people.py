@@ -149,11 +149,15 @@ class TestJoiningPlacesNobody:
         # An EMPTY set -- restricted to nothing -- never None (= everything).
         assert allowed == frozenset()
 
-    def test_the_organisation_box_means_everywhere(self):
+    def test_the_organisation_box_is_exact_too_t4(self):
+        """
+        T4: placed at the organisation, you see the organisation's own records
+        and what is ticked for you -- no longer "everywhere" (the owner alone is).
+        """
         result = found()
         everywhere = member(result, email="e@acme.test", places=[root(result)])
 
-        assert resolve_allowed_territories(everywhere, AppCode.DMS) is None
+        assert resolve_allowed_territories(everywhere, AppCode.DMS) == {root(result).pk}
 
 
 class TestOnlyAppRoles:
@@ -239,6 +243,8 @@ class TestPeopleTab:
             "role",
             "other_places",
             "access_status",
+            # What they see beside their places (T4).
+            "can_see",
         }
 
     def test_assign_adds_the_place_and_keeps_the_others_and_the_role(self, client):
