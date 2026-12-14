@@ -201,7 +201,10 @@ class TestWhatIsRefused:
         assert response.json()["code"] == "administration_not_grantable"
 
     def test_an_organisation_wide_app_beside_a_dealership_place(self, client):
-        """C27: somebody at a dealership (through DMS) holds no organisation-wide app."""
+        """
+        T3 RETIRED C27's "a dealership's people hold DMS only": somebody at a
+        dealership in DMS may hold CRM too, placed at the organisation.
+        """
         result = found()
         delhi = Territory.objects.create(
             organization=result.organization, kind=TerritoryKind.DEALER, name="Delhi"
@@ -210,8 +213,8 @@ class TestWhatIsRefused:
 
         response = assign(client, result, them.id, [CRM])
 
-        assert response.status_code == 409
-        assert response.json()["code"] == "dealer_scoped_app"
+        assert response.status_code == 200
+        assert sorted(g.app_id for g in them.grants.all()) == ["crm", "dms"]
 
     def test_the_owner(self, client):
         result = found()

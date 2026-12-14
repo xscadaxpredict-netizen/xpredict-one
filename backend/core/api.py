@@ -15,6 +15,7 @@ from core.organizations.selectors import (
     resolve_allowed_territories,
     resolve_visible_people,
     standing,
+    territories_running,
 )
 from core.permissions.models import AppCode
 from shared.base_models import allowed_territories, closed_territories, visible_people
@@ -176,6 +177,12 @@ def home_for(
     4. Nowhere: a 409. It used to be `None`, which the database refused with a
        500 on the insert.
 
+    ONLY WHERE THE APP RUNS (T3, the owner 2026-12-12): every place above is
+    one where `app` is switched on (the organisation runs every app). People
+    are placed only where their app runs, so this mostly agrees already; it is
+    what keeps `X-Unit-Id` from naming a region below one's place that does
+    not run the app.
+
     THIS USED TO FILE AN ORGANISATION-LEVEL PERSON'S WORK AT THE FIRST
     DEALERSHIP CREATED -- in that dealer's books, and nowhere at all in an
     organisation with no dealership yet. `main` fixed it with a "head office"
@@ -190,8 +197,8 @@ def home_for(
     kinds = model.home_kinds
 
     allowed = resolve_allowed_territories(membership, app)
-    # `app`'s own tree (every app has its own, 2026-11-24).
-    places = Territory.objects.of(organization).filter(kind__in=kinds)
+    running = set(territories_running(organization, app).values_list("pk", flat=True))
+    places = Territory.objects.of(organization).filter(kind__in=kinds, id__in=running)
     if allowed is not None:
         places = places.filter(id__in=allowed)
 
@@ -208,7 +215,7 @@ def home_for(
         else placements_for(membership, app)
     )
     fitting = sorted(
-        (place for place in own if place.kind in kinds),
+        (place for place in own if place.kind in kinds and place.pk in running),
         key=lambda place: (place.depth, place.created_at),
     )
     if fitting:

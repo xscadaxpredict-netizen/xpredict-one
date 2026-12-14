@@ -58,7 +58,8 @@ class TestPermissions:
         # 150: Masters -> AMC Types' four (`0040`).
         # 155: Services -> Service Reports' five (`0041`, 2026-12-08).
         # 161: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
-        assert Permission.objects.count() == 161
+        # 162: Territory Management's Assign people (T3, `0046`, 2026-12-14).
+        assert Permission.objects.count() == 162
 
     def test_split_by_app_as_decided(self):
         """
@@ -78,7 +79,8 @@ class TestPermissions:
         is asserted separately so a change to one cannot quietly reach another.
         """
         # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14).
-        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 28
+        # 29: its Assign people (T3, `permissions/0046`).
+        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 29
         # 98: Services -> Assets' four (`0032`, 2026-12-01).
         # 103: Services -> Requests' five (`0033`, 2026-12-01).
         # 99: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).

@@ -154,3 +154,43 @@ def private_media(settings, tmp_path):
     throwaway folder for every test -- never the real `private_media/`.
     """
     settings.PRIVATE_MEDIA_ROOT = tmp_path / "private"
+
+
+# ---------------------------------------------------------------------------
+# EVERY TERRITORY A TEST BUILDS RUNS DMS, as every territory did before T3
+# (apps per territory, 2026-12-14) -- `organizations/0035` switched DMS on at
+# all of them. Hundreds of tests build a dealer and place DMS people there;
+# this keeps them saying what they always said. PRODUCTION HAS NO SUCH HOOK:
+# a new territory runs only what is switched on. T3's own tests ask for
+# `territories_run_nothing` and switch apps on themselves.
+# ---------------------------------------------------------------------------
+
+_AUTO_DMS = {"on": True}
+
+
+def _new_territory_runs_dms(sender, instance, created, raw=False, **kwargs):
+    if not created or raw or instance.is_root or not _AUTO_DMS["on"]:
+        return
+    from core.organizations.models import TerritoryApp
+
+    TerritoryApp.objects.get_or_create(territory=instance, app_id="dms")
+
+
+@pytest.fixture(autouse=True)
+def territories_run_dms():
+    from django.db.models.signals import post_save
+
+    from core.organizations.models import Territory
+
+    post_save.connect(_new_territory_runs_dms, sender=Territory, dispatch_uid="tests-auto-dms")
+    _AUTO_DMS["on"] = True
+    yield
+    post_save.disconnect(sender=Territory, dispatch_uid="tests-auto-dms")
+
+
+@pytest.fixture
+def territories_run_nothing():
+    """A territory built in this test runs no app until the test switches one on."""
+    _AUTO_DMS["on"] = False
+    yield
+    _AUTO_DMS["on"] = True

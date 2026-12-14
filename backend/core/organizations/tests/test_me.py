@@ -242,8 +242,9 @@ class TestTheOwner:
 
         assert admin.subscribed is True
         assert admin.accessible is True
-        # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14).
-        assert len(admin.permissions) == 28
+        # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14);
+        # 29 with its Assign people (T3, `permissions/0046`).
+        assert len(admin.permissions) == 29
         # The Admin panel's whole tree (C79): the old `dealers` word is gone
         # with the rest of the flat list -- Dealers is not in the tree (Q64).
         assert tree(admin.modules) == WHOLE_ADMIN_PANEL

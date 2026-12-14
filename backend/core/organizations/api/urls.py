@@ -14,6 +14,9 @@ from django.urls import include, path
 
 from core.organizations.api.territory_views import (
     TerritoriesView,
+    TerritoryAppsView,
+    TerritoryAppView,
+    TerritoryCandidatesView,
     TerritoryDeletePreviewView,
     TerritoryDetailView,
     TerritoryPeopleView,
@@ -148,11 +151,28 @@ urlpatterns = [
         TerritoryDeletePreviewView.as_view(),
         name="territory-delete-preview",
     ),
-    # A territory's People tab, before the generic `<action>/`.
+    # Apps per territory (T3): Switch on / Switch off, before `<action>/`.
+    path(
+        "admin/territories/<str:territory_id>/apps/",
+        TerritoryAppsView.as_view(),
+        name="territory-apps",
+    ),
+    path(
+        "admin/territories/<str:territory_id>/apps/<str:app>/",
+        TerritoryAppView.as_view(),
+        name="territory-app",
+    ),
+    # A territory's People tab, before the generic `<action>/`; candidates
+    # before `<person_id>/`, which would otherwise take the word.
     path(
         "admin/territories/<str:territory_id>/people/",
         TerritoryPeopleView.as_view(),
         name="territory-people",
+    ),
+    path(
+        "admin/territories/<str:territory_id>/people/candidates/",
+        TerritoryCandidatesView.as_view(),
+        name="territory-candidates",
     ),
     path(
         "admin/territories/<str:territory_id>/people/<str:person_id>/",

@@ -51,8 +51,13 @@ class TerritorySerializer(serializers.Serializer):
     city = serializers.CharField(read_only=True)
     state = serializers.CharField(read_only=True)
     postal_code = serializers.CharField(read_only=True)
-    # People placed AT this box by a DMS grant (`territory_tree()`; DMS only until T3).
+    # People placed AT this box, in any app, counted once each (`territory_tree()`).
     people_count = serializers.IntegerField(read_only=True)
+    # The apps that run here (T3), `{code, name}` by name -- the organisation's
+    # box lists every app it subscribes to.
+    apps = serializers.ListField(
+        child=serializers.DictField(), source="running_apps", read_only=True
+    )
 
     def get_is_root(self, territory) -> bool:
         # The column is True or NULL (MySQL has no partial unique index).
@@ -174,6 +179,11 @@ class TerritoryNewSerializer(TerritoryEditSerializer):
 
     kind = serializers.ChoiceField(choices=["region", "dealer", "branch", "warehouse"])
     parent_id = serializers.UUIDField(allow_null=True)
+    # The apps it runs from the start (T3), each one its parent runs. None
+    # ticked: it runs nothing until they are switched on.
+    apps = serializers.ListField(
+        child=serializers.CharField(max_length=20), required=False, default=list
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -193,14 +203,20 @@ class TerritoryPersonSerializer(serializers.Serializer):
     other_apps = serializers.ListField(child=serializers.CharField(), read_only=True)
 
 
-class AssignPeopleSerializer(serializers.Serializer):
-    """Assign users: who. No role (it came with DMS), no "current place" (it only adds)."""
+class AppChoiceSerializer(serializers.Serializer):
+    """Which app -- a territory's People tab is per app (T3); Switch on names one too."""
+
+    app = serializers.CharField(max_length=20)
+
+
+class AssignPeopleSerializer(AppChoiceSerializer):
+    """Assign users: who, in which app. Their role and position come with the app."""
 
     users = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
 
 
-class MovePersonSerializer(serializers.Serializer):
-    """Move: to which territory."""
+class MovePersonSerializer(AppChoiceSerializer):
+    """Move: to which territory, in which app."""
 
     to = serializers.UUIDField()
 

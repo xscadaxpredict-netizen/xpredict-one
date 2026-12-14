@@ -22,10 +22,10 @@ import importlib
 import pytest
 
 from conftest import TEST_TENANT_ALIAS, add_dealer
+from core.billing.models import AppSubscription
 from core.organizations.exceptions import (
-    DealerScopedAppError,
+    AppNotRunningHereError,
     GrantNeedsTerritoryError,
-    OtherAppsHeldError,
     RoleNotInAppError,
 )
 from core.organizations.models import (
@@ -45,6 +45,7 @@ from core.organizations.services import (
     remove_person,
     revoke_app_access,
     sign_up,
+    switch_on_app,
     update_person,
 )
 from core.permissions.models import AppCode, Role
@@ -186,22 +187,47 @@ class TestTheRules:
         ).exists()
 
 
-class TestADealershipsPeopleGetDmsOnly:
-    """C27 / Q53, enforced per placement and across all of a person's grants."""
+def subscribe(organization, app: str) -> None:
+    AppSubscription.objects.get_or_create(organization=organization, app_id=app)
 
-    def test_a_dealer_placement_in_an_app_without_territories_is_refused(self):
+
+class TestPlacedOnlyWhereTheAppRuns:
+    """
+    T3 (the owner, 2026-12-12) REPLACES C27 / Q53's "a territory's people hold
+    DMS only": a person is placed at a territory in any app switched on there,
+    and holding another app stands in the way of nothing.
+    """
+
+    def test_an_app_not_switched_on_there_is_refused_naming_it(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
         member = join(result, email="meera@apex.test")
 
-        with pytest.raises(DealerScopedAppError):
+        with pytest.raises(AppNotRunningHereError) as refused:
             grant_app_access(
                 membership=member, app="crm", role=role("crm.member"), territories=[delhi]
             )
+        assert "Delhi Motors" in refused.value.message
 
-    def test_a_warehouse_inside_a_dealer_counts_as_the_dealership(self):
+    def test_an_app_switched_on_there_may_place_people(self):
         result = found()
+        subscribe(result.organization, "crm")
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
+        switch_on_app(territory=delhi, app="crm")
+        member = join(result, email="meera@apex.test")
+
+        grant_app_access(
+            membership=member, app="crm", role=role("crm.member"), territories=[delhi]
+        )
+
+        assert ("crm", role("crm.member").pk, frozenset({delhi.pk})) in granted(member)
+
+    def test_a_warehouse_runs_only_what_is_switched_on_at_it(self):
+        """Nothing passes down by itself: CRM at Delhi does not run at Delhi's store."""
+        result = found()
+        subscribe(result.organization, "crm")
+        delhi = add_dealer(organization=result.organization, name="Delhi Motors")
+        switch_on_app(territory=delhi, app="crm")
         store = add_territory(
             organization=result.organization,
             kind=TerritoryKind.WAREHOUSE,
@@ -210,45 +236,49 @@ class TestADealershipsPeopleGetDmsOnly:
         )
         member = join(result, email="meera@apex.test")
 
-        with pytest.raises(DealerScopedAppError):
+        with pytest.raises(AppNotRunningHereError):
             grant_app_access(
                 membership=member, app="crm", role=role("crm.member"), territories=[store]
             )
 
-    def test_dms_at_a_dealer_then_any_crm_is_refused(self):
+    def test_dms_at_a_dealer_and_crm_at_the_organisation_may_be_held_together(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
         member = join(result, email="meera@apex.test", unit=delhi)
         root = Territory.objects.root_for(result.organization)
 
-        with pytest.raises(DealerScopedAppError):
-            grant_app_access(
-                membership=member, app="crm", role=role("crm.member"), territories=[root]
-            )
+        grant_app_access(membership=member, app="crm", role=role("crm.member"), territories=[root])
 
-    def test_crm_first_then_dms_at_a_dealer_is_refused(self):
+        assert {g[0] for g in granted(member)} == {"dms", "crm"}
+
+    def test_crm_held_does_not_stop_a_dms_place_at_a_dealer(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
+        member = join(result, email="meera@apex.test")
         root = Territory.objects.root_for(result.organization)
+        grant_app_access(membership=member, app="crm", role=role("crm.member"), territories=[root])
+
         grant_app_access(
-            membership=result.membership, app="crm", role=role("crm.member"), territories=[root]
+            membership=member, app="dms", role=role("dms.manager"), territories=[delhi]
         )
 
-        # NAMED since 2026-11-24 (the owner): it says which apps to remove first.
-        with pytest.raises(OtherAppsHeldError):
+        assert ("dms", role("dms.manager").pk, frozenset({delhi.pk})) in granted(member)
+
+    def test_the_admin_panel_runs_at_the_organisation_only(self):
+        result = found()
+        delhi = add_dealer(organization=result.organization, name="Delhi Motors")
+        member = join(result, email="meera@apex.test")
+
+        with pytest.raises(AppNotRunningHereError):
             grant_app_access(
-                membership=result.membership,
-                app="dms",
-                role=role("dms.manager"),
+                membership=member,
+                app=AppCode.ADMIN,
+                role=role("admin.org_admin"),
                 territories=[delhi],
             )
 
     def test_people_at_the_organisation_may_hold_both(self):
-        """
-        Somebody at the organisation may hold DMS and CRM (C27). Since
-        2026-11-24 ANY territory below the organisation -- a region too --
-        holds DMS only, so "both" means the organisation, in each app's tree.
-        """
+        """Somebody at the organisation may hold DMS and CRM: it runs every app."""
         result = found()
         crm_root = Territory.objects.root_for(result.organization)
 

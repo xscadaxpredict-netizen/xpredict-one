@@ -143,7 +143,8 @@ class TestAllOrNothing:
         assert response.json()["code"] == "app_already_held"
         assert not holds(asha, "dms")
 
-    def test_somebody_at_a_dealership_cannot_be_given_crm_c27(self, client):
+    def test_somebody_at_a_dealership_may_be_given_crm_t3(self, client):
+        """T3 retired C27: a dealership's DMS person may hold CRM, at the organisation."""
         result = found()
         delhi = Territory.objects.create(
             organization=result.organization, kind=TerritoryKind.DEALER, name="Delhi"
@@ -153,9 +154,9 @@ class TestAllOrNothing:
 
         response = assign(client, result, "crm", [asha.id, dealer_person.id], "crm.member")
 
-        assert response.status_code == 409
-        assert response.json()["code"] == "dealer_scoped_app"
-        assert not holds(asha, "crm")
+        assert response.status_code == 204
+        assert holds(asha, "crm")
+        assert holds(dealer_person, "crm")
 
 
 class TestWhatIsRefused:

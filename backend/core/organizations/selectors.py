@@ -39,6 +39,7 @@ from core.organizations.models import (
     Organization,
     Position,
     Territory,
+    TerritoryApp,
     TerritoryKind,
     UnitStatus,
 )
@@ -276,6 +277,49 @@ def placements_for(membership: Membership, app: str) -> list[Territory]:
         if grant.app_id == app
         for placement in grant.territories.all()
     ]
+
+
+# ---------------------------------------------------------------------------
+# APPS PER TERRITORY (T3, the owner 2026-12-12): which apps run where.
+# The organisation (the root) runs every app the organisation subscribes to,
+# by rule, with no rows; every other territory runs exactly the apps switched
+# on there (`TerritoryApp`) -- nothing passes down by itself.
+# ---------------------------------------------------------------------------
+
+
+def subscribed_apps(organization_id: uuid.UUID) -> set[str]:
+    """The apps this organisation subscribes to -- what its root runs."""
+    return set(
+        AppSubscription.objects.filter(
+            organization_id=organization_id, status=SubscriptionStatus.ACTIVE
+        ).values_list("app", flat=True)
+    )
+
+
+def apps_running_at(territory: Territory) -> set[str]:
+    """The apps that run at this territory, by code."""
+    if territory.is_root:
+        return subscribed_apps(territory.organization_id)
+    return set(TerritoryApp.objects.filter(territory=territory).values_list("app", flat=True))
+
+
+def runs_at(territory: Territory, app: str) -> bool:
+    """Does `app` run at this territory? The Admin panel runs at the organisation only."""
+    if territory.is_root:
+        return app == AppCode.ADMIN or app in subscribed_apps(territory.organization_id)
+    return TerritoryApp.objects.filter(territory=territory, app_id=app).exists()
+
+
+def territories_running(organization: Organization, app: str):
+    """
+    This organisation's territories where `app` runs: the root, and every
+    territory it is switched on at. The root is in it whatever the
+    subscription -- the request has already checked the person may open the
+    app at all (C16).
+    """
+    return Territory.objects.of(organization).filter(
+        Q(depth=1) | Q(apps__app_id=app)
+    ).distinct()
 
 
 def reach(membership: Membership) -> frozenset[uuid.UUID] | None:
@@ -1040,20 +1084,15 @@ def can_manage_person(actor: Membership, person: Membership | Invitation) -> boo
 
 def territory_tree(organization: Organization) -> list[Territory]:
     """
-    DMS settings -> Territory Management (2026-11-24): DMS's whole tree in tree
-    order, each box with `parent_id` and `people_count` -- the people placed AT
-    it by a DMS grant, counted once each, the same count the old Dealers list showed as its
-    `user_count`. What is under a box, and the people there, the screen adds up
+    Security & Controls -> Territory Management: the organisation's whole tree
+    in tree order, each box with `parent_id`, `people_count` -- the people
+    placed AT it, in any app, counted once each -- and `running_apps`, the
+    apps that run there (T3) as `{code, name}` by name: the organisation's box
+    lists every app it subscribes to. What is under a box the screen adds up
     from the tree itself.
-
-    DMS GRANTS ONLY, until T3 makes the People tab per app: since T2 (one tree
-    per organisation, 2026-12-12) the organisation's root also holds the Admin
-    panel's and other apps' organisation-wide people, who are not counted here.
     """
     people = (
-        MembershipAppTerritory.objects.filter(
-            territory=OuterRef("pk"), app_access__app_id=AppCode.DMS
-        )
+        MembershipAppTerritory.objects.filter(territory=OuterRef("pk"))
         .order_by()
         .values("territory")
         .annotate(total=Count("app_access__membership", distinct=True))
@@ -1065,14 +1104,27 @@ def territory_tree(organization: Organization) -> list[Territory]:
         .annotate(people_count=Coalesce(Subquery(people, output_field=IntegerField()), Value(0)))
         .order_by("path")
     )
+    names = dict(App.objects.values_list("code", "name"))
+    switched: dict = {}
+    for territory_id, code in TerritoryApp.objects.filter(
+        territory__organization=organization
+    ).values_list("territory_id", "app_id"):
+        switched.setdefault(territory_id, set()).add(code)
+    subscribed = subscribed_apps(organization.pk)
+    for territory in territories:
+        codes = subscribed if territory.is_root else switched.get(territory.pk, set())
+        territory.running_apps = sorted(
+            ({"code": code, "name": names.get(code, code)} for code in codes),
+            key=lambda app: app["name"],
+        )
     return _with_parent_ids(organization, territories)
 
 
 @dataclass(frozen=True)
 class TerritoryPersonData:
     """
-    One person on a territory's People tab (2026-11-24). Mirrors
-    `TerritoryPerson` in the frontend's `territories.ts`.
+    One person on a territory's People tab, in one app (T3). Mirrors
+    `TerritoryPerson` in the frontend's `territories` API.
     """
 
     id: uuid.UUID
@@ -1084,24 +1136,33 @@ class TerritoryPersonData:
     other_places: list[str]
     """Where else they work in this app, by name."""
     access_status: str
-    """Their grant: `active`, or `disabled` after DMS Users' Deactivate."""
+    """Their grant: `active`, or `disabled` after a Deactivate."""
     other_apps: list[str]
-    """Apps they hold that ignore territories: while held, only the organisation."""
+    """ALWAYS EMPTY since T3 (a territory's people no longer hold DMS only); goes in T3b."""
 
 
-def territory_people(organization: Organization, territory: Territory) -> list[TerritoryPersonData]:
-    """
-    The people placed AT this territory in DMS -- not under it -- by name (DMS
-    only until T3 makes the People tab per app). Only people who have joined:
-    an invitation sits nowhere (C83). The owner is never listed: they are
-    everywhere by rule and placed nowhere.
-    """
-    grants = (
-        MembershipAppAccess.objects.filter(
-            app_id=AppCode.DMS,
-            membership__organization=organization,
-            territories__territory=territory,
-        )
+def _territory_person(grant: MembershipAppAccess, territory: Territory) -> TerritoryPersonData:
+    user = grant.membership.user
+    held = next(iter(grant.roles.all()), None)
+    return TerritoryPersonData(
+        id=grant.membership_id,
+        first_name=user.first_name,
+        last_name=user.last_name,
+        email=user.email,
+        role=AppRoleData(held.role.code, held.role.name) if held else None,
+        other_places=sorted(
+            p.territory.display_name
+            for p in grant.territories.all()
+            if p.territory_id != territory.pk
+        ),
+        access_status=str(grant.status),
+        other_apps=[],
+    )
+
+
+def _grants_with_places(**filters):
+    return (
+        MembershipAppAccess.objects.filter(**filters)
         .exclude(membership__is_owner=True)
         .select_related("membership__user")
         .prefetch_related(
@@ -1113,35 +1174,43 @@ def territory_people(organization: Organization, territory: Territory) -> list[T
         )
         .distinct()
     )
-    others_of: dict = {}
-    for other in MembershipAppAccess.objects.filter(
-        membership_id__in=[g.membership_id for g in grants], app__unit_aware=False
-    ).select_related("app"):
-        others_of.setdefault(other.membership_id, []).append(
-            "the Admin panel" if other.app_id == AppCode.ADMIN else other.app.name
-        )
-    people = []
-    for grant in grants:
-        user = grant.membership.user
-        held = next(iter(grant.roles.all()), None)
-        people.append(
-            TerritoryPersonData(
-                id=grant.membership_id,
-                first_name=user.first_name,
-                last_name=user.last_name,
-                email=user.email,
-                role=AppRoleData(held.role.code, held.role.name) if held else None,
-                other_places=sorted(
-                    p.territory.display_name
-                    for p in grant.territories.all()
-                    if p.territory_id != territory.pk
-                ),
-                access_status=str(grant.status),
-                other_apps=sorted(others_of.get(grant.membership_id, [])),
-            )
-        )
-    people.sort(key=lambda p: (f"{p.first_name} {p.last_name}".strip() or p.email).lower())
-    return people
+
+
+def _by_name(people: list[TerritoryPersonData]) -> list[TerritoryPersonData]:
+    return sorted(
+        people, key=lambda p: (f"{p.first_name} {p.last_name}".strip() or p.email).lower()
+    )
+
+
+def territory_people(
+    organization: Organization, territory: Territory, app: str
+) -> list[TerritoryPersonData]:
+    """
+    The people placed AT this territory in `app` -- not under it -- by name
+    (T3: the People tab is per app). Only people who have joined: an
+    invitation sits nowhere (C83). The owner is never listed: they are
+    everywhere by rule and placed nowhere.
+    """
+    grants = _grants_with_places(
+        app_id=app, membership__organization=organization, territories__territory=territory
+    )
+    return _by_name([_territory_person(grant, territory) for grant in grants])
+
+
+def territory_candidates(
+    organization: Organization, territory: Territory, app: str
+) -> list[TerritoryPersonData]:
+    """
+    Who Assign users may place here in `app` (T3): everybody who has joined and
+    holds the app, but is not placed here yet -- `other_places` is everywhere
+    they work in it now. The owner is never offered (placed nowhere, by rule).
+    """
+    grants = _grants_with_places(
+        app_id=app,
+        membership__organization=organization,
+        membership__status=MembershipStatus.ACTIVE,
+    ).exclude(territories__territory=territory)
+    return _by_name([_territory_person(grant, territory) for grant in grants])
 
 
 # ---------------------------------------------------------------------------
@@ -1963,30 +2032,9 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
         invitation__accepted_at__isnull=True,
     ).select_related("invitation", "role", "position")
 
-    # THE OTHER APPS each person holds that ignore territories -- one query for
-    # the members, one for the invitations, never one per person.
-    def _named(app_row) -> str:
-        return "the Admin panel" if app_row.code == AppCode.ADMIN else app_row.name
-
+    # `other_apps` IS ALWAYS EMPTY since T3: a territory's people no longer
+    # hold DMS only, so no app stands in the way of a place. Goes in T3b.
     others_of: dict = {}
-    for other in (
-        MembershipAppAccess.objects.filter(
-            membership__organization=organization, app__unit_aware=False
-        )
-        .exclude(app=app)
-        .select_related("app")
-    ):
-        others_of.setdefault(other.membership_id, []).append(_named(other.app))
-    for other in (
-        InvitationAppGrant.objects.filter(
-            invitation__organization=organization,
-            invitation__accepted_at__isnull=True,
-            app__unit_aware=False,
-        )
-        .exclude(app=app)
-        .select_related("app")
-    ):
-        others_of.setdefault(other.invitation_id, []).append(_named(other.app))
 
     people: list[AppUserData] = []
     for grant in grants:

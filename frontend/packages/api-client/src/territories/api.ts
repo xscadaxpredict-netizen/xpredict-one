@@ -41,8 +41,19 @@ export interface Territory {
   city: string;
   state: string;
   postal_code: string;
-  /** People placed AT this box (not under it). */
+  /** People placed AT this box (not under it), in any app, once each. */
   people_count: number;
+  /**
+   * The apps that run here (T3), by name. The organisation's box lists every
+   * app it subscribes to; any other box only what is switched on there.
+   */
+  apps: TerritoryApp[];
+}
+
+/** One app that runs at a territory (T3). */
+export interface TerritoryApp {
+  code: string;
+  name: string;
 }
 
 /** What Edit sends: the details, and optionally a new parent. Never the kind or status. */
@@ -174,12 +185,18 @@ export function namesOf(apps: string[]): string {
     : `${apps.slice(0, -1).join(", ")} and ${apps[apps.length - 1] ?? ""}`;
 }
 
+/**
+ * The People tab is PER APP on the server since T3; until its screen asks
+ * which app (T3b) it shows DMS's people, as it always has.
+ */
+const PEOPLE_APP = "dms";
+
 export async function fetchTerritoryPeople(
   orgSlug: string,
   territoryId: string,
 ): Promise<TerritoryPerson[]> {
   return request<TerritoryPerson[]>(
-    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/`,
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/?app=${PEOPLE_APP}`,
   );
 }
 
@@ -191,7 +208,7 @@ export async function assignPeople(
 ): Promise<TerritoryPerson[]> {
   return request<TerritoryPerson[]>(
     `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/`,
-    { method: "POST", body: JSON.stringify({ users }) },
+    { method: "POST", body: JSON.stringify({ app: PEOPLE_APP, users }) },
   );
 }
 
@@ -202,7 +219,7 @@ export async function removePerson(
   personId: string,
 ): Promise<void> {
   await request<void>(
-    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/${personId}/`,
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/${personId}/?app=${PEOPLE_APP}`,
     { method: "DELETE" },
   );
 }
@@ -216,7 +233,7 @@ export async function movePerson(
 ): Promise<void> {
   await request<void>(
     `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/${personId}/move/`,
-    { method: "POST", body: JSON.stringify({ to }) },
+    { method: "POST", body: JSON.stringify({ app: PEOPLE_APP, to }) },
   );
 }
 

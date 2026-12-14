@@ -93,6 +93,15 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "Territory Management",
         "Delete a territory, moving its records and people",
     ),
+    # The People tab places people in any app that runs at a territory (T3,
+    # `permissions/0046`, 2026-12-14): an Admin panel act, not DMS's.
+    (
+        "admin.territory.assign_people",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Place people at a territory, in an app that runs there",
+    ),
     ("admin.role.view", "admin", "roles", "Roles", "Read what each role grants"),
     # The Admin panel's Organization -> Profile page (C78, `permissions/0012`).
     (

@@ -29,11 +29,31 @@ def territory_record_models() -> list[type[TerritoryScopedModel]]:
     ]
 
 
-def count_territory_records(territory_id: uuid.UUID) -> int:
-    """How many DMS records live at this territory -- for Delete's summary."""
+def record_app(model) -> str:
+    """
+    The app a record type belongs to: `products.<app>.<module>` -- every DMS
+    module is `products.dms.*`. Apps per territory (T3) ask it: an app's
+    records are filed only where the app runs.
+    """
+    parts = model._meta.app_config.name.split(".")
+    return parts[1] if parts[0] == "products" and len(parts) > 1 else ""
+
+
+def record_apps() -> list[str]:
+    """The apps that have records living at territories (today: DMS)."""
+    return sorted({record_app(model) for model in territory_record_models()} - {""})
+
+
+def count_territory_records(territory_id: uuid.UUID, app: str | None = None) -> int:
+    """
+    How many records live at this territory -- every app's for Delete's
+    summary, one app's (`app`) for switching that app off there. An app with
+    no record types counts 0 without touching the database.
+    """
     return sum(
         model.all_territories.filter(territory_id=territory_id).count()
         for model in territory_record_models()
+        if app is None or record_app(model) == app
     )
 
 

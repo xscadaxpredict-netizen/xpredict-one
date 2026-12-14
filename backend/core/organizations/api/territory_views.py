@@ -18,6 +18,7 @@ from rest_framework.response import Response
 
 from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.api.territory_serializers import (
+    AppChoiceSerializer,
     AssignPeopleSerializer,
     DeleteTerritorySerializer,
     MovePersonSerializer,
@@ -28,7 +29,11 @@ from core.organizations.api.territory_serializers import (
     TerritorySerializer,
 )
 from core.organizations.models import Territory
-from core.organizations.selectors import territory_people, territory_tree
+from core.organizations.selectors import (
+    territory_candidates,
+    territory_people,
+    territory_tree,
+)
 from core.organizations.services import (
     add_territory,
     assign_to_territory,
@@ -41,21 +46,24 @@ from core.organizations.services import (
     remove_from_territory,
     reopen_territory,
     set_root_code,
+    switch_off_app,
+    switch_on_app,
     territories_under,
 )
 from core.organizations.territory_records import (
     count_territory_records,
     transfer_territory_records,
 )
+from core.permissions.models import App
 from shared.exceptions import not_found
 
 # ---------------------------------------------------------------------------
 # Security & Controls -> Territory Management (the owner, 2026-11-24).
 #
-# DMS's territory tree: see it, add to it, edit a box's details, close and
-# reopen a box. `admin.territory.*`, HELD BY NO ROLE (`permissions/0024`): the
-# owner alone, like the rest of DMS settings, until the app-admin role is
-# designed (Q63). Moving a box comes in a later step.
+# The organisation's one territory tree: see it, add to it, edit a box (and
+# move it), close and reopen it, delete it, switch apps on and off at it, and
+# place people at it. `admin.territory.*`, held by the built-in Organisation
+# admin role (`permissions/0045`-`0046`); the owner by rule.
 # ---------------------------------------------------------------------------
 
 
@@ -207,31 +215,83 @@ class TerritoryStatusView(OrgScopedAPIView):
 
 
 # ---------------------------------------------------------------------------
-# A territory's People tab (the owner, 2026-11-24): who works here, Assign
-# users (adds this place), Remove, Move. DMS PEOPLE ONLY UNTIL T3 (people per
-# app). Placing somebody changes THEIR DMS, so it is `dms.user.update` -- the
-# same act as DMS Users -> Edit's Territory field. Seeing the tab needs the
-# tree's view and DMS users' view.
+# APPS PER TERRITORY (T3, the owner 2026-12-12): Switch on / Switch off. Part
+# of a territory's setup, so `admin.territory.update`. Each answers with the
+# box, as the tree draws it.
 # ---------------------------------------------------------------------------
 
-_PEOPLE_VIEW = ["admin.territory.view", "dms.user.view"]
+
+class TerritoryAppsView(OrgScopedAPIView):
+    """
+    `POST .../territories/<id>/apps/` `{app}` -- Switch on: `app` runs here
+    from now on, one of its parent's apps (`switch_on_app()`).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.territory.view", "admin.territory.update"]
+
+    def post(self, request: Request, org_slug: str, territory_id: str) -> Response:
+        territory = _territory(self.organization, territory_id)
+        payload = AppChoiceSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        switch_on_app(
+            territory=territory,
+            app=payload.validated_data["app"],
+            actor_id=self.membership.user_id,
+        )
+        return Response(_territory_row(self.organization, territory.pk))
+
+
+class TerritoryAppView(OrgScopedAPIView):
+    """
+    `DELETE .../territories/<id>/apps/<app>/` -- Switch off: refused, with the
+    names and counts, while a territory below still runs it or people or
+    records are here in it (`switch_off_app()`). Answers with the box.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.territory.view", "admin.territory.update"]
+
+    def delete(self, request: Request, org_slug: str, territory_id: str, app: str) -> Response:
+        territory = _territory(self.organization, territory_id)
+        switch_off_app(territory=territory, app=app)
+        return Response(_territory_row(self.organization, territory.pk))
+
+
+# ---------------------------------------------------------------------------
+# A territory's People tab -- PER APP since T3: who works here in one app,
+# Assign users (adds this place), Remove, Move. Placing people is the Admin
+# panel's own act, `admin.territory.assign_people` (Organisation admin holds
+# it), in any app that runs here; the Admin panel's people are placed at the
+# organisation only, by Assign Admin.
+# ---------------------------------------------------------------------------
+
+_PEOPLE_WRITE = ["admin.territory.view", "admin.territory.assign_people"]
+
+
+def _app_of(request: Request) -> str:
+    """The `?app=` the People tab asks about -- an app that exists, or 404."""
+    app = request.query_params.get("app", "")
+    if not App.objects.filter(code=app).exists():
+        raise not_found("App")
+    return app
 
 
 class TerritoryPeopleView(OrgScopedAPIView):
     """
-    `GET .../territories/<id>/people/` -- the people placed AT this territory.
-    `POST` `{users: [ids]}` -- Assign users: ADD this territory to where each
-    works (`assign_to_territory()`), all or nothing. Answers with the list.
+    `GET .../territories/<id>/people/?app=` -- the people placed AT this
+    territory in that app. `POST` `{app, users: [ids]}` -- Assign users: ADD
+    this territory to where each works in it (`assign_to_territory()`), all or
+    nothing. Answers with the list.
     """
 
-    required_permissions: ClassVar[list[str]] = _PEOPLE_VIEW
+    required_permissions: ClassVar[list[str]] = ["admin.territory.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "POST": ["dms.user.update"],
+        "POST": ["admin.territory.assign_people"],
     }
 
     def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
         territory = _territory(self.organization, territory_id)
-        people = territory_people(self.organization, territory)
+        people = territory_people(self.organization, territory, _app_of(request))
         return Response(TerritoryPersonSerializer(people, many=True).data)
 
     def post(self, request: Request, org_slug: str, territory_id: str) -> Response:
@@ -239,23 +299,39 @@ class TerritoryPeopleView(OrgScopedAPIView):
         payload = AssignPeopleSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
+        app = payload.validated_data["app"]
         assign_to_territory(
             actor=self.membership,
             organization=self.organization,
             territory=territory,
             person_ids=payload.validated_data["users"],
+            app=app,
         )
-        people = territory_people(self.organization, territory)
+        people = territory_people(self.organization, territory, app)
+        return Response(TerritoryPersonSerializer(people, many=True).data)
+
+
+class TerritoryCandidatesView(OrgScopedAPIView):
+    """
+    `GET .../territories/<id>/people/candidates/?app=` -- who Assign users may
+    place here in that app: holders of it, not placed here yet.
+    """
+
+    required_permissions: ClassVar[list[str]] = _PEOPLE_WRITE
+
+    def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
+        territory = _territory(self.organization, territory_id)
+        people = territory_candidates(self.organization, territory, _app_of(request))
         return Response(TerritoryPersonSerializer(people, many=True).data)
 
 
 class TerritoryPersonView(OrgScopedAPIView):
     """
-    `DELETE .../territories/<id>/people/<person>/` -- Remove: this territory
-    comes off where they work; their last place may go. 204.
+    `DELETE .../territories/<id>/people/<person>/?app=` -- Remove: this
+    territory comes off where they work in that app; their last place may go. 204.
     """
 
-    required_permissions: ClassVar[list[str]] = [*_PEOPLE_VIEW, "dms.user.update"]
+    required_permissions: ClassVar[list[str]] = _PEOPLE_WRITE
 
     def delete(
         self, request: Request, org_slug: str, territory_id: str, person_id: str
@@ -266,17 +342,19 @@ class TerritoryPersonView(OrgScopedAPIView):
             organization=self.organization,
             territory=territory,
             person_id=person_id,
+            app=_app_of(request),
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class TerritoryPersonMoveView(OrgScopedAPIView):
     """
-    `POST .../territories/<id>/people/<person>/move/` `{to: id}` -- Move: this
-    place swapped for another, their role and other places untouched. 204.
+    `POST .../territories/<id>/people/<person>/move/` `{app, to}` -- Move: this
+    place swapped for another in that app, their role and other places
+    untouched. 204.
     """
 
-    required_permissions: ClassVar[list[str]] = [*_PEOPLE_VIEW, "dms.user.update"]
+    required_permissions: ClassVar[list[str]] = _PEOPLE_WRITE
 
     def post(
         self, request: Request, org_slug: str, territory_id: str, person_id: str
@@ -291,5 +369,6 @@ class TerritoryPersonMoveView(OrgScopedAPIView):
             territory=territory,
             person_id=person_id,
             to_territory_id=payload.validated_data["to"],
+            app=payload.validated_data["app"],
         )
         return Response(status=status.HTTP_204_NO_CONTENT)

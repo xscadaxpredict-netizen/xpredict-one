@@ -42,8 +42,13 @@ from core.organizations.exceptions import (
     AlreadyAnAdminError,
     AlreadyInTerritoryError,
     AppAlreadyHeldError,
+    AppAlreadyRunsHereError,
+    AppInUseHereError,
+    AppNotRunByParentError,
+    AppNotRunningHereError,
     AppNotSubscribedError,
     AppNotYetInUseError,
+    AppRunsBelowError,
     BuiltInRoleUnchangeableError,
     DealerScopedAppError,
     EmailAlreadyRegisteredError,
@@ -52,10 +57,10 @@ from core.organizations.exceptions import (
     InvitationExpiredError,
     InvitationNeedsSignInError,
     InvitationWrongAccountError,
+    MoveLosesAppError,
     NotAnAdminError,
     NotAnInvitationError,
     OrganizationNameUnusableError,
-    OtherAppsHeldError,
     OwnAdminRoleError,
     OwnerHoldsEveryAppError,
     OwnerProtectedError,
@@ -98,6 +103,7 @@ from core.organizations.models import (
     Organization,
     Position,
     Territory,
+    TerritoryApp,
     TerritoryKind,
     UnitStatus,
 )
@@ -105,12 +111,14 @@ from core.organizations.selectors import (
     GRANTS_PREFETCH,
     ORGANISATION_ADMIN_ROLE,
     admin_panel_role,
+    apps_running_at,
     can_manage,
     can_manage_person,
     permissions_for,
     reach,
 )
 from core.organizations.tasks import schedule_provisioning
+from core.organizations.territory_records import count_territory_records, record_apps
 from core.permissions.models import (
     VIEW_ACTION,
     App,
@@ -552,6 +560,19 @@ def move_territory(*, territory: Territory, parent_id: uuid.UUID | None) -> Terr
     if parent.pk == territory.pk or parent.path.startswith(territory.path):
         raise TerritoryMoveIntoItselfError
 
+    # A TERRITORY'S APPS ARE AMONG ITS PARENT'S (T3): only the moved box's own
+    # apps need checking -- everything under it already runs only what it does.
+    missing = apps_running_at(territory) - apps_running_at(parent)
+    if missing:
+        names = _app_names_of(missing)
+        raise MoveLosesAppError(
+            f"{parent.display_name} does not run {names}, which {territory.name} runs. "
+            f"Switch it on at {parent.display_name} first, or switch it off at "
+            f"{territory.name}.",
+            territory_id=str(territory.pk),
+            parent_id=str(parent.pk),
+        )
+
     try:
         Territory.objects.move(territory, parent, "last-child")
     except InvalidMoveToDescendant:
@@ -609,10 +630,14 @@ def add_territory(
     city: str = "",
     state: str = "",
     postal_code: str = "",
+    apps: list[str] | None = None,
 ) -> Territory:
     """
     New Territory: a region, dealer, branch or warehouse in DMS's tree, under
     a parent its kind may sit in (`parent_id` None = the organisation).
+
+    `apps`: the apps it runs from the start (T3), each one its parent runs;
+    none given, it runs none until they are switched on.
 
     KEYWORD-ONLY: most arguments are strings,
     and a positional call that swapped city and state would be silently wrong.
@@ -622,8 +647,10 @@ def add_territory(
     _assert_territory_name_free(organization, name)
     _assert_territory_code_free(organization, code)
     _assert_gstin_if_dealer(kind, gstin)
+    wanted = list(dict.fromkeys(apps or []))
+    _assert_parent_runs(parent, wanted)
 
-    return _add_territory(
+    territory = _add_territory(
         organization,
         parent,
         {
@@ -641,6 +668,9 @@ def add_territory(
             "postal_code": postal_code,
         },
     )
+    for app in wanted:
+        TerritoryApp.objects.get_or_create(territory=territory, app_id=app)
+    return territory
 
 
 @transaction.atomic
@@ -818,6 +848,122 @@ def reopen_territory(*, territory: Territory) -> Territory:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# APPS PER TERRITORY (T3, the manager's review, the owner 2026-12-12): each
+# territory runs the apps switched on there, on its own; the organisation runs
+# every app it subscribes to. A territory's apps are always among its
+# parent's, so switching on asks the parent and switching off asks what is
+# below -- and what is still here (people, records), with the counts.
+# ---------------------------------------------------------------------------
+
+
+def _app_names_of(codes) -> str:
+    """'DMS and CRM' -- the apps a refusal names, by name, in a stable order."""
+    return _app_names(list(App.objects.filter(code__in=list(codes)).order_by("name")))
+
+
+def _counted(number: int, one: str, many: str) -> str:
+    return f"{number} {one if number == 1 else many}"
+
+
+def _parent_of(territory: Territory) -> Territory:
+    return Territory.objects.get(
+        organization_id=territory.organization_id,
+        path=territory.path[: -Territory.steplen],
+    )
+
+
+def _assert_parent_runs(parent: Territory, apps: list[str]) -> None:
+    """Every app in `apps` runs at `parent`, or refuse naming the ones it does not."""
+    missing = set(apps) - apps_running_at(parent)
+    if not missing:
+        return
+    names = _app_names_of(missing) or ", ".join(sorted(missing))
+    if parent.is_root:
+        raise AppNotRunByParentError(
+            f"The organisation does not subscribe to {names}.", apps=sorted(missing)
+        )
+    raise AppNotRunByParentError(
+        f"{parent.display_name} does not run {names}. Switch it on there first.",
+        apps=sorted(missing),
+    )
+
+
+@transaction.atomic
+def switch_on_app(*, territory: Territory, app: str, actor_id: uuid.UUID | None = None) -> None:
+    """
+    `app` runs at this territory from now on -- one of its parent's apps. Not
+    the organisation (it runs every subscribed app by rule) and never the
+    Admin panel (which runs at the organisation only).
+
+    LOCKS THE PARENT, as switching off at the parent locks it: a branch cannot
+    switch an app on while its dealer is switching it off.
+    """
+    _assert_not_the_root(territory)
+    if app == AppCode.ADMIN or not App.objects.filter(code=app).exists():
+        raise not_found("App")
+    parent = Territory.objects.select_for_update().get(pk=_parent_of(territory).pk)
+    if TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
+        raise AppAlreadyRunsHereError
+    _assert_parent_runs(parent, [app])
+    TerritoryApp.objects.create(territory=territory, app_id=app, created_by_user_id=actor_id)
+
+
+@transaction.atomic
+def switch_off_app(*, territory: Territory, app: str) -> None:
+    """
+    `app` no longer runs here. REFUSED, naming what is in the way, while a
+    territory directly below still runs it (each one runs only its parent's
+    apps, so the children are enough), while anybody is placed here in it, or
+    while its records are filed here (the organisation's own database -- the
+    request has bound it).
+
+    LOCKS THIS TERRITORY first: a child switching the app on, and somebody
+    being placed here in it, both wait for it.
+    """
+    _assert_not_the_root(territory)
+    Territory.objects.select_for_update().filter(pk=territory.pk).first()
+    switch = TerritoryApp.objects.filter(territory=territory, app_id=app).first()
+    if switch is None:
+        raise not_found("App")
+    name = _app_names_of([app])
+
+    below = list(
+        Territory.objects.filter(
+            organization_id=territory.organization_id,
+            path__startswith=territory.path,
+            depth=territory.depth + 1,
+            apps__app_id=app,
+        )
+        .order_by("name")
+        .values_list("name", flat=True)
+    )
+    if below:
+        raise AppRunsBelowError(
+            f"{', '.join(below)} "
+            f"{'still runs' if len(below) == 1 else 'still run'} {name}. "
+            "Switch it off there first.",
+            territory_id=str(territory.pk),
+        )
+
+    people = (
+        MembershipAppAccess.objects.filter(app_id=app, territories__territory=territory)
+        .distinct()
+        .count()
+    )
+    records = count_territory_records(territory.pk, app=app)
+    if people or records:
+        raise AppInUseHereError(
+            f"{name} is still in use at {territory.name}: "
+            f"{_counted(people, 'person', 'people')} placed here in it and "
+            f"{_counted(records, 'record', 'records')} filed here. Move them first.",
+            territory_id=str(territory.pk),
+            people=people,
+            records=records,
+        )
+    switch.delete()
+
+
 def territories_under(territory: Territory) -> int:
     """How many territories sit directly under this one (a path query, not the per-box API)."""
     return Territory.objects.filter(
@@ -855,24 +1001,23 @@ def check_territory_deletion(
     if target.pk == territory.pk:
         raise TransferToItselfError
 
-    # THE DMS-ONLY RULE, before anything moves: its people go to the target,
-    # and below the organisation nobody holds an app that ignores territories.
-    if _is_below_the_organisation(target):
-        for grant in _people_at(territory):
-            held = [
-                g.app
-                for g in MembershipAppAccess.objects.filter(
-                    membership=grant.membership, app__unit_aware=False
-                ).select_related("app")
-            ]
-            if held:
-                user = grant.membership.user
-                who = f"{user.first_name} {user.last_name}".strip() or user.email
-                raise OtherAppsHeldError(
-                    f"{who} works here and also holds {_app_names(held)}, so cannot move to "
-                    f"{target.display_name}. Remove the other apps first, or transfer to the "
-                    "organisation."
-                )
+    # APPS PER TERRITORY (T3), before anything moves: its people go to the
+    # target in their apps, and its records in theirs -- each app must run
+    # there. Checked whole, so nothing moves while anything would be refused.
+    needed = {grant.app_id for grant in _people_at(territory)}
+    needed |= {
+        app for app in record_apps() if count_territory_records(territory.pk, app=app)
+    }
+    missing = needed - apps_running_at(target)
+    if missing:
+        names = _app_names_of(missing)
+        raise AppNotRunningHereError(
+            f"{names} {'does' if len(missing) == 1 else 'do'} not run at "
+            f"{target.display_name}, so {territory.name}'s people and records cannot move "
+            "there. Switch it on there first, or choose another territory.",
+            territory_id=str(territory.pk),
+            target_id=str(target.pk),
+        )
     return target
 
 
@@ -1130,13 +1275,12 @@ _POSITION_UNCHANGED = object()
 
 def _is_below_the_organisation(territory: Territory) -> bool:
     """
-    Is this any territory but a tree's root -- a region, dealer, branch or
-    warehouse?
+    Is this any territory but the root -- a region, dealer, branch or
+    warehouse? An owner or an admin is never placed at one
+    (`_assert_organisation_wide`, Assign Admin).
 
-    A TERRITORY'S PEOPLE HOLD DMS ONLY (the owner, 2026-11-24). C27 / Q53 said
-    it of dealerships (a dealer, a branch, anything inside a dealer); it now
-    holds for every territory below the organisation. Only the root -- the
-    organisation itself -- leaves somebody free to hold other apps.
+    "A TERRITORY'S PEOPLE HOLD DMS ONLY" (2026-11-24) is RETIRED (T3): a
+    person is placed at a territory in any app that runs there.
     """
     return not territory.is_root
 
@@ -1182,33 +1326,28 @@ def grant_app_access(
     if any(t.organization_id != membership.organization_id for t in territories):
         # Another organisation's territory is one the caller cannot see (C49).
         raise not_found("Territory")
-    placed_below = any(_is_below_the_organisation(t) for t in territories)
 
-    # C27 / Q53, BOTH WAYS ROUND, across the person's other grants -- for every
-    # territory below the organisation since 2026-11-24: a territory's person
-    # may not hold an app that ignores territories, and a person holding such
-    # an app may not be placed below the organisation. The second is NAMED
-    # (`OtherAppsHeldError`): the admin removes those apps first (the owner).
-    others = MembershipAppAccess.objects.filter(membership=membership).exclude(app_id=app)
-    if placed_below and not app_uses_territories:
-        raise DealerScopedAppError
-    if placed_below:
-        held = [g.app for g in others.filter(app__unit_aware=False).select_related("app")]
-        if held:
-            user = membership.user
-            who = f"{user.first_name} {user.last_name}".strip() or user.email
-            raise OtherAppsHeldError(
-                f"{who} also holds {_app_names(held)}. People placed at a territory hold "
-                "DMS only -- remove the other apps in the Admin panel first, or place "
-                "them at the organisation."
+    # PLACED ONLY WHERE THE APP RUNS (T3, replacing "a territory's people hold
+    # DMS only"): below the organisation, the app must be switched on at each
+    # place. The organisation runs every app -- whether the organisation
+    # bought it is C55's question, asked by every caller that gives an app.
+    # LOCKED, so switching the app off there waits for this placement.
+    below = [t.pk for t in territories if _is_below_the_organisation(t)]
+    if below:
+        list(Territory.objects.select_for_update().filter(pk__in=below))
+        running = set(
+            TerritoryApp.objects.filter(territory_id__in=below, app_id=app).values_list(
+                "territory_id", flat=True
             )
-    if not app_uses_territories and any(
-        _is_below_the_organisation(placement.territory)
-        for placement in MembershipAppTerritory.objects.filter(
-            app_access__in=others
-        ).select_related("territory")
-    ):
-        raise DealerScopedAppError
+        )
+        for territory in territories:
+            if territory.pk in below and territory.pk not in running:
+                raise AppNotRunningHereError(
+                    f"{_app_names_of([app])} does not run at {territory.display_name}. "
+                    "Switch it on there first.",
+                    app=app,
+                    territory_id=str(territory.pk),
+                )
 
     if position is not _POSITION_UNCHANGED:
         position = _checked_position(membership, app, position)
@@ -2068,8 +2207,12 @@ def _territories_of(organization: Organization, territory_ids: list[uuid.UUID]) 
 def _places_grant(
     actor: Membership, organization: Organization, person_id: uuid.UUID, app: str
 ) -> tuple[Membership, MembershipAppAccess]:
-    """The joined person and their grant for a territory app, or why not."""
-    if not App.objects.filter(code=app, unit_aware=True).exists():
+    """
+    The joined person and their grant for an app placed by territory, or why
+    not. Any app but the Admin panel (T3), which is placed at the organisation
+    only, by Assign Admin.
+    """
+    if app == AppCode.ADMIN or not App.objects.filter(code=app).exists():
         raise not_found("App")
     person = _person_for_app_action(actor, organization, person_id, app)
     if isinstance(person, Invitation):
@@ -2127,6 +2270,7 @@ def assign_to_territory(
     organization: Organization,
     territory: Territory,
     person_ids: list[uuid.UUID],
+    app: str,
 ) -> None:
     """
     A territory's Assign users: ADD this territory to where each person works.
@@ -2140,7 +2284,7 @@ def assign_to_territory(
             field_errors=[FieldError(field="users", code="required", detail="Choose somebody.")]
         )
     for person_id in wanted:
-        person, grant = _places_grant(actor, organization, person_id, AppCode.DMS)
+        person, grant = _places_grant(actor, organization, person_id, app)
         places = _current_places(grant)
         if any(place.pk == territory.pk for place in places):
             raise AlreadyInTerritoryError
@@ -2154,13 +2298,14 @@ def remove_from_territory(
     organization: Organization,
     territory: Territory,
     person_id: uuid.UUID,
+    app: str,
 ) -> None:
     """
     Take this territory away from where somebody works. Their last place may
     go: they then see no records until one is assigned. 404 if they do not
     work here.
     """
-    person, grant = _places_grant(actor, organization, person_id, AppCode.DMS)
+    person, grant = _places_grant(actor, organization, person_id, app)
     places = _current_places(grant)
     if not any(place.pk == territory.pk for place in places):
         raise not_found("User")
@@ -2175,13 +2320,14 @@ def move_to_territory(
     territory: Territory,
     person_id: uuid.UUID,
     to_territory_id: uuid.UUID,
+    app: str,
 ) -> None:
     """
     The People tab's Move: from THIS territory to another -- one place swapped
     for another, their other places and their role untouched. 404 if they do
     not work here; a destination they already work at simply stays.
     """
-    person, grant = _places_grant(actor, organization, person_id, AppCode.DMS)
+    person, grant = _places_grant(actor, organization, person_id, app)
     [destination] = _territories_of(organization, [to_territory_id])
     places = _current_places(grant)
     if not any(place.pk == territory.pk for place in places):

@@ -6,6 +6,9 @@ Assigning people to territories (the owner, 2026-11-24; C82 amended):
   with no place sees no DMS records.
 - A territory's People tab: who works here, Assign users (ADDS this place),
   Remove, Move. DMS Users -> Edit sets a person's places.
+- PER APP since T3 (2026-12-14): the tab asks which app (`?app=` / `app`),
+  places people only where that app runs, and is the Admin panel's own act,
+  `admin.territory.assign_people`. "A territory's people hold DMS only" is gone.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from rest_framework.test import APIClient
 
 from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
+from core.billing.models import AppSubscription
 from core.organizations.models import (
     ActivationCode,
     Invitation,
@@ -31,6 +35,7 @@ from core.organizations.services import (
     grant_app_access,
     invite_to_app,
     sign_up,
+    switch_on_app,
 )
 from core.permissions.models import AppCode, Permission, Role, RolePermission
 
@@ -92,10 +97,11 @@ def role_of(membership, app=AppCode.DMS):
     return grant.roles.get().role.code
 
 
-def url(result, territory, rest=""):
+def url(result, territory, rest="", app=AppCode.DMS):
+    """The People tab's address; `?app=` names the app (harmless on a POST, whose body says it)."""
     return (
         f"/api/v1/orgs/{result.organization.slug}/admin/territories/{territory.pk}/"
-        f"people/{rest}"
+        f"people/{rest}?app={app}"
     )
 
 
@@ -186,7 +192,7 @@ class TestOnlyAppRoles:
         hq = member(result, email="hq@acme.test", role_code="dms.group_operations")
 
         response = as_owner(client, result).post(
-            url(result, delhi), {"users": [str(hq.pk)]}, format="json"
+            url(result, delhi), {"app": "dms", "users": [str(hq.pk)]}, format="json"
         )
 
         assert response.status_code == 200, response.content
@@ -246,7 +252,8 @@ class TestPeopleTab:
         newcomer = member(result, email="new@acme.test", role_code="dms.technician")
 
         response = as_owner(client, result).post(
-            url(result, delhi), {"users": [str(meera.pk), str(newcomer.pk)]}, format="json"
+            url(result, delhi), {"app": "dms", "users": [str(meera.pk), str(newcomer.pk)]},
+            format="json",
         )
 
         assert response.status_code == 200, response.content
@@ -262,7 +269,8 @@ class TestPeopleTab:
         newcomer = member(result, email="new@acme.test")
 
         response = as_owner(client, result).post(
-            url(result, delhi), {"users": [str(newcomer.pk), str(here.pk)]}, format="json"
+            url(result, delhi), {"app": "dms", "users": [str(newcomer.pk), str(here.pk)]},
+            format="json",
         )
 
         assert response.status_code == 409
@@ -282,7 +290,7 @@ class TestPeopleTab:
         invitation.app_grants.create(app_id=AppCode.DMS, role=Role.objects.get(code="dms.manager"))
 
         response = as_owner(client, result).post(
-            url(result, delhi), {"users": [str(invitation.pk)]}, format="json"
+            url(result, delhi), {"app": "dms", "users": [str(invitation.pk)]}, format="json"
         )
 
         assert response.status_code == 409
@@ -302,15 +310,17 @@ class TestPeopleTab:
         owner_client = as_owner(client, result)
 
         assert (
-            owner_client.post(url(result, delhi), {"users": [str(admin.pk)]}, format="json")
+            owner_client.post(
+                url(result, delhi), {"app": "dms", "users": [str(admin.pk)]}, format="json"
+            )
         ).status_code == 404
         assert (
-            owner_client.post(url(result, delhi), {"users": [str(owner.pk)]}, format="json")
+            owner_client.post(
+                url(result, delhi), {"app": "dms", "users": [str(owner.pk)]}, format="json"
+            )
         ).status_code == 409
 
-    def test_c27_somebody_holding_an_app_without_territories_is_not_put_at_a_dealer(
-        self, client
-    ):
+    def test_holding_the_admin_panel_no_longer_stops_a_place_t3(self, client):
         result = found()
         delhi = box(result, "Delhi Motors", TerritoryKind.DEALER)
         person = member(result, email="both@acme.test")
@@ -322,11 +332,11 @@ class TestPeopleTab:
         )
 
         response = as_owner(client, result).post(
-            url(result, delhi), {"users": [str(person.pk)]}, format="json"
+            url(result, delhi), {"app": "dms", "users": [str(person.pk)]}, format="json"
         )
 
-        assert response.status_code == 409
-        assert places_of(person) == []
+        assert response.status_code == 200, response.content
+        assert places_of(person) == ["Delhi Motors"]
 
     def test_remove_takes_this_place_off_and_may_leave_none(self, client):
         result = found()
@@ -361,7 +371,8 @@ class TestPeopleTab:
         person = member(result, email="p@acme.test", places=[delhi, south])
 
         response = as_owner(client, result).post(
-            url(result, delhi, f"{person.pk}/move/"), {"to": str(jaipur.pk)}, format="json"
+            url(result, delhi, f"{person.pk}/move/"), {"app": "dms", "to": str(jaipur.pk)},
+            format="json",
         )
 
         assert response.status_code == 204, response.content
@@ -375,7 +386,8 @@ class TestPeopleTab:
         person = member(ours, email="p@acme.test", places=[delhi])
 
         response = as_owner(client, ours).post(
-            url(ours, delhi, f"{person.pk}/move/"), {"to": str(box(theirs, "Theirs").pk)},
+            url(ours, delhi, f"{person.pk}/move/"),
+            {"app": "dms", "to": str(box(theirs, "Theirs").pk)},
             format="json",
         )
 
@@ -394,10 +406,10 @@ class TestTenantIsolation:
 
         # Their territory, under our address.
         assert owner.get(url(ours, their_box)).status_code == 404
-        assert owner.post(url(ours, their_box), {"users": [str(their_person.pk)]},
+        assert owner.post(url(ours, their_box), {"app": "dms", "users": [str(their_person.pk)]},
                           format="json").status_code == 404
         # Their person, assigned to our territory.
-        assert owner.post(url(ours, our_box), {"users": [str(their_person.pk)]},
+        assert owner.post(url(ours, our_box), {"app": "dms", "users": [str(their_person.pk)]},
                           format="json").status_code == 404
         assert places_of(their_person) == ["Their Region"]
 
@@ -461,25 +473,31 @@ class TestEditTerritories:
 
 class TestPlacingIsItsOwnPermission:
     """
-    A role that may SEE the tree and the users and nothing else: the People tab
-    reads, and every act that places somebody is refused by `dms.user.update`.
+    T3: the People tab READS on `admin.territory.view`, and every act that
+    places somebody needs `admin.territory.assign_people` -- the Admin panel's
+    own permission, which the Organisation admin role holds.
     """
 
     @pytest.fixture
     def looker(self, client):
         result = found()
         role = Role.objects.create(
-            code="dms.people_looker",
+            code="admin.people_looker",
             name="People looker",
-            app_id=AppCode.DMS,
+            app_id=AppCode.ADMIN,
             level="org",
-            summary="Sees territories and users.",
+            summary="Sees territories.",
             organization_id=result.organization.pk,
         )
-        for code in ("admin.territory.view", "dms.user.view"):
-            RolePermission.objects.create(role=role, permission=Permission.objects.get(code=code))
+        RolePermission.objects.create(
+            role=role, permission=Permission.objects.get(code="admin.territory.view")
+        )
         person = member(
-            result, email="looker@acme.test", role_code=role.code, places=[root(result)]
+            result,
+            email="looker@acme.test",
+            role_code=role.code,
+            places=[root(result)],
+            app=AppCode.ADMIN,
         )
         delhi = box(result, "Delhi Motors", TerritoryKind.DEALER)
         target = member(result, email="t@acme.test", places=[delhi])
@@ -490,13 +508,13 @@ class TestPlacingIsItsOwnPermission:
         result, delhi, _target = looker
         assert client.get(url(result, delhi)).status_code == 200
 
-    def test_cannot_assign_remove_or_move(self, client, looker):
+    def test_cannot_assign_remove_move_or_list_candidates(self, client, looker):
         result, delhi, target = looker
         newcomer = member(result, email="new@acme.test")
 
         assert (
             client.post(
-                url(result, delhi), {"users": [str(newcomer.pk)]}, format="json"
+                url(result, delhi), {"app": "dms", "users": [str(newcomer.pk)]}, format="json"
             ).status_code
             == 403
         )
@@ -504,38 +522,49 @@ class TestPlacingIsItsOwnPermission:
         assert (
             client.post(
                 url(result, delhi, f"{target.pk}/move/"),
-                {"to": str(root(result).pk)},
+                {"app": "dms", "to": str(root(result).pk)},
                 format="json",
             ).status_code
             == 403
         )
+        assert client.get(url(result, delhi, "candidates/")).status_code == 403
         assert places_of(newcomer) == []
         assert places_of(target) == ["Delhi Motors"]
 
-    def test_without_the_users_view_the_tab_is_refused(self, client):
+    def test_an_organisation_admin_who_is_not_the_owner_places_people(self, client):
+        """The T2b gap: Organisation admin holds `assign_people`, not `dms.user.update`."""
         result = found()
-        role = Role.objects.create(
-            code="dms.tree_only",
-            name="Tree only",
-            app_id=AppCode.DMS,
-            level="org",
-            summary="Sees the tree.",
-            organization_id=result.organization.pk,
+        admin = member(
+            result,
+            email="admin@acme.test",
+            role_code="admin.org_admin",
+            places=[root(result)],
+            app=AppCode.ADMIN,
         )
-        RolePermission.objects.create(
-            role=role, permission=Permission.objects.get(code="admin.territory.view")
+        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER)
+        newcomer = member(result, email="new@acme.test")
+        client.force_authenticate(user=admin.user)
+
+        response = client.post(
+            url(result, delhi), {"app": "dms", "users": [str(newcomer.pk)]}, format="json"
         )
-        person = member(result, email="tree@acme.test", role_code=role.code, places=[root(result)])
+
+        assert response.status_code == 200, response.content
+        assert places_of(newcomer) == ["Delhi Motors"]
+
+    def test_without_the_tree_s_view_the_tab_is_refused(self, client):
+        result = found()
+        person = member(result, email="nobody@acme.test", places=[root(result)])
         client.force_authenticate(user=person.user)
 
         assert client.get(url(result, box(result, "North"))).status_code == 403
 
 
-# --- A territory's people hold DMS only (the owner, 2026-11-24) ----------------------
+# --- Apps per territory decide where people are placed (T3, 2026-12-14) -------------
 
 
 def with_admin_panel(result, person):
-    """Give a DMS person the Admin panel too -- an app that ignores territories."""
+    """Give a DMS person the Admin panel too."""
     grant_app_access(
         membership=person,
         app=AppCode.ADMIN,
@@ -545,50 +574,55 @@ def with_admin_panel(result, person):
     return person
 
 
-class TestATerritorysPeopleHoldDmsOnly:
+class TestPlacedOnlyWhereTheAppRuns:
     @pytest.mark.parametrize("kind", [TerritoryKind.REGION, TerritoryKind.WAREHOUSE])
-    def test_somebody_holding_another_app_is_not_assigned_below_the_organisation(
-        self, client, kind
-    ):
+    def test_holding_another_app_does_not_stop_a_place(self, client, kind):
         result = found()
         place = box(result, "Somewhere", kind)
         person = with_admin_panel(result, member(result, email="both@acme.test"))
 
         response = as_owner(client, result).post(
-            url(result, place), {"users": [str(person.pk)]}, format="json"
+            url(result, place), {"app": "dms", "users": [str(person.pk)]}, format="json"
+        )
+
+        assert response.status_code == 200, response.content
+        assert places_of(person) == ["Somewhere"]
+
+    def test_a_territory_not_running_the_app_refuses_naming_it(
+        self, client, territories_run_nothing
+    ):
+        result = found()
+        quiet = box(result, "Quiet Region")
+        person = member(result, email="p@acme.test")
+
+        response = as_owner(client, result).post(
+            url(result, quiet), {"app": "dms", "users": [str(person.pk)]}, format="json"
         )
 
         assert response.status_code == 409
         body = response.json()
-        assert body["code"] == "other_apps_held"
-        assert "the Admin panel" in body["detail"]
+        assert body["code"] == "app_not_running_here"
+        assert "Quiet Region" in body["detail"]
         assert places_of(person) == []
 
-    def test_the_organisation_takes_them(self, client):
-        result = found()
-        person = with_admin_panel(result, member(result, email="both@acme.test"))
-
-        response = as_owner(client, result).post(
-            url(result, root(result)), {"users": [str(person.pk)]}, format="json"
-        )
-
-        assert response.status_code == 200, response.content
-        assert places_of(person) == ["Acme Water"]
-
-    def test_moving_them_down_from_the_organisation_is_refused(self, client):
+    def test_moving_to_a_territory_not_running_the_app_is_refused(
+        self, client, territories_run_nothing
+    ):
         result = found()
         north = box(result, "North")
-        person = with_admin_panel(
-            result, member(result, email="both@acme.test", places=[root(result)])
-        )
+        switch_on_app(territory=north, app="dms")
+        quiet = box(result, "Quiet")
+        person = member(result, email="p@acme.test", places=[north])
 
         response = as_owner(client, result).post(
-            url(result, root(result), f"{person.pk}/move/"), {"to": str(north.pk)}, format="json"
+            url(result, north, f"{person.pk}/move/"),
+            {"app": "dms", "to": str(quiet.pk)},
+            format="json",
         )
 
         assert response.status_code == 409
-        assert response.json()["code"] == "other_apps_held"
-        assert places_of(person) == ["Acme Water"]
+        assert response.json()["code"] == "app_not_running_here"
+        assert places_of(person) == ["North"]
 
     def test_moving_up_to_the_organisation_and_between_territories_is_just_moving(self, client):
         result = found()
@@ -598,26 +632,27 @@ class TestATerritorysPeopleHoldDmsOnly:
         owner = as_owner(client, result)
 
         between = owner.post(
-            url(result, delhi, f"{person.pk}/move/"), {"to": str(north.pk)}, format="json"
+            url(result, delhi, f"{person.pk}/move/"), {"app": "dms", "to": str(north.pk)},
+            format="json",
         )
         up = owner.post(
-            url(result, north, f"{person.pk}/move/"), {"to": str(root(result).pk)}, format="json"
+            url(result, north, f"{person.pk}/move/"), {"app": "dms", "to": str(root(result).pk)},
+            format="json",
         )
 
         assert (between.status_code, up.status_code) == (204, 204)
         assert places_of(person) == ["Acme Water"]
 
-    def test_edit_cannot_place_them_below_the_organisation_and_saves_nothing(self, client):
+    def test_edit_cannot_place_them_where_dms_does_not_run_and_saves_nothing(
+        self, client, territories_run_nothing
+    ):
         result = found()
-        north = box(result, "North")
-        meera = with_admin_panel(
-            result,
-            member(result, email="meera@acme.test", role_code="dms.service_advisor"),
-        )
+        quiet = box(result, "Quiet")
+        meera = member(result, email="meera@acme.test", role_code="dms.service_advisor")
 
         response = as_owner(client, result).put(
             user_url(result, meera.pk),
-            an_edit(result, first_name="Changed", territories=[str(north.pk)]),
+            an_edit(result, first_name="Changed", territories=[str(quiet.pk)]),
             format="json",
         )
 
@@ -626,7 +661,8 @@ class TestATerritorysPeopleHoldDmsOnly:
         meera.user.refresh_from_db()
         assert meera.user.first_name != "Changed"
 
-    def test_somebody_at_a_region_is_given_no_other_app(self, client):
+    def test_somebody_at_a_region_is_not_made_an_organisation_admin(self, client):
+        """An admin is organisation-wide: never placed at one territory (unchanged by T3)."""
         result = found()
         north = box(result, "North")
         person = member(result, email="rm@acme.test", places=[north])
@@ -640,10 +676,9 @@ class TestATerritorysPeopleHoldDmsOnly:
         assert response.status_code == 409
         assert not person.grants.filter(app_id=AppCode.ADMIN).exists()
 
-    def test_dms_users_rows_name_the_other_apps(self, client):
+    def test_dms_users_rows_name_no_other_apps_any_more(self, client):
         result = found()
         with_admin_panel(result, member(result, email="both@acme.test"))
-        member(result, email="only@acme.test")
 
         rows = {
             row["email"]: row["other_apps"]
@@ -652,6 +687,90 @@ class TestATerritorysPeopleHoldDmsOnly:
             .json()
         }
 
-        assert rows["both@acme.test"] == ["the Admin panel"]
-        assert rows["only@acme.test"] == []
-        assert rows["owner@acme.test"] == []
+        assert rows["both@acme.test"] == []
+
+    def test_the_admin_panel_is_not_placed_from_a_territory(self, client):
+        result = found()
+        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER)
+        admin = member(
+            result,
+            email="admin@acme.test",
+            role_code="admin.org_admin",
+            places=[root(result)],
+            app=AppCode.ADMIN,
+        )
+
+        response = as_owner(client, result).post(
+            url(result, delhi, app=AppCode.ADMIN),
+            {"app": "admin", "users": [str(admin.pk)]},
+            format="json",
+        )
+
+        assert response.status_code == 404
+
+
+class TestThePeopleTabIsPerApp:
+    def test_each_app_lists_its_own_people(self, client):
+        result = found()
+        AppSubscription.objects.get_or_create(organization=result.organization, app_id="crm")
+        north = box(result, "North")
+        switch_on_app(territory=north, app="crm")
+        dms_person = member(result, email="d@acme.test", places=[north])
+        crm_person = member(
+            result, email="c@acme.test", role_code="crm.member", places=[north], app="crm"
+        )
+        owner = as_owner(client, result)
+
+        dms = {row["email"] for row in owner.get(url(result, north)).json()}
+        crm = {row["email"] for row in owner.get(url(result, north, app="crm")).json()}
+
+        assert dms == {dms_person.user.email}
+        assert crm == {crm_person.user.email}
+
+    def test_assign_places_people_in_the_named_app(self, client):
+        result = found()
+        AppSubscription.objects.get_or_create(organization=result.organization, app_id="crm")
+        north = box(result, "North")
+        switch_on_app(territory=north, app="crm")
+        person = member(
+            result,
+            email="c@acme.test",
+            role_code="crm.member",
+            places=[root(result)],
+            app="crm",
+        )
+
+        response = as_owner(client, result).post(
+            url(result, north, app="crm"),
+            {"app": "crm", "users": [str(person.pk)]},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.content
+        assert places_of(person, "crm") == ["Acme Water", "North"]
+
+    def test_an_unknown_app_is_not_found(self, client):
+        result = found()
+        response = as_owner(client, result).get(url(result, box(result, "North"), app="nope"))
+        assert response.status_code == 404
+
+    def test_candidates_are_the_app_s_holders_not_placed_here(self, client):
+        result = found()
+        north = box(result, "North")
+        here = member(result, email="here@acme.test", places=[north])
+        elsewhere = member(result, email="else@acme.test", places=[root(result)])
+        member(
+            result,
+            email="admin@acme.test",
+            role_code="admin.org_admin",
+            places=[root(result)],
+            app=AppCode.ADMIN,
+        )
+
+        rows = as_owner(client, result).get(url(result, north, "candidates/")).json()
+
+        emails = {row["email"] for row in rows}
+        assert elsewhere.user.email in emails
+        assert here.user.email not in emails
+        assert "admin@acme.test" not in emails
+        assert "owner@acme.test" not in emails

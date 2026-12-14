@@ -49,6 +49,8 @@ FINAL = {
     "admin.territory.update": ("territory", "update"),
     "admin.territory.set_status": ("territory", "set_status"),
     "admin.territory.delete": ("territory", "delete"),
+    # Its People tab places people in any app (T3, `permissions/0046`, 2026-12-14).
+    "admin.territory.assign_people": ("territory", "assign_people"),
 }
 
 
@@ -103,6 +105,8 @@ class TestTheActions:
             # Services -> Service Reports (`permissions/0041`, 2026-12-08).
             ("sign", ActionKind.SPECIAL),
             ("reopen", ActionKind.SPECIAL),
+            # Territory Management's People tab (`permissions/0046`, T3, 2026-12-14).
+            ("assign_people", ActionKind.SPECIAL),
         ]
 
 

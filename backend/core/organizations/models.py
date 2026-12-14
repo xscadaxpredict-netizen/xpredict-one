@@ -585,6 +585,50 @@ class Territory(MP_Node, BaseModel):
         super().save(*args, **kwargs)
 
 
+
+class TerritoryApp(BaseModel):
+    """
+    ONE APP RUNS AT ONE TERRITORY (T3, the manager's review, the owner
+    2026-12-12): a territory lists the apps switched on there, EACH TERRITORY
+    ON ITS OWN -- nothing passes down by itself.
+
+    - THE ORGANISATION (the root) HAS NO ROWS: it runs every app the
+      organisation subscribes to, by rule (`apps_running_at()`).
+    - A territory's apps are always among its parent's: a branch switches on
+      only what its dealer runs (`switch_on_app()`), switching off at a parent
+      is refused while a territory below still runs it, a move is refused when
+      the new parent lacks one, and unsubscribing is refused while any
+      territory runs the app.
+    - People are placed at a territory only in an app that runs there
+      (`grant_app_access()`), and that app's records are filed only there
+      (`home_for()`).
+
+    NEVER THE ADMIN PANEL: it runs at the organisation only (the database
+    refuses the row). CASCADE with the territory: deleting a territory takes
+    its switches with it (its people and records have moved first).
+    """
+
+    territory = models.ForeignKey(Territory, on_delete=models.CASCADE, related_name="apps")
+    app = models.ForeignKey(
+        "permissions.App",
+        to_field="code",
+        db_column="app",
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["territory", "app"], name="territory_app_unique"),
+            models.CheckConstraint(
+                condition=~models.Q(app="admin"), name="territory_app_never_admin"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.app_id} at {self.territory_id}"
+
+
 class Position(MP_Node, BaseModel):
     """
     One position on an app's REPORTING CHART (C72's WHOSE; C77; the owner's

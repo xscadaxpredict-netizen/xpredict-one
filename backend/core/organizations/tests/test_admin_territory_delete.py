@@ -25,8 +25,8 @@ from core.organizations.models import (
     ActivationCode,
     Membership,
     MembershipAppAccess,
-    MembershipAppTerritory,
     Territory,
+    TerritoryApp,
     TerritoryKind,
 )
 from core.organizations.services import add_territory, grant_app_access, sign_up
@@ -227,32 +227,37 @@ class TestRefusedBeforeAnythingMoves:
         assert response.status_code == 409
         assert response.json()["code"] == "transfer_to_itself"
 
-    def test_somebody_who_cannot_move_to_the_target_stops_it(self, client):
+    def test_a_target_that_does_not_run_its_records_app_stops_it(self, client):
+        """
+        T3 (replacing "a territory's people hold DMS only"): its records go to
+        the target in their app, so the app must run there -- checked before
+        anything moves.
+        """
         result = found()
         north = box(result, "North")
         south = box(result, "South")
+        TerritoryApp.objects.filter(territory=south).delete()  # South runs nothing
         enquiry = enquiries_at(north)[0]
-        # Holding the Admin panel AND placed at North: only data made before the
-        # DMS-only rule can look like this (Nishanth, locally) -- the services
-        # refuse it now, so the North placement is written straight in.
-        person = member(result, email="both@acme.test", places=[root(result)])
-        grant_app_access(
-            membership=person,
-            app=AppCode.ADMIN,
-            role=Role.objects.get(code="admin.org_admin"),
-            territories=[root(result, AppCode.ADMIN)],
-        )
-        MembershipAppTerritory.objects.create(
-            app_access=MembershipAppAccess.objects.get(membership=person, app_id=AppCode.DMS),
-            territory=north,
-        )
 
         response = delete(client, result, north, transfer_to=south)
 
         assert response.status_code == 409
-        assert response.json()["code"] == "other_apps_held"
+        assert response.json()["code"] == "app_not_running_here"
         assert territory_of(enquiry) == north.pk
         assert Territory.objects.filter(pk=north.pk).exists()
+
+    def test_a_target_that_does_not_run_its_people_s_app_stops_it(self, client):
+        result = found()
+        east = box(result, "East")
+        south = box(result, "South")
+        TerritoryApp.objects.filter(territory=south).delete()
+        person = member(result, email="ravi@acme.test", places=[east])
+
+        response = delete(client, result, east, transfer_to=south)
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "app_not_running_here"
+        assert places_of(person) == ["East"]
 
     def test_another_organisation_s_territory_is_not_found(self, client):
         ours = found()

@@ -34,6 +34,7 @@ from core.organizations.services import (
     grant_app_access,
     reopen_territory,
     sign_up,
+    switch_on_app,
     update_territory,
 )
 from core.permissions.models import AppCode, Permission, Role, RolePermission
@@ -177,6 +178,7 @@ class TestTheTree:
             "state",
             "postal_code",
             "people_count",
+            "apps",
         }
 
     def test_tree_order_each_box_after_its_parent(self, client):
@@ -209,9 +211,11 @@ class TestTheTree:
         # Placed AT a box, not under it: the screen adds the subtree up itself.
         assert counts["North"] == 0
 
-    def test_the_root_counts_and_lists_dms_people_only(self, client):
-        # One tree since T2 (2026-12-12): the root also holds the Admin panel's
-        # organisation-wide people, who are not DMS's People (until T3).
+    def test_the_root_counts_every_app_s_people_and_lists_one_app_s(self, client):
+        """
+        T3: the count is everybody placed at the box, in any app, once each; the
+        People tab lists one app's -- the Admin panel's people under its own.
+        """
         result = found()
         before = {row["kind"]: row["people_count"] for row in tree(client, result)}
         admin = member(
@@ -225,9 +229,25 @@ class TestTheTree:
         body = tree(client, result)
 
         assert [row["kind"] for row in body] == ["organisation"]
-        assert body[0]["people_count"] == before["organisation"]
-        listed = territory_people(result.organization, root(result))
-        assert admin.pk not in {person.id for person in listed}
+        assert body[0]["people_count"] == before["organisation"] + 1
+        in_dms = territory_people(result.organization, root(result), AppCode.DMS)
+        in_admin = territory_people(result.organization, root(result), AppCode.ADMIN)
+        assert admin.pk not in {person.id for person in in_dms}
+        assert admin.pk in {person.id for person in in_admin}
+
+    def test_each_box_says_the_apps_that_run_there(self, client, territories_run_nothing):
+        """T3: the organisation runs what it subscribes to; a box what is switched on."""
+        result = found()
+        north = box(result, "North")
+        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        switch_on_app(territory=north, app=AppCode.DMS)
+
+        apps = {row["name"]: [a["code"] for a in row["apps"]] for row in tree(client, result)}
+
+        assert apps["Acme Water"] == ["dms"]
+        assert apps["North"] == ["dms"]
+        assert apps["Delhi Motors"] == []
+        assert delhi.pk
 
     def test_never_another_organisation_s_territories(self, client):
         ours = found()

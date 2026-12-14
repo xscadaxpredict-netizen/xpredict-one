@@ -246,17 +246,59 @@ class PendingPersonCannotBePlacedError(ConflictError):
     message = "They have not joined yet. Assign them to a territory once they have."
 
 
-class OtherAppsHeldError(ConflictError):
-    """
-    A TERRITORY'S PEOPLE HOLD DMS ONLY (the owner, 2026-11-24): somebody who
-    also holds another app (the Admin panel, CRM) cannot be assigned or moved
-    into any territory but the organisation. REFUSED AND SAID WHY -- the owner
-    chose it over offering to remove the apps -- naming them, so the admin
-    knows what to remove before placing the person.
-    """
+# ---------------------------------------------------------------------------
+# APPS PER TERRITORY (T3, the owner 2026-12-12). Each refusal NAMES what is in
+# the way -- the territories, the app, the counts -- so the admin knows what to
+# change first (as Delete territory's refusals do). These replace the old
+# "a territory's people hold DMS only" rule (`OtherAppsHeldError`).
+# ---------------------------------------------------------------------------
 
-    code = "other_apps_held"
-    message = "People placed at a territory hold DMS only. Remove their other apps first."
+
+class AppNotRunningHereError(ConflictError):
+    """Somebody placed, or a record filed, at a territory where that app is not switched on."""
+
+    code = "app_not_running_here"
+    message = "That app does not run at this territory. Switch it on there first."
+
+
+class AppAlreadyRunsHereError(ConflictError):
+    code = "app_already_runs_here"
+    message = "That app already runs at this territory."
+
+
+class AppNotRunByParentError(ConflictError):
+    """A territory's apps are always among its parent's: a branch runs only what its dealer runs."""
+
+    code = "app_not_run_by_parent"
+    message = "A territory can only run apps its parent territory runs."
+
+
+class AppRunsBelowError(ConflictError):
+    """Switching an app off at a parent while a territory below still runs it."""
+
+    code = "app_runs_below"
+    message = "A territory below this one still runs that app. Switch it off there first."
+
+
+class AppInUseHereError(ConflictError):
+    """Switching an app off while people are placed there in it, or its records are filed there."""
+
+    code = "app_in_use_here"
+    message = "People or records are still here in that app. Move them first."
+
+
+class MoveLosesAppError(ConflictError):
+    """A move under a parent that does not run one of the territory's apps."""
+
+    code = "parent_lacks_app"
+    message = "The new parent territory does not run every app this territory runs."
+
+
+class AppRunsAtTerritoriesError(ConflictError):
+    """Unsubscribing from an app while any territory still runs it."""
+
+    code = "app_runs_at_territories"
+    message = "Territories still run this app. Switch it off there first."
 
 
 class TerritoryHasChildrenError(ConflictError):

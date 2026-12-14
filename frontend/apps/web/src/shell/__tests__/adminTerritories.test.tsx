@@ -126,6 +126,7 @@ function box(overrides: Partial<DmsTerritory>): DmsTerritory {
     state: "",
     postal_code: "",
     people_count: 0,
+    apps: [{ code: "dms", name: "DMS" }],
     ...overrides,
   };
 }
