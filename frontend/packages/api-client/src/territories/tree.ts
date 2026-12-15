@@ -91,3 +91,48 @@ export function territoryLabel(node: TreeNode): string {
   const closed = node.territory.status === "disabled" ? ", closed" : "";
   return `${node.territory.name} (${KIND_LABEL[node.territory.kind]}${closed})`;
 }
+
+/**
+ * One row of a "Can see records of" picker (T4b): a territory in tree order,
+ * indented by `depth`.
+ */
+export interface SightRow {
+  id: string;
+  label: string;
+  depth: number;
+  /** One of their places: always seen, ticked and not changeable. */
+  locked: boolean;
+  /** Why it cannot be ticked ("doesn't run DMS"), or null. */
+  blocked: string | null;
+  /** The rows under it that may be ticked -- the "and everything under it" shortcut. */
+  below: string[];
+}
+
+/**
+ * The picker's rows for one app (T4b): every territory of the tree, their
+ * places locked, and greyed where the app does not run (a tick is only ever
+ * where it runs). The shortcut ticks only what exists NOW.
+ */
+export function sightRows(
+  tree: Tree,
+  app: { code: string; name: string },
+  locked: string[],
+): SightRow[] {
+  const lockedIds = new Set(locked);
+  const runs = (node: TreeNode) => node.territory.apps.some((a) => a.code === app.code);
+  const tickable = (node: TreeNode) => runs(node) && !lockedIds.has(node.territory.id);
+  const under = (node: TreeNode): string[] =>
+    node.children.flatMap((child) => [
+      ...(tickable(child) ? [child.territory.id] : []),
+      ...under(child),
+    ]);
+
+  return [...tree.byId.values()].map((node) => ({
+    id: node.territory.id,
+    label: territoryLabel(node),
+    depth: ancestorsOf(node).length,
+    locked: lockedIds.has(node.territory.id),
+    blocked: runs(node) ? null : `doesn't run ${app.name}`,
+    below: under(node),
+  }));
+}

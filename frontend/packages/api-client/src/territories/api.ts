@@ -217,6 +217,10 @@ export interface TerritoryPerson {
   /** Where else they work in that app, by name. */
   other_places: string[];
   access_status: "active" | "disabled";
+  /** The territories ticked for them in that app (T4), beside their places. */
+  can_see: { id: string; name: string }[];
+  /** Every place they work at in that app, with ids: the picker locks them. */
+  places: { id: string; name: string }[];
 }
 
 function peopleUrl(orgSlug: string, territoryId: string, rest = ""): string {
@@ -243,17 +247,37 @@ export async function fetchTerritoryCandidates(
   return request<TerritoryPerson[]>(`${peopleUrl(orgSlug, territoryId, "candidates/")}?app=${app}`);
 }
 
-/** Assign users: ADD this territory to where each works in `app`. Answers with the list. */
+/**
+ * Assign users: ADD this territory to where each works in `app`, and ADD
+ * `canSee` to what each may see beside it (T4). Answers with the list.
+ */
 export async function assignPeople(
   orgSlug: string,
   territoryId: string,
   app: string,
   users: string[],
+  canSee: string[] = [],
 ): Promise<TerritoryPerson[]> {
   return request<TerritoryPerson[]>(peopleUrl(orgSlug, territoryId), {
     method: "POST",
-    body: JSON.stringify({ app, users }),
+    body: JSON.stringify({ app, users, can_see: canSee }),
   });
+}
+
+/**
+ * "Can see records of" (T4): EXACTLY these territories beside their places,
+ * in one app. Each must run the app; their own places are seen by rule.
+ */
+export async function setCanSee(
+  orgSlug: string,
+  personId: string,
+  app: string,
+  territories: string[],
+): Promise<{ can_see: { id: string; name: string }[] }> {
+  return request<{ can_see: { id: string; name: string }[] }>(
+    `/api/v1/orgs/${orgSlug}/admin/users/${personId}/apps/${app}/can-see/`,
+    { method: "PUT", body: JSON.stringify({ territories }) },
+  );
 }
 
 /** Remove: this territory comes off where they work in `app` (their last may go). */

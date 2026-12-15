@@ -10,6 +10,7 @@ import {
   fetchTerritoryPeople,
   movePerson,
   removePerson,
+  setCanSee,
   setTerritoryStatus,
   switchOffApp,
   switchOnApp,
@@ -125,8 +126,28 @@ export function useTerritoryPeople(territoryId: string, app: string) {
 /** Assign users: add this territory to where each works in `app`. */
 export function useAssignPeople() {
   return useOrgMutation({
-    mutationFn: (orgSlug, variables: { territoryId: string; app: string; users: string[] }) =>
-      assignPeople(orgSlug, variables.territoryId, variables.app, variables.users),
+    mutationFn: (
+      orgSlug,
+      variables: { territoryId: string; app: string; users: string[]; canSee?: string[] },
+    ) =>
+      assignPeople(
+        orgSlug,
+        variables.territoryId,
+        variables.app,
+        variables.users,
+        variables.canSee ?? [],
+      ),
+    invalidates: TERRITORIES_CHANGED,
+  });
+}
+
+/** "Can see records of" (T4): exactly these territories beside their places. */
+export function useSetCanSee() {
+  return useOrgMutation({
+    mutationFn: (
+      orgSlug,
+      variables: { personId: string; app: string; territories: string[] },
+    ) => setCanSee(orgSlug, variables.personId, variables.app, variables.territories),
     invalidates: TERRITORIES_CHANGED,
   });
 }

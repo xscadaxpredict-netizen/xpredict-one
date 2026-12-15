@@ -25,6 +25,8 @@ export interface AppUser {
   territories: string[];
   /** The same places with their ids, for Edit's Territory field (2026-11-24). */
   places: { id: string; name: string }[];
+  /** The territories ticked for them (T4): what they see in DMS beside their places. */
+  can_see: { id: string; name: string }[];
   status: AppUserStatus;
   /**
    * Their DMS access itself, which Deactivate / Activate switch: `disabled`
@@ -91,6 +93,8 @@ export interface DmsUserEdit {
   position: string;
   /** Exactly these territories (none allowed). Left out: their places stay. */
   territories?: string[];
+  /** "Can see records of" (T4): exactly these, beside their places. Left out: kept. */
+  can_see?: string[];
 }
 
 /** Edit: details and DMS role. Answers with their row. */

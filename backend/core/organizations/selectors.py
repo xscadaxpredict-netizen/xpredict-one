@@ -1144,6 +1144,8 @@ class TerritoryPersonData:
     """Their grant: `active`, or `disabled` after a Deactivate."""
     can_see: list[PlaceData] = field(default_factory=list)
     """The territories ticked for them in this app (T4), beside their places."""
+    places: list[PlaceData] = field(default_factory=list)
+    """Every place they work at in this app, with ids -- the picker locks them (T4b)."""
 
 
 def _ticks(grant: MembershipAppAccess) -> list[PlaceData]:
@@ -1173,6 +1175,10 @@ def _territory_person(grant: MembershipAppAccess, territory: Territory) -> Terri
         ),
         access_status=str(grant.status),
         can_see=_ticks(grant),
+        places=sorted(
+            (PlaceData(p.territory.pk, p.territory.display_name) for p in grant.territories.all()),
+            key=lambda place: place.name,
+        ),
     )
 
 

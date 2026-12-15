@@ -1,0 +1,96 @@
+/**
+ * "Edit what they can see" (T4b, the owner 2026-12-14): the territories whose
+ * records somebody sees in ONE app, beside their places -- exactly what is
+ * ticked, nothing under it unless ticked too. Their places are locked; where
+ * the app does not run is greyed. The People tab's row ⋮ opens it.
+ *
+ * THE SERVER DECIDES (C19): it refuses a territory where the app does not run,
+ * whatever the list shows.
+ */
+
+import { useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import {
+  asProblem,
+  sightRows,
+  useSetCanSee,
+  type TerritoryApp,
+  type TerritoryPerson,
+  type Tree,
+} from "@xpredict/api-client";
+import { TerritoryTickList } from "@xpredict/ui";
+
+import { Button } from "../../../components/Button";
+import { FormBanner } from "../../../components/FormBanner";
+import confirm from "../../components/RemoveUserDialog.module.css";
+import { personName } from "./PersonPlaceDialogs";
+
+interface CanSeeDialogProps {
+  app: TerritoryApp;
+  person: TerritoryPerson;
+  tree: Tree;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export function CanSeeDialog({ app, person, tree, open, onOpenChange }: CanSeeDialogProps) {
+  const name = personName(person);
+  const [ticked, setTicked] = useState(() => person.can_see.map((place) => place.id));
+  const [error, setError] = useState<string | null>(null);
+  const { mutateAsync: save, isPending } = useSetCanSee();
+  const rows = sightRows(
+    tree,
+    app,
+    person.places.map((place) => place.id),
+  );
+
+  async function onSave() {
+    setError(null);
+    try {
+      await save({ personId: person.id, app: app.code, territories: ticked });
+      onOpenChange(false);
+    } catch (failure) {
+      setError(asProblem(failure).detail);
+    }
+  }
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className={confirm.overlay} />
+        <Dialog.Content className={confirm.dialog}>
+          <Dialog.Title className={confirm.title}>What {name} can see</Dialog.Title>
+          <Dialog.Description className={confirm.description}>
+            The {app.name} records of these territories, beside where they work. A tick gives that
+            territory only — not what is under it, and not territories added later.
+          </Dialog.Description>
+
+          <TerritoryTickList
+            rows={rows}
+            value={ticked}
+            onChange={setTicked}
+            label={`${name} can see records of`}
+          />
+
+          {error && <FormBanner>{error}</FormBanner>}
+
+          <div className={confirm.actions}>
+            <Dialog.Close asChild>
+              <Button type="button" variant="secondary">
+                Cancel
+              </Button>
+            </Dialog.Close>
+            <Button
+              type="button"
+              isLoading={isPending}
+              disabled={isPending}
+              onClick={() => void onSave()}
+            >
+              {isPending ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

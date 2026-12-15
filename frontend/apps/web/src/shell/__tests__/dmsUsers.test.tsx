@@ -153,6 +153,7 @@ function person(overrides: Partial<AppUser>): AppUser {
     role: { code: "dms.manager", name: "Manager" },
     territories: [],
     places: [],
+    can_see: [],
     status: "active",
     access_status: "active",
     position: null,
@@ -341,6 +342,7 @@ describe("Add User", () => {
       role: { code: "dms.fleet_viewer", name: "Fleet viewer" },
       territories: [],
       places: [],
+      can_see: [],
       status: "pending",
       access_status: null,
       position: null,
@@ -619,6 +621,8 @@ describe("Edit", () => {
         position: "p-exec",
         // Where they work goes with the save, unchanged here.
         territories: ["t-guindy"],
+        // And what they can see beside it (T4b), unchanged: nothing ticked.
+        can_see: [],
       }),
     );
   });
@@ -643,6 +647,27 @@ describe("Edit", () => {
         "acme-motors",
         "nish",
         expect.objectContaining({ territories: ["t-delhi"] }),
+      ),
+    );
+  });
+
+  it("sends what they can see, their places locked (T4b)", async () => {
+    mockFetchPersonRoles.mockResolvedValue([
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+    ]);
+    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
+    const dialog = await openEdit();
+    const list = await within(dialog).findByRole("list", { name: "Can see records of" });
+
+    expect(within(list).getByRole("checkbox", { name: /Chennai — Guindy/ })).toBeDisabled();
+    fireEvent.click(within(list).getByRole("checkbox", { name: /^Delhi East/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(mockUpdateDmsUser).toHaveBeenCalledWith(
+        "acme-motors",
+        "nish",
+        expect.objectContaining({ can_see: ["t-delhi"] }),
       ),
     );
   });

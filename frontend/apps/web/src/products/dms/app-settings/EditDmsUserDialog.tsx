@@ -6,7 +6,8 @@
  * app roles -- a role says WHAT, the territory WHERE).
  *
  * TERRITORY (2026-11-24): where a joined person works, as chips; "Add a place"
- * picks from DMS's tree. None is allowed -- they then see no DMS records until
+ * picks from DMS's tree. CAN SEE RECORDS OF (T4b): the territories they see
+ * beside their places -- exactly what is ticked; their places locked. None is allowed -- they then see no DMS records until
  * assigned. Somebody pending has no place yet (C83): they are placed once they
  * have joined, so the field only says so.
  *
@@ -23,9 +24,12 @@ import {
   asProblem,
   buildTree,
   runsApp,
+  sightRows,
   territoryLabel,
   useTerritories,
 } from "@xpredict/api-client";
+
+import { TerritoryTickList } from "@xpredict/ui";
 
 import { Button } from "../../../shell/components/Button";
 import { FormBanner } from "../../../shell/components/FormBanner";
@@ -79,6 +83,8 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
   const { mutateAsync: update, isPending: saving } = useUpdateDmsUser();
   const { data: territories } = useTerritories();
   const [places, setPlaces] = useState(user.places);
+  // "Can see records of" (T4b): the ticks beside their places.
+  const [canSee, setCanSee] = useState(() => user.can_see.map((place) => place.id));
   const tree = buildTree(territories ?? []);
   const addable = [...tree.byId.values()].filter(
     (node) => !places.some((place) => place.id === node.territory.id),
@@ -110,7 +116,14 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
       await update({
         userId: user.id,
         // Where they work goes with the save -- for somebody who has joined.
-        body: isPending ? values : { ...values, territories: places.map((place) => place.id) },
+        body: isPending
+          ? values
+          : {
+              ...values,
+              territories: places.map((place) => place.id),
+              // A place is seen by rule: never sent as a tick.
+              can_see: canSee.filter((id) => !places.some((place) => place.id === id)),
+            },
       });
       onDone();
     } catch (error) {
@@ -273,12 +286,32 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
                   })}
                 </select>
                 <p className={pickerStyles.hint}>
-                  Where they work in DMS: they see the records there and below. With none, they see
-                  no records. Only territories where DMS runs.
+                  Where they work in DMS: they always see its records. With none, they see no
+                  records. Only territories where DMS runs.
                 </p>
               </>
             )}
           </div>
+
+          {!isPending && territories && (
+            <div className={pickerStyles.field}>
+              <span className={pickerStyles.label}>Can see records of</span>
+              <TerritoryTickList
+                rows={sightRows(
+                  tree,
+                  { code: "dms", name: "DMS" },
+                  places.map((place) => place.id),
+                )}
+                value={canSee}
+                onChange={setCanSee}
+                label="Can see records of"
+              />
+              <p className={pickerStyles.hint}>
+                Besides where they work. A tick gives that territory only — not what is under it,
+                and not territories added later.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className={styles.actions}>

@@ -5,7 +5,8 @@
  * app -- not under it -- with their role there, and where else they work in it.
  *
  *   + Assign users -- adds this territory to where the chosen people work
- *   each row's ⋮   -- Move to another territory, Remove from this one
+ *   each row's ⋮   -- Edit what they can see (T4b), Move to another territory,
+ *                     Remove from this one
  *
  * Placing people is the Admin panel's own act, `admin.territory.assign_people`
  * (Organisation admin holds it); greyed without it. The Admin panel's own
@@ -28,6 +29,7 @@ import { SearchIcon } from "lucide-react";
 import { useAccess } from "../../../access";
 import pickerStyles from "../../components/RolePicker.module.css";
 import { AssignPeopleDialog } from "./AssignPeopleDialog";
+import { CanSeeDialog } from "./CanSeeDialog";
 import { MovePersonDialog, personName, RemovePersonDialog } from "./PersonPlaceDialogs";
 import styles from "./TerritoryPeople.module.css";
 
@@ -180,6 +182,7 @@ function AppPeople({ node, tree, app }: { node: TreeNode; tree: Tree; app: Terri
         <AssignPeopleDialog
           territory={territory}
           app={app}
+          tree={tree}
           open
           onOpenChange={(open) => !open && setAssigning(false)}
         />
@@ -211,7 +214,7 @@ interface PersonRowProps {
 }
 
 function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps) {
-  const [opened, setOpened] = useState<"move" | "remove" | null>(null);
+  const [opened, setOpened] = useState<"see" | "move" | "remove" | null>(null);
   const { territory } = node;
   const name = personName(person);
 
@@ -225,6 +228,8 @@ function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps
         <span className={styles.sub}>
           {person.email}
           {person.other_places.length > 0 && ` · also at ${person.other_places.join(", ")}`}
+          {person.can_see.length > 0 &&
+            ` · sees ${person.can_see.map((place) => place.name).join(", ")}`}
         </span>
       </span>
       {person.access_status === "disabled" && (
@@ -234,6 +239,11 @@ function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps
       <RowMenu
         label={`More actions for ${name}`}
         items={[
+          {
+            label: "Edit what they can see",
+            disabled: !canPlace,
+            onSelect: () => setOpened("see"),
+          },
           {
             label: "Move to another territory",
             disabled: !canPlace,
@@ -249,6 +259,15 @@ function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps
         note={canPlace ? undefined : `${whyNot}.`}
       />
 
+      {opened === "see" && (
+        <CanSeeDialog
+          app={app}
+          person={person}
+          tree={tree}
+          open
+          onOpenChange={(open) => !open && setOpened(null)}
+        />
+      )}
       {opened === "move" && (
         <MovePersonDialog
           territory={territory}

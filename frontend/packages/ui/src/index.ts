@@ -41,3 +41,9 @@ export { default as formPageStyles } from "./FormPage.module.css";
 export { RolePermissionGrid, rolePermissionCount } from "./RolePermissionGrid";
 export type { RoleGridAction, RoleGridModule, RoleGridRow } from "./RolePermissionGrid";
 export { RolePermissionsList } from "./RolePermissionsList";
+// "CAN SEE RECORDS OF" (T4b): the territories somebody sees beside their
+// places. Two callers on arrival -- the Admin panel's People tab and DMS
+// settings -> Users -> Edit.
+export { TerritoryTickList } from "./TerritoryTickList";
+export type { TerritoryTickListProps, TerritoryTickRow } from "./TerritoryTickList";
+

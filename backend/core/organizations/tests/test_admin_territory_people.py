@@ -243,8 +243,9 @@ class TestPeopleTab:
             "role",
             "other_places",
             "access_status",
-            # What they see beside their places (T4).
+            # What they see beside their places (T4), and every place with ids (T4b).
             "can_see",
+            "places",
         }
 
     def test_assign_adds_the_place_and_keeps_the_others_and_the_role(self, client):

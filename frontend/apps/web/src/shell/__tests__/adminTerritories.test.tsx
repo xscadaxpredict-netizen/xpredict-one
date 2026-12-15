@@ -21,6 +21,7 @@ import {
   fetchTerritoryPeople,
   movePerson,
   removePerson,
+  setCanSee,
   setTerritoryStatus,
   switchOffApp,
   switchOnApp,
@@ -53,6 +54,7 @@ vi.mock("../../../../../packages/api-client/src/territories/api", async (importO
   assignPeople: vi.fn(),
   removePerson: vi.fn(),
   movePerson: vi.fn(),
+  setCanSee: vi.fn(),
   fetchDeletePreview: vi.fn(),
   deleteTerritory: vi.fn(),
   // Assign users lists the app's holders not placed here yet.
@@ -80,6 +82,7 @@ const mockFetchPeople = vi.mocked(fetchTerritoryPeople);
 const mockAssignPeople = vi.mocked(assignPeople);
 const mockRemovePerson = vi.mocked(removePerson);
 const mockMovePerson = vi.mocked(movePerson);
+const mockSetCanSee = vi.mocked(setCanSee);
 const mockFetchCandidates = vi.mocked(fetchTerritoryCandidates);
 const mockSwitchOn = vi.mocked(switchOnApp);
 const mockSwitchOff = vi.mocked(switchOffApp);
@@ -618,6 +621,8 @@ function personAt(overrides: Partial<TerritoryPerson>): TerritoryPerson {
     role: { code: "dms.manager", name: "Manager" },
     other_places: [],
     access_status: "active",
+    can_see: [],
+    places: [],
     ...overrides,
   };
 }
@@ -742,14 +747,64 @@ describe("a territory's People tab", () => {
 
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Arjun Kumar/ }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Meera Iyer/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+
+    // Step 2 (T4b): what they can see -- Delhi, their new place, locked.
+    const list = within(dialog).getByRole("list", { name: "Can see records of" });
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeDisabled();
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeChecked();
+    fireEvent.click(within(list).getByRole("checkbox", { name: /^Noida/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign (2)" }));
 
     await waitFor(() =>
-      expect(mockAssignPeople).toHaveBeenCalledWith("acme-motors", "delhi", "dms", [
-        "arjun",
-        "meera",
-      ]),
+      expect(mockAssignPeople).toHaveBeenCalledWith(
+        "acme-motors",
+        "delhi",
+        "dms",
+        ["arjun", "meera"],
+        ["noida"],
+      ),
     );
+  });
+
+  it("edits what somebody can see: their places locked, nothing under a tick", async () => {
+    mockFetchTerritories.mockResolvedValue(treeWith("south", []));
+    mockSetCanSee.mockResolvedValue({ can_see: [] });
+    mockFetchPeople.mockResolvedValue([
+      personAt({
+        id: "priya",
+        first_name: "Priya",
+        last_name: "Mehta",
+        email: "priya@acme.test",
+        places: [{ id: "delhi", name: "Delhi Motors" }],
+        can_see: [{ id: "noida", name: "Noida" }],
+      }),
+    ]);
+    const { panel } = await openTab("delhi", "Delhi Motors", /People/);
+    // The row says what they see beside their places.
+    expect(await within(panel).findByText(/sees Noida/)).toBeInTheDocument();
+
+    await rowAction("Priya Mehta", "Edit what they can see");
+    const dialog = await screen.findByRole("dialog", { name: "What Priya Mehta can see" });
+    const list = within(dialog).getByRole("list", { name: "Priya Mehta can see records of" });
+
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeDisabled();
+    expect(within(list).getByRole("checkbox", { name: /^Noida/ })).toBeChecked();
+    expect(within(list).getByRole("checkbox", { name: /^South/ })).toBeDisabled();
+    expect(within(list).getByText("— doesn't run DMS")).toBeInTheDocument();
+
+    // "and everything under it" ticks North's dealers that exist now -- not
+    // Delhi (their place) -- and North itself.
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Tick North (Region) and everything under it" }),
+    );
+    fireEvent.click(within(list).getByRole("checkbox", { name: /^Noida/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(mockSetCanSee).toHaveBeenCalled());
+    const [, person, app, territories] = mockSetCanSee.mock.calls[0]!;
+    expect([person, app]).toEqual(["priya", "dms"]);
+    expect([...territories].sort()).toEqual(["jaipur", "north"]);
   });
 
   it("is greyed without the Admin panel's assign_people", async () => {

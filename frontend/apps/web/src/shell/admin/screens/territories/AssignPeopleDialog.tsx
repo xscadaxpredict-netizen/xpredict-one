@@ -5,6 +5,10 @@
  * only adds (moving is the People tab's Move, or DMS Users -> Edit). One
  * request, all or nothing.
  *
+ * TWO STEPS (T4b): who, then what they can see -- "Can see records of", this
+ * territory locked (their new place), extra ticks ADDED to what each already
+ * sees (never replacing it). Skipping the second step adds nothing.
+ *
  * The list is the server's (`people/candidates/?app=`): everybody who has
  * joined and holds the app, not placed here yet -- never the owner (everywhere
  * by rule), never somebody pending (placed once they join). NONE OF THIS IS
@@ -15,12 +19,15 @@ import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   asProblem,
+  sightRows,
   useAssignPeople,
   useTerritoryCandidates,
   type Territory,
   type TerritoryApp,
   type TerritoryPerson,
+  type Tree,
 } from "@xpredict/api-client";
+import { TerritoryTickList } from "@xpredict/ui";
 import { SearchIcon, XIcon } from "lucide-react";
 
 import { Button } from "../../../components/Button";
@@ -43,11 +50,19 @@ interface AssignPeopleDialogProps {
   territory: Territory;
   /** The app they are placed in. */
   app: TerritoryApp;
+  /** The whole tree, for "Can see records of". */
+  tree: Tree;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-export function AssignPeopleDialog({ territory, app, open, onOpenChange }: AssignPeopleDialogProps) {
+export function AssignPeopleDialog({
+  territory,
+  app,
+  tree,
+  open,
+  onOpenChange,
+}: AssignPeopleDialogProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -55,7 +70,12 @@ export function AssignPeopleDialog({ territory, app, open, onOpenChange }: Assig
         <Dialog.Content className={dialog.dialog} aria-describedby={undefined}>
           {/* Remounted on each open, so nobody ticked last time lingers. */}
           {open && (
-            <AssignPeople territory={territory} app={app} onDone={() => onOpenChange(false)} />
+            <AssignPeople
+              territory={territory}
+              app={app}
+              tree={tree}
+              onDone={() => onOpenChange(false)}
+            />
           )}
         </Dialog.Content>
       </Dialog.Portal>
@@ -66,12 +86,16 @@ export function AssignPeopleDialog({ territory, app, open, onOpenChange }: Assig
 function AssignPeople({
   territory,
   app,
+  tree,
   onDone,
 }: {
   territory: Territory;
   app: TerritoryApp;
+  tree: Tree;
   onDone: () => void;
 }) {
+  const [step, setStep] = useState<"people" | "sight">("people");
+  const [canSee, setCanSee] = useState<string[]>([]);
   const { data: candidates = [], isPending: loading } = useTerritoryCandidates(
     territory.id,
     app.code,
@@ -99,7 +123,7 @@ function AssignPeople({
   async function onAssign() {
     setError(null);
     try {
-      await assign({ territoryId: territory.id, app: app.code, users: chosen });
+      await assign({ territoryId: territory.id, app: app.code, users: chosen, canSee });
       onDone();
     } catch (failure) {
       setError(asProblem(failure).detail);
@@ -125,7 +149,21 @@ function AssignPeople({
       <div className={dialog.body}>
         {error && <FormBanner>{error}</FormBanner>}
 
-        {loading ? (
+        {step === "sight" ? (
+          <>
+            <p className={styles.hint}>
+              Can see records of: {territory.name} is where they will work, so it is always seen.
+              Tick any other territory whose {app.name} records they should see — that territory
+              only, not what is under it. Added to what each of them already sees.
+            </p>
+            <TerritoryTickList
+              rows={sightRows(tree, app, [territory.id])}
+              value={canSee}
+              onChange={setCanSee}
+              label="Can see records of"
+            />
+          </>
+        ) : loading ? (
           <p className={styles.hint} role="status">
             Loading {app.name} users…
           </p>
@@ -196,14 +234,25 @@ function AssignPeople({
             Cancel
           </Button>
         </Dialog.Close>
-        <Button
-          type="button"
-          isLoading={saving}
-          disabled={count === 0 || saving}
-          onClick={() => void onAssign()}
-        >
-          {saving ? "Assigning…" : count === 0 ? "Assign" : `Assign (${String(count)})`}
-        </Button>
+        {step === "people" ? (
+          <Button type="button" disabled={count === 0} onClick={() => setStep("sight")}>
+            Next
+          </Button>
+        ) : (
+          <>
+            <Button type="button" variant="secondary" onClick={() => setStep("people")}>
+              Back
+            </Button>
+            <Button
+              type="button"
+              isLoading={saving}
+              disabled={saving}
+              onClick={() => void onAssign()}
+            >
+              {saving ? "Assigning…" : `Assign (${String(count)})`}
+            </Button>
+          </>
+        )}
       </div>
     </>
   );

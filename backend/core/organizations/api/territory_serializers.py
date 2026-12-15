@@ -209,6 +209,8 @@ class TerritoryPersonSerializer(serializers.Serializer):
     access_status = serializers.CharField(read_only=True)
     # The territories ticked for them in this app (T4), beside their places.
     can_see = PlaceRowSerializer(many=True, read_only=True)
+    # Every place they work at in this app, with ids: the picker locks them (T4b).
+    places = PlaceRowSerializer(many=True, read_only=True)
 
 
 class AppChoiceSerializer(serializers.Serializer):
