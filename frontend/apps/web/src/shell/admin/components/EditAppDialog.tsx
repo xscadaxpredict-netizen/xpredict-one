@@ -3,9 +3,9 @@
  * role a person holds in ONE app -- and, for DMS, their POSITION (step 5,
  * 2026-11-27; required).
  *
- * ONLY ROLES THAT FIT WHERE THEY SIT: an organisation-wide person is offered
- * organisation-level roles, somebody at a dealership the dealership roles
- * (C27). Their place does not change here. The server checks the same rule.
+ * THE ROLES OFFERED: every role of a territory app (DMS -- a role says what,
+ * the territory where); for other apps the organisation-level ones. Their
+ * place does not change here. The server checks the same rule.
  *
  * Laid out like Assign applications' second step, so the two read as one
  * thing: the app's badge and name, the role, and "Create a new role" greyed.
@@ -67,7 +67,7 @@ function EditApp({
 
   const app = findApp(grant.app);
   const appName = app?.name ?? grant.app;
-  // At a dealership only inside DMS, the one app with dealerships (C27).
+  // Only the hint's wording: where they work in DMS (roles are not filtered by it).
   const atDealership = grant.app === "dms" && user.unit_id !== null;
   const options = rolesFor(roles, grant.app, atDealership);
 

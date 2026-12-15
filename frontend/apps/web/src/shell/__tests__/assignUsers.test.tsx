@@ -167,12 +167,12 @@ describe("choosing people", () => {
     expect(kiran).toHaveTextContent("Pending");
   });
 
-  it("greys out somebody at a dealership for an organisation-wide app, saying why (C27)", async () => {
+  it("offers somebody who works at a territory any other app (C27 retired, T3)", async () => {
     const dialog = await openFromRow("CRM");
 
     const deepa = (await within(dialog).findByText("Deepa Nair")).closest("label");
-    expect(deepa).toHaveTextContent("Works at Chennai — Guindy");
-    expect(within(deepa as HTMLElement).getByRole("checkbox")).toBeDisabled();
+    expect(deepa).not.toHaveTextContent("Works at");
+    expect(within(deepa as HTMLElement).getByRole("checkbox")).toBeEnabled();
   });
 
   it("needs somebody chosen before Next", async () => {

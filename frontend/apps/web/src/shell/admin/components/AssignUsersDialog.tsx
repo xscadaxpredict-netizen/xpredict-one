@@ -8,8 +8,10 @@
  *
  *   1. PEOPLE -- everyone who does not hold this app yet, searchable, with a
  *      checkbox. Pending people too, tagged. Not the owner, who holds every
- *      app by rule. Somebody at a dealership cannot hold an organisation-wide
- *      app (C27), so for anything but DMS they are shown greyed, with why.
+ *      app by rule. WHERE THEY WORK IN OTHER APPS DOES NOT MATTER (T3, the
+ *      owner 2026-12-15): "a territory's people hold DMS only" (C27) is
+ *      retired, and the server gives them this app placed at the organisation
+ *      (DMS: placed nowhere until a territory's People tab places them).
  *   2. ROLE -- one role for all of them (any DMS role; for other apps an
  *      organisation-level one), then
  *      "Assign N users". One request, all or nothing.
@@ -26,7 +28,6 @@ import { Button } from "../../components/Button";
 import { FormBanner } from "../../components/FormBanner";
 import type { Application } from "../api/applications";
 import { rolesFor } from "../api/roles";
-import type { OrgUser } from "../api/users";
 import { useRoles } from "../hooks/useRoles";
 import { useAssignUsersToApp, useUsers } from "../hooks/useUsers";
 import { hasChart, PositionPicker } from "./PositionPicker";
@@ -54,15 +55,6 @@ export function AssignUsersDialog({ app, open, onOpenChange }: AssignUsersDialog
       </Dialog.Portal>
     </Dialog.Root>
   );
-}
-
-/** Why somebody cannot be picked for this app, or null if they can. */
-function whyNot(person: OrgUser, appCode: string): string | null {
-  // C27: a dealership's person holds DMS there and nothing organisation-wide.
-  if (appCode !== "dms" && person.unit_id !== null) {
-    return `Works at ${person.unit_name ?? "a dealership"}`;
-  }
-  return null;
 }
 
 function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) {
@@ -130,7 +122,6 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
 
             <ul className={styles.list} aria-label={`People who can be given ${app.name}`}>
               {shown.map((person) => {
-                const reason = whyNot(person, app.code);
                 const ticked = chosen.includes(person.id);
                 return (
                   <li
@@ -138,14 +129,10 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
                     className={styles.row}
                     data-chosen={ticked ? "" : undefined}
                   >
-                    <label
-                      className={styles.rowLabel}
-                      aria-disabled={reason ? "true" : undefined}
-                    >
+                    <label className={styles.rowLabel}>
                       <input
                         type="checkbox"
                         checked={ticked}
-                        disabled={reason !== null}
                         onChange={() =>
                           setChosen((current) =>
                             ticked ? current.filter((id) => id !== person.id) : [...current, person.id],
@@ -162,7 +149,7 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
                             <span className={styles.tag}>Pending</span>
                           )}
                         </span>
-                        <span className={styles.rowSub}>{reason ?? person.email}</span>
+                        <span className={styles.rowSub}>{person.email}</span>
                       </span>
                     </label>
                   </li>
