@@ -41,6 +41,7 @@ from core.organizations.exceptions import (
     AdminNotJoinedError,
     AlreadyAnAdminError,
     AlreadyInTerritoryError,
+    AlreadyPlacedError,
     AppAlreadyHeldError,
     AppAlreadyRunsHereError,
     AppInUseHereError,
@@ -60,6 +61,8 @@ from core.organizations.exceptions import (
     MoveLosesAppError,
     NotAnAdminError,
     NotAnInvitationError,
+    NotUnderTheirTerritoryError,
+    OneTerritoryOnlyError,
     OrganizationNameUnusableError,
     OwnAdminRoleError,
     OwnerHoldsEveryAppError,
@@ -553,6 +556,10 @@ def move_territory(*, territory: Territory, parent_id: uuid.UUID | None) -> Terr
     IDS DO NOT CHANGE, ONLY PATHS. Every tenant record and every membership
     points at a territory by id, so moving a dealership into a region moves
     nothing else.
+
+    A TICK FOLLOWS THE RULE, NOT THE BOX (the owner, 2026-12-15): "Can see
+    records of" is only ever under somebody's own territory, so a box moved out
+    from under their place is no longer seen by them -- its tick goes.
     """
     _assert_not_the_root(territory)
     parent = _resolve_parent(territory.organization, parent_id)
@@ -579,7 +586,32 @@ def move_territory(*, territory: Territory, parent_id: uuid.UUID | None) -> Terr
     except InvalidMoveToDescendant:
         raise TerritoryMoveIntoItselfError from None
 
-    return Territory.objects.get(pk=territory.pk)
+    moved = Territory.objects.get(pk=territory.pk)
+    drop_ticks_outside_their_territory(
+        Territory.objects.of(moved.organization).filter(path__startswith=moved.path)
+    )
+    return moved
+
+
+def drop_ticks_outside_their_territory(territories) -> int:
+    """
+    Delete every "Can see records of" tick on these territories that is not
+    UNDER its holder's own territory in that app (the owner, 2026-12-15) --
+    beside it, above it, or held by somebody placed nowhere. Answers how many
+    went. `organizations/0037` ran the same rule once over every tick.
+    """
+    stale = [
+        view.pk
+        for view in MembershipAppViewTerritory.objects.filter(territory__in=territories)
+        .select_related("territory")
+        .prefetch_related("app_access__territories__territory")
+        if not any(
+            view.territory.path.startswith(place.territory.path)
+            for place in view.app_access.territories.all()
+        )
+    ]
+    MembershipAppViewTerritory.objects.filter(pk__in=stale).delete()
+    return len(stale)
 
 
 # ---------------------------------------------------------------------------
@@ -1046,16 +1078,17 @@ def delete_territory(
     *, actor: Membership, territory: Territory, transfer_to_id: uuid.UUID
 ) -> None:
     """
-    Its people move to the target (keeping their other places and their
-    role), then the box is deleted. The view has already transferred its DMS
-    records; every rule is checked again here, inside the transaction.
+    Its people go to the target (keeping their role), then the box is
+    deleted. The view has already transferred its DMS records; every rule is
+    checked again here, inside the transaction.
+
+    The target becomes their one territory, and like any change of place it
+    drops everything ticked for them (the owner, 2026-12-15) -- the only time
+    the system itself moves somebody, because their territory is going away.
     """
     target = check_territory_deletion(territory=territory, transfer_to_id=transfer_to_id)
     for grant in list(_people_at(territory)):
-        places = [p for p in _current_places(grant) if p.pk != territory.pk]
-        if not any(p.pk == target.pk for p in places):
-            places.append(target)
-        _write_places(actor, grant.membership, grant, places)
+        _write_places(actor, grant.membership, grant, [target])
     # Through the tree manager's queryset, which keeps the parent's
     # `numchild` right.
     Territory.objects.filter(pk=territory.pk).delete()
@@ -1328,9 +1361,18 @@ def grant_app_access(
     REPLACES, NEVER MERGES. Calling it again for the same app sets the role and
     the territories to exactly what is passed; a territory left out is a
     territory removed. Merging would mean a placement could only ever grow.
+
+    ONE TERRITORY AT MOST, AND A NEW PLACE DROPS EVERY TICK (the owner,
+    2026-12-15). Nobody is placed at two territories in one app; when their
+    place changes -- removed, assigned, or carried along by Delete territory --
+    everything ticked under "Can see records of" goes with it, and is ticked
+    afresh under the new place.
     """
     if role.app_id != app:
         raise RoleNotInAppError
+    territories = list({t.pk: t for t in territories}.values())
+    if len(territories) > 1:
+        raise OneTerritoryOnlyError
     app_uses_territories = App.objects.filter(code=app, unit_aware=True).exists()
     # NO TERRITORY UNTIL ONE IS ASSIGNED (the owner, 2026-11-24): a DMS grant
     # may hold none, and its holder then sees no DMS records
@@ -1383,8 +1425,12 @@ def grant_app_access(
         defaults={"role": role, "updated_by_user_id": actor_id},
         create_defaults={"role": role, "created_by_user_id": actor_id},
     )
+    before = set(grant.territories.values_list("territory_id", flat=True))
+    if before != {t.pk for t in territories}:
+        # Their place changed: every tick goes (the owner, 2026-12-15).
+        grant.view_territories.all().delete()
     grant.territories.all().delete()
-    for territory in {t.pk: t for t in territories}.values():
+    for territory in territories:
         MembershipAppTerritory.objects.create(
             app_access=grant, territory=territory, created_by_user_id=actor_id
         )
@@ -2200,13 +2246,15 @@ def unassign_app(
 
 # ---------------------------------------------------------------------------
 # WHERE SOMEBODY WORKS IN A TERRITORY APP (the owner, 2026-11-24): a
-# territory's People tab (Assign users, Remove, Move) and DMS Users -> Edit.
+# territory's People tab -- Assign users and Remove from territory, the ONLY
+# two doors since 2026-12-15 (no Move, and DMS Users -> Edit no longer has a
+# Territory field). ONE TERRITORY AT MOST per app: to go elsewhere somebody is
+# removed, then assigned again.
 #
-# ONE WRITER, `set_app_places()` / `_write_places()`: the doors differ, the
-# rule cannot. Their role stays as it is -- only app roles, any role at any
-# territory -- and NO PLACE AT ALL is allowed: they then see no records until
-# somebody assigns one. Never the owner (everywhere by rule) nor somebody
-# pending (C83: an invitation sits nowhere).
+# ONE WRITER, `_write_places()`: their role stays as it is -- only app roles,
+# any role at any territory -- and NO PLACE AT ALL is allowed: they then see no
+# records until somebody assigns one. Never the owner (everywhere by rule) nor
+# somebody pending (C83: an invitation sits nowhere).
 # ---------------------------------------------------------------------------
 
 
@@ -2258,27 +2306,6 @@ def _write_places(
 
 
 @transaction.atomic
-def set_app_places(
-    *,
-    actor: Membership,
-    organization: Organization,
-    person_id: uuid.UUID,
-    app: str,
-    territory_ids: list[uuid.UUID],
-) -> Membership:
-    """
-    Where somebody works in one territory app: EXACTLY these places, none
-    allowed -- DMS Users -> Edit's Territory field. Every C27 rule still holds
-    (`grant_app_access()`): somebody holding an app without territories is
-    never placed at a dealership.
-    """
-    person, grant = _places_grant(actor, organization, person_id, app)
-    places = _territories_of(organization, territory_ids)
-    _write_places(actor, person, grant, places)
-    return person
-
-
-@transaction.atomic
 def assign_to_territory(
     *,
     actor: Membership,
@@ -2289,13 +2316,18 @@ def assign_to_territory(
     can_see: list[uuid.UUID] | None = None,
 ) -> None:
     """
-    A territory's Assign users: ADD this territory to where each person works.
-    Their role and their other places stay (the owner: "this will add the user
-    to this territory, that's all"). ALL OR NOTHING: one person who cannot be
-    placed (pending, already here, C27) assigns nobody.
+    A territory's Assign users: this territory becomes where each person works
+    in the app. Their role stays. ALL OR NOTHING: one person who cannot be
+    placed (pending, already here, already placed elsewhere) assigns nobody.
 
-    `can_see` (T4): territories each of them may ALSO see in the app, ADDED to
-    what is ticked for them already (never replacing it). Their new place is
+    ONE TERRITORY AT MOST (the owner, 2026-12-15): somebody already working at
+    another territory is refused, naming it -- remove them there first. There
+    is no Move. In an app that does not use territories (all but DMS) everybody
+    starts at the organisation, which means "not placed yet": assigning them
+    elsewhere replaces it.
+
+    `can_see` (T4): the territories under this one each of them may also see
+    (`_write_ticks()` refuses anything beside or above it). This territory is
     seen by rule; ticking it is harmless and not stored.
     """
     wanted = list(dict.fromkeys(person_ids))
@@ -2303,15 +2335,23 @@ def assign_to_territory(
         raise InvalidInputError(
             field_errors=[FieldError(field="users", code="required", detail="Choose somebody.")]
         )
+    uses_territories = App.objects.filter(code=app, unit_aware=True).exists()
     for person_id in wanted:
         person, grant = _places_grant(actor, organization, person_id, app)
         places = _current_places(grant)
         if any(place.pk == territory.pk for place in places):
             raise AlreadyInTerritoryError
-        _write_places(actor, person, grant, [*places, territory])
+        placed = [p for p in places if uses_territories or not p.is_root]
+        if placed:
+            raise AlreadyPlacedError(
+                f"{person.user.get_full_name() or person.user.email} works at "
+                f"{placed[0].display_name}. Remove them there first.",
+                person_id=str(person.pk),
+                territory_id=str(placed[0].pk),
+            )
+        _write_places(actor, person, grant, [territory])
         if can_see:
-            already = [view.territory_id for view in grant.view_territories.all()]
-            _write_ticks(actor, organization, grant, [*already, *can_see])
+            _write_ticks(actor, organization, grant, can_see)
 
 
 @transaction.atomic
@@ -2324,40 +2364,19 @@ def remove_from_territory(
     app: str,
 ) -> None:
     """
-    Take this territory away from where somebody works. Their last place may
-    go: they then see no records until one is assigned. 404 if they do not
-    work here.
+    Take this territory away from where somebody works: they are then placed
+    nowhere in the app and see no records until assigned again. Everything
+    ticked for them goes too (the owner, 2026-12-15; `grant_app_access()`).
+    In an app that does not use territories they go back to the organisation,
+    where everybody in it starts. 404 if they do not work here.
     """
     person, grant = _places_grant(actor, organization, person_id, app)
-    places = _current_places(grant)
-    if not any(place.pk == territory.pk for place in places):
-        raise not_found("User")
-    _write_places(actor, person, grant, [p for p in places if p.pk != territory.pk])
-
-
-@transaction.atomic
-def move_to_territory(
-    *,
-    actor: Membership,
-    organization: Organization,
-    territory: Territory,
-    person_id: uuid.UUID,
-    to_territory_id: uuid.UUID,
-    app: str,
-) -> None:
-    """
-    The People tab's Move: from THIS territory to another -- one place swapped
-    for another, their other places and their role untouched. 404 if they do
-    not work here; a destination they already work at simply stays.
-    """
-    person, grant = _places_grant(actor, organization, person_id, app)
-    [destination] = _territories_of(organization, [to_territory_id])
     places = _current_places(grant)
     if not any(place.pk == territory.pk for place in places):
         raise not_found("User")
     kept = [p for p in places if p.pk != territory.pk]
-    if not any(p.pk == destination.pk for p in kept):
-        kept.append(destination)
+    if not kept and not App.objects.filter(code=app, unit_aware=True).exists():
+        kept = [Territory.objects.root_for(organization)]
     _write_places(actor, person, grant, kept)
 
 
@@ -2375,10 +2394,27 @@ def _write_ticks(
     grant: MembershipAppAccess,
     territory_ids: list[uuid.UUID],
 ) -> None:
-    """Exactly these ticks on this grant -- each of this organisation, each running the app."""
+    """
+    Exactly these ticks on this grant -- each of this organisation, each
+    running the app, and each UNDER THEIR OWN TERRITORY (the owner,
+    2026-12-15): never beside it, never above it. Somebody placed nowhere has
+    nothing to tick; somebody at the organisation may tick anything.
+    """
     wanted = _territories_of(organization, list(territory_ids))
-    places = {place.territory_id for place in grant.territories.all()}
-    wanted = [t for t in wanted if t.pk not in places]
+    places = [p.territory for p in grant.territories.select_related("territory")]
+    wanted = [t for t in wanted if t.pk not in {p.pk for p in places}]
+    for territory in wanted:
+        if not any(territory.path.startswith(place.path) for place in places):
+            if not places:
+                raise NotUnderTheirTerritoryError(
+                    "Place them at a territory first, then choose what they can see.",
+                    territory_id=str(territory.pk),
+                )
+            raise NotUnderTheirTerritoryError(
+                f"{territory.display_name} is not under {places[0].display_name}. "
+                "They can only see territories under their own.",
+                territory_id=str(territory.pk),
+            )
     below = [t for t in wanted if _is_below_the_organisation(t)]
     running = set(
         TerritoryApp.objects.filter(
@@ -2414,9 +2450,10 @@ def set_can_see(
     territory_ids: list[uuid.UUID],
 ) -> Membership:
     """
-    "Can see records of": EXACTLY these territories, beside their places, in
+    "Can see records of": EXACTLY these territories, under their place, in
     one app. A tick gives that territory only. Refused, naming it, for a
-    territory where the app does not run; another organisation's is a 404; the
+    territory beside or above their own, or where the app does not run;
+    another organisation's is a 404; the
     Admin panel is never ticked (it has no territory records). Somebody pending
     has no grant to tick yet: they are given it once they have joined.
     """
@@ -2436,7 +2473,6 @@ def update_app_user(
     last_name: str,
     email: str,
     role: str,
-    territory_ids: list[uuid.UUID] | None = None,
     position: uuid.UUID | None = None,
     can_see: list[uuid.UUID] | None = None,
 ) -> Membership | Invitation:
@@ -2450,6 +2486,9 @@ def update_app_user(
     `change_app_role()` (the app tile's Edit -- the role must fit where they
     are placed). Never the owner, who holds every app by rule
     (`OwnerHoldsEveryAppError`); 404 for somebody not holding the app.
+
+    NOT WHERE THEY WORK (the owner, 2026-12-15): a person's territory is given
+    and taken on the territory's People tab only, so Edit cannot move anybody.
     """
     person = _person_for_app_action(actor, organization, person_id, app)
     if isinstance(person, Membership):
@@ -2475,20 +2514,6 @@ def update_app_user(
         role=role,
         position=position,
     )
-    # WHERE THEY WORK, when the form sends it (2026-11-24). Somebody pending
-    # has no place to change: an empty list is fine, a place is refused.
-    if territory_ids is not None:
-        if isinstance(person, Invitation):
-            if territory_ids:
-                raise PendingPersonCannotBePlacedError
-        else:
-            set_app_places(
-                actor=actor,
-                organization=organization,
-                person_id=person_id,
-                app=app,
-                territory_ids=territory_ids,
-            )
     # WHAT THEY CAN SEE (T4), when the form sends it -- exactly these ticks.
     if can_see is not None:
         if isinstance(person, Invitation):

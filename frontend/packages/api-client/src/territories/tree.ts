@@ -109,9 +109,11 @@ export interface SightRow {
 }
 
 /**
- * The picker's rows for one app (T4b): every territory of the tree, their
- * places locked, and greyed where the app does not run (a tick is only ever
- * where it runs). The shortcut ticks only what exists NOW.
+ * The picker's rows for one app: THEIR OWN TERRITORY AND WHAT IS UNDER IT,
+ * nothing else (the owner, 2026-12-15) -- never a territory beside theirs or
+ * above it. Their place is locked and first, indented from 0; greyed where the
+ * app does not run (a tick is only ever where it runs). Somebody placed nowhere
+ * gets no rows. The shortcut ticks only what exists NOW.
  */
 export function sightRows(
   tree: Tree,
@@ -126,13 +128,26 @@ export function sightRows(
       ...(tickable(child) ? [child.territory.id] : []),
       ...under(child),
     ]);
+  // The place this row sits under (or is), nearest first -- or none.
+  const placeAbove = (node: TreeNode): TreeNode | null => {
+    for (let up: TreeNode | null = node; up; up = up.parent) {
+      if (lockedIds.has(up.territory.id)) return up;
+    }
+    return null;
+  };
 
-  return [...tree.byId.values()].map((node) => ({
-    id: node.territory.id,
-    label: territoryLabel(node),
-    depth: ancestorsOf(node).length,
-    locked: lockedIds.has(node.territory.id),
-    blocked: runs(node) ? null : `doesn't run ${app.name}`,
-    below: under(node),
-  }));
+  return [...tree.byId.values()].flatMap((node) => {
+    const place = placeAbove(node);
+    if (!place) return [];
+    return [
+      {
+        id: node.territory.id,
+        label: territoryLabel(node),
+        depth: ancestorsOf(node).length - ancestorsOf(place).length,
+        locked: lockedIds.has(node.territory.id),
+        blocked: runs(node) ? null : `doesn't run ${app.name}`,
+        below: under(node),
+      },
+    ];
+  });
 }

@@ -280,7 +280,7 @@ export async function setCanSee(
   );
 }
 
-/** Remove: this territory comes off where they work in `app` (their last may go). */
+/** Remove: they work nowhere in `app` afterwards, and everything ticked for them goes. */
 export async function removePerson(
   orgSlug: string,
   territoryId: string,
@@ -289,20 +289,6 @@ export async function removePerson(
 ): Promise<void> {
   await request<void>(`${peopleUrl(orgSlug, territoryId, `${personId}/`)}?app=${app}`, {
     method: "DELETE",
-  });
-}
-
-/** Move: this place swapped for another in `app`, their role and other places kept. */
-export async function movePerson(
-  orgSlug: string,
-  territoryId: string,
-  app: string,
-  personId: string,
-  to: string,
-): Promise<void> {
-  await request<void>(peopleUrl(orgSlug, territoryId, `${personId}/move/`), {
-    method: "POST",
-    body: JSON.stringify({ app, to }),
   });
 }
 

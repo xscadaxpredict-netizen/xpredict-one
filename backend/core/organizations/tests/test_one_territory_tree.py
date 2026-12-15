@@ -134,6 +134,19 @@ def _migrate(target):
     return executor.loader.project_state(target).apps
 
 
+def _migrate_to_latest():
+    """
+    Every app forward to its newest migration. Going back to `0033` also
+    unapplies everything after `0034` (`0035`, `0036`, and other apps' that
+    depend on them); stopping at `0034` left their tables missing for every
+    test that ran after this file (found 2026-12-15, once placing somebody
+    began touching the "can see" table).
+    """
+    executor = MigrationExecutor(connection)
+    executor.loader.build_graph()
+    executor.migrate(executor.loader.graph.leaf_nodes())
+
+
 def _old_root(territory_then, org_id, app):
     """Another app's root, made the way `0025` made them (its own helper)."""
     import importlib
@@ -180,7 +193,7 @@ class TestTheMerge:
 
             _migrate(AFTER)
         finally:
-            _migrate(AFTER)
+            _migrate_to_latest()
 
         assert list(Territory.objects.filter(organization=org, is_root=True)) == [root]
         assert not Territory.objects.filter(pk=admin_root.pk).exists()
@@ -217,7 +230,7 @@ class TestTheMerge:
                 refused = error
             old_territory.objects.filter(pk__in=[child.pk, crm_root.pk]).delete()
         finally:
-            _migrate(AFTER)
+            _migrate_to_latest()
 
         assert refused is not None
         assert type(refused).__name__ == "AppTerritoriesInTheWay"

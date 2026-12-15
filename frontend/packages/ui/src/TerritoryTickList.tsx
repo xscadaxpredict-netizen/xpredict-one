@@ -1,8 +1,10 @@
 /**
  * "CAN SEE RECORDS OF" (T4b, the owner 2026-12-14): a tree of territories with
- * a tick box each -- what somebody sees in one app beside their places.
+ * a tick box each -- what somebody sees in one app beside their place. Only
+ * their own territory and what is under it is ever listed (2026-12-15,
+ * `sightRows()`); somebody placed nowhere gets the `empty` line instead.
  *
- * - Their PLACES are ticked and LOCKED: always seen, by rule.
+ * - Their PLACE is ticked and LOCKED: always seen, by rule.
  * - A territory where the app does not run is GREYED, saying why: a tick is
  *   only ever where the app runs.
  * - A tick gives THAT TERRITORY ONLY. "and everything under it" ticks the
@@ -31,10 +33,22 @@ export interface TerritoryTickListProps {
   onChange: (value: string[]) => void;
   /** The list's accessible name: "Can see records of". */
   label: string;
+  /** What to say when there are no rows -- somebody placed nowhere has nothing to tick. */
+  empty?: string;
 }
 
-export function TerritoryTickList({ rows, value, onChange, label }: TerritoryTickListProps) {
+export function TerritoryTickList({
+  rows,
+  value,
+  onChange,
+  label,
+  empty = "Place them at a territory first.",
+}: TerritoryTickListProps) {
   const ticked = new Set(value);
+
+  if (rows.length === 0) {
+    return <p className={styles.empty}>{empty}</p>;
+  }
 
   function toggle(id: string) {
     onChange(ticked.has(id) ? value.filter((one) => one !== id) : [...value, id]);

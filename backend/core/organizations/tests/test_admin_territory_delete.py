@@ -150,7 +150,7 @@ class TestDelete:
         moved = enquiries_at(delhi, 3)
         stays = enquiries_at(south)[0]
         ravi = member(result, email="ravi@acme.test", places=[delhi])
-        both = member(result, email="both@acme.test", places=[delhi, south])
+        elsewhere = member(result, email="else@acme.test", places=[south])
 
         response = delete(client, result, delhi, transfer_to=north)
 
@@ -158,7 +158,7 @@ class TestDelete:
         assert {territory_of(e) for e in moved} == {north.pk}
         assert territory_of(stays) == south.pk
         assert places_of(ravi) == ["North"]
-        assert places_of(both) == ["North", "South"]
+        assert places_of(elsewhere) == ["South"]
         assert not Territory.objects.filter(pk=delhi.pk).exists()
         assert Territory.objects.get(pk=north.pk).numchild == 0
 

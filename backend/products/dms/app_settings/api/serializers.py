@@ -128,21 +128,17 @@ class DmsEditSerializer(serializers.Serializer):
     DMS role -- the Admin panel's Edit plus the app tile's role change.
 
     REFUSED, NOT IGNORED: a request naming `app`, `status` or `territories`
-    must not believe it set them.
+    must not believe it set them. NO TERRITORY (the owner, 2026-12-15): where
+    somebody works is given and taken on the territory's People tab only.
     """
 
     first_name = serializers.CharField(max_length=150)
     last_name = serializers.CharField(max_length=150, allow_blank=True)
     email = serializers.EmailField()
     role = serializers.CharField(max_length=80)
-    # WHERE THEY WORK (2026-11-24): exactly these territories, none allowed.
-    # Left out, their places stay as they are.
-    territories = serializers.ListField(
-        child=serializers.UUIDField(), required=False, allow_empty=True
-    )
     # Their DMS position (step 5): changing it is this Edit (the owner, 2026-11-27).
     position = serializers.UUIDField(required=False, allow_null=True, default=None)
-    # WHAT THEY CAN SEE (T4): exactly these territories beside their places.
+    # WHAT THEY CAN SEE (T4): exactly these territories, under their place.
     # Left out, their ticks stay as they are.
     can_see = serializers.ListField(
         child=serializers.UUIDField(), required=False, allow_empty=True
@@ -154,7 +150,7 @@ class DmsEditSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 dict.fromkeys(
                     unexpected,
-                    "Edit takes first name, last name, email, role, position, territories "
+                    "Edit takes first name, last name, email, role, position "
                     "and what they can see only.",
                 )
             )

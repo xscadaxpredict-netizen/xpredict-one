@@ -158,14 +158,6 @@ class TestAPlaceCoversItsSubtree:
             t.north, t.delhi, t.delhi_east, t.jaipur
         )
 
-    def test_several_places_cover_all_of_their_subtrees(self):
-        result = found()
-        t = build_tree(result.organization)
-        both = person(result.organization, "b@apex.test", [t.north, t.south])
-
-        assert resolve_allowed_territories(both, AppCode.DMS) == ids(
-            t.north, t.delhi, t.delhi_east, t.jaipur, t.south, t.chennai
-        )
 
     def test_the_root_is_no_longer_everything_t4(self):
         """
@@ -191,19 +183,22 @@ class TestAPlaceCoversItsSubtree:
 
         assert not seen & ids(*vars(theirs).values())
 
-    def test_moving_a_box_does_not_change_who_sees_it_t4(self):
+    def test_a_box_moved_out_from_under_their_territory_is_no_longer_seen(self):
         """
-        T4: what somebody sees is their places and their TICKS, which are by
-        territory -- so moving a box elsewhere in the tree keeps it seen by
-        whoever has it ticked (it used to follow the tree, read fresh).
+        T4 + the owner, 2026-12-15: what somebody sees is their place and their
+        TICKS, and a tick is only ever under their own territory -- so moving a
+        box out from under it drops the tick (T4 had kept it).
         """
         result = found()
         t = build_tree(result.organization)
         at_north = person(result.organization, "n@apex.test", [t.north])
+        assert t.jaipur.pk in resolve_allowed_territories(
+            Membership.objects.get(pk=at_north.pk), AppCode.DMS
+        )
 
         move_territory(territory=t.jaipur, parent_id=t.south.pk)
 
-        assert t.jaipur.pk in resolve_allowed_territories(
+        assert t.jaipur.pk not in resolve_allowed_territories(
             Membership.objects.get(pk=at_north.pk), AppCode.DMS
         )
 

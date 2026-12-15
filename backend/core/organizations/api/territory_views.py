@@ -22,7 +22,6 @@ from core.organizations.api.territory_serializers import (
     AssignPeopleSerializer,
     CanSeeSerializer,
     DeleteTerritorySerializer,
-    MovePersonSerializer,
     RootCodeSerializer,
     TerritoryEditSerializer,
     TerritoryNewSerializer,
@@ -43,7 +42,6 @@ from core.organizations.services import (
     close_territory,
     delete_territory,
     edit_territory,
-    move_to_territory,
     people_placed_at,
     remove_from_territory,
     reopen_territory,
@@ -265,7 +263,8 @@ class TerritoryAppView(OrgScopedAPIView):
 
 # ---------------------------------------------------------------------------
 # A territory's People tab -- PER APP since T3: who works here in one app,
-# Assign users (adds this place), Remove, Move. Placing people is the Admin
+# Assign users and Remove (no Move since 2026-12-15: one territory per person;
+# to go elsewhere they are removed, then assigned again). Placing people is the Admin
 # panel's own act, `admin.territory.assign_people` (Organisation admin holds
 # it), in any app that runs here; the Admin panel's people are placed at the
 # organisation only, by Assign Admin.
@@ -285,9 +284,9 @@ def _app_of(request: Request) -> str:
 class TerritoryPeopleView(OrgScopedAPIView):
     """
     `GET .../territories/<id>/people/?app=` -- the people placed AT this
-    territory in that app. `POST` `{app, users: [ids]}` -- Assign users: ADD
-    this territory to where each works in it (`assign_to_territory()`), all or
-    nothing. Answers with the list.
+    territory in that app. `POST` `{app, users: [ids], can_see}` -- Assign
+    users: this territory becomes where each works in it (`assign_to_territory()`;
+    somebody placed elsewhere is refused), all or nothing. Answers with the list.
     """
 
     required_permissions: ClassVar[list[str]] = ["admin.territory.view"]
@@ -334,8 +333,8 @@ class TerritoryCandidatesView(OrgScopedAPIView):
 
 class TerritoryPersonView(OrgScopedAPIView):
     """
-    `DELETE .../territories/<id>/people/<person>/?app=` -- Remove: this
-    territory comes off where they work in that app; their last place may go. 204.
+    `DELETE .../territories/<id>/people/<person>/?app=` -- Remove: they work
+    nowhere in that app afterwards, and everything ticked for them goes. 204.
     """
 
     required_permissions: ClassVar[list[str]] = _PEOPLE_WRITE
@@ -350,33 +349,6 @@ class TerritoryPersonView(OrgScopedAPIView):
             territory=territory,
             person_id=person_id,
             app=_app_of(request),
-        )
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class TerritoryPersonMoveView(OrgScopedAPIView):
-    """
-    `POST .../territories/<id>/people/<person>/move/` `{app, to}` -- Move: this
-    place swapped for another in that app, their role and other places
-    untouched. 204.
-    """
-
-    required_permissions: ClassVar[list[str]] = _PEOPLE_WRITE
-
-    def post(
-        self, request: Request, org_slug: str, territory_id: str, person_id: str
-    ) -> Response:
-        territory = _territory(self.organization, territory_id)
-        payload = MovePersonSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-
-        move_to_territory(
-            actor=self.membership,
-            organization=self.organization,
-            territory=territory,
-            person_id=person_id,
-            to_territory_id=payload.validated_data["to"],
-            app=payload.validated_data["app"],
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 

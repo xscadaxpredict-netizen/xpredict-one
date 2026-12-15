@@ -236,13 +236,6 @@ class CanSeeSerializer(serializers.Serializer):
 
     territories = serializers.ListField(child=serializers.UUIDField(), allow_empty=True)
 
-
-class MovePersonSerializer(AppChoiceSerializer):
-    """Move: to which territory, in which app."""
-
-    to = serializers.UUIDField()
-
-
 class DeleteTerritorySerializer(serializers.Serializer):
     """Delete territory: where its records and people go."""
 

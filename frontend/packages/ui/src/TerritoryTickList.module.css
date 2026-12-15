@@ -94,3 +94,13 @@
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
+
+/* Nobody placed yet: nothing to tick, said in the list's own box. */
+.empty {
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-2);
+  font-size: var(--text-sm);
+}

@@ -21,7 +21,6 @@ from core.organizations.api.territory_views import (
     TerritoryDeletePreviewView,
     TerritoryDetailView,
     TerritoryPeopleView,
-    TerritoryPersonMoveView,
     TerritoryPersonView,
     TerritoryStatusView,
 )
@@ -185,11 +184,6 @@ urlpatterns = [
         "admin/territories/<str:territory_id>/people/<str:person_id>/",
         TerritoryPersonView.as_view(),
         name="territory-person",
-    ),
-    path(
-        "admin/territories/<str:territory_id>/people/<str:person_id>/move/",
-        TerritoryPersonMoveView.as_view(),
-        name="territory-person-move",
     ),
     path(
         "admin/territories/<str:territory_id>/<str:action>/",

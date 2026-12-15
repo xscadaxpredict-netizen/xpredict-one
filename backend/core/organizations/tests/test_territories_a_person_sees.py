@@ -10,6 +10,11 @@ THE TERRITORIES A PERSON CAN SEE (T4, the manager's review, the owner
   their own places are seen by rule and never stored as ticks.
 - `organizations/0036` ticked everything below each place at switch-over.
 
+ONE TERRITORY PER PERSON, NO MOVING (the owner, 2026-12-15): a tick is only
+ever UNDER their own territory -- never beside it, never above it -- and any
+change of place (removed, assigned, carried by Delete territory) drops every
+tick.
+
 Every test here runs with `exact_sight`: the rest of the suite still lets a
 place cover what is below it (conftest), as production did before T4.
 """
@@ -27,7 +32,12 @@ from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
 from core.api import home_for
 from core.billing.models import AppSubscription
-from core.organizations.exceptions import AppNotRunningHereError
+from core.organizations.exceptions import (
+    AlreadyPlacedError,
+    AppNotRunningHereError,
+    NotUnderTheirTerritoryError,
+    OneTerritoryOnlyError,
+)
 from core.organizations.models import (
     ActivationCode,
     Membership,
@@ -43,8 +53,10 @@ from core.organizations.selectors import (
 from core.organizations.services import (
     add_territory,
     assign_to_territory,
+    delete_territory,
     grant_app_access,
-    move_to_territory,
+    move_territory,
+    remove_from_territory,
     set_can_see,
     sign_up,
     switch_off_app,
@@ -60,6 +72,9 @@ pytestmark = [
 ]
 
 BACKFILL = importlib.import_module("core.organizations.migrations.0036_territories_a_person_sees")
+CLEAN_UP = importlib.import_module(
+    "core.organizations.migrations.0037_ticks_only_under_their_territory"
+)
 GSTIN = "27AAPFU0939F1ZV"
 
 
@@ -176,8 +191,8 @@ class TestWhatAPersonSees:
 
         assert "Agra" not in sees(person)
 
-    def test_a_move_changes_what_they_see_and_keeps_their_ticks(self, tree):
-        result, north, delhi, _j, south, _c = tree
+    def test_removing_them_drops_every_tick(self, tree):
+        result, north, delhi, *_ = tree
         owner = Membership.objects.get(user=result.user)
         person = member(result, email="a@acme.test", places=[north])
         set_can_see(
@@ -188,16 +203,37 @@ class TestWhatAPersonSees:
             territory_ids=[delhi.pk],
         )
 
-        move_to_territory(
+        remove_from_territory(
             actor=owner,
             organization=result.organization,
             territory=north,
             person_id=person.pk,
-            to_territory_id=south.pk,
             app=AppCode.DMS,
         )
 
-        assert sees(person) == {"South", "Delhi"}
+        assert ticks(person) == set()
+        assert sees(person) == set()
+
+    def test_a_role_change_keeps_their_ticks(self, tree):
+        # Only a change of PLACE drops them: rewriting the same place does not.
+        result, north, delhi, *_ = tree
+        person = member(result, email="a@acme.test", places=[north])
+        set_can_see(
+            actor=Membership.objects.get(user=result.user),
+            organization=result.organization,
+            person_id=person.pk,
+            app=AppCode.DMS,
+            territory_ids=[delhi.pk],
+        )
+
+        grant_app_access(
+            membership=person,
+            app=AppCode.DMS,
+            role=Role.objects.get(code="dms.sales_representative"),
+            territories=[north],
+        )
+
+        assert ticks(person) == {"Delhi"}
 
     def test_another_app_s_ticks_open_nothing_here(self, tree):
         result, north, delhi, *_ = tree
@@ -270,14 +306,12 @@ class TestSetCanSee:
         with pytest.raises(NotFoundError):
             self._set(result, admin, [], app=AppCode.ADMIN)
 
-    def test_assign_users_adds_ticks_to_what_they_have(self, tree):
-        result, north, delhi, _jaipur, south, chennai = tree
-        owner = Membership.objects.get(user=result.user)
-        person = member(result, email="a@acme.test", places=[north])
-        self._set(result, person, [delhi])
+    def test_assign_users_ticks_under_the_new_territory(self, tree):
+        result, _north, _delhi, _jaipur, south, chennai = tree
+        person = member(result, email="a@acme.test", places=[])
 
         assign_to_territory(
-            actor=owner,
+            actor=Membership.objects.get(user=result.user),
             organization=result.organization,
             territory=south,
             person_ids=[person.pk],
@@ -285,8 +319,216 @@ class TestSetCanSee:
             can_see=[chennai.pk],
         )
 
-        assert ticks(person) == {"Delhi", "Chennai"}
-        assert sees(person) == {"North", "South", "Delhi", "Chennai"}
+        assert ticks(person) == {"Chennai"}
+        assert sees(person) == {"South", "Chennai"}
+
+
+class TestOnlyUnderTheirOwnTerritory:
+    """The owner, 2026-12-15: never beside their territory, never above it."""
+
+    def _set(self, result, person, territories):
+        return set_can_see(
+            actor=Membership.objects.get(user=result.user),
+            organization=result.organization,
+            person_id=person.pk,
+            app=AppCode.DMS,
+            territory_ids=[t.pk for t in territories],
+        )
+
+    def test_a_territory_beside_theirs_is_refused_naming_it(self, tree):
+        result, north, _delhi, _jaipur, _south, chennai = tree
+        person = member(result, email="a@acme.test", places=[north])
+
+        with pytest.raises(NotUnderTheirTerritoryError) as refused:
+            self._set(result, person, [chennai])
+
+        assert "Chennai is not under North" in refused.value.message
+        assert ticks(person) == set()
+
+    def test_a_territory_above_theirs_is_refused(self, tree):
+        result, north, delhi, *_ = tree
+        person = member(result, email="a@acme.test", places=[delhi])
+
+        with pytest.raises(NotUnderTheirTerritoryError):
+            self._set(result, person, [north])
+
+        with pytest.raises(NotUnderTheirTerritoryError):
+            self._set(result, person, [root(result)])
+
+    def test_a_territory_under_theirs_at_any_depth_is_allowed(self, tree):
+        result, north, delhi, *_ = tree
+        branch = box(result, "Delhi East", delhi, TerritoryKind.BRANCH)
+        person = member(result, email="a@acme.test", places=[north])
+
+        self._set(result, person, [branch])
+
+        assert ticks(person) == {"Delhi East"}
+
+    def test_somebody_placed_nowhere_has_nothing_to_tick(self, tree):
+        result, _north, delhi, *_ = tree
+        person = member(result, email="a@acme.test", places=[])
+
+        with pytest.raises(NotUnderTheirTerritoryError) as refused:
+            self._set(result, person, [delhi])
+
+        assert "Place them at a territory first" in refused.value.message
+
+    def test_somebody_at_the_organisation_may_tick_anything(self, tree):
+        result, north, delhi, _jaipur, south, chennai = tree
+        person = member(
+            result, email="fv@acme.test", places=[root(result)], role_code="dms.fleet_viewer"
+        )
+
+        self._set(result, person, [north, delhi, south, chennai])
+
+        assert ticks(person) == {"North", "Delhi", "South", "Chennai"}
+
+    def test_assign_users_refuses_a_tick_beside_the_new_territory(self, tree):
+        result, north, _delhi, _jaipur, south, _c = tree
+        person = member(result, email="a@acme.test", places=[])
+
+        with pytest.raises(NotUnderTheirTerritoryError):
+            assign_to_territory(
+                actor=Membership.objects.get(user=result.user),
+                organization=result.organization,
+                territory=south,
+                person_ids=[person.pk],
+                app=AppCode.DMS,
+                can_see=[north.pk],
+            )
+
+        assert sees(person) == set()  # all or nothing: not placed either
+
+
+class TestATickFollowsTheRuleNotTheBox:
+    """A box moved out from under somebody's territory is no longer seen by them."""
+
+    def test_moving_a_ticked_box_out_of_their_branch_drops_the_tick(self, tree):
+        result, north, delhi, _jaipur, south, _chennai = tree
+        person = member(result, email="a@acme.test", places=[north])
+        TestOnlyUnderTheirOwnTerritory()._set(result, person, [delhi])
+
+        move_territory(territory=delhi, parent_id=south.pk)
+
+        assert ticks(person) == set()
+        assert sees(person) == {"North"}
+
+    def test_a_move_inside_their_branch_keeps_it(self, tree):
+        result, north, delhi, *_ = tree
+        north_west = box(result, "North West", north)
+        person = member(result, email="a@acme.test", places=[north])
+        TestOnlyUnderTheirOwnTerritory()._set(result, person, [delhi])
+
+        move_territory(territory=delhi, parent_id=north_west.pk)  # still under North
+
+        assert ticks(person) == {"Delhi"}
+
+    def test_somebody_at_the_organisation_keeps_it_wherever_it_goes(self, tree):
+        result, _north, delhi, _jaipur, south, _chennai = tree
+        person = member(
+            result, email="fv@acme.test", places=[root(result)], role_code="dms.fleet_viewer"
+        )
+        TestOnlyUnderTheirOwnTerritory()._set(result, person, [delhi])
+
+        move_territory(territory=delhi, parent_id=south.pk)
+
+        assert ticks(person) == {"Delhi"}
+
+
+class TestTheCleanUp:
+    """`organizations/0037`: every tick not under its holder's own territory goes."""
+
+    def test_drops_ticks_beside_above_or_with_no_place_and_keeps_the_rest(self, tree):
+        result, north, delhi, _jaipur, south, chennai = tree
+        at_north = member(result, email="n@acme.test", places=[north])
+        at_delhi = member(result, email="d@acme.test", places=[delhi])
+        nowhere = member(result, email="x@acme.test", places=[])
+
+        def tick(person, territory):
+            MembershipAppViewTerritory.objects.create(
+                app_access=person.grants.get(app_id=AppCode.DMS), territory=territory
+            )
+
+        tick(at_north, delhi)  # under: kept
+        tick(at_north, chennai)  # beside: dropped
+        tick(at_delhi, north)  # above: dropped
+        tick(nowhere, south)  # placed nowhere: dropped
+
+        CLEAN_UP.drop_ticks_outside_their_territory(django_apps, None)
+
+        assert ticks(at_north) == {"Delhi"}
+        assert ticks(at_delhi) == set()
+        assert ticks(nowhere) == set()
+
+
+class TestOneTerritoryPerPerson:
+    """The owner, 2026-12-15: one territory at most in each app, and no Move."""
+
+    def test_two_places_are_refused(self, tree):
+        result, north, _delhi, _jaipur, south, _c = tree
+
+        with pytest.raises(OneTerritoryOnlyError):
+            member(result, email="a@acme.test", places=[north, south])
+
+    def test_assign_users_refuses_somebody_placed_elsewhere_naming_where(self, tree):
+        result, north, _delhi, _jaipur, south, _c = tree
+        person = member(result, email="a@acme.test", places=[north])
+
+        with pytest.raises(AlreadyPlacedError) as refused:
+            assign_to_territory(
+                actor=Membership.objects.get(user=result.user),
+                organization=result.organization,
+                territory=south,
+                person_ids=[person.pk],
+                app=AppCode.DMS,
+            )
+
+        assert "works at North. Remove them there first." in refused.value.message
+        assert sees(person) == {"North"}
+
+    def test_removed_then_assigned_is_how_somebody_goes_elsewhere(self, tree):
+        result, north, _delhi, _jaipur, south, _c = tree
+        owner = Membership.objects.get(user=result.user)
+        person = member(result, email="a@acme.test", places=[north])
+
+        remove_from_territory(
+            actor=owner,
+            organization=result.organization,
+            territory=north,
+            person_id=person.pk,
+            app=AppCode.DMS,
+        )
+        assign_to_territory(
+            actor=owner,
+            organization=result.organization,
+            territory=south,
+            person_ids=[person.pk],
+            app=AppCode.DMS,
+        )
+
+        assert sees(person) == {"South"}
+
+    def test_deleting_their_territory_gives_them_the_target_and_drops_their_ticks(self, tree):
+        result, north, delhi, _jaipur, _south, chennai = tree
+        person = member(result, email="a@acme.test", places=[delhi])
+        # A tick from before these rules: Delete must not leave it behind.
+        MembershipAppViewTerritory.objects.create(
+            app_access=person.grants.get(app_id=AppCode.DMS), territory=chennai
+        )
+
+        token = current_tenant_db.set(TEST_TENANT_ALIAS)
+        try:
+            with territory_scope(None), people_scope(None):
+                delete_territory(
+                    actor=Membership.objects.get(user=result.user),
+                    territory=Territory.objects.get(pk=delhi.pk),
+                    transfer_to_id=north.pk,
+                )
+        finally:
+            current_tenant_db.reset(token)
+
+        assert sees(person) == {"North"}
+        assert ticks(person) == set()
 
 
 class TestTicksFollowTheTree:
@@ -475,8 +717,8 @@ class TestTheEndpoints:
         assert ticks(person) == {"Jaipur"}
 
     def test_assign_users_takes_what_they_will_see(self, client, tree):
-        result, north, _delhi, _j, south, chennai = tree
-        person = member(result, email="a@acme.test", places=[north])
+        result, _north, _delhi, _j, south, chennai = tree
+        person = member(result, email="a@acme.test", places=[])
         client.force_authenticate(user=result.user)
 
         response = client.post(
@@ -486,4 +728,53 @@ class TestTheEndpoints:
         )
 
         assert response.status_code == 200, response.content
-        assert sees(person) == {"North", "South", "Chennai"}
+        assert sees(person) == {"South", "Chennai"}
+
+    def test_a_tick_beside_their_territory_is_a_409(self, client, tree):
+        result, north, _delhi, _jaipur, _south, chennai = tree
+        person = member(result, email="a@acme.test", places=[north])
+        client.force_authenticate(user=result.user)
+
+        response = client.put(
+            can_see_url(result, person), {"territories": [str(chennai.pk)]}, format="json"
+        )
+
+        assert response.status_code == 409
+        assert response.json()["code"] == "not_under_their_territory"
+        assert ticks(person) == set()
+
+    def test_there_is_no_move_endpoint(self, client, tree):
+        result, north, _delhi, _jaipur, south, _c = tree
+        person = member(result, email="a@acme.test", places=[north])
+        client.force_authenticate(user=result.user)
+
+        response = client.post(
+            f"/api/v1/orgs/{result.organization.slug}/admin/territories/{north.pk}"
+            f"/people/{person.pk}/move/",
+            {"app": "dms", "to": str(south.pk)},
+            format="json",
+        )
+
+        assert response.status_code in (404, 405)
+        assert sees(person) == {"North"}
+
+    def test_dms_users_edit_no_longer_takes_a_territory(self, client, tree):
+        result, north, _delhi, _jaipur, south, _c = tree
+        person = member(result, email="a@acme.test", places=[north])
+        client.force_authenticate(user=result.user)
+
+        response = client.put(
+            f"/api/v1/orgs/{result.organization.slug}/dms/settings/users/{person.pk}/",
+            {
+                "first_name": "A",
+                "last_name": "B",
+                "email": "a@acme.test",
+                "role": "dms.manager",
+                "position": a_dms_position(result.organization),
+                "territories": [str(south.pk)],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 422
+        assert sees(person) == {"North"}

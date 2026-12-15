@@ -1,11 +1,12 @@
 /**
  * "Edit what they can see" (T4b, the owner 2026-12-14): the territories whose
- * records somebody sees in ONE app, beside their places -- exactly what is
- * ticked, nothing under it unless ticked too. Their places are locked; where
- * the app does not run is greyed. The People tab's row ⋮ opens it.
+ * records somebody sees in ONE app, beside their place -- exactly what is
+ * ticked, nothing under it unless ticked too. ONLY WHAT IS UNDER THEIR OWN
+ * TERRITORY is offered (2026-12-15); their place is locked; where the app does
+ * not run is greyed. The People tab's row ⋮ opens it.
  *
- * THE SERVER DECIDES (C19): it refuses a territory where the app does not run,
- * whatever the list shows.
+ * THE SERVER DECIDES (C19): it refuses a territory beside or above theirs, or
+ * where the app does not run, whatever the list shows.
  */
 
 import { useState } from "react";
@@ -47,7 +48,10 @@ export function CanSeeDialog({ app, person, tree, open, onOpenChange }: CanSeeDi
   async function onSave() {
     setError(null);
     try {
-      await save({ personId: person.id, app: app.code, territories: ticked });
+      // Only what the list shows: a tick from before the rule (beside or above
+      // their territory) is not offered, so saving lets it go.
+      const shown = ticked.filter((id) => rows.some((row) => row.id === id && !row.locked));
+      await save({ personId: person.id, app: app.code, territories: shown });
       onOpenChange(false);
     } catch (failure) {
       setError(asProblem(failure).detail);
@@ -61,7 +65,7 @@ export function CanSeeDialog({ app, person, tree, open, onOpenChange }: CanSeeDi
         <Dialog.Content className={confirm.dialog}>
           <Dialog.Title className={confirm.title}>What {name} can see</Dialog.Title>
           <Dialog.Description className={confirm.description}>
-            The {app.name} records of these territories, beside where they work. A tick gives that
+            The {app.name} records of territories under where they work. A tick gives that
             territory only — not what is under it, and not territories added later.
           </Dialog.Description>
 

@@ -320,10 +320,39 @@ class TransferToItselfError(ConflictError):
 
 
 class AlreadyInTerritoryError(ConflictError):
-    """They already work at this territory -- assigning only adds a place."""
+    """They already work at this territory."""
 
     code = "already_in_territory"
     message = "They already work at that territory."
+
+
+# ---------------------------------------------------------------------------
+# ONE TERRITORY PER PERSON, NO MOVING (the owner, 2026-12-15). A person sits at
+# one territory at most in each app; to go elsewhere they are removed (which
+# drops every tick) and assigned again. "Can see records of" ticks only what is
+# under their own territory -- never beside it or above it.
+# ---------------------------------------------------------------------------
+
+
+class OneTerritoryOnlyError(ConflictError):
+    """A grant written with more than one place: a person sits at one territory at most."""
+
+    code = "one_territory_only"
+    message = "A person works at one territory only."
+
+
+class AlreadyPlacedError(ConflictError):
+    """Assign users for somebody already placed elsewhere in this app -- remove them there first."""
+
+    code = "already_placed"
+    message = "They already work at another territory. Remove them there first."
+
+
+class NotUnderTheirTerritoryError(ConflictError):
+    """A "Can see records of" tick beside or above the person's own territory, or with none."""
+
+    code = "not_under_their_territory"
+    message = "They can only see territories under their own."
 
 
 class UnitClosedError(AuthorizationError):

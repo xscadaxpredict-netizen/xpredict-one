@@ -49,7 +49,8 @@ vi.mock("../../products/dms/app-settings/api", () => ({
   ),
 }));
 
-// Edit's Territory field reads DMS's tree (2026-11-24); the rules stay real.
+// Edit's "Can see records of" reads DMS's tree; the rules stay real. Guindy has
+// two branches: Adyar runs DMS, Velachery runs nothing.
 vi.mock("../../../../../packages/api-client/src/territories/api", async (importOriginal) => ({
   ...(await importOriginal<typeof territoriesApi>()),
   fetchTerritories: vi.fn().mockResolvedValue([
@@ -62,6 +63,16 @@ vi.mock("../../../../../packages/api-client/src/territories/api", async (importO
       id: "t-guindy", kind: "dealer", name: "Chennai — Guindy", parent_id: "root",
       is_root: false, status: "active", code: null, gstin: "", pan: "", contact_person: "",
       email: "", phone: "", city: "", state: "", postal_code: "", people_count: 1, apps: [{ code: "dms", name: "DMS" }],
+    },
+    {
+      id: "t-adyar", kind: "branch", name: "Adyar", parent_id: "t-guindy", is_root: false,
+      status: "active", code: null, gstin: "", pan: "", contact_person: "", email: "",
+      phone: "", city: "", state: "", postal_code: "", people_count: 0, apps: [{ code: "dms", name: "DMS" }],
+    },
+    {
+      id: "t-velachery", kind: "branch", name: "Velachery", parent_id: "t-guindy",
+      is_root: false, status: "active", code: null, gstin: "", pan: "", contact_person: "",
+      email: "", phone: "", city: "", state: "", postal_code: "", people_count: 0, apps: [],
     },
     {
       id: "t-delhi", kind: "dealer", name: "Delhi East", parent_id: "root", is_root: false,
@@ -619,39 +630,30 @@ describe("Edit", () => {
         role: "dms.manager",
         // Their position, as saved (step 5): Edit starts on it.
         position: "p-exec",
-        // Where they work goes with the save, unchanged here.
-        territories: ["t-guindy"],
-        // And what they can see beside it (T4b), unchanged: nothing ticked.
+        // What they can see beside where they work (T4b), unchanged: nothing
+        // ticked. Never where they work: Edit cannot move anybody (2026-12-15).
         can_see: [],
       }),
     );
   });
 
-  it("changes where they work: a place taken off, another added", async () => {
-    mockFetchPersonRoles.mockResolvedValue([
-      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
-    ]);
-    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
+  it("shows where they work read only, and says where it is changed (2026-12-15)", async () => {
+    mockFetchPersonRoles.mockResolvedValue(ROLES);
     const dialog = await openEdit();
-    await within(dialog).findByRole("option", { name: /Delhi East/ });
+    await within(dialog).findByRole("list", { name: "Can see records of" });
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Chennai — Guindy" }));
-    expect(within(dialog).getByText("No territory yet")).toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText("Add a place"), {
-      target: { value: "t-delhi" },
-    });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
-
-    await waitFor(() =>
-      expect(mockUpdateDmsUser).toHaveBeenCalledWith(
-        "acme-motors",
-        "nish",
-        expect.objectContaining({ territories: ["t-delhi"] }),
+    const territory = within(dialog).getByLabelText("Territory");
+    expect(territory).toHaveValue("Chennai — Guindy");
+    expect(territory).toHaveAttribute("readonly");
+    expect(
+      within(dialog).getByText(
+        "Changed in the Admin panel: Territory Management → the territory's People tab.",
       ),
-    );
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Add a place")).not.toBeInTheDocument();
   });
 
-  it("sends what they can see, their places locked (T4b)", async () => {
+  it("sends what they can see: only under their own territory, their place locked", async () => {
     mockFetchPersonRoles.mockResolvedValue([
       { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
     ]);
@@ -659,27 +661,65 @@ describe("Edit", () => {
     const dialog = await openEdit();
     const list = await within(dialog).findByRole("list", { name: "Can see records of" });
 
+    // Never beside their territory (Delhi East, Kochi) nor above it (Acme Motors).
+    expect(
+      within(list)
+        .getAllByRole("checkbox")
+        .map((box) => box.closest("label")?.textContent),
+    ).toEqual([
+      "Chennai — Guindy (Dealer)Their place",
+      "Adyar (Branch)",
+      "Velachery (Branch)— doesn't run DMS",
+    ]);
     expect(within(list).getByRole("checkbox", { name: /Chennai — Guindy/ })).toBeDisabled();
-    fireEvent.click(within(list).getByRole("checkbox", { name: /^Delhi East/ }));
+    expect(within(list).getByRole("checkbox", { name: /^Velachery/ })).toBeDisabled();
+    fireEvent.click(within(list).getByRole("checkbox", { name: /^Adyar/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
       expect(mockUpdateDmsUser).toHaveBeenCalledWith(
         "acme-motors",
         "nish",
-        expect.objectContaining({ can_see: ["t-delhi"] }),
+        expect.objectContaining({ can_see: ["t-adyar"] }),
       ),
     );
+    expect(mockUpdateDmsUser.mock.calls[0]![2]).not.toHaveProperty("territories");
   });
 
-  it("greys a territory where DMS does not run (T3)", async () => {
-    mockFetchPersonRoles.mockResolvedValue(ROLES);
-    const dialog = await openEdit();
+  it("lets go of a tick from before the rule when saving (beside their territory)", async () => {
+    mockFetchPersonRoles.mockResolvedValue([
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+    ]);
+    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
+    mockFetchDmsUsers.mockResolvedValue(
+      PEOPLE.map((person) =>
+        person.id === "nish"
+          ? {
+              ...person,
+              can_see: [
+                { id: "t-adyar", name: "Adyar" },
+                { id: "t-delhi", name: "Delhi East" },
+              ],
+            }
+          : person,
+      ),
+    );
+    // Not `openEdit()`: its list helper resets the people to PEOPLE.
+    renderRoute({ path: PAGE, children: screens });
+    await screen.findByText("Asha Rao");
+    fireEvent.click(item(await openMenu("Nishanth K"), "Edit"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit user" });
+    await within(dialog).findByRole("list", { name: "Can see records of" });
 
-    expect(
-      await within(dialog).findByRole("option", { name: "Kochi (Dealer) — doesn't run DMS" }),
-    ).toBeDisabled();
-    expect(within(dialog).getByRole("option", { name: /Delhi East/ })).toBeEnabled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(mockUpdateDmsUser).toHaveBeenCalledWith(
+        "acme-motors",
+        "nish",
+        expect.objectContaining({ can_see: ["t-adyar"] }),
+      ),
+    );
   });
 
   it("says somebody pending is placed once they join, and sends no places", async () => {
@@ -688,9 +728,7 @@ describe("Edit", () => {
     const dialog = await openEdit("Priya M");
     await within(dialog).findByRole("option", { name: "Fleet viewer" });
 
-    expect(
-      within(dialog).getByText("They are placed in a territory once they have joined."),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Territory")).toHaveValue("Placed once they have joined");
     fireEvent.change(within(dialog).getByLabelText("Role in DMS"), {
       target: { value: "dms.fleet_viewer" },
     });

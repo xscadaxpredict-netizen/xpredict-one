@@ -220,18 +220,6 @@ class TestWhatMeSays:
         assert data.unit_id == delhi.pk
         assert data.unit_name == "Delhi Motors"
 
-    def test_several_dealerships_name_none(self):
-        result = found()
-        delhi = add_dealer(organization=result.organization, name="Delhi Motors")
-        jaipur = add_dealer(organization=result.organization, name="Jaipur Auto")
-        rep = person(result, "rep@apex.test")
-        dms_at(rep, [delhi, jaipur], code="dms.manager")
-
-        data = mine(rep.user)
-
-        assert data.unit_id is None
-        assert data.unit_name is None
-
 
 class TestAClosure:
     def close(self, territory) -> None:
@@ -269,20 +257,6 @@ class TestAClosure:
         response = client.get(f"/api/v1/orgs/{result.organization.slug}/provisioning/")
 
         assert response.status_code == 200
-
-    def test_one_of_two_dealerships_closed_still_lets_them_work(self):
-        result = found()
-        delhi = add_dealer(organization=result.organization, name="Delhi Motors")
-        jaipur = add_dealer(organization=result.organization, name="Jaipur Auto")
-        rep = person(result, "rep@apex.test")
-        dms_at(rep, [delhi, jaipur], code="dms.manager")
-        self.close(delhi)
-
-        assert is_shut_out_by_closure(fresh(rep)) is False
-
-        self.close(jaipur)
-
-        assert is_shut_out_by_closure(fresh(rep)) is True
 
 
 def test_nobody_without_grants_is_everywhere():

@@ -1,13 +1,15 @@
 /**
  * A territory's Assign users (the owner, 2026-11-24; per app since T3): pick
- * people who hold the app and ADD this territory to where each works in it.
- * NO ROLE -- they got it with the app -- and NO "current place" choice: it
- * only adds (moving is the People tab's Move, or DMS Users -> Edit). One
- * request, all or nothing.
+ * people who hold the app; this territory becomes where each works in it.
+ * NO ROLE -- they got it with the app. One request, all or nothing.
+ *
+ * ONE TERRITORY PER PERSON, NO MOVE (the owner, 2026-12-15): somebody already
+ * working at another territory is shown GREYED, saying where -- remove them
+ * there first.
  *
  * TWO STEPS (T4b): who, then what they can see -- "Can see records of", this
- * territory locked (their new place), extra ticks ADDED to what each already
- * sees (never replacing it). Skipping the second step adds nothing.
+ * territory locked (their new place) and ONLY WHAT IS UNDER IT offered.
+ * Skipping the second step ticks nothing.
  *
  * The list is the server's (`people/candidates/?app=`): everybody who has
  * joined and holds the app, not placed here yet -- never the owner (everywhere
@@ -116,7 +118,7 @@ function AssignPeople({
   function whereNow(user: TerritoryPerson): string {
     const role = user.role?.name ?? "No role";
     return user.other_places.length > 0
-      ? `${role} · at ${user.other_places.join(", ")}`
+      ? `${role} · works at ${user.other_places.join(", ")} — remove them there first`
       : `${role} · not placed yet`;
   }
 
@@ -153,8 +155,8 @@ function AssignPeople({
           <>
             <p className={styles.hint}>
               Can see records of: {territory.name} is where they will work, so it is always seen.
-              Tick any other territory whose {app.name} records they should see — that territory
-              only, not what is under it. Added to what each of them already sees.
+              Tick any territory under it whose {app.name} records they should see — that
+              territory only, not what is under it.
             </p>
             <TerritoryTickList
               rows={sightRows(tree, app, [territory.id])}
@@ -191,12 +193,18 @@ function AssignPeople({
             >
               {shown.map((user) => {
                 const ticked = chosen.includes(user.id);
+                // One territory per person: placed elsewhere means removed there first.
+                const placedElsewhere = user.other_places.length > 0;
                 return (
                   <li key={user.id} className={styles.row} data-chosen={ticked ? "" : undefined}>
-                    <label className={styles.rowLabel}>
+                    <label
+                      className={styles.rowLabel}
+                      aria-disabled={placedElsewhere ? "true" : undefined}
+                    >
                       <input
                         type="checkbox"
                         checked={ticked}
+                        disabled={placedElsewhere}
                         onChange={() =>
                           setChosen((current) =>
                             ticked ? current.filter((id) => id !== user.id) : [...current, user.id],
@@ -221,8 +229,8 @@ function AssignPeople({
 
             <p className={styles.hint}>
               People who hold {app.name} and do not work here yet. They keep their role;{" "}
-              {territory.name} is added to where they work. To move somebody, use Move on the
-              People tab.
+              {territory.name} becomes where they work. Somebody working at another territory is
+              removed there first — a person works at one territory only.
             </p>
           </>
         )}

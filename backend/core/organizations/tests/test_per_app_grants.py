@@ -116,12 +116,11 @@ class TestTheRules:
         member = join(result, email="meera@apex.test")
 
         grant_app_access(
-            membership=member, app="dms", role=role("dms.manager"), territories=[delhi, jaipur]
+            membership=member, app="dms", role=role("dms.manager"), territories=[delhi]
         )
 
-        assert granted(member) == {
-            ("dms", role("dms.manager").pk, frozenset({delhi.pk, jaipur.pk}))
-        }
+        assert granted(member) == {("dms", role("dms.manager").pk, frozenset({delhi.pk}))}
+        assert jaipur.pk not in {pk for _, _, places in granted(member) for pk in places}
 
     def test_granting_again_replaces_never_merges(self):
         """A territory left out is a territory removed; a placement must be able to shrink."""
@@ -130,7 +129,7 @@ class TestTheRules:
         jaipur = add_dealer(organization=result.organization, name="Jaipur Auto")
         member = join(result, email="meera@apex.test")
         grant_app_access(
-            membership=member, app="dms", role=role("dms.manager"), territories=[delhi, jaipur]
+            membership=member, app="dms", role=role("dms.manager"), territories=[delhi]
         )
 
         grant_app_access(

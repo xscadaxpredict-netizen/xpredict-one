@@ -146,14 +146,12 @@ class DmsUserDetailView(OrgScopedAPIView):
         payload.is_valid(raise_exception=True)
 
         data = dict(payload.validated_data)
-        territory_ids = data.pop("territories", None)
         can_see = data.pop("can_see", None)
         update_app_user(
             actor=self.membership,
             organization=self.organization,
             app=AppCode.DMS,
             person_id=user_id,
-            territory_ids=territory_ids,
             can_see=can_see,
             **data,
         )

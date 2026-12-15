@@ -4,9 +4,11 @@
  * row of buttons), then who works AT this territory in that
  * app -- not under it -- with their role there, and where else they work in it.
  *
- *   + Assign users -- adds this territory to where the chosen people work
- *   each row's ⋮   -- Edit what they can see (T4b), Move to another territory,
- *                     Remove from this one
+ *   + Assign users -- this territory becomes where the chosen people work
+ *   each row's ⋮   -- Edit what they can see (T4b), Remove from territory
+ *
+ * NO MOVE (the owner, 2026-12-15): one territory per person; to go elsewhere
+ * somebody is removed, then assigned at the other territory.
  *
  * Placing people is the Admin panel's own act, `admin.territory.assign_people`
  * (Organisation admin holds it); greyed without it. The Admin panel's own
@@ -30,7 +32,7 @@ import { useAccess } from "../../../access";
 import pickerStyles from "../../components/RolePicker.module.css";
 import { AssignPeopleDialog } from "./AssignPeopleDialog";
 import { CanSeeDialog } from "./CanSeeDialog";
-import { MovePersonDialog, personName, RemovePersonDialog } from "./PersonPlaceDialogs";
+import { personName, RemovePersonDialog } from "./PersonPlaceDialogs";
 import styles from "./TerritoryPeople.module.css";
 
 const ADMIN_PANEL: TerritoryApp = { code: "admin", name: "Admin panel" };
@@ -197,10 +199,11 @@ function captionFor(node: TreeNode, app: TerritoryApp): string {
     return "The Admin panel's people sit at the organisation.";
   }
   if (app.code !== "dms") return `Placed at ${territory.name} in ${app.name}.`;
+  // EXACT SIGHT (T4): their place, plus only what is ticked for them under it.
   return territory.is_root
-    ? "Placed at the organisation in DMS: they see every DMS record."
+    ? "Placed at the organisation in DMS. They see its own records, and the territories ticked for them."
     : `Placed at ${territory.name} in DMS. They see its records${
-        node.below > 0 ? " and everything under it" : ""
+        node.below > 0 ? ", and the territories ticked for them under it" : ""
       }.`;
 }
 
@@ -214,7 +217,7 @@ interface PersonRowProps {
 }
 
 function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps) {
-  const [opened, setOpened] = useState<"see" | "move" | "remove" | null>(null);
+  const [opened, setOpened] = useState<"see" | "remove" | null>(null);
   const { territory } = node;
   const name = personName(person);
 
@@ -245,11 +248,6 @@ function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps
             onSelect: () => setOpened("see"),
           },
           {
-            label: "Move to another territory",
-            disabled: !canPlace,
-            onSelect: () => setOpened("move"),
-          },
-          {
             label: "Remove from territory",
             danger: true,
             disabled: !canPlace,
@@ -261,16 +259,6 @@ function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps
 
       {opened === "see" && (
         <CanSeeDialog
-          app={app}
-          person={person}
-          tree={tree}
-          open
-          onOpenChange={(open) => !open && setOpened(null)}
-        />
-      )}
-      {opened === "move" && (
-        <MovePersonDialog
-          territory={territory}
           app={app}
           person={person}
           tree={tree}

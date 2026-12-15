@@ -8,7 +8,6 @@ import {
   fetchTerritories,
   fetchTerritoryCandidates,
   fetchTerritoryPeople,
-  movePerson,
   removePerson,
   setCanSee,
   setTerritoryStatus,
@@ -157,18 +156,6 @@ export function useRemovePerson() {
   return useOrgMutation({
     mutationFn: (orgSlug, variables: { territoryId: string; app: string; personId: string }) =>
       removePerson(orgSlug, variables.territoryId, variables.app, variables.personId),
-    invalidates: TERRITORIES_CHANGED,
-  });
-}
-
-/** Move somebody from this territory to another, in `app`. */
-export function useMovePerson() {
-  return useOrgMutation({
-    mutationFn: (
-      orgSlug,
-      variables: { territoryId: string; app: string; personId: string; to: string },
-    ) =>
-      movePerson(orgSlug, variables.territoryId, variables.app, variables.personId, variables.to),
     invalidates: TERRITORIES_CHANGED,
   });
 }

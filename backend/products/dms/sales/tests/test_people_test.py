@@ -320,7 +320,7 @@ class TestEnquiries:
             membership=w.ravi,
             app=AppCode.DMS,
             role=Role.objects.get(code="dms.sales_representative"),
-            territories=[w.delhi, jaipur],
+            territories=[jaipur],
         )
         at_jaipur = str(enquiry_by(w, w.ravi, place=jaipur).pk)
 

@@ -15,7 +15,7 @@ the source and the types are the bug.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -1232,13 +1232,24 @@ def territory_candidates(
     Who Assign users may place here in `app` (T3): everybody who has joined and
     holds the app, but is not placed here yet -- `other_places` is everywhere
     they work in it now. The owner is never offered (placed nowhere, by rule).
+
+    One territory per person (2026-12-15): the screen greys anybody with
+    `other_places`. In an app that does not use territories everybody starts at
+    the organisation, which means "not placed yet" -- so it is left out there.
     """
     grants = _grants_with_places(
         app_id=app,
         membership__organization=organization,
         membership__status=MembershipStatus.ACTIVE,
     ).exclude(territories__territory=territory)
-    return _by_name([_territory_person(grant, territory) for grant in grants])
+    people = [_territory_person(grant, territory) for grant in grants]
+    if not App.objects.filter(code=app, unit_aware=True).exists():
+        root_name = Territory.objects.root_for(organization).display_name
+        people = [
+            replace(person, other_places=[n for n in person.other_places if n != root_name])
+            for person in people
+        ]
+    return _by_name(people)
 
 
 # ---------------------------------------------------------------------------
