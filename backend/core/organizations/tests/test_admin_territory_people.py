@@ -36,6 +36,7 @@ from core.organizations.selectors import resolve_allowed_territories
 from core.organizations.services import (
     accept_invitation,
     add_territory,
+    assign_admin_role,
     grant_app_access,
     invite_to_app,
     sign_up,
@@ -247,6 +248,8 @@ class TestPeopleTab:
             "role",
             "other_places",
             "access_status",
+            # Assign users only: apps this territory does not run (2026-12-16).
+            "apps_not_run_here",
             # What they see beside their places (T4), and every place with ids (T4b).
             "can_see",
             "places",
@@ -350,23 +353,27 @@ class TestPeopleTab:
             )
         ).status_code == 409
 
-    def test_holding_the_admin_panel_no_longer_stops_a_place_t3(self, client):
+    def test_an_admin_panel_holder_works_at_the_organisation_and_stays_there(self, client):
+        """
+        One territory per person (2026-12-16): the Admin panel sits at the
+        organisation, so its holder works there in every app -- placing them
+        elsewhere is "already placed", and taking them away from it is refused.
+        """
         result = found()
         delhi = box(result, "Delhi Motors", TerritoryKind.DEALER)
-        person = member(result, email="both@acme.test")
-        grant_app_access(
-            membership=person,
-            app=AppCode.ADMIN,
-            role=Role.objects.get(code="admin.org_admin"),
-            territories=[root(result, AppCode.ADMIN)],
-        )
+        person = with_admin_panel(result, member(result, email="both@acme.test"))
+        owner = as_owner(client, result)
 
-        response = as_owner(client, result).post(
+        placed = owner.post(
             url(result, delhi), {"app": "dms", "users": [str(person.pk)]}, format="json"
         )
+        removed = owner.delete(url(result, root(result), f"{person.pk}/"))
 
-        assert response.status_code == 200, response.content
-        assert places_of(person) == ["Delhi Motors"]
+        assert placed.status_code == 409
+        assert placed.json()["code"] == "already_placed"
+        assert removed.status_code == 409
+        assert removed.json()["code"] == "admin_sits_at_the_root"
+        assert places_of(person) == ["Acme Water"]
 
     def test_remove_leaves_them_placed_nowhere_with_their_role(self, client):
         result = found()
@@ -542,22 +549,31 @@ class TestPlacingIsItsOwnPermission:
 
 
 def with_admin_panel(result, person):
-    """Give a DMS person the Admin panel too."""
-    grant_app_access(
-        membership=person,
-        app=AppCode.ADMIN,
-        role=Role.objects.get(code="admin.org_admin"),
-        territories=[root(result, AppCode.ADMIN)],
+    """
+    Give a DMS person the Admin panel too, as Assign Admin does: it sits at the
+    organisation, so they are placed there in every app (2026-12-16).
+    """
+    assign_admin_role(
+        actor=Membership.objects.get(user=result.user),
+        organization=result.organization,
+        person_ids=[person.pk],
+        role_code="admin.org_admin",
     )
-    return person
+    return Membership.objects.get(pk=person.pk)
 
 
 class TestPlacedOnlyWhereTheAppRuns:
     @pytest.mark.parametrize("kind", [TerritoryKind.REGION, TerritoryKind.WAREHOUSE])
-    def test_holding_another_app_does_not_stop_a_place(self, client, kind):
+    def test_another_app_that_runs_there_goes_along(self, client, kind):
+        """Placing moves the person: every app they hold, at once (2026-12-16)."""
         result = found()
+        AppSubscription.objects.get_or_create(organization=result.organization, app_id="crm")
         place = box(result, "Somewhere", kind)
-        person = with_admin_panel(result, member(result, email="both@acme.test"))
+        switch_on_app(territory=place, app="crm")
+        person = member(result, email="both@acme.test")
+        grant_app_access(
+            membership=person, app="crm", role=Role.objects.get(code="crm.member"), territories=[]
+        )
 
         response = as_owner(client, result).post(
             url(result, place), {"app": "dms", "users": [str(person.pk)]}, format="json"
@@ -565,6 +581,7 @@ class TestPlacedOnlyWhereTheAppRuns:
 
         assert response.status_code == 200, response.content
         assert places_of(person) == ["Somewhere"]
+        assert places_of(person, "crm") == ["Somewhere"]
 
     def test_a_territory_not_running_the_app_refuses_naming_it(
         self, client, territories_run_nothing
@@ -579,8 +596,10 @@ class TestPlacedOnlyWhereTheAppRuns:
 
         assert response.status_code == 409
         body = response.json()
-        assert body["code"] == "app_not_running_here"
+        # They hold DMS, which does not run there (2026-12-16, naming it).
+        assert body["code"] == "holds_app_not_run_here"
         assert "Quiet Region" in body["detail"]
+        assert "DMS" in body["detail"]
         assert places_of(person) == []
 
     def test_somebody_at_a_region_is_not_made_an_organisation_admin(self, client):
@@ -654,13 +673,7 @@ class TestThePeopleTabIsPerApp:
         AppSubscription.objects.get_or_create(organization=result.organization, app_id="crm")
         north = box(result, "North")
         switch_on_app(territory=north, app="crm")
-        person = member(
-            result,
-            email="c@acme.test",
-            role_code="crm.member",
-            places=[root(result)],
-            app="crm",
-        )
+        person = member(result, email="c@acme.test", role_code="crm.member", app="crm")
 
         response = as_owner(client, result).post(
             url(result, north, app="crm"),
@@ -669,13 +682,10 @@ class TestThePeopleTabIsPerApp:
         )
 
         assert response.status_code == 200, response.content
-        # CRM does not use territories: the organisation meant "not placed yet",
-        # so North replaces it -- one territory per person (2026-12-15).
         assert places_of(person, "crm") == ["North"]
 
-    def test_removed_from_a_territory_an_app_without_territories_goes_back_to_the_org(
-        self, client
-    ):
+    def test_removed_from_a_territory_every_app_sits_nowhere(self, client):
+        """No app falls back to the organisation any more (2026-12-16)."""
         result = found()
         AppSubscription.objects.get_or_create(organization=result.organization, app_id="crm")
         north = box(result, "North")
@@ -687,9 +697,10 @@ class TestThePeopleTabIsPerApp:
         response = as_owner(client, result).delete(url(result, north, f"{person.pk}/", app="crm"))
 
         assert response.status_code == 204
-        assert places_of(person, "crm") == ["Acme Water"]
+        assert places_of(person, "crm") == []
 
-    def test_candidates_in_an_app_without_territories_are_not_placed_at_the_org(self, client):
+    def test_candidates_at_the_organisation_are_placed_there_like_anywhere(self, client):
+        """The organisation is a place like any other now (2026-12-16)."""
         result = found()
         AppSubscription.objects.get_or_create(organization=result.organization, app_id="crm")
         north = box(result, "North")
@@ -699,7 +710,7 @@ class TestThePeopleTabIsPerApp:
 
         rows = as_owner(client, result).get(url(result, north, "candidates/", app="crm")).json()
 
-        assert [(r["email"], r["other_places"]) for r in rows] == [("c@acme.test", [])]
+        assert [(r["email"], r["other_places"]) for r in rows] == [("c@acme.test", ["Acme Water"])]
 
     def test_an_unknown_app_is_not_found(self, client):
         result = found()

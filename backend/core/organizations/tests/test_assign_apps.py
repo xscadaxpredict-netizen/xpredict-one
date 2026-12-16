@@ -24,7 +24,12 @@ from core.organizations.models import (
     Territory,
     TerritoryKind,
 )
-from core.organizations.services import accept_invitation, grant_app_access, sign_up
+from core.organizations.services import (
+    accept_invitation,
+    grant_app_access,
+    sign_up,
+    switch_on_app,
+)
 from core.permissions.models import AppCode, Permission, Role, RolePermission
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
@@ -200,10 +205,10 @@ class TestWhatIsRefused:
         assert response.status_code == 409
         assert response.json()["code"] == "administration_not_grantable"
 
-    def test_an_organisation_wide_app_beside_a_dealership_place(self, client):
+    def test_an_app_goes_where_they_work_and_only_if_it_runs_there(self, client):
         """
-        T3 RETIRED C27's "a dealership's people hold DMS only": somebody at a
-        dealership in DMS may hold CRM too, placed at the organisation.
+        One territory per person (2026-12-16): somebody at a dealership gets CRM
+        at that dealership -- refused, naming it, until CRM runs there.
         """
         result = found()
         delhi = Territory.objects.create(
@@ -211,10 +216,16 @@ class TestWhatIsRefused:
         )
         them = holding(result, "dms.manager", place=delhi)
 
-        response = assign(client, result, them.id, [CRM])
+        refused = assign(client, result, them.id, [CRM])
+        switch_on_app(territory=delhi, app="crm")
+        given = assign(client, result, them.id, [CRM])
 
-        assert response.status_code == 200
-        assert sorted(g.app_id for g in them.grants.all()) == ["crm", "dms"]
+        assert refused.status_code == 409
+        assert refused.json()["code"] == "app_not_running_here"
+        assert "Delhi" in refused.json()["detail"]
+        assert given.status_code == 200
+        crm = them.grants.get(app_id="crm")
+        assert [p.territory.name for p in crm.territories.all()] == ["Delhi"]
 
     def test_the_owner(self, client):
         result = found()

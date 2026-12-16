@@ -26,7 +26,7 @@ from core.organizations.models import (
     Territory,
     TerritoryKind,
 )
-from core.organizations.services import grant_app_access, sign_up
+from core.organizations.services import grant_app_access, sign_up, switch_on_app
 from core.permissions.models import AppCode, Permission, Role, RolePermission
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
@@ -143,8 +143,11 @@ class TestAllOrNothing:
         assert response.json()["code"] == "app_already_held"
         assert not holds(asha, "dms")
 
-    def test_somebody_at_a_dealership_may_be_given_crm_t3(self, client):
-        """T3 retired C27: a dealership's DMS person may hold CRM, at the organisation."""
+    def test_somebody_at_a_dealership_gets_crm_there_once_it_runs_there(self, client):
+        """
+        One territory per person (2026-12-16): CRM goes where they work -- all or
+        nothing, so while it does not run at Delhi nobody is given it.
+        """
         result = found()
         delhi = Territory.objects.create(
             organization=result.organization, kind=TerritoryKind.DEALER, name="Delhi"
@@ -152,6 +155,11 @@ class TestAllOrNothing:
         asha = newcomer(result, "asha@acme.test")
         dealer_person = holding_dms(result, "dms.sales_representative", delhi, "d@acme.test")
 
+        refused = assign(client, result, "crm", [asha.id, dealer_person.id], "crm.member")
+        assert refused.status_code == 409
+        assert not holds(asha, "crm")
+
+        switch_on_app(territory=delhi, app="crm")
         response = assign(client, result, "crm", [asha.id, dealer_person.id], "crm.member")
 
         assert response.status_code == 204

@@ -1146,6 +1146,11 @@ class TerritoryPersonData:
     """The territories ticked for them in this app (T4), beside their places."""
     places: list[PlaceData] = field(default_factory=list)
     """Every place they work at in this app, with ids -- the picker locks them (T4b)."""
+    apps_not_run_here: list[str] = field(default_factory=list)
+    """
+    Assign users only: the apps they hold that this territory does not run, by
+    name -- placing them is refused until those go (2026-12-16).
+    """
 
 
 def _ticks(grant: MembershipAppAccess) -> list[PlaceData]:
@@ -1233,22 +1238,37 @@ def territory_candidates(
     holds the app, but is not placed here yet -- `other_places` is everywhere
     they work in it now. The owner is never offered (placed nowhere, by rule).
 
-    One territory per person (2026-12-15): the screen greys anybody with
-    `other_places`. In an app that does not use territories everybody starts at
-    the organisation, which means "not placed yet" -- so it is left out there.
+    ONE TERRITORY PER PERSON, THE SAME IN EVERY APP (2026-12-15/16): the
+    screen greys anybody with `other_places` (the organisation counts -- it is
+    a place like any other now) and anybody with `apps_not_run_here`, the apps
+    they hold that this territory does not run.
     """
-    grants = _grants_with_places(
-        app_id=app,
-        membership__organization=organization,
-        membership__status=MembershipStatus.ACTIVE,
-    ).exclude(territories__territory=territory)
-    people = [_territory_person(grant, territory) for grant in grants]
-    if not App.objects.filter(code=app, unit_aware=True).exists():
-        root_name = Territory.objects.root_for(organization).display_name
-        people = [
-            replace(person, other_places=[n for n in person.other_places if n != root_name])
-            for person in people
-        ]
+    grants = list(
+        _grants_with_places(
+            app_id=app,
+            membership__organization=organization,
+            membership__status=MembershipStatus.ACTIVE,
+        ).exclude(territories__territory=territory)
+    )
+    running = apps_running_at(territory)
+    held: dict[uuid.UUID, set[str]] = {}
+    for membership_id, held_app in MembershipAppAccess.objects.filter(
+        membership_id__in=[grant.membership_id for grant in grants]
+    ).values_list("membership_id", "app_id"):
+        held.setdefault(membership_id, set()).add(held_app)
+    names = dict(App.objects.values_list("code", "name"))
+    people = []
+    for grant in grants:
+        missing = sorted(held.get(grant.membership_id, set()) - running)
+        people.append(
+            replace(
+                _territory_person(grant, territory),
+                apps_not_run_here=[
+                    "Admin panel" if code == AppCode.ADMIN else names.get(code, code)
+                    for code in missing
+                ],
+            )
+        )
     return _by_name(people)
 
 

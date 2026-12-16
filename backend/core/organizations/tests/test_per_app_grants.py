@@ -4,8 +4,8 @@ Per-app grants, C72 piece 2 step 2a: `MembershipAppAccess` + `MembershipAppRole`
 
 THREE THINGS ARE PROVED HERE:
 
-1. The rules the database cannot enforce: the role belongs to the app; at least
-   one territory; only the person's own organisation's territories; and a
+1. The rules the database cannot enforce: the role belongs to the app; any app
+   may sit nowhere (2026-12-16); only the person's own organisation's territories; and a
    dealership's person holds only apps that use territories (C27, Q53) -- both
    ways round, across all of their grants.
 2. THE NEW TABLES SAY EXACTLY WHAT THE OLD ONES SAY after every real flow that
@@ -22,10 +22,11 @@ import importlib
 import pytest
 
 from conftest import TEST_TENANT_ALIAS, add_dealer
+from core.accounts.models import User
 from core.billing.models import AppSubscription
 from core.organizations.exceptions import (
     AppNotRunningHereError,
-    GrantNeedsTerritoryError,
+    PlacedElsewhereError,
     RoleNotInAppError,
 )
 from core.organizations.models import (
@@ -37,6 +38,7 @@ from core.organizations.models import (
     Territory,
     TerritoryKind,
 )
+from core.organizations.selectors import reach
 from core.organizations.services import (
     accept_invitation,
     add_territory,
@@ -76,6 +78,12 @@ def granted(membership: Membership) -> set[tuple[str, str, frozenset]]:
         )
         for grant in MembershipAppAccess.objects.filter(membership=membership)
     }
+
+
+def bare(result, *, email: str) -> Membership:
+    """A member holding no app yet -- nothing about where they sit."""
+    user = User.objects.create_user(email=email, password=PASSWORD)
+    return Membership.objects.create(user=user, organization=result.organization)
 
 
 def join(result, *, email: str, unit=None, apps=None, role_name="member") -> Membership:
@@ -150,14 +158,19 @@ class TestTheRules:
                 territories=[root],
             )
 
-    def test_at_least_one_territory(self):
-        """Never "nowhere": a missing placement must fail closed, not mean everything."""
+    def test_any_app_may_be_placed_nowhere_and_that_is_nowhere(self):
+        """
+        No app falls back to the organisation (2026-12-16): placed nowhere is
+        "not placed yet", and still fails closed -- never read as everywhere.
+        """
         result = found()
+        user = User.objects.create_user(email="new@apex.test", password=PASSWORD)
+        person = Membership.objects.create(user=user, organization=result.organization)
 
-        with pytest.raises(GrantNeedsTerritoryError):
-            grant_app_access(
-                membership=result.membership, app="crm", role=role("crm.member"), territories=[]
-            )
+        grant_app_access(membership=person, app="crm", role=role("crm.member"), territories=[])
+
+        assert not MembershipAppTerritory.objects.filter(app_access__membership=person).exists()
+        assert reach(Membership.objects.get(pk=person.pk)) == frozenset()
 
     def test_another_organisations_territory_is_a_404(self):
         apex = found()
@@ -193,14 +206,15 @@ def subscribe(organization, app: str) -> None:
 class TestPlacedOnlyWhereTheAppRuns:
     """
     T3 (the owner, 2026-12-12) REPLACES C27 / Q53's "a territory's people hold
-    DMS only": a person is placed at a territory in any app switched on there,
-    and holding another app stands in the way of nothing.
+    DMS only": a person is placed at a territory in any app switched on there.
+    ONE TERRITORY PER PERSON, THE SAME IN EVERY APP (2026-12-16): their apps
+    may not sit at two places (`PlacedElsewhereError`).
     """
 
     def test_an_app_not_switched_on_there_is_refused_naming_it(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
-        member = join(result, email="meera@apex.test")
+        member = bare(result, email="meera@apex.test")
 
         with pytest.raises(AppNotRunningHereError) as refused:
             grant_app_access(
@@ -213,7 +227,7 @@ class TestPlacedOnlyWhereTheAppRuns:
         subscribe(result.organization, "crm")
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
         switch_on_app(territory=delhi, app="crm")
-        member = join(result, email="meera@apex.test")
+        member = join(result, email="meera@apex.test", unit=delhi)
 
         grant_app_access(
             membership=member, app="crm", role=role("crm.member"), territories=[delhi]
@@ -233,40 +247,43 @@ class TestPlacedOnlyWhereTheAppRuns:
             name="Delhi Store",
             parent_id=delhi.pk,
         )
-        member = join(result, email="meera@apex.test")
+        member = bare(result, email="meera@apex.test")
 
         with pytest.raises(AppNotRunningHereError):
             grant_app_access(
                 membership=member, app="crm", role=role("crm.member"), territories=[store]
             )
 
-    def test_dms_at_a_dealer_and_crm_at_the_organisation_may_be_held_together(self):
+    def test_dms_at_a_dealer_and_crm_at_the_organisation_are_refused_together(self):
+        """One territory per person (2026-12-16): the organisation is a place too."""
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
         member = join(result, email="meera@apex.test", unit=delhi)
         root = Territory.objects.root_for(result.organization)
 
-        grant_app_access(membership=member, app="crm", role=role("crm.member"), territories=[root])
+        with pytest.raises(PlacedElsewhereError):
+            grant_app_access(
+                membership=member, app="crm", role=role("crm.member"), territories=[root]
+            )
 
-        assert {g[0] for g in granted(member)} == {"dms", "crm"}
+        assert {g[0] for g in granted(member)} == {"dms"}
 
-    def test_crm_held_does_not_stop_a_dms_place_at_a_dealer(self):
+    def test_crm_at_the_organisation_stops_a_dms_place_at_a_dealer(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
-        member = join(result, email="meera@apex.test")
+        member = bare(result, email="meera@apex.test")
         root = Territory.objects.root_for(result.organization)
         grant_app_access(membership=member, app="crm", role=role("crm.member"), territories=[root])
 
-        grant_app_access(
-            membership=member, app="dms", role=role("dms.manager"), territories=[delhi]
-        )
-
-        assert ("dms", role("dms.manager").pk, frozenset({delhi.pk})) in granted(member)
+        with pytest.raises(PlacedElsewhereError):
+            grant_app_access(
+                membership=member, app="dms", role=role("dms.manager"), territories=[delhi]
+            )
 
     def test_the_admin_panel_runs_at_the_organisation_only(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
-        member = join(result, email="meera@apex.test")
+        member = bare(result, email="meera@apex.test")
 
         with pytest.raises(AppNotRunningHereError):
             grant_app_access(

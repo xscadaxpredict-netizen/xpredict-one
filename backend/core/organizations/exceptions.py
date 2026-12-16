@@ -143,18 +143,6 @@ class RoleNotInAppError(ConflictError):
     message = "That role does not belong to that app."
 
 
-class GrantNeedsTerritoryError(ConflictError):
-    """
-    Every grant places its holder somewhere -- at least one territory (C72;
-    the owner's root decision, 2026-11-06). An organisation-wide person is
-    placed AT the organisation's root; "no territory" is never read as
-    "everywhere", so a missing placement fails closed.
-    """
-
-    code = "grant_needs_territory"
-    message = "Choose at least one place in the organisation for this person."
-
-
 class TerritoryIsTheOrganisationError(ConflictError):
     """
     The root of the tree is the organisation itself, and is not arranged.
@@ -353,6 +341,38 @@ class NotUnderTheirTerritoryError(ConflictError):
 
     code = "not_under_their_territory"
     message = "They can only see territories under their own."
+
+
+class PlacedElsewhereError(ConflictError):
+    """
+    One app of a person written at a territory their other apps are not at
+    (the owner, 2026-12-16): a person sits at ONE territory, the same in every
+    app they hold, or at none. Placing a person moves every app at once.
+    """
+
+    code = "placed_elsewhere"
+    message = "Every app a person holds is at the same territory."
+
+
+class HoldsAppNotRunHereError(ConflictError):
+    """
+    Placing somebody at a territory that does not run one of the apps they
+    hold (the owner, 2026-12-16): they hold only apps their territory runs.
+    """
+
+    code = "holds_app_not_run_here"
+    message = "They hold an app that does not run at that territory."
+
+
+class AdminSitsAtTheRootError(ConflictError):
+    """
+    Taking somebody who holds an Admin panel role away from the organisation:
+    the Admin panel sits at the organisation (until territory admins, TB1), so
+    they would keep a role that reaches nobody. Unassign the role first.
+    """
+
+    code = "admin_sits_at_the_root"
+    message = "They hold an Admin panel role, which sits at the organisation. Unassign it first."
 
 
 class UnitClosedError(AuthorizationError):

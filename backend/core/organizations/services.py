@@ -39,6 +39,7 @@ from core.organizations.exceptions import (
     AdminAtDealershipError,
     AdministrationNotGrantableError,
     AdminNotJoinedError,
+    AdminSitsAtTheRootError,
     AlreadyAnAdminError,
     AlreadyInTerritoryError,
     AlreadyPlacedError,
@@ -53,7 +54,7 @@ from core.organizations.exceptions import (
     BuiltInRoleUnchangeableError,
     DealerScopedAppError,
     EmailAlreadyRegisteredError,
-    GrantNeedsTerritoryError,
+    HoldsAppNotRunHereError,
     InvitationAlreadyAcceptedError,
     InvitationExpiredError,
     InvitationNeedsSignInError,
@@ -69,6 +70,7 @@ from core.organizations.exceptions import (
     OwnerProtectedError,
     PendingPersonCannotBePlacedError,
     PersonEmailTakenError,
+    PlacedElsewhereError,
     PositionHasChildrenError,
     PositionHeldError,
     PositionIsTheTopError,
@@ -1087,8 +1089,9 @@ def delete_territory(
     the system itself moves somebody, because their territory is going away.
     """
     target = check_territory_deletion(territory=territory, transfer_to_id=transfer_to_id)
-    for grant in list(_people_at(territory)):
-        _write_places(actor, grant.membership, grant, [target])
+    people = {grant.membership_id: grant.membership for grant in _people_at(territory)}
+    for person in people.values():
+        _place_person(person, target, actor.user_id)
     # Through the tree manager's queryset, which keeps the parent's
     # `numchild` right.
     Territory.objects.filter(pk=territory.pk).delete()
@@ -1362,49 +1365,37 @@ def grant_app_access(
     the territories to exactly what is passed; a territory left out is a
     territory removed. Merging would mean a placement could only ever grow.
 
-    ONE TERRITORY AT MOST, AND A NEW PLACE DROPS EVERY TICK (the owner,
-    2026-12-15). Nobody is placed at two territories in one app; when their
-    place changes -- removed, assigned, or carried along by Delete territory --
-    everything ticked under "Can see records of" goes with it, and is ticked
-    afresh under the new place.
+    ONE TERRITORY PER PERSON, THE SAME IN EVERY APP (the owner, 2026-12-15,
+    corrected 2026-12-16): a grant is placed at one territory at most, and at
+    exactly the territory the person's other apps are at -- or nowhere, when
+    they are nowhere (`PlacedElsewhereError`). Moving a PERSON moves every app
+    at once: `_place_person()`. When their place changes, everything ticked
+    under "Can see records of" goes with it.
+
+    NO APP FALLS BACK TO THE ORGANISATION (2026-12-16): every app, DMS or not,
+    may be placed nowhere -- "not placed yet". The organisation is a place
+    like any other, given on purpose (the owner and Organisation admins).
     """
     if role.app_id != app:
         raise RoleNotInAppError
     territories = list({t.pk: t for t in territories}.values())
     if len(territories) > 1:
         raise OneTerritoryOnlyError
-    app_uses_territories = App.objects.filter(code=app, unit_aware=True).exists()
-    # NO TERRITORY UNTIL ONE IS ASSIGNED (the owner, 2026-11-24): a DMS grant
-    # may hold none, and its holder then sees no DMS records
-    # (`resolve_allowed_territories()` answers an empty set -- fails closed).
-    # An app that does not use territories is always placed at its root.
-    if not territories and not app_uses_territories:
-        raise GrantNeedsTerritoryError
     if any(t.organization_id != membership.organization_id for t in territories):
         # Another organisation's territory is one the caller cannot see (C49).
         raise not_found("Territory")
 
-    # PLACED ONLY WHERE THE APP RUNS (T3, replacing "a territory's people hold
-    # DMS only"): below the organisation, the app must be switched on at each
-    # place. The organisation runs every app -- whether the organisation
-    # bought it is C55's question, asked by every caller that gives an app.
-    # LOCKED, so switching the app off there waits for this placement.
-    below = [t.pk for t in territories if _is_below_the_organisation(t)]
-    if below:
-        list(Territory.objects.select_for_update().filter(pk__in=below))
-        running = set(
-            TerritoryApp.objects.filter(territory_id__in=below, app_id=app).values_list(
-                "territory_id", flat=True
-            )
+    other_apps = membership.grants.exclude(app_id=app)
+    if other_apps.exists():
+        theirs = set(
+            MembershipAppTerritory.objects.filter(
+                app_access__in=other_apps
+            ).values_list("territory_id", flat=True)
         )
-        for territory in territories:
-            if territory.pk in below and territory.pk not in running:
-                raise AppNotRunningHereError(
-                    f"{_app_names_of([app])} does not run at {territory.display_name}. "
-                    "Assign it there first.",
-                    app=app,
-                    territory_id=str(territory.pk),
-                )
+        if theirs != {t.pk for t in territories}:
+            raise PlacedElsewhereError(_placed_elsewhere_words(membership, theirs))
+
+    _assert_app_runs_at(app, territories)
 
     if position is not _POSITION_UNCHANGED:
         position = _checked_position(membership, app, position)
@@ -1425,45 +1416,124 @@ def grant_app_access(
         defaults={"role": role, "updated_by_user_id": actor_id},
         create_defaults={"role": role, "created_by_user_id": actor_id},
     )
+    _write_grant_places(grant, territories, actor_id)
+    return grant
+
+
+def _person_name(membership: Membership) -> str:
+    return membership.user.get_full_name() or membership.user.email
+
+
+def _placed_elsewhere_words(membership: Membership, theirs: set[uuid.UUID]) -> str:
+    name = _person_name(membership)
+    if not theirs:
+        return (
+            f"{name} works at no territory yet. Place them, and every app they hold "
+            "goes there."
+        )
+    place = Territory.objects.filter(pk__in=theirs).first()
+    return (
+        f"{name} works at {place.display_name if place else 'another territory'}. "
+        "Every app they hold is there."
+    )
+
+
+def _assert_app_runs_at(app: str, territories: list[Territory]) -> None:
+    """
+    PLACED ONLY WHERE THE APP RUNS (T3, replacing "a territory's people hold
+    DMS only"): below the organisation, the app must be switched on at each
+    place. The organisation runs every app -- whether the organisation bought
+    it is C55's question, asked by every caller that gives an app. LOCKED, so
+    switching the app off there waits for this placement.
+    """
+    below = [t.pk for t in territories if _is_below_the_organisation(t)]
+    if not below:
+        return
+    list(Territory.objects.select_for_update().filter(pk__in=below))
+    running = set(
+        TerritoryApp.objects.filter(territory_id__in=below, app_id=app).values_list(
+            "territory_id", flat=True
+        )
+    )
+    for territory in territories:
+        if territory.pk in below and territory.pk not in running:
+            raise AppNotRunningHereError(
+                f"{_app_names_of([app])} does not run at {territory.display_name}. "
+                "Assign it there first.",
+                app=app,
+                territory_id=str(territory.pk),
+            )
+
+
+def _write_grant_places(
+    grant: MembershipAppAccess, territories: list[Territory], actor_id: uuid.UUID | None
+) -> None:
+    """
+    Exactly these places on this grant. Called only by `grant_app_access()`
+    and `_place_person()`, after their checks. A changed place drops every
+    tick (the owner, 2026-12-15).
+    """
     before = set(grant.territories.values_list("territory_id", flat=True))
-    if before != {t.pk for t in territories}:
-        # Their place changed: every tick goes (the owner, 2026-12-15).
-        grant.view_territories.all().delete()
+    if before == {t.pk for t in territories}:
+        return
+    grant.view_territories.all().delete()
     grant.territories.all().delete()
     for territory in territories:
         MembershipAppTerritory.objects.create(
             app_access=grant, territory=territory, created_by_user_id=actor_id
         )
-    return grant
+
+
+def person_territory(membership: Membership) -> Territory | None:
+    """The one territory this person works at, in every app they hold -- or None."""
+    row = (
+        MembershipAppTerritory.objects.filter(app_access__membership=membership)
+        .select_related("territory")
+        .first()
+    )
+    return row.territory if row else None
+
+
+def _place_person(
+    person: Membership, territory: Territory | None, actor_id: uuid.UUID | None
+) -> None:
+    """
+    Put this person at `territory` -- or nowhere, with None -- IN EVERY APP
+    THEY HOLD, at once (the owner, 2026-12-16). Their roles stay.
+
+    Refused, naming them, while they hold an app that does not run there
+    (`HoldsAppNotRunHereError`; the Admin panel runs at the organisation only),
+    and taking somebody who holds an Admin panel role away from the
+    organisation (`AdminSitsAtTheRootError`) -- their role would reach nobody.
+    Checked whole before anything is written.
+    """
+    grants = list(person.grants.all())
+    if territory is None:
+        if any(grant.app_id == AppCode.ADMIN for grant in grants):
+            raise AdminSitsAtTheRootError(person_id=str(person.pk))
+    elif _is_below_the_organisation(territory):
+        Territory.objects.select_for_update().filter(pk=territory.pk).first()
+        running = apps_running_at(territory)
+        missing = sorted({g.app_id for g in grants} - running)
+        if missing:
+            names = _app_names_of(missing) or ", ".join(missing)
+            raise HoldsAppNotRunHereError(
+                f"{_person_name(person)} holds {names}, which "
+                f"{'does' if len(missing) == 1 else 'do'} not run at "
+                f"{territory.display_name}. Take it from them, or assign it there first.",
+                person_id=str(person.pk),
+                territory_id=str(territory.pk),
+                apps=missing,
+            )
+    target = [territory] if territory else []
+    for grant in grants:
+        _write_grant_places(grant, target, actor_id)
 
 
 @transaction.atomic
 def revoke_app_access(*, membership: Membership, app: str) -> None:
     """Take an app away. The role and the territories go with it (cascade)."""
     MembershipAppAccess.objects.filter(membership=membership, app_id=app).delete()
-
-
-def _placement(
-    organization: Organization, app: str, unit: Territory | None
-) -> list[Territory]:
-    """
-    Where the FORM puts this person in `app`: the dealership it names, or that
-    app's root when it names none (every app has its own tree, 2026-11-24).
-
-    FROM THE FORM, NOT FROM `Membership.unit` (C72 step 2d-2). Until this step
-    the services saved the dealership on the membership and then read it back
-    to place the grants; now it goes straight into the grants and the old
-    field is not written at all. The form still sends one dealership --
-    several places per person is piece 7's screen.
-    """
-    if unit is not None:
-        return [unit]
-    # JOINING A TERRITORY APP PLACES NOBODY (the owner, 2026-11-24): "every user
-    # who joined the DMS app without any territory will not have any territory;
-    # everything is possible only when a territory is assigned."
-    if App.objects.filter(code=app, unit_aware=True).exists():
-        return []
-    return [Territory.objects.root_for(organization)]
 
 
 def _assert_organisation_wide(standing: str, unit_id: uuid.UUID | None) -> None:
@@ -1878,12 +1948,20 @@ def _update_membership(
     # somebody holding an app the form says they lost --- the stale-grant shape
     # C16 already had to catch once in billing.
     membership.grants.all().delete()
+    # ONE PLACE FOR EVERY APP (2026-12-16): the dealership the form names; the
+    # organisation for the owner or an admin; otherwise nowhere yet.
+    if unit is not None:
+        placement = [unit]
+    elif membership.is_owner or role == MembershipRole.ADMIN:
+        placement = [Territory.objects.root_for(membership.organization)]
+    else:
+        placement = []
     for app, granted_role in grants:
         grant_app_access(
             membership=membership,
             app=app,
             role=granted_role,
-            territories=_placement(membership.organization, app, unit),
+            territories=placement,
         )
     # The delete above took any Administration grant with it, so the form
     # decides afresh whether there is one (a demotion ends here).
@@ -2048,13 +2126,16 @@ def assign_apps(
         for entry in apps
     }
 
+    # A NEW APP GOES WHERE THE PERSON WORKS (2026-12-16) -- refused, naming
+    # it, if it does not run there -- or nowhere while they are placed nowhere.
+    where = person_territory(person) if is_member else None
     for app, role in grants:
         if is_member:
             grant_app_access(
                 membership=person,
                 app=app,
                 role=role,
-                territories=_placement(organization, app, None),
+                territories=[where] if where else [],
                 actor_id=actor.user_id,
                 position=positions.get(app),
             )
@@ -2170,12 +2251,11 @@ def change_app_role(
 
     grant = _held_grant(person, app)
     places = [p.territory for p in grant.territories.select_related("territory")]
-    # A territory app takes any role anywhere (2026-11-24), and may hold no
-    # place at all; an app without territories is always at its root.
-    at_the_root = not places or any(territory.is_root for territory in places)
-    _assert_grants_are_legal(
-        organization, None if at_the_root else places[0].id, [(app, new_role)]
-    )
+    # WHERE IS THE TERRITORY'S QUESTION, NOT THE ROLE'S (2026-12-16): any app
+    # may sit at any territory that runs it, so the role is checked as
+    # organisation-wide -- DMS takes any of its roles; the others have only
+    # organisation-level roles.
+    _assert_grants_are_legal(organization, None, [(app, new_role)])
     grant_app_access(
         membership=person,
         app=app,
@@ -2245,16 +2325,16 @@ def unassign_app(
 
 
 # ---------------------------------------------------------------------------
-# WHERE SOMEBODY WORKS IN A TERRITORY APP (the owner, 2026-11-24): a
-# territory's People tab -- Assign users and Remove from territory, the ONLY
-# two doors since 2026-12-15 (no Move, and DMS Users -> Edit no longer has a
-# Territory field). ONE TERRITORY AT MOST per app: to go elsewhere somebody is
-# removed, then assigned again.
+# WHERE SOMEBODY WORKS (the owner, 2026-11-24): a territory's People tab --
+# Assign users and Remove from territory, the ONLY two doors since 2026-12-15
+# (no Move, and DMS Users -> Edit no longer has a Territory field). ONE
+# TERRITORY PER PERSON, THE SAME IN EVERY APP (2026-12-16): to go elsewhere
+# somebody is removed, then assigned again, and either moves every app at once.
 #
-# ONE WRITER, `_write_places()`: their role stays as it is -- only app roles,
-# any role at any territory -- and NO PLACE AT ALL is allowed: they then see no
-# records until somebody assigns one. Never the owner (everywhere by rule) nor
-# somebody pending (C83: an invitation sits nowhere).
+# ONE WRITER, `_place_person()`: their roles stay as they are -- only app
+# roles, any role at any territory -- and NO PLACE AT ALL is allowed: they then
+# see no records until somebody assigns one. Never the owner (everywhere by
+# rule) nor somebody pending (C83: an invitation sits nowhere).
 # ---------------------------------------------------------------------------
 
 
@@ -2289,22 +2369,6 @@ def _current_places(grant: MembershipAppAccess) -> list[Territory]:
     return [p.territory for p in grant.territories.select_related("territory")]
 
 
-def _write_places(
-    actor: Membership, person: Membership, grant: MembershipAppAccess, places: list[Territory]
-) -> None:
-    """Their grant, the same role, exactly these places -- through the one writer."""
-    held = grant.roles.select_related("role").first()
-    if held is None:  # a grant always carries its role; refuse rather than guess one
-        raise not_found("App")
-    grant_app_access(
-        membership=person,
-        app=grant.app_id,
-        role=held.role,
-        territories=places,
-        actor_id=actor.user_id,
-    )
-
-
 @transaction.atomic
 def assign_to_territory(
     *,
@@ -2317,14 +2381,15 @@ def assign_to_territory(
 ) -> None:
     """
     A territory's Assign users: this territory becomes where each person works
-    in the app. Their role stays. ALL OR NOTHING: one person who cannot be
-    placed (pending, already here, already placed elsewhere) assigns nobody.
+    -- IN EVERY APP THEY HOLD (the owner, 2026-12-16). Their roles stay. `app`
+    is the app the People tab lists (they must hold it) and the one `can_see`
+    ticks. ALL OR NOTHING: one person who cannot be placed (pending, already
+    here, already placed elsewhere, holding an app that does not run here)
+    assigns nobody.
 
-    ONE TERRITORY AT MOST (the owner, 2026-12-15): somebody already working at
-    another territory is refused, naming it -- remove them there first. There
-    is no Move. In an app that does not use territories (all but DMS) everybody
-    starts at the organisation, which means "not placed yet": assigning them
-    elsewhere replaces it.
+    ONE TERRITORY PER PERSON (the owner, 2026-12-15/16): somebody already
+    working at another territory -- the organisation included -- is refused,
+    naming it: remove them there first. There is no Move.
 
     `can_see` (T4): the territories under this one each of them may also see
     (`_write_ticks()` refuses anything beside or above it). This territory is
@@ -2335,21 +2400,19 @@ def assign_to_territory(
         raise InvalidInputError(
             field_errors=[FieldError(field="users", code="required", detail="Choose somebody.")]
         )
-    uses_territories = App.objects.filter(code=app, unit_aware=True).exists()
     for person_id in wanted:
         person, grant = _places_grant(actor, organization, person_id, app)
-        places = _current_places(grant)
-        if any(place.pk == territory.pk for place in places):
+        current = person_territory(person)
+        if current is not None and current.pk == territory.pk:
             raise AlreadyInTerritoryError
-        placed = [p for p in places if uses_territories or not p.is_root]
-        if placed:
+        if current is not None:
             raise AlreadyPlacedError(
-                f"{person.user.get_full_name() or person.user.email} works at "
-                f"{placed[0].display_name}. Remove them there first.",
+                f"{_person_name(person)} works at {current.display_name}. "
+                "Remove them there first.",
                 person_id=str(person.pk),
-                territory_id=str(placed[0].pk),
+                territory_id=str(current.pk),
             )
-        _write_places(actor, person, grant, [territory])
+        _place_person(person, territory, actor.user_id)
         if can_see:
             _write_ticks(actor, organization, grant, can_see)
 
@@ -2365,19 +2428,16 @@ def remove_from_territory(
 ) -> None:
     """
     Take this territory away from where somebody works: they are then placed
-    nowhere in the app and see no records until assigned again. Everything
-    ticked for them goes too (the owner, 2026-12-15; `grant_app_access()`).
-    In an app that does not use territories they go back to the organisation,
-    where everybody in it starts. 404 if they do not work here.
+    nowhere, IN EVERY APP THEY HOLD (the owner, 2026-12-16), and see no records
+    until assigned again. Their apps and roles stay; everything ticked for them
+    goes (the owner, 2026-12-15). 404 if they do not work here; refused for
+    somebody holding an Admin panel role (`AdminSitsAtTheRootError`).
     """
-    person, grant = _places_grant(actor, organization, person_id, app)
-    places = _current_places(grant)
-    if not any(place.pk == territory.pk for place in places):
+    person, _grant = _places_grant(actor, organization, person_id, app)
+    current = person_territory(person)
+    if current is None or current.pk != territory.pk:
         raise not_found("User")
-    kept = [p for p in places if p.pk != territory.pk]
-    if not kept and not App.objects.filter(code=app, unit_aware=True).exists():
-        kept = [Territory.objects.root_for(organization)]
-    _write_places(actor, person, grant, kept)
+    _place_person(person, None, actor.user_id)
 
 
 # ---------------------------------------------------------------------------
@@ -2852,7 +2912,8 @@ def accept_invitation(
             membership=membership,
             app=app,
             role=role,
-            territories=_placement(organization, app, None),
+            # Nowhere yet: a territory is assigned once they have joined.
+            territories=[],
             actor_id=invitation.invited_by_id,
             position=positions.get(app),
         )
@@ -3305,6 +3366,11 @@ def assign_admin_role(
         ):
             raise AdminAtDealershipError
 
+        # THE ADMIN PANEL SITS AT THE ORGANISATION (until territory admins, TB1),
+        # so somebody placed nowhere is placed there first, in every app they
+        # hold -- one territory per person (2026-12-16).
+        if person_territory(person) is None:
+            _place_person(person, root, actor.user_id)
         grant_app_access(
             membership=person,
             app=AppCode.ADMIN,
