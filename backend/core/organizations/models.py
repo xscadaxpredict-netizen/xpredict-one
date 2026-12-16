@@ -603,9 +603,11 @@ class TerritoryApp(BaseModel):
       (`grant_app_access()`), and that app's records are filed only there
       (`home_for()`).
 
-    NEVER THE ADMIN PANEL: it runs at the organisation only (the database
-    refuses the row). CASCADE with the territory: deleting a territory takes
-    its switches with it (its people and records have moved first).
+    THE ADMIN PANEL TOO, since territory admins (the owner, 2026-12-16): it is
+    switched on at a territory like any other app, so somebody there may hold
+    one of the organisation's own Admin panel roles. CASCADE with the
+    territory: deleting a territory takes its switches with it (its people and
+    records have moved first).
     """
 
     territory = models.ForeignKey(Territory, on_delete=models.CASCADE, related_name="apps")
@@ -620,9 +622,6 @@ class TerritoryApp(BaseModel):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["territory", "app"], name="territory_app_unique"),
-            models.CheckConstraint(
-                condition=~models.Q(app="admin"), name="territory_app_never_admin"
-            ),
         ]
 
     def __str__(self) -> str:

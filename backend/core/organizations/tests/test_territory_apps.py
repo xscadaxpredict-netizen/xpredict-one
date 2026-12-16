@@ -144,9 +144,9 @@ def an_enquiry_at(territory):
 
 
 class TestWhatRunsWhere:
-    def test_the_organisation_runs_what_it_subscribes_to(self):
+    def test_the_organisation_runs_what_it_subscribes_to_and_the_admin_panel(self):
         result = found()
-        assert apps_running_at(root(result)) == {"dms", "crm"}
+        assert apps_running_at(root(result)) == {"dms", "crm", "admin"}
 
     def test_a_new_territory_runs_nothing_until_switched_on(self):
         result = found()
@@ -205,11 +205,12 @@ class TestSwitchOn:
         with pytest.raises(AppAlreadyRunsHereError):
             switch_on_app(territory=north, app="dms")
 
-    def test_never_the_admin_panel_nor_an_unknown_app(self):
+    def test_the_admin_panel_too_but_never_an_unknown_app(self):
+        """TB1 (2026-12-16): territory admins need the Admin panel at their territory."""
         result = found()
         north = box(result, "North")
-        with pytest.raises(NotFoundError):
-            switch_on_app(territory=north, app=AppCode.ADMIN)
+        switch_on_app(territory=north, app=AppCode.ADMIN)
+        assert runs(north) == {"admin"}
         with pytest.raises(NotFoundError):
             switch_on_app(territory=north, app="nope")
 

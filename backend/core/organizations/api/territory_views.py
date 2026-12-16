@@ -37,6 +37,8 @@ from core.organizations.selectors import (
 from core.organizations.services import (
     add_territory,
     apps_in_use_at,
+    assert_changes_territory,
+    assert_sees_territory,
     assign_to_territory,
     check_territory_deletion,
     close_territory,
@@ -68,17 +70,25 @@ from shared.exceptions import not_found
 # ---------------------------------------------------------------------------
 
 
-def _territory(organization, territory_id: str) -> Territory:
+def _territory(organization, territory_id: str, actor=None, *, change: bool = False) -> Territory:
     """
     A box of THIS organisation's tree, or 404. Paths are unique across every
     organisation, so an id alone would reach another customer's tree. A
     malformed id is the same 404, so a 400 cannot confirm the shape of what is
     being looked up.
+
+    `actor` (TB1): a territory admin sees only their own box and what is ticked
+    for them (404 otherwise), and with `change` may not touch their own (403).
     """
     try:
-        return Territory.objects.get(id=territory_id, organization=organization)
+        territory = Territory.objects.get(id=territory_id, organization=organization)
     except (Territory.DoesNotExist, ValidationError, ValueError):
         raise not_found("Territory") from None
+    if change:
+        assert_changes_territory(actor, territory)
+    else:
+        assert_sees_territory(actor, territory)
+    return territory
 
 
 def _territory_row(organization, territory_id) -> dict:
@@ -105,13 +115,16 @@ class TerritoriesView(OrgScopedAPIView):
     }
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(TerritorySerializer(territory_tree(self.organization), many=True).data)
+        tree = territory_tree(self.organization, self.membership)
+        return Response(TerritorySerializer(tree, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = TerritoryNewSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
-        territory = add_territory(organization=self.organization, **payload.validated_data)
+        territory = add_territory(
+            organization=self.organization, actor=self.membership, **payload.validated_data
+        )
         return Response(
             _territory_row(self.organization, territory.pk), status=status.HTTP_201_CREATED
         )
@@ -138,11 +151,13 @@ class TerritoryDetailView(OrgScopedAPIView):
         transferred, its people move to the same territory, then it goes.
         Checked FIRST, so a refused delete transfers nothing. 204.
         """
-        territory = _territory(self.organization, territory_id)
+        territory = _territory(self.organization, territory_id, self.membership, change=True)
         payload = DeleteTerritorySerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         target = check_territory_deletion(
-            territory=territory, transfer_to_id=payload.validated_data["transfer_to"]
+            territory=territory,
+            transfer_to_id=payload.validated_data["transfer_to"],
+            actor=self.membership,
         )
 
         transfer_territory_records(from_id=territory.pk, to_id=target.pk)
@@ -150,7 +165,7 @@ class TerritoryDetailView(OrgScopedAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def put(self, request: Request, org_slug: str, territory_id: str) -> Response:
-        territory = _territory(self.organization, territory_id)
+        territory = _territory(self.organization, territory_id, self.membership, change=True)
 
         # The organisation's own box takes its code and nothing else (2026-11-26).
         if territory.is_root:
@@ -164,7 +179,11 @@ class TerritoryDetailView(OrgScopedAPIView):
 
         data = dict(payload.validated_data)
         if "parent_id" in data:
-            edit_territory(territory=territory, parent_id=data.pop("parent_id"), **data)
+            # A territory admin moves a box only under one they see (TB1).
+            parent_id = data.pop("parent_id")
+            if parent_id is not None:
+                _territory(self.organization, parent_id, self.membership)
+            edit_territory(territory=territory, parent_id=parent_id, **data)
         else:
             edit_territory(territory=territory, **data)
         return Response(_territory_row(self.organization, territory.pk))
@@ -181,7 +200,7 @@ class TerritoryDeletePreviewView(OrgScopedAPIView):
     required_permissions: ClassVar[list[str]] = ["admin.territory.view", "admin.territory.delete"]
 
     def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
-        territory = _territory(self.organization, territory_id)
+        territory = _territory(self.organization, territory_id, self.membership, change=True)
         return Response(
             {
                 "records": count_territory_records(territory.pk),
@@ -213,7 +232,7 @@ class TerritoryStatusView(OrgScopedAPIView):
         if action not in self._ACTIONS:
             raise not_found("Territory")
 
-        territory = _territory(self.organization, territory_id)
+        territory = _territory(self.organization, territory_id, self.membership, change=True)
         self._ACTIONS[action](territory=territory)
         return Response(_territory_row(self.organization, territory.pk))
 
@@ -234,7 +253,7 @@ class TerritoryAppsView(OrgScopedAPIView):
     required_permissions: ClassVar[list[str]] = ["admin.territory.view", "admin.territory.update"]
 
     def post(self, request: Request, org_slug: str, territory_id: str) -> Response:
-        territory = _territory(self.organization, territory_id)
+        territory = _territory(self.organization, territory_id, self.membership, change=True)
         payload = AppChoiceSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
@@ -256,7 +275,7 @@ class TerritoryAppView(OrgScopedAPIView):
     required_permissions: ClassVar[list[str]] = ["admin.territory.view", "admin.territory.update"]
 
     def delete(self, request: Request, org_slug: str, territory_id: str, app: str) -> Response:
-        territory = _territory(self.organization, territory_id)
+        territory = _territory(self.organization, territory_id, self.membership, change=True)
         switch_off_app(territory=territory, app=app)
         return Response(_territory_row(self.organization, territory.pk))
 
@@ -295,12 +314,12 @@ class TerritoryPeopleView(OrgScopedAPIView):
     }
 
     def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
-        territory = _territory(self.organization, territory_id)
+        territory = _territory(self.organization, territory_id, self.membership)
         people = territory_people(self.organization, territory, _app_of(request))
         return Response(TerritoryPersonSerializer(people, many=True).data)
 
     def post(self, request: Request, org_slug: str, territory_id: str) -> Response:
-        territory = _territory(self.organization, territory_id)
+        territory = _territory(self.organization, territory_id, self.membership)
         payload = AssignPeopleSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
@@ -326,8 +345,10 @@ class TerritoryCandidatesView(OrgScopedAPIView):
     required_permissions: ClassVar[list[str]] = _PEOPLE_WRITE
 
     def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
-        territory = _territory(self.organization, territory_id)
-        people = territory_candidates(self.organization, territory, _app_of(request))
+        territory = _territory(self.organization, territory_id, self.membership)
+        people = territory_candidates(
+            self.organization, territory, _app_of(request), self.membership
+        )
         return Response(TerritoryPersonSerializer(people, many=True).data)
 
 
@@ -342,7 +363,7 @@ class TerritoryPersonView(OrgScopedAPIView):
     def delete(
         self, request: Request, org_slug: str, territory_id: str, person_id: str
     ) -> Response:
-        territory = _territory(self.organization, territory_id)
+        territory = _territory(self.organization, territory_id, self.membership)
         remove_from_territory(
             actor=self.membership,
             organization=self.organization,

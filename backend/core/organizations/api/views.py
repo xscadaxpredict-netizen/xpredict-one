@@ -462,7 +462,7 @@ class AdminsView(OrgScopedAPIView):
     }
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(AdminSerializer(admins_for(self.organization), many=True).data)
+        return Response(_admins_tab(self))
 
     def post(self, request: Request, org_slug: str) -> Response:
         """
@@ -477,7 +477,12 @@ class AdminsView(OrgScopedAPIView):
             person_ids=payload.validated_data["users"],
             role_code=payload.validated_data["role"],
         )
-        return Response(AdminSerializer(admins_for(self.organization), many=True).data)
+        return Response(_admins_tab(self))
+
+
+def _admins_tab(view) -> list:
+    """The Admins tab as this viewer may see it (TB1: a territory admin, their reach)."""
+    return AdminSerializer(admins_for(view.organization, view.membership), many=True).data
 
 
 class AdminDetailView(OrgScopedAPIView):
@@ -507,14 +512,14 @@ class AdminDetailView(OrgScopedAPIView):
             person_id=person_id,
             role_code=payload.validated_data["role"],
         )
-        return Response(AdminSerializer(admins_for(self.organization), many=True).data)
+        return Response(_admins_tab(self))
 
     def delete(self, request: Request, org_slug: str, person_id: str) -> Response:
         """Unassign: they keep every other app. Answers with the Admins tab."""
         unassign_admin_role(
             actor=self.membership, organization=self.organization, person_id=person_id
         )
-        return Response(AdminSerializer(admins_for(self.organization), many=True).data)
+        return Response(_admins_tab(self))
 
 
 class PanelRolesView(OrgScopedAPIView):
@@ -632,7 +637,7 @@ class ApplicationMembersView(OrgScopedAPIView):
     }
 
     def get(self, request: Request, org_slug: str, app_code: str) -> Response:
-        people = application_members(self.organization, app_code)
+        people = application_members(self.organization, app_code, self.membership)
         return Response(ApplicationMemberSerializer(people, many=True).data)
 
     def post(self, request: Request, org_slug: str, app_code: str) -> Response:

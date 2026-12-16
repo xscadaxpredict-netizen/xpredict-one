@@ -553,6 +553,18 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
 # Convenience groups, so the role map below reads as jobs rather than strings.
 # ---------------------------------------------------------------------------
 
+# ORGANISATION ONLY (the owner, 2026-12-16; `permissions/0047` sets the flag):
+# what only makes sense for the whole organisation. A role holding any of these
+# is never given to somebody placed below the organisation -- so a territory
+# admin cannot build roles, turn apps on, or add people from the Admin panel.
+ORGANISATION_ONLY = [
+    "admin.application.create",
+    "admin.role.create",
+    "admin.role.update",
+    "admin.role.delete",
+    "admin.user.create",
+]
+
 _SALES = [code for code, _app, module, *_ in PERMISSIONS if module == "sales"]
 _SERVICE = [code for code, _app, module, *_ in PERMISSIONS if module == "service"]
 # THE TICKET CODES, NOT THE WHOLE `tech-support` MODULE. This read

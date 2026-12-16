@@ -302,9 +302,13 @@ def subscribed_apps(organization_id: uuid.UUID) -> set[str]:
 
 
 def apps_running_at(territory: Territory) -> set[str]:
-    """The apps that run at this territory, by code."""
+    """
+    The apps that run at this territory, by code. The organisation runs every
+    app it subscribes to, and the Admin panel (never sold) -- so a region may
+    switch the Admin panel on for its territory admins (TB1, 2026-12-16).
+    """
     if territory.is_root:
-        return subscribed_apps(territory.organization_id)
+        return subscribed_apps(territory.organization_id) | {AppCode.ADMIN}
     return set(TerritoryApp.objects.filter(territory=territory).values_list("app", flat=True))
 
 
@@ -353,17 +357,61 @@ def reach(membership: Membership) -> frozenset[uuid.UUID] | None:
 
 def administers_within(membership: Membership) -> frozenset[uuid.UUID] | None:
     """
-    The territories whose people this person may administer: their places
-    AND EVERYTHING BELOW THEM (C72 piece 3 step 2, the owner 2026-11-13). A
-    DMS System administrator placed at North manages Delhi's and Jaipur's
-    people, not Chennai's. `None` means everywhere, exactly as `reach()`.
+    The territories whose people this person may administer. `None` means
+    everywhere, exactly as `reach()`.
+
+    TERRITORY ADMINS (TB1, the owner 2026-12-16), from their ACTIVE Admin panel
+    grant:
+    - placed at the organisation (Organisation admin always is) -> everywhere,
+      as any Admin panel role there always was (C89);
+    - placed below it -> THEIR TERRITORY + THE TERRITORIES TICKED FOR THEM on
+      that grant, exactly (like records, T4) -- never what is merely below;
+    - placed nowhere -> NOBODY, so removing a territory admin from their
+      territory can never make them organisation-wide.
+
+    Without an Admin panel role, the older rule: their places and everything
+    below them (C72 piece 3 step 2) -- a DMS System administrator at North.
 
     One query. Callers checking many people -- the users list -- ask this
     ONCE and compare each person against it, never once per person.
     """
+    if membership.is_owner:
+        return None
+    admin = active_admin_grant(membership)
+    if admin is not None:
+        places = [placement.territory for placement in admin.territories.all()]
+        if not places:
+            return frozenset()
+        if any(place.is_root for place in places):
+            return None
+        return frozenset(
+            {place.pk for place in places}
+            | {view.territory_id for view in admin.view_territories.all()}
+        )
     if reach(membership) is None:
         return None
     return with_subtrees(membership.organization_id, _placements(membership))
+
+
+def active_admin_grant(membership: Membership) -> MembershipAppAccess | None:
+    """Their Admin panel grant if it is switched on (a disabled grant permits nothing)."""
+    return next(
+        (
+            grant
+            for grant in membership.grants.all()
+            if grant.app_id == AppCode.ADMIN and grant.status == GrantStatus.ACTIVE
+        ),
+        None,
+    )
+
+
+def is_territory_admin(membership: Membership) -> bool:
+    """Holds an active Admin panel role placed below the organisation, or nowhere (TB1)."""
+    return (
+        not membership.is_owner
+        and active_admin_grant(membership) is not None
+        and administers_within(membership) is not None
+    )
 
 
 def standing(membership: Membership) -> str:
@@ -1087,7 +1135,19 @@ def can_manage_person(actor: Membership, person: Membership | Invitation) -> boo
     return _person_inside(administers_within(actor), person)
 
 
-def territory_tree(organization: Organization) -> list[Territory]:
+def territories_seen_by(membership: Membership) -> frozenset[uuid.UUID] | None:
+    """
+    TERRITORY MANAGEMENT FOR A TERRITORY ADMIN (TB1, the owner 2026-12-16):
+    their own territory and the territories ticked for them on their Admin
+    panel grant -- ONLY WHAT IS TICKED, never merely below. `None` for
+    everybody else who may open it: the whole tree.
+    """
+    return administers_within(membership) if is_territory_admin(membership) else None
+
+
+def territory_tree(
+    organization: Organization, viewer: Membership | None = None
+) -> list[Territory]:
     """
     Security & Controls -> Territory Management: the organisation's whole tree
     in tree order, each box with `parent_id`, `people_count` -- the people
@@ -1115,14 +1175,21 @@ def territory_tree(organization: Organization) -> list[Territory]:
         territory__organization=organization
     ).values_list("territory_id", "app_id"):
         switched.setdefault(territory_id, set()).add(code)
-    subscribed = subscribed_apps(organization.pk)
+    # The organisation runs the Admin panel too (TB1), so a territory may switch it on.
+    subscribed = subscribed_apps(organization.pk) | {AppCode.ADMIN}
+    names[AppCode.ADMIN] = "Admin panel"
     for territory in territories:
         codes = subscribed if territory.is_root else switched.get(territory.pk, set())
         territory.running_apps = sorted(
             ({"code": code, "name": names.get(code, code)} for code in codes),
             key=lambda app: app["name"],
         )
-    return _with_parent_ids(organization, territories)
+    tree = _with_parent_ids(organization, territories)
+    # A territory admin sees their own box and what is ticked for them (TB1).
+    seen = territories_seen_by(viewer) if viewer is not None else None
+    if seen is not None:
+        tree = [territory for territory in tree if territory.pk in seen]
+    return tree
 
 
 @dataclass(frozen=True)
@@ -1263,7 +1330,10 @@ def _app_words(codes) -> list[str]:
 
 
 def territory_candidates(
-    organization: Organization, territory: Territory, app: str
+    organization: Organization,
+    territory: Territory,
+    app: str,
+    viewer: Membership | None = None,
 ) -> list[TerritoryPersonData]:
     """
     Who Assign users may place here in `app` (T3): everybody who has joined and
@@ -1282,6 +1352,17 @@ def territory_candidates(
             membership__status=MembershipStatus.ACTIVE,
         ).exclude(territories__territory=territory)
     )
+    # A territory admin is offered only the people in their reach (TB1).
+    scope = administers_within(viewer) if viewer is not None else None
+    if scope is not None:
+        inside = {
+            m.pk
+            for m in Membership.objects.filter(
+                pk__in=[grant.membership_id for grant in grants]
+            ).prefetch_related(*GRANTS_PREFETCH)
+            if _person_inside(scope, m)
+        }
+        grants = [grant for grant in grants if grant.membership_id in inside]
     running = apps_running_at(territory)
     held = _held_apps([grant.membership_id for grant in grants])
     people = []
@@ -1659,6 +1740,7 @@ def _membership_row(
             membership.is_owner,
             reach(membership) is not None,
             [g.role for g in grants if g.status == GrantStatus.ACTIVE],
+            territory_admin=is_territory_admin(membership),
         ),
         territory=PlaceData(place.pk, place.display_name) if place else None,
         territory_apps=running[place.pk] if place else [],
@@ -1703,7 +1785,9 @@ def _grant(app: str, role, status: str = GrantStatus.ACTIVE, position=None) -> A
     )
 
 
-def _administers(is_owner: bool, at_a_dealership: bool, roles: list) -> str | None:
+def _administers(
+    is_owner: bool, at_a_dealership: bool, roles: list, *, territory_admin: bool = False
+) -> str | None:
     """
     Whether this person administers, and WHERE -- not what they may do there.
 
@@ -1724,6 +1808,10 @@ def _administers(is_owner: bool, at_a_dealership: bool, roles: list) -> str | No
     so this cannot drift from what the role actually confers. Prefetch
     `role__permissions` before calling it in a loop.
     """
+    # TERRITORY ADMINS (TB1): an Admin panel role below the organisation
+    # administers their territory and what is ticked for them, not all of it.
+    if territory_admin:
+        return "territory"
     if is_owner or any(role.app_id == AppCode.ADMIN for role in roles):
         return "organisation"
 
@@ -1925,7 +2013,9 @@ class ApplicationMemberData:
     places: list[str]
 
 
-def application_members(organization: Organization, app_code: str) -> list[ApplicationMemberData]:
+def application_members(
+    organization: Organization, app_code: str, viewer: Membership | None = None
+) -> list[ApplicationMemberData]:
     """
     The people who can open one app, for its panel on the Applications page
     (C78): exactly the people `applications_for()` counts as its members.
@@ -1998,6 +2088,18 @@ def application_members(organization: Organization, app_code: str) -> list[Appli
             role=None,
             places=[],
         )
+
+    # A TERRITORY ADMIN SEES ONLY THE MEMBERS IN THEIR REACH (TB1).
+    scope = administers_within(viewer) if viewer is not None else None
+    if scope is not None:
+        inside = {
+            m.pk
+            for m in Membership.objects.filter(pk__in=list(people)).prefetch_related(
+                *GRANTS_PREFETCH
+            )
+            if _person_inside(scope, m)
+        }
+        people = {pk: row for pk, row in people.items() if pk in inside}
 
     return sorted(people.values(), key=lambda person: (not person.is_owner, person.name.lower()))
 
@@ -2659,7 +2761,9 @@ class AdminData:
     apps_managed: list[ManagedAppData]
 
 
-def admins_for(organization: Organization) -> list[AdminData]:
+def admins_for(
+    organization: Organization, viewer: Membership | None = None
+) -> list[AdminData]:
     """
     The organisation's admins, as the Admins tab lists them (C78): its owner
     and EVERYBODY HOLDING AN ADMIN PANEL ROLE -- Organisation admin or one of
@@ -2721,12 +2825,20 @@ def admins_for(organization: Organization) -> list[AdminData]:
             apps_managed=apps if kind != "custom" else [],
         )
 
-    owners = [member_row(m) for m in _owners(organization).select_related("user")]
+    # A TERRITORY ADMIN SEES ONLY THE ADMINS IN THEIR REACH (TB1): never the
+    # owner, who sits everywhere.
+    scope = administers_within(viewer) if viewer is not None else None
+    owners = (
+        [member_row(m) for m in _owners(organization).select_related("user")]
+        if scope is None
+        else []
+    )
     admins = [
         (m.created_at, str(m.id), member_row(m))
         for m in _panel_role_holders(organization)
         .select_related("user")
         .prefetch_related(*GRANTS_PREFETCH)
+        if _person_inside(scope, m)
     ]
     return owners + [row for _, _, row in sorted(admins, key=lambda entry: entry[:2])]
 

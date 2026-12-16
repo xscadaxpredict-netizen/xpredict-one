@@ -36,7 +36,6 @@ from core.organizations.exceptions import (
     ActivationCodeExpiredError,
     ActivationCodeInvalidError,
     ActivationCodeSpentError,
-    AdminAtDealershipError,
     AdministrationNotGrantableError,
     AdminNotJoinedError,
     AdminSitsAtTheRootError,
@@ -64,10 +63,14 @@ from core.organizations.exceptions import (
     NotAnInvitationError,
     NotUnderTheirTerritoryError,
     OneTerritoryOnlyError,
+    OrganisationOnlyRoleError,
     OrganizationNameUnusableError,
     OwnAdminRoleError,
     OwnerHoldsEveryAppError,
     OwnerProtectedError,
+    OwnTerritoryReadOnlyError,
+    OwnTicksFromAboveError,
+    PeerAdminError,
     PendingPersonCannotBePlacedError,
     PersonEmailTakenError,
     PlacedElsewhereError,
@@ -116,12 +119,15 @@ from core.organizations.models import (
 from core.organizations.selectors import (
     GRANTS_PREFETCH,
     ORGANISATION_ADMIN_ROLE,
+    active_admin_grant,
     admin_panel_role,
     apps_running_at,
     can_manage,
     can_manage_person,
+    is_territory_admin,
     permissions_for,
     reach,
+    territories_seen_by,
 )
 from core.organizations.tasks import schedule_provisioning
 from core.organizations.territory_records import count_territory_records, record_apps
@@ -485,6 +491,54 @@ _ALLOWED_PARENTS: dict[str, frozenset[str]] = {
 }
 
 
+# ---------------------------------------------------------------------------
+# TERRITORY MANAGEMENT FOR A TERRITORY ADMIN (TB1, the owner 2026-12-16): they
+# see their own territory and what is ticked for them; they change only what
+# is ticked, never their own territory (it defines their power); what they add
+# is ticked for them at once. Everybody else who may open the screen: the
+# whole tree. Not seen = 404 (C49's rule); seen but their own = 403.
+# ---------------------------------------------------------------------------
+
+
+def assert_sees_territory(actor: Membership | None, territory: Territory) -> None:
+    """The territory is one this actor may see in Territory Management, or 404."""
+    if actor is None:
+        return
+    seen = territories_seen_by(actor)
+    if seen is not None and territory.pk not in seen:
+        raise not_found("Territory")
+
+
+def assert_changes_territory(actor: Membership | None, territory: Territory) -> None:
+    """Seen (else 404), and not the territory admin's own (else 403)."""
+    assert_sees_territory(actor, territory)
+    if actor is not None and is_territory_admin(actor):
+        own = person_territory(actor)
+        if own is not None and own.pk == territory.pk:
+            raise OwnTerritoryReadOnlyError(territory_id=str(territory.pk))
+
+
+def _tick_for_its_maker(actor: Membership | None, territory: Territory) -> None:
+    """What a territory admin adds is ticked for them at once (the owner, 2026-12-16)."""
+    if actor is None or not is_territory_admin(actor):
+        return
+    admin = active_admin_grant(actor)
+    if admin is not None:
+        MembershipAppViewTerritory.objects.get_or_create(
+            app_access=admin, territory=territory, defaults={"created_by_user_id": actor.user_id}
+        )
+
+
+def _assert_ticks_within_reach(actor: Membership, territory_ids) -> None:
+    """A territory admin ticks for others only what they themselves see (TB1)."""
+    seen = territories_seen_by(actor)
+    if seen is None:
+        return
+    for territory_id in territory_ids:
+        if uuid.UUID(str(territory_id)) not in seen:
+            raise not_found("Territory")
+
+
 def assert_placement_allowed(kind: str, parent: Territory) -> None:
     """Refuse a territory of this kind under this parent (C72). 409."""
     if parent.kind not in _ALLOWED_PARENTS[kind]:
@@ -666,10 +720,14 @@ def add_territory(
     state: str = "",
     postal_code: str = "",
     apps: list[str] | None = None,
+    actor: Membership | None = None,
 ) -> Territory:
     """
     New Territory: a region, dealer, branch or warehouse in DMS's tree, under
     a parent its kind may sit in (`parent_id` None = the organisation).
+
+    `actor` (TB1): a territory admin adds only under a territory they see, and
+    what they add is ticked for them at once.
 
     `apps`: the apps it runs from the start (T3), each one its parent runs;
     none given, it runs none until they are switched on.
@@ -678,6 +736,7 @@ def add_territory(
     and a positional call that swapped city and state would be silently wrong.
     """
     parent = _resolve_parent(organization, parent_id)
+    assert_sees_territory(actor, parent)
     assert_placement_allowed(kind, parent)
     _assert_territory_name_free(organization, name)
     _assert_territory_code_free(organization, code)
@@ -705,6 +764,7 @@ def add_territory(
     )
     for app in wanted:
         TerritoryApp.objects.get_or_create(territory=territory, app_id=app)
+    _tick_for_its_maker(actor, territory)
     return territory
 
 
@@ -928,14 +988,14 @@ def _assert_parent_runs(parent: Territory, apps: list[str]) -> None:
 def switch_on_app(*, territory: Territory, app: str, actor_id: uuid.UUID | None = None) -> None:
     """
     `app` runs at this territory from now on -- one of its parent's apps. Not
-    the organisation (it runs every subscribed app by rule) and never the
-    Admin panel (which runs at the organisation only).
+    the organisation (it runs every subscribed app by rule). The Admin panel
+    too, since territory admins (the owner, 2026-12-16).
 
     LOCKS THE PARENT, as switching off at the parent locks it: a branch cannot
     switch an app on while its dealer is switching it off.
     """
     _assert_not_the_root(territory)
-    if app == AppCode.ADMIN or not App.objects.filter(code=app).exists():
+    if not App.objects.filter(code=app).exists():
         raise not_found("App")
     parent = Territory.objects.select_for_update().get(pk=_parent_of(territory).pk)
     if TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
@@ -1024,7 +1084,7 @@ def _people_at(territory: Territory):
 
 
 def check_territory_deletion(
-    *, territory: Territory, transfer_to_id: uuid.UUID
+    *, territory: Territory, transfer_to_id: uuid.UUID, actor: Membership | None = None
 ) -> Territory:
     """
     May this territory be deleted, its records and people going to
@@ -1041,6 +1101,8 @@ def check_territory_deletion(
         raise not_found("Territory") from None
     if target.pk == territory.pk:
         raise TransferToItselfError
+    # A territory admin transfers only to a territory they see (TB1).
+    assert_sees_territory(actor, target)
 
     # APPS PER TERRITORY (T3), before anything moves: its people go to the
     # target in their apps, and its records in theirs -- each app must run
@@ -1088,7 +1150,9 @@ def delete_territory(
     drops everything ticked for them (the owner, 2026-12-15) -- the only time
     the system itself moves somebody, because their territory is going away.
     """
-    target = check_territory_deletion(territory=territory, transfer_to_id=transfer_to_id)
+    target = check_territory_deletion(
+        territory=territory, transfer_to_id=transfer_to_id, actor=actor
+    )
     people = {grant.membership_id: grant.membership for grant in _people_at(territory)}
     for person in people.values():
         _place_person(person, target, actor.user_id)
@@ -1396,6 +1460,9 @@ def grant_app_access(
             raise PlacedElsewhereError(_placed_elsewhere_words(membership, theirs))
 
     _assert_app_runs_at(app, territories)
+    if app == AppCode.ADMIN:
+        for territory in territories:
+            _assert_admin_role_fits(role, territory)
 
     if position is not _POSITION_UNCHANGED:
         position = _checked_position(membership, app, position)
@@ -1465,6 +1532,34 @@ def _assert_app_runs_at(app: str, territories: list[Territory]) -> None:
             )
 
 
+def organisation_only_in(role: Role) -> list[Permission]:
+    """The organisation-only permissions this role holds (the owner, 2026-12-16)."""
+    return list(role.permissions.filter(organisation_only=True).order_by("code"))
+
+
+def _assert_admin_role_fits(role: Role, territory: Territory) -> None:
+    """
+    AN ADMIN PANEL ROLE BELOW THE ORGANISATION HOLDS NOTHING ORGANISATION-ONLY
+    (the owner, 2026-12-16): turning apps on, building roles and Add User are
+    for the whole organisation. Organisation admin holds them all, so it stays
+    at the organisation by this same rule. Refused naming them.
+    """
+    if not _is_below_the_organisation(territory):
+        return
+    held = organisation_only_in(role)
+    if held:
+        raise OrganisationOnlyRoleError(
+            f"{_role_name(role)} includes {', '.join(p.label.lower() for p in held)} -- only "
+            f"for the whole organisation, so it is not given at {territory.display_name}.",
+            role=role.code,
+            permissions=[p.code for p in held],
+        )
+
+
+def _role_name(role: Role) -> str:
+    return "Organization Admin" if role.code == ORGANISATION_ADMIN_ROLE else role.name
+
+
 def _write_grant_places(
     grant: MembershipAppAccess, territories: list[Territory], actor_id: uuid.UUID | None
 ) -> None:
@@ -1508,10 +1603,16 @@ def _place_person(
     Checked whole before anything is written.
     """
     grants = list(person.grants.all())
+    admin = next((grant for grant in grants if grant.app_id == AppCode.ADMIN), None)
+    admin_role = admin.roles.select_related("role").first().role if admin else None
     if territory is None:
-        if any(grant.app_id == AppCode.ADMIN for grant in grants):
+        # A territory admin may be removed -- their role then reaches nobody
+        # (TB1); a role for the whole organisation sits there and nowhere else.
+        if admin_role is not None and organisation_only_in(admin_role):
             raise AdminSitsAtTheRootError(person_id=str(person.pk))
     elif _is_below_the_organisation(territory):
+        if admin_role is not None:
+            _assert_admin_role_fits(admin_role, territory)
         Territory.objects.select_for_update().filter(pk=territory.pk).first()
         running = apps_running_at(territory)
         missing = sorted({g.app_id for g in grants} - running)
@@ -1623,9 +1724,22 @@ def _assert_can_manage(actor: Membership, target_unit_id: uuid.UUID | None) -> N
 
 
 def _assert_can_manage_person(actor: Membership, person: Membership | Invitation) -> None:
-    """For a PERSON who already exists, judged by their grants (C72 step 2d)."""
+    """
+    For a PERSON who already exists, judged by their grants (C72 step 2d) --
+    404 outside the actor's reach. And PEERS (TB1, Q140): a territory admin may
+    not act on another admin at their own territory -- 403, from above only.
+    """
     if not can_manage_person(actor, person):
         raise not_found("User")
+    if (
+        isinstance(person, Membership)
+        and person.pk != actor.pk
+        and is_territory_admin(actor)
+        and active_admin_grant(person) is not None
+        and person_territory(person) is not None
+        and person_territory(person) == person_territory(actor)
+    ):
+        raise PeerAdminError(person_id=str(person.pk))
 
 
 def _assert_grants_are_legal(
@@ -2195,13 +2309,19 @@ def assign_users_to_app(
 
 
 def _person_for_app_action(
-    actor: Membership, organization: Organization, person_id: uuid.UUID, app: str
+    actor: Membership,
+    organization: Organization,
+    person_id: uuid.UUID,
+    app: str,
+    *,
+    admin_panel: bool = False,
 ) -> Membership | Invitation:
+    """`admin_panel`: the Admin panel's own ticks (TB1) -- its grant is Assign Admin's."""
     person = find_person(organization, person_id)
     _assert_can_manage_person(actor, person)
     if isinstance(person, Membership) and person.is_owner:
         raise OwnerHoldsEveryAppError
-    if app == AppCode.ADMIN:
+    if app == AppCode.ADMIN and not admin_panel:
         raise AdministrationNotGrantableError
     return person
 
@@ -2348,16 +2468,23 @@ def _territories_of(organization: Organization, territory_ids: list[uuid.UUID]) 
 
 
 def _places_grant(
-    actor: Membership, organization: Organization, person_id: uuid.UUID, app: str
+    actor: Membership,
+    organization: Organization,
+    person_id: uuid.UUID,
+    app: str,
+    *,
+    admin_panel: bool = False,
 ) -> tuple[Membership, MembershipAppAccess]:
     """
     The joined person and their grant for an app placed by territory, or why
-    not. Any app but the Admin panel (T3), which is placed at the organisation
-    only, by Assign Admin.
+    not. The Admin panel only with `admin_panel` -- its ticks (TB1); a person
+    is placed through any other app, which moves the Admin panel too.
     """
-    if app == AppCode.ADMIN or not App.objects.filter(code=app).exists():
+    if (app == AppCode.ADMIN and not admin_panel) or not App.objects.filter(code=app).exists():
         raise not_found("App")
-    person = _person_for_app_action(actor, organization, person_id, app)
+    person = _person_for_app_action(
+        actor, organization, person_id, app, admin_panel=admin_panel
+    )
     if isinstance(person, Invitation):
         if person.app_grants.filter(app_id=app).exists():
             raise PendingPersonCannotBePlacedError
@@ -2400,6 +2527,8 @@ def assign_to_territory(
         raise InvalidInputError(
             field_errors=[FieldError(field="users", code="required", detail="Choose somebody.")]
         )
+    assert_sees_territory(actor, territory)
+    _assert_ticks_within_reach(actor, can_see or [])
     for person_id in wanted:
         person, grant = _places_grant(actor, organization, person_id, app)
         current = person_territory(person)
@@ -2433,6 +2562,7 @@ def remove_from_territory(
     goes (the owner, 2026-12-15). 404 if they do not work here; refused for
     somebody holding an Admin panel role (`AdminSitsAtTheRootError`).
     """
+    assert_sees_territory(actor, territory)
     person, _grant = _places_grant(actor, organization, person_id, app)
     current = person_territory(person)
     if current is None or current.pk != territory.pk:
@@ -2475,7 +2605,11 @@ def _write_ticks(
                 "They can only see territories under their own.",
                 territory_id=str(territory.pk),
             )
-    below = [t for t in wanted if _is_below_the_organisation(t)]
+    # THE ADMIN PANEL'S TICKS ARE WHOSE PEOPLE A TERRITORY ADMIN MANAGES (TB1),
+    # not records, so the Admin panel need not run there.
+    below = [
+        t for t in wanted if _is_below_the_organisation(t) and grant.app_id != AppCode.ADMIN
+    ]
     running = set(
         TerritoryApp.objects.filter(
             territory_id__in=[t.pk for t in below], app_id=grant.app_id
@@ -2517,7 +2651,11 @@ def set_can_see(
     Admin panel is never ticked (it has no territory records). Somebody pending
     has no grant to tick yet: they are given it once they have joined.
     """
-    person, grant = _places_grant(actor, organization, person_id, app)
+    person, grant = _places_grant(actor, organization, person_id, app, admin_panel=True)
+    # A territory admin's own ticks are set from above, never by themselves (TB1).
+    if person.pk == actor.pk and is_territory_admin(actor):
+        raise OwnTicksFromAboveError
+    _assert_ticks_within_reach(actor, territory_ids)
     _write_ticks(actor, organization, grant, territory_ids)
     return person
 
@@ -3087,6 +3225,8 @@ def update_app_role(
         permissions=permissions,
         keeping=role,
     )
+    if app == AppCode.ADMIN:
+        _assert_role_stays_where_held(role, chosen)
 
     role.name = name
     role.summary = description.strip()
@@ -3105,6 +3245,31 @@ def update_app_role(
         ]
     )
     return role
+
+
+def _assert_role_stays_where_held(role: Role, chosen: list[Permission]) -> None:
+    """
+    Edit Role may not make a role organisation-only while somebody below the
+    organisation holds it (the owner, 2026-12-16) -- the way round "never given
+    below the organisation". Refused naming how many.
+    """
+    adding = sorted({p.label.lower() for p in chosen if p.organisation_only})
+    if not adding:
+        return
+    below = (
+        MembershipAppTerritory.objects.filter(app_access__roles__role=role)
+        .exclude(territory__depth=1)
+        .values("app_access__membership")
+        .distinct()
+        .count()
+    )
+    if below:
+        raise OrganisationOnlyRoleError(
+            f"{role.name} is held by {_counted(below, 'person', 'people')} below the "
+            f"organisation, so it cannot include {', '.join(adding)} -- only for the whole "
+            "organisation.",
+            role=role.code,
+        )
 
 
 @transaction.atomic
@@ -3359,23 +3524,21 @@ def assign_admin_role(
             raise OwnerHoldsEveryAppError
         if admin_panel_role(person) is not None:
             raise AlreadyAnAdminError
-        if any(
-            _is_below_the_organisation(placement.territory)
-            for grant in person.grants.all()
-            for placement in grant.territories.all()
-        ):
-            raise AdminAtDealershipError
 
-        # THE ADMIN PANEL SITS AT THE ORGANISATION (until territory admins, TB1),
-        # so somebody placed nowhere is placed there first, in every app they
-        # hold -- one territory per person (2026-12-16).
-        if person_territory(person) is None:
+        # THE ROLE SITS WHERE THEY WORK (TB1, 2026-12-16): at their one
+        # territory, which must run the Admin panel; a role with anything
+        # organisation-only only at the organisation (`grant_app_access()`).
+        # Somebody placed nowhere is placed at the organisation first, in every
+        # app they hold -- one territory per person.
+        where = person_territory(person)
+        if where is None:
             _place_person(person, root, actor.user_id)
+            where = root
         grant_app_access(
             membership=person,
             app=AppCode.ADMIN,
             role=role,
-            territories=[root],
+            territories=[where],
             actor_id=actor.user_id,
         )
 
@@ -3455,11 +3618,13 @@ def change_admin_role(
             "You cannot give a role with permissions you do not hold yourself."
         )
 
+    # Where they work, as Assign Admin (TB1): the new role must fit there.
+    where = person_territory(person)
     grant_app_access(
         membership=person,
         app=AppCode.ADMIN,
         role=role,
-        territories=[Territory.objects.root_for(organization)],
+        territories=[where] if where else [],
         actor_id=actor.user_id,
     )
     return person

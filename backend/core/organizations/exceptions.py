@@ -364,15 +364,57 @@ class HoldsAppNotRunHereError(ConflictError):
     message = "They hold an app that does not run at that territory."
 
 
+class PeerAdminError(AuthorizationError):
+    """
+    A territory admin acting on another admin at their OWN territory (the
+    owner, 2026-12-16, Q140): peers may not edit, deactivate, delete, unassign
+    or re-role each other -- only somebody above them may. 403: they can see
+    the person, and the answer is still no.
+    """
+
+    code = "peer_admin"
+    message = "Only somebody above you can change another admin at your territory."
+
+
+class OwnTicksFromAboveError(AuthorizationError):
+    """A territory admin choosing their own "Can see records of" (2026-12-16): set from above."""
+
+    code = "own_ticks_from_above"
+    message = "What you can see is chosen by somebody above you."
+
+
+class OwnTerritoryReadOnlyError(AuthorizationError):
+    """
+    A territory admin changing the territory they work at (TB1, the owner
+    2026-12-16): it defines what they may do, so only somebody above changes it.
+    """
+
+    code = "own_territory_read_only"
+    message = "Your own territory is changed by somebody above you."
+
+
+class OrganisationOnlyRoleError(ConflictError):
+    """
+    An Admin panel role holding an organisation-only permission (turning apps
+    on, building roles, Add User -- `Permission.organisation_only`) given, or
+    kept, below the organisation (the owner, 2026-12-16). Names them.
+    """
+
+    code = "organisation_only_role"
+    message = "That role has permissions only for the whole organisation."
+
+
 class AdminSitsAtTheRootError(ConflictError):
     """
-    Taking somebody who holds an Admin panel role away from the organisation:
-    the Admin panel sits at the organisation (until territory admins, TB1), so
-    they would keep a role that reaches nobody. Unassign the role first.
+    Taking somebody whose Admin panel role is for the whole organisation (it
+    holds an organisation-only permission -- Organisation admin always does)
+    away from the organisation: the role sits there and nowhere else. Unassign
+    it first. (A territory admin may be removed: their role then reaches
+    nobody, TB1.)
     """
 
     code = "admin_sits_at_the_root"
-    message = "They hold an Admin panel role, which sits at the organisation. Unassign it first."
+    message = "They hold an Admin panel role for the whole organisation. Unassign it first."
 
 
 class UnitClosedError(AuthorizationError):

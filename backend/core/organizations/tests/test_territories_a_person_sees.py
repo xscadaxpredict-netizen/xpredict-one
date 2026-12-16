@@ -53,6 +53,7 @@ from core.organizations.selectors import (
 from core.organizations.services import (
     add_territory,
     assign_to_territory,
+    create_admin_role,
     delete_territory,
     grant_app_access,
     move_territory,
@@ -60,6 +61,7 @@ from core.organizations.services import (
     set_can_see,
     sign_up,
     switch_off_app,
+    switch_on_app,
 )
 from core.permissions.models import AppCode, Role
 from products.dms.sales.models import Enquiry
@@ -293,18 +295,26 @@ class TestSetCanSee:
         with pytest.raises(NotFoundError):
             self._set(result, person, [their_box])
 
-    def test_never_the_admin_panel(self, tree):
-        result, *_ = tree
-        admin = member(
-            result,
-            email="admin@acme.test",
-            places=[root(result)],
-            role_code="admin.org_admin",
-            app=AppCode.ADMIN,
+    def test_the_admin_panel_is_ticked_too_whether_it_runs_there_or_not(self, tree):
+        """
+        TB1 (2026-12-16): the Admin panel's ticks say whose people a territory
+        admin manages -- not records -- so it need not run at what is ticked.
+        """
+        result, north, delhi, *_ = tree
+        switch_on_app(territory=north, app=AppCode.ADMIN)
+        admin = member(result, email="admin@acme.test", places=[north])
+        role = create_admin_role(
+            actor=Membership.objects.get(user=result.user),
+            organization=result.organization,
+            name="Territory admin",
+            description="",
+            permissions=["admin.user.view"],
         )
+        grant_app_access(membership=admin, app=AppCode.ADMIN, role=role, territories=[north])
 
-        with pytest.raises(NotFoundError):
-            self._set(result, admin, [], app=AppCode.ADMIN)
+        self._set(result, admin, [delhi], app=AppCode.ADMIN)
+
+        assert ticks(admin, AppCode.ADMIN) == {"Delhi"}
 
     def test_assign_users_ticks_under_the_new_territory(self, tree):
         result, _north, _delhi, _jaipur, south, chennai = tree
