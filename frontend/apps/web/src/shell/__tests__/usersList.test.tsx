@@ -111,7 +111,7 @@ beforeEach(() => {
 });
 
 describe("the filter", () => {
-  it("offers the five, starting on Active users", async () => {
+  it("offers the five, starting on All users (2026-12-16)", async () => {
     await openPage();
 
     const filter = screen.getByRole("combobox", { name: "Show" });
@@ -122,9 +122,9 @@ describe("the filter", () => {
       "Pending users",
       "Confirmed users",
     ]);
-    expect(filter).toHaveValue("active");
-    expect(names()).toEqual(["Asha Rao", "Nishanth S"]);
-    expect(screen.getByText("2 users")).toBeInTheDocument();
+    expect(filter).toHaveValue("all");
+    // Somebody just added is pending: they are there to find.
+    expect(names().length).toBeGreaterThan(2);
   });
 
   it("shows each kind, with a tag that says which", async () => {
@@ -180,7 +180,7 @@ describe("the topbar search", () => {
     expect(names()).toEqual([]);
     // Inside the table's card, under its headings, as on Applications and
     // Admins -- not floating below an empty heading strip.
-    const message = screen.getByText("No active users match “zzz”.");
+    const message = screen.getByText("No users match “zzz”.");
     expect(screen.getByRole("table").parentElement).toContainElement(message);
   });
 });

@@ -21,17 +21,21 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { asProblem, KIND_LABEL, type TerritoryKind } from "@xpredict/api-client";
-import { InfoHint } from "@xpredict/ui";
+import { InfoHint, InviteLinkPanel } from "@xpredict/ui";
 
 import { Button } from "../../../shell/components/Button";
 import { FormBanner } from "../../../shell/components/FormBanner";
 import { TextField } from "../../../shell/components/TextField";
-import { InviteLinkPanel } from "../../../shell/admin/components/InviteLinkPanel";
 import dialogStyles from "../../../shell/admin/components/InviteUserDialog.module.css";
 import pickerStyles from "../../../shell/admin/components/RolePicker.module.css";
 import { listPageStyles as listStyles } from "@xpredict/ui";
 import { PositionSelect } from "./PositionSelect";
-import { useDmsInviteRoles, useDmsInviteTerritories, useInviteDmsUser } from "./useDmsUsers";
+import {
+  useDmsInviteLink,
+  useDmsInviteRoles,
+  useDmsInviteTerritories,
+  useInviteDmsUser,
+} from "./useDmsUsers";
 
 const inviteSchema = z.object({
   first_name: z.string().min(1, "Enter a first name."),
@@ -87,6 +91,8 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
 
   const { data: roles, isPending: rolesLoading, isError: rolesFailed } = useDmsInviteRoles();
   const { mutateAsync: invite, isPending } = useInviteDmsUser();
+  // The link from DMS's own door: whoever may add DMS users may read it.
+  const { mutateAsync: loadLink } = useDmsInviteLink();
   const places = useDmsInviteTerritories();
   const mustPlace = places.data?.required ?? false;
 
@@ -145,7 +151,14 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
         </div>
 
         <div className={dialogStyles.body}>
-          <InviteLinkPanel userId={invited.id} email={invited.email} version={0} isFresh={false} />
+          <InviteLinkPanel
+            userId={invited.id}
+            email={invited.email}
+            version={0}
+            isFresh={false}
+            loadLink={loadLink}
+            describeError={(error) => asProblem(error).detail}
+          />
         </div>
 
         <div className={dialogStyles.actions}>

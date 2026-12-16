@@ -11,10 +11,12 @@ import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import {
   fetchDmsUsers,
+  fetchDmsInviteLink,
   fetchInviteRoles,
   fetchInviteTerritories,
   fetchPersonRoles,
   inviteDmsUser,
+  resendDmsInvitation,
   removeDmsUser,
   setDmsUserStatus,
   updateDmsUser,
@@ -36,6 +38,13 @@ vi.mock("../api/auth", async (importOriginal) => ({
 vi.mock("../../products/dms/app-settings/api", () => ({
   fetchDmsUsers: vi.fn(),
   fetchInviteRoles: vi.fn(),
+  // A pending person's Resend, from DMS's own door (2026-12-16).
+  resendDmsInvitation: vi.fn().mockResolvedValue(undefined),
+  // The link the dialog ends on, from DMS's own door (2026-12-16).
+  fetchDmsInviteLink: vi.fn().mockResolvedValue({
+    link: "http://localhost:5173/invite/token-for-priya",
+    expires_at: "2026-12-01T00:00:00Z",
+  }),
   // Where Add User may place somebody (TC1): the owner may leave it for later.
   fetchInviteTerritories: vi.fn(() =>
     Promise.resolve({
@@ -99,13 +108,11 @@ vi.mock("../../../../../packages/api-client/src/territories/api", async (importO
   ]),
 }));
 
-// The link the dialog ends on comes from the person's record, as in Add User.
+// The Admin panel's door to the link: DMS's Add User must never use it
+// (2026-12-16) -- it needs `admin.user.create`, which a territory admin lacks.
 vi.mock("../admin/api/users", async (importOriginal) => ({
   ...(await importOriginal<typeof usersApi>()),
-  fetchInviteLink: vi.fn().mockResolvedValue({
-    link: "http://localhost:5173/invite/token-for-priya",
-    expires_at: "2026-12-01T00:00:00Z",
-  }),
+  fetchInviteLink: vi.fn().mockRejectedValue(new Error("the Admin panel's door")),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -431,6 +438,8 @@ describe("Add User", () => {
         "http://localhost:5173/invite/token-for-priya",
       );
     });
+    // From DMS's own door, never the Admin panel's (2026-12-16).
+    expect(vi.mocked(fetchDmsInviteLink)).toHaveBeenCalledWith("acme-motors", expect.any(String));
   });
 
   it("asks for a position before sending anything", async () => {
@@ -838,6 +847,33 @@ describe("Edit", () => {
     const dialog = await openEdit("Priya M");
 
     expect(within(dialog).getByLabelText(/Email/)).not.toHaveAttribute("readonly");
+  });
+});
+
+describe("a pending person's link (2026-12-16)", () => {
+  it("shows and resends it through DMS's own doors", async () => {
+    await showList();
+    fireEvent.click(screen.getByText("Priya M"));
+    const panel = await screen.findByRole("complementary", { name: "Priya M" });
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Show link" }));
+    expect(await within(panel).findByLabelText("Invitation link")).toHaveValue(
+      "http://localhost:5173/invite/token-for-priya",
+    );
+    expect(vi.mocked(fetchDmsInviteLink)).toHaveBeenCalledWith("acme-motors", "inv");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Resend" }));
+    await waitFor(() =>
+      expect(vi.mocked(resendDmsInvitation)).toHaveBeenCalledWith("acme-motors", "inv"),
+    );
+  });
+
+  it("is not offered for somebody who has joined", async () => {
+    await showList();
+    fireEvent.click(screen.getByText("Nishanth K"));
+    const panel = await screen.findByRole("complementary", { name: "Nishanth K" });
+
+    expect(within(panel).queryByRole("button", { name: "Show link" })).toBeNull();
   });
 });
 

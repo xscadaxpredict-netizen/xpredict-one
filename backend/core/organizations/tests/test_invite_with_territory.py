@@ -27,6 +27,7 @@ from core.organizations.models import Invitation, Membership, TerritoryKind
 from core.organizations.services import (
     accept_invitation,
     close_territory,
+    create_admin_role,
     create_app_role,
     delete_territory,
     grant_app_access,
@@ -260,3 +261,92 @@ class TestWhereAddUserOffers:
         assert {"Acme Water", "North", "South", "Dealer-01", "Dealer-02"} <= {
             t["name"] for t in body["territories"]
         }
+
+
+class TestTheLink:
+    """DMS's own door to a pending person's link (2026-12-16)."""
+
+    def _link(self, acme, viewer, person_id):
+        return acme.client_for(viewer).get(
+            f"/api/v1/orgs/{acme.org.slug}/dms/settings/users/{person_id}/invite-link/"
+        )
+
+    def test_a_territory_admin_gets_the_link_of_somebody_he_added(self, acme):
+        created = invite(acme, acme.ravi, territory=acme.dealer1).json()
+
+        response = self._link(acme, acme.ravi, created["id"])
+
+        assert response.status_code == 200, response.content
+        assert "/invite/" in response.json()["link"]
+
+    def test_never_somebody_invited_outside_his_reach(self, acme):
+        created = invite(acme, acme.owner, territory=acme.dealer2).json()
+
+        assert self._link(acme, acme.ravi, created["id"]).status_code == 404
+
+    def test_never_an_invitation_that_is_not_into_dms(self, acme):
+        person = invite_person(
+            actor=acme.owner,
+            organization=acme.org,
+            email="adminonly@acme.test",
+            first_name="A",
+            last_name="O",
+        )
+
+        assert self._link(acme, acme.owner, person.pk).status_code == 404
+
+
+class TestResend:
+    """DMS's own Resend, and the Admin panel's Show link for Resend holders (2026-12-16)."""
+
+    def test_a_territory_admin_resends_from_dms_and_the_old_link_dies(self, acme):
+        created = invite(acme, acme.ravi, territory=acme.dealer1).json()
+        before = Invitation.objects.get(pk=created["id"]).token
+
+        response = acme.client_for(acme.ravi).post(
+            f"/api/v1/orgs/{acme.org.slug}/dms/settings/users/{created['id']}/resend-invitation/"
+        )
+
+        assert response.status_code == 204, response.content
+        assert Invitation.objects.get(pk=created["id"]).token != before
+
+    def test_never_outside_his_reach(self, acme):
+        created = invite(acme, acme.owner, territory=acme.dealer2).json()
+
+        response = acme.client_for(acme.ravi).post(
+            f"/api/v1/orgs/{acme.org.slug}/dms/settings/users/{created['id']}/resend-invitation/"
+        )
+
+        assert response.status_code == 404
+
+    def test_the_admin_panels_show_link_opens_to_whoever_may_resend(self, acme):
+        role = create_admin_role(
+            actor=acme.owner,
+            organization=acme.org,
+            name="Resender",
+            description="",
+            permissions=["admin.user.view", "admin.user.resend_invitation"],
+        )
+        acme.make_admin(acme.meena, role)
+        created = invite(acme, acme.owner, territory=acme.south).json()
+
+        response = acme.client_for(acme.meena).get(
+            acme.url(f"users/{created['id']}/invite-link/")
+        )
+
+        assert response.status_code == 200, response.content
+
+    def test_dms_never_resends_an_invitation_that_is_not_into_dms(self, acme):
+        person = invite_person(
+            actor=acme.owner,
+            organization=acme.org,
+            email="adminonly@acme.test",
+            first_name="A",
+            last_name="O",
+        )
+
+        response = acme.client_for(acme.owner).post(
+            f"/api/v1/orgs/{acme.org.slug}/dms/settings/users/{person.pk}/resend-invitation/"
+        )
+
+        assert response.status_code == 404

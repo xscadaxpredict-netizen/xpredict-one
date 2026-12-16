@@ -5,6 +5,8 @@ import {
   fetchDmsUsers,
   fetchInviteRoles,
   fetchInviteTerritories,
+  fetchDmsInviteLink,
+  resendDmsInvitation,
   fetchPositionChoices,
   fetchPersonRoles,
   inviteDmsUser,
@@ -37,6 +39,20 @@ export function useDmsInviteRoles() {
   return useOrgQuery({
     key: dmsSettingsKeys.inviteRoles(),
     queryFn: (orgSlug) => fetchInviteRoles(orgSlug),
+  });
+}
+
+/** A pending person's link from DMS's own door (2026-12-16). A read: the token is left alone. */
+export function useDmsInviteLink() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, userId: string) => fetchDmsInviteLink(orgSlug, userId),
+  });
+}
+
+/** Resend a pending person's link from DMS's own door (2026-12-16): a new token. */
+export function useResendDmsInvitation() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, userId: string) => resendDmsInvitation(orgSlug, userId),
   });
 }
 

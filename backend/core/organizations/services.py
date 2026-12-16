@@ -2868,21 +2868,35 @@ def _pending_invitation(
 
 
 def invitation_for_link(
-    *, actor: Membership, organization: Organization, person_id: uuid.UUID
+    *,
+    actor: Membership,
+    organization: Organization,
+    person_id: uuid.UUID,
+    app: str | None = None,
 ) -> Invitation:
     """
     Fetch a pending invitation so its link can be shown again (C56).
+
+    `app` (2026-12-16): an app's own Users page asks only for invitations into
+    that app -- anything else is not found there.
 
     A READ, deliberately separate from `resend_invitation()`. Copying the
     link must not change the token --- an admin who presses Copy twice has
     sent one link to one person, and re-minting on read would invalidate the
     message they sent thirty seconds ago.
     """
-    return _pending_invitation(actor=actor, organization=organization, person_id=person_id)
+    invitation = _pending_invitation(actor=actor, organization=organization, person_id=person_id)
+    if app is not None and not invitation.app_grants.filter(app_id=app).exists():
+        raise not_found("User")
+    return invitation
 
 
 def resend_invitation(
-    *, actor: Membership, organization: Organization, person_id: uuid.UUID
+    *,
+    actor: Membership,
+    organization: Organization,
+    person_id: uuid.UUID,
+    app: str | None = None,
 ) -> Invitation:
     """
     Send somebody's invitation again, with a fresh token and a new expiry.
@@ -2898,6 +2912,9 @@ def resend_invitation(
     would make the gap invisible.
     """
     person = _pending_invitation(actor=actor, organization=organization, person_id=person_id)
+    # An app's own Users page resends only invitations into that app (2026-12-16).
+    if app is not None and not person.app_grants.filter(app_id=app).exists():
+        raise not_found("User")
 
     person.token = secrets.token_urlsafe(INVITATION_TOKEN_BYTES)
     person.expires_at = timezone.now() + INVITATION_LIFETIME

@@ -105,8 +105,8 @@ describe("the detail panel is rebuilt per person", () => {
     await screen.findByText(/New link ready/);
     expect(screen.getByLabelText("Invitation link")).toBeInTheDocument();
 
-    // Priya has not joined yet: pending people are under "Pending users", not
-    // the default "Active users".
+    // Priya has not joined yet: "Pending users" narrows to people like her
+    // (the default is "All users" since 2026-12-16).
     fireEvent.change(screen.getByRole("combobox", { name: "Show" }), {
       target: { value: "pending" },
     });
@@ -140,7 +140,7 @@ describe("the search filters the list, not the open record", () => {
     });
 
     // The list says there are no matches...
-    expect(await screen.findByText("No active users match “zzzzz”.")).toBeInTheDocument();
+    expect(await screen.findByText("No users match “zzzzz”.")).toBeInTheDocument();
 
     // ...and the record somebody is reading is still on screen.
     expect(screen.getByRole("complementary", { name: "Sanjay Desai" })).toBeInTheDocument();

@@ -37,8 +37,11 @@ from core.organizations.services import (
     delete_app_role,
     delete_position,
     edit_position,
+    invitation_for_link,
+    invitation_link,
     invite_to_app,
     remove_from_app,
+    resend_invitation,
     set_app_status,
     update_app_role,
     update_app_user,
@@ -105,6 +108,50 @@ class DmsUsersView(OrgScopedAPIView):
             if p.id == invitation.pk
         )
         return Response(AppUserSerializer(row).data, status=status.HTTP_201_CREATED)
+
+
+class DmsUserInviteLinkView(OrgScopedAPIView):
+    """
+    `GET .../dms/settings/users/<id>/invite-link/` -- a pending person's link,
+    shown again after Add User (C56), for whoever may add DMS users: the DMS
+    side's own door (2026-12-16). The Admin panel's needs `admin.user.create`,
+    which only the whole organisation may hold, so a territory admin adding
+    people from DMS was refused their own invitee's link. Their reach, as
+    everywhere (404 outside); only invitations into DMS.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.user.view", "dms.user.create"]
+
+    def get(self, request: Request, org_slug: str, user_id: str) -> Response:
+        invitation = invitation_for_link(
+            actor=self.membership,
+            organization=self.organization,
+            person_id=user_id,
+            app=AppCode.DMS,
+        )
+        return Response(
+            {"link": invitation_link(invitation), "expires_at": invitation.expires_at}
+        )
+
+
+class DmsUserResendInvitationView(OrgScopedAPIView):
+    """
+    `POST .../dms/settings/users/<id>/resend-invitation/` -- a new link for a
+    pending person, killing the old one (C56), from DMS's own door
+    (2026-12-16): whoever may add DMS users, within their reach, invitations
+    into DMS only. 204.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.user.view", "dms.user.create"]
+
+    def post(self, request: Request, org_slug: str, user_id: str) -> Response:
+        resend_invitation(
+            actor=self.membership,
+            organization=self.organization,
+            person_id=user_id,
+            app=AppCode.DMS,
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class DmsInviteTerritoriesView(OrgScopedAPIView):

@@ -393,7 +393,14 @@ class InviteLinkView(OrgScopedAPIView):
     """
 
     # The page's view, then the act (C79 rule 5).
-    required_permissions: ClassVar[list[str]] = ["admin.user.view", "admin.user.create"]
+    # Whoever may add people, or resend their link (2026-12-16): resending
+    # makes a new link, so seeing the current one is no more. A territory
+    # admin never holds `admin.user.create` (organisation-only).
+    required_permissions: ClassVar[list[str]] = ["admin.user.view"]
+    required_any_permission: ClassVar[list[str]] = [
+        "admin.user.create",
+        "admin.user.resend_invitation",
+    ]
 
     def get(self, request: Request, org_slug: str, user_id: str) -> Response:
         invitation = invitation_for_link(

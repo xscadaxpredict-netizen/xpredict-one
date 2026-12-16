@@ -78,7 +78,9 @@ export function UsersScreen() {
   const { membership } = useShellContext();
   const { data: users, isPending, isError, error, refetch } = useUsers();
   const query = usePageSearch((state) => state.query);
-  const [filter, setFilter] = useState<Filter>("active");
+  // ALL USERS FIRST (the owner, 2026-12-16): somebody just added is pending,
+  // and must be there to find -- "Active users" hid them.
+  const [filter, setFilter] = useState<Filter>("all");
 
   const { userId } = useParams<{ userId: string }>();
 

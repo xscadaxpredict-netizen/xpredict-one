@@ -11,6 +11,8 @@ from .views import (
     DmsRoleDetailView,
     DmsRolesView,
     DmsUserDetailView,
+    DmsUserInviteLinkView,
+    DmsUserResendInvitationView,
     DmsUserRolesView,
     DmsUserStatusView,
     DmsUsersView,
@@ -19,6 +21,17 @@ from .views import (
 urlpatterns = [
     path("users/", DmsUsersView.as_view(), name="dms-settings-users"),
     path("users/<str:user_id>/", DmsUserDetailView.as_view(), name="dms-settings-user"),
+    # A pending person's link and Resend (2026-12-16), before the generic `<action>/`.
+    path(
+        "users/<str:user_id>/resend-invitation/",
+        DmsUserResendInvitationView.as_view(),
+        name="dms-settings-user-resend-invitation",
+    ),
+    path(
+        "users/<str:user_id>/invite-link/",
+        DmsUserInviteLinkView.as_view(),
+        name="dms-settings-user-invite-link",
+    ),
     path(
         "users/<str:user_id>/roles/",
         DmsUserRolesView.as_view(),

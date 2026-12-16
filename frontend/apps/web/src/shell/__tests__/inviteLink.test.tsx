@@ -129,6 +129,30 @@ describe("Show link and Resend follow the viewer's permissions (the 2026-11-23 a
     expect(mockFetchLink).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("Invitation link")).toBeNull();
   });
+
+  it("lets whoever may Resend see the current link too (2026-12-16)", async () => {
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          membership({
+            apps: [
+              appAccess("admin", {
+                modules: ADMIN_PANEL_TREE,
+                permissions: ["admin.user.view", "admin.user.resend_invitation"],
+                role: { code: "admin.custom_t", name: "Territory admin" },
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    renderRoute({ path: "/acme-motors/admin/users/sanjay", children: adminRoutes });
+    const panel = await screen.findByRole("complementary", { name: "Sanjay Desai" });
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Show link" }));
+
+    await waitFor(() => expect(mockFetchLink).toHaveBeenCalled());
+  });
 });
 
 describe("the link is fetched when it is asked for", () => {
@@ -245,8 +269,8 @@ describe("one person's link never appears under another person's name", () => {
       );
     });
 
-    // Priya has not joined yet: pending people are under "Pending users", not
-    // the default "Active users".
+    // Priya has not joined yet: "Pending users" narrows to people like her
+    // (the default is "All users" since 2026-12-16).
     fireEvent.change(screen.getByRole("combobox", { name: "Show" }), {
       target: { value: "pending" },
     });

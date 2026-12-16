@@ -65,6 +65,24 @@ export async function fetchInviteRoles(orgSlug: string): Promise<InvitableRole[]
   return request<InvitableRole[]>(`/api/v1/orgs/${orgSlug}/dms/settings/invite-roles/`);
 }
 
+/** A pending person's link, from DMS's own door (2026-12-16): `dms.user.create`, your reach. */
+export async function fetchDmsInviteLink(
+  orgSlug: string,
+  userId: string,
+): Promise<{ link: string; expires_at: string }> {
+  return request<{ link: string; expires_at: string }>(
+    `/api/v1/orgs/${orgSlug}/dms/settings/users/${userId}/invite-link/`,
+  );
+}
+
+/** A new link for a pending person, killing the old one (C56), from DMS's own door. */
+export async function resendDmsInvitation(orgSlug: string, userId: string): Promise<void> {
+  await request<void>(
+    `/api/v1/orgs/${orgSlug}/dms/settings/users/${userId}/resend-invitation/`,
+    { method: "POST" },
+  );
+}
+
 /** Where Add User may place somebody (TC1): inside the inviter's reach, where DMS runs. */
 export interface InviteTerritories {
   /** The inviter is narrower than the organisation: they must choose one. */
