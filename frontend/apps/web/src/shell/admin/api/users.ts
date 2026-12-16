@@ -114,6 +114,17 @@ export interface OrgUser {
    * ("dealer"). A dealer admin keeps `member` standing.
    */
   administers: "organisation" | "dealer" | null;
+
+  /**
+   * The one territory they work at, in every app (2026-12-16) -- null while
+   * placed nowhere, and for somebody pending.
+   */
+  territory: { id: string; name: string } | null;
+  /**
+   * The apps that run at their territory, by code: what Assign applications
+   * may give them. Empty while placed nowhere -- then any app.
+   */
+  territory_apps: string[];
 }
 
 /**

@@ -1,5 +1,7 @@
 /**
- * The People tab's Remove (the owner, 2026-11-24), IN ONE APP (T3).
+ * The People tab's Remove (the owner, 2026-11-24) -- from this territory IN
+ * EVERY APP THEY HOLD (2026-12-16): a person works at one territory, the same
+ * in every app.
  *
  * NO MOVE (the owner, 2026-12-15): a person works at one territory at most.
  * To put somebody elsewhere they are removed here -- which also clears
@@ -39,6 +41,8 @@ export function RemovePersonDialog({ territory, app, person, open, onOpenChange 
   const { mutateAsync: remove, isPending } = useRemovePerson();
   const name = personName(person);
   const ticks = person.can_see.length;
+  const apps = person.apps.length > 0 ? person.apps : [app.name];
+  const listed = apps.length === 1 ? apps[0] : `${apps.slice(0, -1).join(", ")} and ${apps.at(-1) ?? ""}`;
 
   async function onConfirm() {
     setError(null);
@@ -59,8 +63,9 @@ export function RemovePersonDialog({ territory, app, person, open, onOpenChange 
             Remove {name} from {territory.name}?
           </Dialog.Title>
           <Dialog.Description className={confirm.description}>
-            <strong>{name}</strong> keeps {app.name} and their role, but works at no territory
-            {app.code === "dms" ? " and sees no DMS records" : ""} until they are assigned one
+            <strong>{name}</strong> keeps {listed} and {apps.length === 1 ? "their role" : "their roles"},
+            but works at no territory in {apps.length === 1 ? "it" : "any of them"}
+            {apps.includes("DMS") ? " and sees no DMS records" : ""} until they are assigned one
             again.
             {ticks > 0 &&
               ` The ${String(ticks)} ${ticks === 1 ? "territory" : "territories"} ticked under "Can see records of" ${ticks === 1 ? "is" : "are"} cleared too.`}

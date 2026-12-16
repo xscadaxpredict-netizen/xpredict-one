@@ -1151,6 +1151,11 @@ class TerritoryPersonData:
     Assign users only: the apps they hold that this territory does not run, by
     name -- placing them is refused until those go (2026-12-16).
     """
+    apps: list[str] = field(default_factory=list)
+    """
+    Every app they hold, by name ("Admin panel" included) -- placing and
+    removing move all of them (2026-12-16), and the screens say which.
+    """
 
 
 def _ticks(grant: MembershipAppAccess) -> list[PlaceData]:
@@ -1224,10 +1229,37 @@ def territory_people(
     invitation sits nowhere (C83). The owner is never listed: they are
     everywhere by rule and placed nowhere.
     """
-    grants = _grants_with_places(
-        app_id=app, membership__organization=organization, territories__territory=territory
+    grants = list(
+        _grants_with_places(
+            app_id=app, membership__organization=organization, territories__territory=territory
+        )
     )
-    return _by_name([_territory_person(grant, territory) for grant in grants])
+    held = _held_apps([grant.membership_id for grant in grants])
+    return _by_name(
+        [
+            replace(
+                _territory_person(grant, territory),
+                apps=_app_words(held.get(grant.membership_id, set())),
+            )
+            for grant in grants
+        ]
+    )
+
+
+def _held_apps(membership_ids: list[uuid.UUID]) -> dict[uuid.UUID, set[str]]:
+    """Each membership's apps, by code -- one query for a whole list."""
+    held: dict[uuid.UUID, set[str]] = {}
+    for membership_id, held_app in MembershipAppAccess.objects.filter(
+        membership_id__in=membership_ids
+    ).values_list("membership_id", "app_id"):
+        held.setdefault(membership_id, set()).add(held_app)
+    return held
+
+
+def _app_words(codes) -> list[str]:
+    """Apps by the names the screens show, in the order the launcher lists them."""
+    apps = App.objects.filter(code__in=list(codes)).order_by("display_order")
+    return ["Admin panel" if a.code == AppCode.ADMIN else a.name for a in apps]
 
 
 def territory_candidates(
@@ -1251,22 +1283,15 @@ def territory_candidates(
         ).exclude(territories__territory=territory)
     )
     running = apps_running_at(territory)
-    held: dict[uuid.UUID, set[str]] = {}
-    for membership_id, held_app in MembershipAppAccess.objects.filter(
-        membership_id__in=[grant.membership_id for grant in grants]
-    ).values_list("membership_id", "app_id"):
-        held.setdefault(membership_id, set()).add(held_app)
-    names = dict(App.objects.values_list("code", "name"))
+    held = _held_apps([grant.membership_id for grant in grants])
     people = []
     for grant in grants:
-        missing = sorted(held.get(grant.membership_id, set()) - running)
+        theirs = held.get(grant.membership_id, set())
         people.append(
             replace(
                 _territory_person(grant, territory),
-                apps_not_run_here=[
-                    "Admin panel" if code == AppCode.ADMIN else names.get(code, code)
-                    for code in missing
-                ],
+                apps_not_run_here=_app_words(theirs - running),
+                apps=_app_words(theirs),
             )
         )
     return _by_name(people)
@@ -1513,6 +1538,18 @@ class OrgUserData:
     reaches this from the second while their standing stays `member`.
     """
 
+    territory: PlaceData | None = None
+    """
+    The one territory they work at, in every app (2026-12-16) -- None while
+    they are placed nowhere, and for a pending person.
+    """
+
+    territory_apps: list[str] = field(default_factory=list)
+    """
+    The apps that run at their territory, by code -- what Assign applications
+    may give them (TA2). Empty while they are placed nowhere: then any app.
+    """
+
 
 def org_users(organization: Organization, viewer: Membership) -> list[OrgUserData]:
     """
@@ -1546,7 +1583,10 @@ def org_users(organization: Organization, viewer: Membership) -> list[OrgUserDat
         invitations = invitations.none()
     members = [m for m in memberships if _person_inside(scope, m)]
 
-    people = [_membership_row(m) for m in members] + [_invitation_row(i) for i in invitations]
+    running: dict[uuid.UUID, list[str]] = {}
+    people = [_membership_row(m, running) for m in members] + [
+        _invitation_row(i) for i in invitations
+    ]
 
     # Sorted here rather than in the database, because two queries cannot share
     # an ORDER BY.
@@ -1564,8 +1604,19 @@ def org_users(organization: Organization, viewer: Membership) -> list[OrgUserDat
     return sorted(people, key=lambda p: (p.created_at, str(p.id)))
 
 
-def _membership_row(membership: Membership) -> OrgUserData:
+def _membership_row(
+    membership: Membership, running: dict[uuid.UUID, list[str]] | None = None
+) -> OrgUserData:
+    """`running` caches each territory's apps across one list (one query per territory)."""
     dealership = dealership_of(membership)
+    place = next(
+        (p.territory for grant in membership.grants.all() for p in grant.territories.all()),
+        None,
+    )
+    if running is None:
+        running = {}
+    if place is not None and place.pk not in running:
+        running[place.pk] = sorted(apps_running_at(place))
     # FROM THE PER-APP GRANTS (C72 step 2b): each grant's app and its role, as
     # `(app_id, role)` pairs -- the same shape `AppAccess` rows gave.
     grants = [
@@ -1609,6 +1660,8 @@ def _membership_row(membership: Membership) -> OrgUserData:
             reach(membership) is not None,
             [g.role for g in grants if g.status == GrantStatus.ACTIVE],
         ),
+        territory=PlaceData(place.pk, place.display_name) if place else None,
+        territory_apps=running[place.pk] if place else [],
     )
 
 

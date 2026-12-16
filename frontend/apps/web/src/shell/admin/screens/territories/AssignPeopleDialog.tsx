@@ -1,11 +1,13 @@
 /**
  * A territory's Assign users (the owner, 2026-11-24; per app since T3): pick
- * people who hold the app; this territory becomes where each works in it.
- * NO ROLE -- they got it with the app. One request, all or nothing.
+ * people who hold the app; this territory becomes where each works -- IN EVERY
+ * APP THEY HOLD (2026-12-16). NO ROLE -- they got it with the app. One
+ * request, all or nothing.
  *
- * ONE TERRITORY PER PERSON, NO MOVE (the owner, 2026-12-15): somebody already
- * working at another territory is shown GREYED, saying where -- remove them
- * there first.
+ * ONE TERRITORY PER PERSON, NO MOVE (the owner, 2026-12-15/16): somebody
+ * already working at another territory (the organisation included) is shown
+ * GREYED, saying where -- remove them there first; and so is somebody holding
+ * an app this territory does not run, naming it.
  *
  * TWO STEPS (T4b): who, then what they can see -- "Can see records of", this
  * territory locked (their new place) and ONLY WHAT IS UNDER IT offered.
@@ -117,9 +119,14 @@ function AssignPeople({
 
   function whereNow(user: TerritoryPerson): string {
     const role = user.role?.name ?? "No role";
-    return user.other_places.length > 0
-      ? `${role} · works at ${user.other_places.join(", ")} — remove them there first`
-      : `${role} · not placed yet`;
+    if (user.other_places.length > 0) {
+      return `${role} · works at ${user.other_places.join(", ")} — remove them there first`;
+    }
+    if (user.apps_not_run_here.length > 0) {
+      const apps = user.apps_not_run_here.join(", ");
+      return `${role} · holds ${apps}, which ${user.apps_not_run_here.length === 1 ? "doesn't" : "don't"} run here`;
+    }
+    return `${role} · not placed yet`;
   }
 
   async function onAssign() {
@@ -193,8 +200,10 @@ function AssignPeople({
             >
               {shown.map((user) => {
                 const ticked = chosen.includes(user.id);
-                // One territory per person: placed elsewhere means removed there first.
-                const placedElsewhere = user.other_places.length > 0;
+                // One territory per person: placed elsewhere means removed there
+                // first; and they hold only apps their territory runs.
+                const placedElsewhere =
+                  user.other_places.length > 0 || user.apps_not_run_here.length > 0;
                 return (
                   <li key={user.id} className={styles.row} data-chosen={ticked ? "" : undefined}>
                     <label
@@ -228,9 +237,9 @@ function AssignPeople({
             </ul>
 
             <p className={styles.hint}>
-              People who hold {app.name} and do not work here yet. They keep their role;{" "}
-              {territory.name} becomes where they work. Somebody working at another territory is
-              removed there first — a person works at one territory only.
+              People who hold {app.name} and do not work here yet. They keep their roles;{" "}
+              {territory.name} becomes where they work in every app they hold. Somebody working at
+              another territory is removed there first — a person works at one territory only.
             </p>
           </>
         )}

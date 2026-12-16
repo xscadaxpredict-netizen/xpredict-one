@@ -8,10 +8,9 @@
  *
  *   1. PEOPLE -- everyone who does not hold this app yet, searchable, with a
  *      checkbox. Pending people too, tagged. Not the owner, who holds every
- *      app by rule. WHERE THEY WORK IN OTHER APPS DOES NOT MATTER (T3, the
- *      owner 2026-12-15): "a territory's people hold DMS only" (C27) is
- *      retired, and the server gives them this app placed at the organisation
- *      (DMS: placed nowhere until a territory's People tab places them).
+ *      app by rule. ONE TERRITORY PER PERSON (2026-12-16): the app goes where
+ *      each works, so somebody whose territory does not run it is GREYED,
+ *      saying so; somebody placed nowhere (or pending) may be given it.
  *   2. ROLE -- one role for all of them (any DMS role; for other apps an
  *      organisation-level one), then
  *      "Assign N users". One request, all or nothing.
@@ -123,16 +122,25 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
             <ul className={styles.list} aria-label={`People who can be given ${app.name}`}>
               {shown.map((person) => {
                 const ticked = chosen.includes(person.id);
+                // The app goes where they work, so it must run there (2026-12-16).
+                const blockedAt =
+                  person.territory && !person.territory_apps.includes(app.code)
+                    ? person.territory.name
+                    : null;
                 return (
                   <li
                     key={person.id}
                     className={styles.row}
                     data-chosen={ticked ? "" : undefined}
                   >
-                    <label className={styles.rowLabel}>
+                    <label
+                      className={styles.rowLabel}
+                      aria-disabled={blockedAt ? "true" : undefined}
+                    >
                       <input
                         type="checkbox"
                         checked={ticked}
+                        disabled={Boolean(blockedAt)}
                         onChange={() =>
                           setChosen((current) =>
                             ticked ? current.filter((id) => id !== person.id) : [...current, person.id],
@@ -149,7 +157,11 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
                             <span className={styles.tag}>Pending</span>
                           )}
                         </span>
-                        <span className={styles.rowSub}>{person.email}</span>
+                        <span className={styles.rowSub}>
+                          {blockedAt
+                            ? `Works at ${blockedAt}, which doesn't run ${app.name}`
+                            : person.email}
+                        </span>
                       </span>
                     </label>
                   </li>
@@ -161,8 +173,8 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
             </ul>
 
             <p className={styles.hint}>
-              Only people who do not have {app.name} yet. They all get the same role next; change
-              one person&rsquo;s afterwards from their app tile.
+              Only people who do not have {app.name} yet. It goes where each of them works. They
+              all get the same role next; change one person&rsquo;s afterwards from their app tile.
             </p>
           </>
         )}

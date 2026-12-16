@@ -47,6 +47,8 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     status: "active",
     apps: [{ app: "dms", role_code: "dms.sales_representative", role_name: "Sales representative", status: "active" }],
     administers: null,
+    territory: null,
+    territory_apps: [],
     ...overrides,
   };
 }

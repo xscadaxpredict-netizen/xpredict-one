@@ -194,14 +194,16 @@ function InfoTab({ user }: { user: OrgUser }) {
               <Value text={user.email} />
             </Fact>
 
-            {/* Only for somebody confined to one dealer: everybody else sees the
-                whole organisation, and a row saying so for everyone is noise. */}
-            {user.unit_name && (
-              <Fact icon={<MapPinIcon size={18} />} label="Dealer">
-                <Value text={user.unit_name} />
-                <span className={styles.note}>Their DMS records are limited to this dealer.</span>
-              </Fact>
-            )}
+            {/* WHERE THEY WORK (2026-12-16): one territory, the same in every
+                app they hold -- changed on the territory's People tab. */}
+            <Fact icon={<MapPinIcon size={18} />} label="Territory">
+              <Value
+                text={
+                  user.territory?.name ??
+                  (user.status === "invited" ? "Placed once they have joined" : "Not placed yet")
+                }
+              />
+            </Fact>
           </dl>
         )}
       </section>

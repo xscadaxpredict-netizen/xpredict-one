@@ -96,6 +96,8 @@ function person(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi
     status: "active",
     apps: [],
     administers: null,
+    territory: null,
+    territory_apps: [],
     ...overrides,
   };
 }

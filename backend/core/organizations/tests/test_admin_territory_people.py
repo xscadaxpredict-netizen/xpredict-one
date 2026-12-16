@@ -250,6 +250,8 @@ class TestPeopleTab:
             "access_status",
             # Assign users only: apps this territory does not run (2026-12-16).
             "apps_not_run_here",
+            # Every app they hold, by name (2026-12-16).
+            "apps",
             # What they see beside their places (T4), and every place with ids (T4b).
             "can_see",
             "places",

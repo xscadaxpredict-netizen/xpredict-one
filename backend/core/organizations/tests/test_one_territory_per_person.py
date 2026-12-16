@@ -43,7 +43,7 @@ from core.organizations.models import (
     Territory,
     TerritoryKind,
 )
-from core.organizations.selectors import territory_candidates
+from core.organizations.selectors import territory_candidates, territory_people
 from core.organizations.services import (
     add_territory,
     assign_admin_role,
@@ -343,6 +343,16 @@ class TestAssignUsersSaysWhy:
 
         assert row.id == person.pk
         assert row.apps_not_run_here == ["CRM"]
+        assert row.apps == ["DMS", "CRM"]
+
+    def test_the_people_tab_names_every_app_they_hold(self, acme):
+        result, north, _south = acme
+        person = member(result, email="a@acme.test", places=[north])
+        give_crm(result, person)
+
+        [row] = territory_people(result.organization, north, AppCode.DMS)
+
+        assert row.apps == ["DMS", "CRM"]
 
     def test_somebody_at_the_organisation_shows_it_as_where_they_work(self, acme):
         result, _north, south = acme
@@ -435,3 +445,25 @@ class TestTheSwitchOver:
 
         with pytest.raises(RuntimeError, match=r"ravi@acme\.test: holds crm"):
             SWITCH_OVER.one_territory_per_person(django_apps, None)
+
+
+class TestTheUsersListSaysWhere:
+    """TA2: each row carries the one territory and the apps that run there."""
+
+    def test_a_placed_person_and_one_placed_nowhere(self, acme):
+        result, north, _south = acme
+        placed = member(result, email="placed@acme.test", places=[north])
+        member(result, email="nowhere@acme.test")
+        client = APIClient()
+        client.force_authenticate(user=result.user)
+
+        rows = {
+            row["email"]: row
+            for row in client.get(f"/api/v1/orgs/{result.organization.slug}/admin/users/").json()
+        }
+
+        assert rows["placed@acme.test"]["territory"] == {"id": str(north.pk), "name": "North"}
+        assert rows["placed@acme.test"]["territory_apps"] == ["crm", "dms"]
+        assert rows["nowhere@acme.test"]["territory"] is None
+        assert rows["nowhere@acme.test"]["territory_apps"] == []
+        assert rows["placed@acme.test"]["id"] == str(placed.pk)

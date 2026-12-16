@@ -190,6 +190,9 @@ class TestTheList:
             "status",
             "apps",
             "administers",
+            # Where they work, and what runs there (2026-12-16, TA2).
+            "territory",
+            "territory_apps",
         }
 
     def test_a_grant_carries_the_role_code_and_its_name(self, client):

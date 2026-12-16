@@ -213,6 +213,8 @@ class TerritoryPersonSerializer(serializers.Serializer):
     places = PlaceRowSerializer(many=True, read_only=True)
     # Assign users only: the apps they hold that this territory does not run (2026-12-16).
     apps_not_run_here = serializers.ListField(child=serializers.CharField(), read_only=True)
+    # Every app they hold, by name: placing and removing move all of them (2026-12-16).
+    apps = serializers.ListField(child=serializers.CharField(), read_only=True)
 
 
 class AppChoiceSerializer(serializers.Serializer):

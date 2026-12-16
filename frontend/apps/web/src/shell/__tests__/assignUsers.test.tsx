@@ -89,6 +89,8 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     status: "active",
     apps: [],
     administers: null,
+    territory: null,
+    territory_apps: [],
     ...overrides,
   };
 }
@@ -111,6 +113,8 @@ const PEOPLE = [
     last_name: "Nair",
     unit_id: "unit-1",
     unit_name: "Chennai — Guindy",
+    territory: { id: "unit-1", name: "Chennai — Guindy" },
+    territory_apps: ["dms"],
     apps: [{ ...DMS_HELD, role_code: "dms.manager", role_name: "Manager" }],
   }),
 ];
@@ -167,7 +171,23 @@ describe("choosing people", () => {
     expect(kiran).toHaveTextContent("Pending");
   });
 
-  it("offers somebody who works at a territory any other app (C27 retired, T3)", async () => {
+  it("greys somebody whose territory does not run the app, saying so (2026-12-16)", async () => {
+    const dialog = await openFromRow("CRM");
+
+    const deepa = (await within(dialog).findByText("Deepa Nair")).closest("label");
+    expect(deepa).toHaveTextContent("Works at Chennai — Guindy, which doesn't run CRM");
+    expect(within(deepa as HTMLElement).getByRole("checkbox")).toBeDisabled();
+    // Placed nowhere: offered, the app goes wherever they are placed.
+    const meena = (await within(dialog).findByText("Meena Iyer")).closest("label");
+    expect(within(meena as HTMLElement).getByRole("checkbox")).toBeEnabled();
+  });
+
+  it("offers somebody whose territory runs the app", async () => {
+    mockFetchUsers.mockResolvedValue(
+      PEOPLE.map((person) =>
+        person.id === "deepa" ? { ...person, territory_apps: ["dms", "crm"] } : person,
+      ),
+    );
     const dialog = await openFromRow("CRM");
 
     const deepa = (await within(dialog).findByText("Deepa Nair")).closest("label");

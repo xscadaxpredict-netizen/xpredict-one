@@ -619,6 +619,8 @@ function personAt(overrides: Partial<TerritoryPerson>): TerritoryPerson {
     access_status: "active",
     can_see: [],
     places: [],
+    apps_not_run_here: [],
+    apps: ["DMS"],
     ...overrides,
   };
 }
@@ -934,6 +936,75 @@ describe("a territory's People tab", () => {
     await waitFor(() =>
       expect(mockRemovePerson).toHaveBeenCalledWith("acme-motors", "delhi", "dms", "ravi"),
     );
+  });
+
+  it("greys somebody holding an app this territory does not run, naming it", async () => {
+    mockFetchCandidates.mockResolvedValue([
+      personAt({
+        id: "kiran",
+        first_name: "Kiran",
+        last_name: "Rao",
+        apps: ["DMS", "Inventory"],
+        apps_not_run_here: ["Inventory"],
+      }),
+    ]);
+    const { panel } = await openPeople();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "+ Assign users" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign users" });
+    await within(dialog).findByText("Kiran Rao");
+
+    // One territory per person, holding only apps it runs (2026-12-16).
+    expect(within(dialog).getByText(/holds Inventory, which doesn't run here/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: /Kiran Rao/ })).toBeDisabled();
+    expect(within(dialog).getByText(/where they work in every app they hold/)).toBeInTheDocument();
+  });
+
+  it("says removing takes them out in every app they hold", async () => {
+    mockFetchPeople.mockResolvedValue([
+      personAt({
+        id: "ravi",
+        first_name: "Ravi",
+        last_name: "Sharma",
+        email: "ravi@acme.test",
+        apps: ["DMS", "CRM"],
+      }),
+    ]);
+    const { panel } = await openTab("delhi", "Delhi Motors", /People/);
+    await within(panel).findByText("Ravi Sharma");
+
+    await rowAction("Ravi Sharma", "Remove from territory");
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove Ravi Sharma from Delhi Motors?",
+    });
+
+    expect(dialog).toHaveTextContent(
+      "keeps DMS and CRM and their roles, but works at no territory in any of them and sees no DMS records",
+    );
+  });
+
+  it("greys Remove for somebody holding an Admin panel role, saying why", async () => {
+    mockFetchPeople.mockResolvedValue([
+      personAt({
+        id: "lakshmi",
+        first_name: "Lakshmi",
+        last_name: "N",
+        apps: ["Admin panel", "DMS"],
+      }),
+    ]);
+    const { panel } = await openTab("delhi", "Delhi Motors", /People/);
+    await within(panel).findByText("Lakshmi N");
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for Lakshmi N" }), {
+      key: "Enter",
+    });
+    const menu = await screen.findByRole("menu");
+
+    expect(within(menu).getByRole("menuitem", { name: "Remove from territory" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(within(menu).getByText(/hold an Admin panel role.*unassign it/)).toBeInTheDocument();
   });
 
   it("has no Move: one territory per person", async () => {

@@ -62,6 +62,8 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     status: "active",
     apps: [],
     administers: null,
+    territory: null,
+    territory_apps: [],
     ...overrides,
   };
 }
@@ -133,6 +135,31 @@ describe("step 1: choosing applications", () => {
     expect(rows[0]).toMatch(/CRM/);
     // Not E-commerce (not bought), not DMS (held), never the Admin panel.
     expect(dialog).not.toHaveTextContent(/E-commerce/);
+  });
+
+  it("greys an app their territory does not run, saying where they work", async () => {
+    // One territory per person (2026-12-16): a new app goes where they work.
+    mockFetchUsers.mockResolvedValue([
+      {
+        ...RAVI,
+        territory: { id: "south", name: "South Region" },
+        territory_apps: ["dms"],
+      },
+    ]);
+    const dialog = await openDialog("ravi", "Ravi Kumar");
+
+    expect(dialog).toHaveTextContent(/Works at South Region\. A new app goes there/);
+    const crm = within(dialog).getByRole("checkbox", { name: /CRM/ });
+    expect(crm).toBeDisabled();
+    expect(crm.closest("label")).toHaveTextContent("Doesn't run at South Region");
+    expect(within(dialog).getByRole("button", { name: "CRM details" })).toBeDisabled();
+  });
+
+  it("offers every app to somebody placed nowhere, saying so", async () => {
+    const dialog = await openDialog("ravi", "Ravi Kumar");
+
+    expect(dialog).toHaveTextContent(/Not placed yet — their apps go wherever they are placed/);
+    expect(within(dialog).getByRole("checkbox", { name: /CRM/ })).toBeEnabled();
   });
 
   it("searches the apps by name", async () => {

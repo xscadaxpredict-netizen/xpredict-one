@@ -221,6 +221,13 @@ export interface TerritoryPerson {
   can_see: { id: string; name: string }[];
   /** Every place they work at in that app, with ids: the picker locks them. */
   places: { id: string; name: string }[];
+  /**
+   * Assign users only: the apps they hold that this territory does not run, by
+   * name -- they cannot be placed here until those go (2026-12-16).
+   */
+  apps_not_run_here: string[];
+  /** Every app they hold, by name: placing and removing move all of them (2026-12-16). */
+  apps: string[];
 }
 
 function peopleUrl(orgSlug: string, territoryId: string, rest = ""): string {

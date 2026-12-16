@@ -220,6 +220,9 @@ function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps
   const [opened, setOpened] = useState<"see" | "remove" | null>(null);
   const { territory } = node;
   const name = personName(person);
+  // THE ADMIN PANEL SITS AT THE ORGANISATION (until territory admins): its
+  // holder cannot be taken away from it -- the server refuses; say why here.
+  const holdsAdminPanel = person.apps.includes("Admin panel");
 
   return (
     <li className={styles.row}>
@@ -250,11 +253,17 @@ function PersonRow({ node, tree, app, person, canPlace, whyNot }: PersonRowProps
           {
             label: "Remove from territory",
             danger: true,
-            disabled: !canPlace,
+            disabled: !canPlace || holdsAdminPanel,
             onSelect: () => setOpened("remove"),
           },
         ]}
-        note={canPlace ? undefined : `${whyNot}.`}
+        note={
+          !canPlace
+            ? `${whyNot}.`
+            : holdsAdminPanel
+              ? "They hold an Admin panel role, which sits at the organisation — unassign it before removing them."
+              : undefined
+        }
       />
 
       {opened === "see" && (
