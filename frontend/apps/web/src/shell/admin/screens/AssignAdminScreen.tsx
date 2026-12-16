@@ -7,10 +7,11 @@
  *
  *   Users *  people as chips, a search and a "+". Offered: members who hold no
  *            Admin panel role yet. Shown greyed, with why: a pending person
- *            ("Hasn't joined yet", C83) and somebody placed at a dealership
- *            ("Works at …": an Admin panel role reaches the whole
- *            organisation). Never the owner, nor anybody already an admin --
- *            changing a role is the admin row's Manage Roles.
+ *            ("Hasn't joined yet", C83); somebody whose territory does not run
+ *            the Admin panel (TB2: the role sits where they work); and, with
+ *            an organisation-only role chosen, anybody below the organisation.
+ *            Never the owner, nor anybody already an admin -- changing a role
+ *            is the admin row's Manage Roles.
  *   Role *   Organization Admin and the organisation's own roles. One that
  *            grants more than the viewer holds is greyed (`grantable`).
  *
@@ -26,6 +27,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useShellContext } from "../../context";
 import { Button } from "../../components/Button";
 import { FormBanner } from "../../components/FormBanner";
+import type { PanelRole } from "../api/roles";
 import type { OrgUser } from "../api/users";
 import { displayName } from "../components/UserActions";
 import { useAssignAdmin } from "../hooks/useAdmins";
@@ -34,10 +36,21 @@ import { useUsers } from "../hooks/useUsers";
 import page from "./NewRoleScreen.module.css";
 import styles from "./AssignAdminScreen.module.css";
 
-/** Why somebody cannot be picked, or null if they can. */
-function whyNot(person: OrgUser): string | null {
+/**
+ * Why somebody cannot be given `role`, or null if they can (TB2). The role sits
+ * where they work: that territory must run the Admin panel, and a role holding
+ * anything organisation-only is for people at the organisation itself.
+ * Somebody placed nowhere is placed at the organisation by the server.
+ */
+export function whyNot(person: OrgUser, role: PanelRole | undefined): string | null {
   if (person.status === "invited") return "Hasn't joined yet";
-  if (person.unit_id !== null) return `Works at ${person.unit_name ?? "a dealership"}`;
+  const where = person.territory;
+  if (where && !person.territory_is_root) {
+    if (!person.territory_apps.includes("admin")) {
+      return `${where.name} doesn't run the Admin panel`;
+    }
+    if (role?.organisation_only) return "This role is only for the whole organisation";
+  }
   return null;
 }
 
@@ -66,6 +79,17 @@ export function AssignAdminScreen() {
     setUsersError(picked.length === 0 ? "Pick at least one person." : null);
     setRoleError(role === "" ? "Choose a role." : null);
     if (picked.length === 0 || role === "") return;
+    // Somebody picked before a role that does not fit them was chosen.
+    const chosenRole = (roles.data ?? []).find((r) => r.code === role);
+    const misfit = (people.data ?? []).find(
+      (person) => picked.includes(person.id) && whyNot(person, chosenRole) !== null,
+    );
+    if (misfit) {
+      setUsersError(
+        `${displayName(misfit)}: ${whyNot(misfit, chosenRole) ?? ""}. Remove them, or choose another role.`,
+      );
+      return;
+    }
     try {
       await assign({ users: picked, role });
       void navigate(base);
@@ -111,6 +135,7 @@ export function AssignAdminScreen() {
               </span>
               <PeoplePicker
                 people={candidates}
+                role={offered.find((r) => r.code === role)}
                 loading={people.isPending}
                 picked={picked}
                 invalid={usersError !== null}
@@ -174,6 +199,8 @@ export function AssignAdminScreen() {
 
 interface PeoplePickerProps {
   people: OrgUser[];
+  /** The role chosen so far, if any: an organisation-only one greys people below the organisation. */
+  role: PanelRole | undefined;
   loading: boolean;
   picked: string[];
   invalid: boolean;
@@ -184,7 +211,7 @@ interface PeoplePickerProps {
  * Chips for who is picked, a search, and a list underneath that stays open
  * while you pick several. Enter picks the first match; Escape closes it.
  */
-function PeoplePicker({ people, loading, picked, invalid, onChange }: PeoplePickerProps) {
+function PeoplePicker({ people, role, loading, picked, invalid, onChange }: PeoplePickerProps) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
@@ -199,7 +226,7 @@ function PeoplePicker({ people, loading, picked, invalid, onChange }: PeoplePick
   );
 
   function toggle(person: OrgUser) {
-    if (whyNot(person)) return;
+    if (whyNot(person, role)) return;
     onChange(
       picked.includes(person.id) ? picked.filter((id) => id !== person.id) : [...picked, person.id],
     );
@@ -257,7 +284,7 @@ function PeoplePicker({ people, loading, picked, invalid, onChange }: PeoplePick
             if (event.key === "Enter") {
               event.preventDefault();
               const first = matches.find(
-                (person) => !whyNot(person) && !picked.includes(person.id),
+                (person) => !whyNot(person, role) && !picked.includes(person.id),
               );
               if (first) toggle(first);
             }
@@ -297,7 +324,7 @@ function PeoplePicker({ people, loading, picked, invalid, onChange }: PeoplePick
             </li>
           )}
           {matches.map((person) => {
-            const reason = whyNot(person);
+            const reason = whyNot(person, role);
             const selected = picked.includes(person.id);
             return (
               <li

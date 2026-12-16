@@ -262,6 +262,11 @@ function RoleForm({ editing }: { editing?: EditedRole }) {
           Ticking any action ticks View too: you cannot act on a page you cannot see. Unticking
           View clears the row.
         </p>
+        <p className={styles.notice}>
+          Actions marked <strong>Organisation only</strong> are for the whole organisation: a role
+          holding any of them is given only to people at the organisation, never to a territory
+          admin.
+        </p>
       </div>
 
       <footer className={styles.footer}>

@@ -138,6 +138,12 @@ export interface PanelRole {
    * they do not hold. Never the owner's row. Greys the picker only.
    */
   grantable: boolean;
+  /**
+   * It holds an organisation-only permission (2026-12-16): never given to
+   * somebody placed below the organisation. Always true for the owner's row
+   * and Organization Admin.
+   */
+  organisation_only: boolean;
 }
 
 export async function fetchPanelRoles(orgSlug: string): Promise<PanelRole[]> {
@@ -156,6 +162,11 @@ export interface BuilderAction {
   kind: "basic" | "special";
   /** The permission it grants: "admin.user.view". */
   permission: string;
+  /**
+   * Only for the whole organisation (2026-12-16): never given below it. The
+   * server always sends it; optional so a grid built by hand need not say false.
+   */
+  organisation_only?: boolean;
 }
 
 /** One row of the grid: a page or a tab. */

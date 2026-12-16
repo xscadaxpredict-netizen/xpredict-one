@@ -9,8 +9,9 @@
  *   Reopen  -- no question: it gives back exactly what was there
  *
  * GREYED, NOT HIDDEN: the organisation itself (the root) is changed by
- * nothing here, and anything this person may not do. The server refuses both
- * too; this is the screen agreeing.
+ * nothing here, nor a territory admin's OWN territory (TB1: it defines what
+ * they may do, so somebody above changes it), and anything this person may
+ * not do. The server refuses all of it too; this is the screen agreeing.
  */
 
 import { useState } from "react";
@@ -51,6 +52,7 @@ export function TerritoryActions({ node, tree, onStatusError }: TerritoryActions
 
   const isClosed = territory.status === "disabled";
   const isRoot = territory.is_root;
+  const isOwn = membership.territory_admin && membership.territory?.id === territory.id;
 
   return (
     <>
@@ -63,7 +65,7 @@ export function TerritoryActions({ node, tree, onStatusError }: TerritoryActions
             ? { label: "Edit code", disabled: !canEdit, onSelect: () => setOpened("code") }
             : {
                 label: "Edit",
-                disabled: !canEdit,
+                disabled: !canEdit || isOwn,
                 onSelect: () =>
                   void navigate(
                     `/${membership.org_slug}/admin/territories/${territory.id}/edit`,
@@ -72,7 +74,7 @@ export function TerritoryActions({ node, tree, onStatusError }: TerritoryActions
           isClosed
             ? {
                 label: "Reopen",
-                disabled: !canSetStatus || isPending,
+                disabled: !canSetStatus || isPending || isOwn,
                 onSelect: () =>
                   setStatus(
                     { territoryId: territory.id, action: "reopen" },
@@ -85,19 +87,21 @@ export function TerritoryActions({ node, tree, onStatusError }: TerritoryActions
             : {
                 label: "Close",
                 danger: true,
-                disabled: !canSetStatus || isRoot,
+                disabled: !canSetStatus || isRoot || isOwn,
                 onSelect: () => setOpened("close"),
               },
           {
             label: "Delete",
             danger: true,
             // Refused while territories sit under it (the owner, 2026-11-24).
-            disabled: !canDelete || isRoot || hasChildren,
+            disabled: !canDelete || isRoot || hasChildren || isOwn,
             onSelect: () => setOpened("delete"),
           },
         ]}
         note={
-          isRoot
+          isOwn
+            ? "Your own territory is changed by somebody above you."
+            : isRoot
             ? "This is the organisation itself: its name is the organisation's. Only its code, used in numbers filed here, changes here."
             : hasChildren && canDelete
               ? "To delete it, first move or delete the territories under it (Edit → Parent territory)."

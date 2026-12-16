@@ -374,3 +374,59 @@ class TestTerritoryManagement:
         )
 
         assert response.status_code == 404
+
+
+class TestTheScreensAreTold:
+    """TB2: what the screens need to grey and label, read only."""
+
+    def test_me_says_where_he_works_and_that_he_is_a_territory_admin(self, acme):
+        body = acme.client_for(acme.ravi).get("/api/v1/me/").json()
+        [membership] = body["memberships"]
+
+        assert membership["territory"] == {"id": str(acme.south.pk), "name": "South"}
+        assert membership["territory_admin"] is True
+
+    def test_the_users_list_says_who_works_at_the_organisation_itself(self, acme):
+        boss = at(acme.org, "boss@acme.test", acme.root)
+        rows = {
+            row["email"]: row["territory_is_root"]
+            for row in acme.client_for(acme.owner).get(acme.url("users/")).json()
+        }
+
+        assert rows[boss.user.email] is True
+        assert rows["ravi@acme.test"] is False
+
+    def test_somebody_else_is_not_one(self, acme):
+        body = acme.client_for(acme.kumar).get("/api/v1/me/").json()
+        [membership] = body["memberships"]
+
+        assert membership["territory"] == {"id": str(acme.dealer1.pk), "name": "Dealer-01"}
+        assert membership["territory_admin"] is False
+
+    def test_roles_say_which_are_only_for_the_whole_organisation(self, acme):
+        rows = {
+            row["code"]: row["organisation_only"]
+            for row in acme.client_for(acme.owner).get(acme.url("panel-roles/")).json()
+        }
+
+        assert rows["owner"] is True
+        assert rows["admin.org_admin"] is True
+        assert rows[acme.role.code] is False
+
+    def test_the_role_builder_tags_each_organisation_only_permission(self, acme):
+        body = acme.client_for(acme.owner).get(acme.url("role-builder/")).json()
+        tagged = {
+            action["permission"]
+            for module in body["modules"]
+            for row in module["rows"]
+            for action in row["actions"]
+            if action["organisation_only"]
+        }
+
+        assert tagged == {
+            "admin.application.create",
+            "admin.role.create",
+            "admin.role.update",
+            "admin.role.delete",
+            "admin.user.create",
+        }

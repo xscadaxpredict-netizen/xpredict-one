@@ -24,6 +24,7 @@ import { findApp } from "../../navigation";
 import type { Admin } from "../api/admins";
 import { useUnassignAdmin } from "../hooks/useAdmins";
 import { usePanelRoles } from "../hooks/useRoles";
+import { useUsers } from "../hooks/useUsers";
 import { ConfirmAppDialog } from "./ConfirmAppDialog";
 import { ManageRolesDialog } from "./ManageRolesDialog";
 import { recordPanelStyles as panel } from "@xpredict/ui";
@@ -43,7 +44,9 @@ import { initials } from "./UserTable";
  *
  * GREYED, WITH WHY: on YOUR OWN row (it would lock you out -- the owner's
  * choice), and on somebody whose current role is more than you hold (it is not
- * `grantable` for you -- the owner's choice). THE OWNER HAS NO ⋮ at all:
+ * `grantable` for you -- the owner's choice), and -- for a territory admin --
+ * on another admin at their own territory (TB1: peers are changed from above).
+ * THE OWNER HAS NO ⋮ at all:
  * ownership is not an admin role that can be managed or taken away (C14).
  * NONE OF THIS IS SECURITY: the server refuses each case again.
  */
@@ -66,14 +69,23 @@ export function AdminActions({ admin }: { admin: Admin }) {
     },
   });
   const [opened, setOpened] = useState<"manage" | "unassign" | null>(null);
+  // Where they work, for the peer rule (TB1) -- the Users list says it.
+  const users = useUsers({
+    enabled: membership.territory_admin && access.can("admin.user.view"),
+  });
 
   if (admin.role === "owner") return null;
 
   const isSelf = admin.email.toLowerCase() === me.email.toLowerCase();
+  const theirs = users.data?.find((row) => row.id === admin.id)?.territory;
+  const isPeer =
+    membership.territory_admin && !isSelf && theirs?.id === membership.territory?.id;
   // Their current role within what you hold? Unknown until the roles load.
   const yours = roles.data?.find((r) => r.code === admin.admin_role.code)?.grantable ?? false;
-  const canManage = !isSelf && yours && seesRoles && access.can("admin.admin.assign_admin");
-  const canUnassign = !isSelf && yours && seesRoles && access.can("admin.admin.unassign_admin");
+  const canManage =
+    !isSelf && !isPeer && yours && seesRoles && access.can("admin.admin.assign_admin");
+  const canUnassign =
+    !isSelf && !isPeer && yours && seesRoles && access.can("admin.admin.unassign_admin");
 
   return (
     <>
@@ -91,7 +103,9 @@ export function AdminActions({ admin }: { admin: Admin }) {
         note={
           isSelf
             ? "You cannot change your own admin role. Ask another admin."
-            : mayAct && !seesRoles
+            : isPeer
+              ? "Only somebody above you can change another admin at your territory."
+              : mayAct && !seesRoles
               ? "Managing admins needs the Roles tab's view too."
               : roles.data && !yours
                 ? "Their role is more than you hold."

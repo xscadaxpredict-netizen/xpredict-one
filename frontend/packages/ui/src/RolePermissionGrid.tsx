@@ -30,6 +30,11 @@ export interface RoleGridAction {
   kind: "basic" | "special";
   /** The permission it grants: "dms.enquiry.view". */
   permission: string;
+  /**
+   * Only for the whole organisation (2026-12-16): a role holding it is never
+   * given below the organisation. The row says so under its name.
+   */
+  organisation_only?: boolean;
 }
 
 /** One row: a page or a tab. */
@@ -167,12 +172,21 @@ function GridRow({ row, held, open, onToggle, onFull, onOpen }: GridRowProps) {
   const specials = row.actions.filter((action) => action.kind === "special");
   const specialsHeld = specials.filter((action) => held.has(action.permission)).length;
   const panelId = `more-${row.code}`;
+  // Which of its actions only the whole organisation may hold (2026-12-16).
+  const orgOnly = row.actions
+    .filter((action) => action.organisation_only)
+    .map((action) => COLUMNS.find((column) => column.code === action.code)?.label ?? action.name);
 
   return (
     <tbody className={styles.rowGroup}>
       <tr>
         <th scope="row" className={styles.particulars}>
           {row.name}
+          {orgOnly.length > 0 && (
+            <span className={styles.orgOnly}>
+              Organisation only: {orgOnly.join(", ")}
+            </span>
+          )}
         </th>
         <td className={styles.tick}>
           <input

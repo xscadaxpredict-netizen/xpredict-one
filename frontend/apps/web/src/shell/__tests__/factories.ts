@@ -260,6 +260,8 @@ export function membership(overrides: Partial<Membership> = {}): Membership {
     // Same reasoning (C63): an open dealership is the ordinary case, and the
     // tests about a closed one set it where it matters.
     unit_closed: false,
+    territory: null,
+    territory_admin: false,
     apps: [],
     ...overrides,
   };

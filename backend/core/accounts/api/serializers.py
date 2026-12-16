@@ -182,6 +182,13 @@ class AppAccessSerializer(serializers.Serializer):
     position = _PositionSerializer(read_only=True, allow_null=True)
 
 
+class PlaceRowSerializer(serializers.Serializer):
+    """A territory: id and the name the tree shows."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
 class MembershipSerializer(serializers.Serializer):
     """
     One organization this person belongs to.
@@ -209,6 +216,10 @@ class MembershipSerializer(serializers.Serializer):
     # and this is what lets the shell say WHY rather than showing an empty
     # launcher -- the failure C58 was written to remove, one cause along.
     unit_closed = serializers.BooleanField(read_only=True)
+    # Where they work, in every app (2026-12-16), and whether their Admin panel
+    # role sits below the organisation -- a territory admin (TB1).
+    territory = PlaceRowSerializer(read_only=True, allow_null=True)
+    territory_admin = serializers.BooleanField(read_only=True)
     apps = AppAccessSerializer(many=True, read_only=True)
 
 

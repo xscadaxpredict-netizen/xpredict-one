@@ -110,6 +110,7 @@ const ROLES: PanelRole[] = [
     users: 1,
     modified_by: null,
     grantable: false,
+    organisation_only: false,
   },
   {
     code: "admin.org_admin",
@@ -119,6 +120,7 @@ const ROLES: PanelRole[] = [
     users: 1,
     modified_by: null,
     grantable: true,
+    organisation_only: false,
   },
 ];
 
@@ -533,6 +535,7 @@ const APP_ADMIN_ROLE: PanelRole = {
   users: 0,
   modified_by: "Asha Rao",
   grantable: true,
+  organisation_only: false,
 };
 
 async function adminMenu(name: string) {
@@ -580,7 +583,7 @@ describe("Manage Roles and Unassign", () => {
   it("are greyed on somebody whose role is more than you hold", async () => {
     mockFetchPanelRoles.mockResolvedValue([
       ROLES[0]!,
-      { ...ROLES[1]!, grantable: false },
+      { ...ROLES[1]!, grantable: false, organisation_only: false },
       APP_ADMIN_ROLE,
     ]);
     renderRoute({ path: BASE, children: withAdmin });
@@ -684,5 +687,113 @@ describe("Manage Roles and Unassign", () => {
     );
     expect(menu).toHaveTextContent("Managing admins needs the Roles tab's view too.");
     expect(mockFetchPanelRoles).not.toHaveBeenCalled();
+  });
+});
+
+// --- Territory admins (TB2, 2026-12-16) -----------------------------------------------
+
+function orgUser(id: string, first: string, territory: { id: string; name: string }): usersApi.OrgUser {
+  return {
+    id,
+    first_name: first,
+    last_name: "S",
+    email: `${id}@acme.test`,
+    unit_name: null,
+    unit_id: null,
+    role: "member",
+    admin_role: { code: "admin.custom_app", name: "Application Admin" },
+    status: "active",
+    apps: [],
+    administers: "territory",
+    territory,
+    territory_apps: ["admin", "dms"],
+    territory_is_root: false,
+  };
+}
+
+const SOUTH = { id: "south", name: "South Region" };
+const DEALER = { id: "d1", name: "Dealer-01" };
+const PEER = admin({ id: "meena", first_name: "Meena", last_name: "S", role: "custom", admin_role: { code: "admin.custom_app", name: "Application Admin" }, apps_managed: [] });
+const BELOW = admin({ id: "kumar", first_name: "Kumar", last_name: "S", role: "custom", admin_role: { code: "admin.custom_app", name: "Application Admin" }, apps_managed: [] });
+
+describe("a territory admin's Admins tab (TB2)", () => {
+  beforeEach(() => {
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          membership({
+            role: "member",
+            territory_admin: true,
+            territory: SOUTH,
+            apps: [
+              appAccess("admin", {
+                modules: [
+                  {
+                    code: "user_management",
+                    sub_modules: [{ code: "admins_and_roles", tabs: ["admin", "role"] }],
+                  },
+                ],
+                permissions: [
+                  "admin.admin.view",
+                  "admin.admin.assign_admin",
+                  "admin.admin.unassign_admin",
+                  "admin.role.view",
+                  "admin.user.view",
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    mockFetchAdmins.mockResolvedValue([PEER, BELOW]);
+    mockFetchPanelRoles.mockResolvedValue([...ROLES, APP_ADMIN_ROLE]);
+    mockFetchUsers.mockResolvedValue([orgUser("meena", "Meena", SOUTH), orgUser("kumar", "Kumar", DEALER)]);
+  });
+
+  it("greys another admin at their own territory, saying why", async () => {
+    renderRoute({ path: BASE, children: withAdmin });
+    const menu = await adminMenu("Meena S");
+
+    await waitFor(() =>
+      expect(menu).toHaveTextContent(
+        "Only somebody above you can change another admin at your territory.",
+      ),
+    );
+    expect(within(menu).getByRole("menuitem", { name: "Unassign" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("leaves an admin below them theirs to change", async () => {
+    renderRoute({ path: BASE, children: withAdmin });
+    const menu = await adminMenu("Kumar S");
+
+    await liveItem(menu, "Unassign");
+  });
+});
+
+describe("Manage Roles below the organisation (TB2)", () => {
+  it("greys a role that is only for the whole organisation", async () => {
+    mayManageAdmins();
+    mockFetchAdmins.mockResolvedValue([BELOW]);
+    mockFetchPanelRoles.mockResolvedValue([
+      ...ROLES.map((r) => (r.code === "admin.org_admin" ? { ...r, organisation_only: true } : r)),
+      APP_ADMIN_ROLE,
+    ]);
+    mockFetchUsers.mockResolvedValue([orgUser("kumar", "Kumar", DEALER)]);
+    renderRoute({ path: BASE, children: withAdmin });
+
+    fireEvent.click(await liveItem(await adminMenu("Kumar S"), "Manage Roles"));
+    const dialog = await screen.findByRole("dialog");
+
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole("option", {
+          name: "Organization Admin — only for the whole organisation",
+        }),
+      ).toBeDisabled(),
+    );
   });
 });

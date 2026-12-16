@@ -54,6 +54,7 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     administers: null,
     territory: null,
     territory_apps: [],
+    territory_is_root: false,
     ...overrides,
   };
 }
@@ -393,6 +394,23 @@ describe("a person opened beside the list", () => {
     const panel = await openPanel("owner", "Asha Rao");
 
     expect(fact(within(panel).getByRole("tabpanel"), "Role")).toBe("Organization Owner");
+  });
+
+  it("names somebody holding no role row's name a Territory admin when they are one (TB1)", async () => {
+    mockFetchUsers.mockResolvedValue([
+      user({
+        id: "ravi",
+        first_name: "Ravi",
+        last_name: "S",
+        role: "member",
+        administers: "territory",
+        territory: { id: "south", name: "South Region" },
+        territory_apps: ["admin", "dms"],
+      }),
+    ]);
+    const panel = await openPanel("ravi", "Ravi S");
+
+    expect(fact(within(panel).getByRole("tabpanel"), "Role")).toBe("Territory admin");
   });
 
   it("shows a dash for a missing last name, and the territory they work at", async () => {

@@ -45,6 +45,9 @@ export function CanSeeDialog({ app, person, tree, open, onOpenChange }: CanSeeDi
     person.places.map((place) => place.id),
   );
 
+  // THE ADMIN PANEL'S TICKS (TB1) are whose people a territory admin manages.
+  const managing = app.code === "admin";
+
   async function onSave() {
     setError(null);
     try {
@@ -63,17 +66,20 @@ export function CanSeeDialog({ app, person, tree, open, onOpenChange }: CanSeeDi
       <Dialog.Portal>
         <Dialog.Overlay className={confirm.overlay} />
         <Dialog.Content className={confirm.dialog}>
-          <Dialog.Title className={confirm.title}>What {name} can see</Dialog.Title>
+          <Dialog.Title className={confirm.title}>
+            {managing ? `Whose people ${name} manages` : `What ${name} can see`}
+          </Dialog.Title>
           <Dialog.Description className={confirm.description}>
-            The {app.name} records of territories under where they work. A tick gives that
-            territory only — not what is under it, and not territories added later.
+            {managing
+              ? "Their own territory, and the territories under it ticked here. A tick gives that territory's people only — not what is under it, and not territories added later."
+              : `The ${app.name} records of territories under where they work. A tick gives that territory only — not what is under it, and not territories added later.`}
           </Dialog.Description>
 
           <TerritoryTickList
             rows={rows}
             value={ticked}
             onChange={setTicked}
-            label={`${name} can see records of`}
+            label={managing ? `${name} can manage people of` : `${name} can see records of`}
           />
 
           {error && <FormBanner>{error}</FormBanner>}

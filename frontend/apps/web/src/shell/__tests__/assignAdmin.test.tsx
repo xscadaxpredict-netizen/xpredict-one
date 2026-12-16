@@ -98,6 +98,7 @@ function person(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi
     administers: null,
     territory: null,
     territory_apps: [],
+    territory_is_root: false,
     ...overrides,
   };
 }
@@ -108,14 +109,21 @@ const PEOPLE = [
   person({ id: "meena", first_name: "Meena" }),
   person({ id: "arun", first_name: "Arun" }),
   person({ id: "kiran", first_name: "Kiran", status: "invited" }),
-  person({ id: "dev", first_name: "Dev", unit_id: "u1", unit_name: "Acme Kochi" }),
+  person({
+    id: "dev",
+    first_name: "Dev",
+    unit_id: "u1",
+    unit_name: "Acme Kochi",
+    territory: { id: "u1", name: "Acme Kochi" },
+    territory_apps: ["dms"],
+  }),
 ];
 
 const ROLES: rolesApi.PanelRole[] = [
-  { code: "owner", name: "Organization Owner", summary: "", built_in: true, users: 1, modified_by: null, grantable: false },
-  { code: "admin.org_admin", name: "Organization Admin", summary: "", built_in: true, users: 1, modified_by: null, grantable: true },
-  { code: "admin.custom_app", name: "Application Admin", summary: "", built_in: false, users: 0, modified_by: "Asha S", grantable: true },
-  { code: "admin.custom_big", name: "Super Admin", summary: "", built_in: false, users: 0, modified_by: "Asha S", grantable: false },
+  { code: "owner", name: "Organization Owner", summary: "", built_in: true, users: 1, modified_by: null, grantable: false, organisation_only: false },
+  { code: "admin.org_admin", name: "Organization Admin", summary: "", built_in: true, users: 1, modified_by: null, grantable: true, organisation_only: false },
+  { code: "admin.custom_app", name: "Application Admin", summary: "", built_in: false, users: 0, modified_by: "Asha S", grantable: true, organisation_only: false },
+  { code: "admin.custom_big", name: "Super Admin", summary: "", built_in: false, users: 0, modified_by: "Asha S", grantable: false, organisation_only: false },
 ];
 
 beforeEach(() => {
@@ -172,8 +180,38 @@ describe("the people", () => {
     expect(names.some((n) => n?.includes("Ravi"))).toBe(false);
     expect(within(list).getByRole("option", { name: /Kiran/ })).toHaveAttribute("aria-disabled", "true");
     expect(within(list).getByRole("option", { name: /Kiran/ })).toHaveTextContent("Hasn't joined yet");
-    expect(within(list).getByRole("option", { name: /Dev/ })).toHaveTextContent("Works at Acme Kochi");
+    // The role sits where they work (TB2): Acme Kochi does not run the Admin panel.
+    expect(within(list).getByRole("option", { name: /Dev/ })).toHaveTextContent(
+      "Acme Kochi doesn't run the Admin panel",
+    );
     expect(within(list).getByRole("option", { name: /Meena/ })).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("greys somebody below the organisation once an organisation-only role is chosen (TB2)", async () => {
+    mockUsers.mockResolvedValue([
+      ...PEOPLE,
+      person({
+        id: "tara",
+        first_name: "Tara",
+        territory: { id: "t1", name: "South" },
+        territory_apps: ["admin", "dms"],
+      }),
+    ]);
+    mockPanelRoles.mockResolvedValue([
+      ...ROLES.map((r) => (r.code === "admin.org_admin" ? { ...r, organisation_only: true } : r)),
+    ]);
+    renderRoute({ path: PAGE, children: withAdmin });
+
+    const list = await openPeople();
+    // South runs the Admin panel: Tara may be given a territory admin role...
+    expect(await within(list).findByRole("option", { name: /Tara/ })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+    // ...but not one holding anything organisation-only.
+    fireEvent.change(screen.getByLabelText(/Role/), { target: { value: "admin.org_admin" } });
+    const tara = await within(await openPeople()).findByRole("option", { name: /Tara/ });
+    expect(tara).toHaveAttribute("aria-disabled", "true");
+    expect(tara).toHaveTextContent("This role is only for the whole organisation");
   });
 
   it("picks several as chips, and a chip can be removed", async () => {

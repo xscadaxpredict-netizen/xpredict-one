@@ -28,6 +28,7 @@ import {
 import { RowMenu } from "@xpredict/ui";
 
 import { useAccess } from "../../../access";
+import { useShellContext } from "../../../context";
 import { Button } from "../../../components/Button";
 import { FormBanner } from "../../../components/FormBanner";
 import confirm from "../../components/RemoveUserDialog.module.css";
@@ -40,7 +41,10 @@ interface TerritoryAppsTabProps {
 
 export function TerritoryAppsTab({ node }: TerritoryAppsTabProps) {
   const { territory, parent } = node;
-  const canChange = useAccess().can("admin.territory.update");
+  const { membership } = useShellContext();
+  // A territory admin's own territory is changed by somebody above (TB1).
+  const isOwn = membership.territory_admin && membership.territory?.id === territory.id;
+  const canChange = useAccess().can("admin.territory.update") && !isOwn;
   const [switchingOn, setSwitchingOn] = useState(false);
 
   if (territory.is_root) {
@@ -60,7 +64,9 @@ export function TerritoryAppsTab({ node }: TerritoryAppsTabProps) {
     (app) => !territory.apps.some((running) => running.code === app.code),
   );
   const parentName = parent?.territory.name ?? "its parent";
-  const whyNotOn = !canChange
+  const whyNotOn = isOwn
+    ? "Your own territory is changed by somebody above you"
+    : !canChange
     ? "Your role lets you see the apps, not change them"
     : offered.length === 0
       ? `Every app ${parentName} runs already runs here`

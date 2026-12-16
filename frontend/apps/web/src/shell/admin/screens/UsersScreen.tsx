@@ -107,7 +107,9 @@ export function UsersScreen() {
    * reaches this screen at all, which is the route guard's doing, not this
    * line's.
    */
-  const callerIsOrgWide = membership.unit_id === null;
+  // A TERRITORY ADMIN (TB1) is narrower than the organisation: their territory
+  // and what is ticked for them, whatever `unit_id` says.
+  const callerIsOrgWide = membership.unit_id === null && !membership.territory_admin;
 
   /*
    * ADD USER IS THE ORGANISATION-WIDE ADMINS' (C83): an invited person sits
@@ -141,6 +143,12 @@ export function UsersScreen() {
               Everyone in {membership.org_name}. People belong to the organisation; only DMS
               scopes them to a dealer.
             </>
+          ) : membership.territory_admin ? (
+            <>
+              People at {membership.territory?.name ?? "your territory"} and the territories
+              ticked for you. New people join through an app&rsquo;s Add User, at your territory or
+              under it.
+            </>
           ) : (
             <>
               People at {membership.unit_name}. New people are added by an organisation admin;
@@ -155,6 +163,13 @@ export function UsersScreen() {
         nothing; an organisation admin reaching into a dealer's people is doing
         something recorded, and is told so before they do it.
       */}
+      {membership.territory_admin && (
+        <p className={styles.notice} role="note">
+          You manage {membership.territory?.name ?? "your territory"} and the territories ticked for
+          you.
+        </p>
+      )}
+
       {showsOtherDealersPeople && (
         <p className={styles.notice} role="note">
           <strong>You are acting as an organisation admin.</strong> Dealers normally manage their

@@ -112,6 +112,8 @@ class TestTheList:
             "users",
             "modified_by",
             "grantable",
+            # Never given below the organisation (2026-12-16, TB2).
+            "organisation_only",
         }
 
     def test_both_are_built_in_and_nobody_has_modified_them(self, client):

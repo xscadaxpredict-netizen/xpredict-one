@@ -151,8 +151,10 @@ const TREE: DmsTerritory[] = [
     name: "Acme Motors",
     parent_id: null,
     is_root: true,
-    // The organisation runs every app it subscribes to (T3).
+    // The organisation runs every app it subscribes to (T3), and the Admin
+    // panel (TB1), which its territories may switch on.
     apps: [
+      { code: "admin", name: "Admin panel" },
       { code: "crm", name: "CRM" },
       { code: "dms", name: "DMS" },
     ],
@@ -983,7 +985,7 @@ describe("a territory's People tab", () => {
     );
   });
 
-  it("greys Remove for somebody holding an Admin panel role, saying why", async () => {
+  it("greys Remove for somebody holding an Admin panel role at the organisation", async () => {
     mockFetchPeople.mockResolvedValue([
       personAt({
         id: "lakshmi",
@@ -992,7 +994,7 @@ describe("a territory's People tab", () => {
         apps: ["Admin panel", "DMS"],
       }),
     ]);
-    const { panel } = await openTab("delhi", "Delhi Motors", /People/);
+    const { panel } = await openTab("root", "Acme Motors", /People/);
     await within(panel).findByText("Lakshmi N");
 
     fireEvent.keyDown(screen.getByRole("button", { name: "More actions for Lakshmi N" }), {
@@ -1004,7 +1006,9 @@ describe("a territory's People tab", () => {
       "aria-disabled",
       "true",
     );
-    expect(within(menu).getByText(/hold an Admin panel role.*unassign it/)).toBeInTheDocument();
+    expect(
+      within(menu).getByText(/Admin panel role at the organisation.*unassign it/),
+    ).toBeInTheDocument();
   });
 
   it("has no Move: one territory per person", async () => {
@@ -1041,12 +1045,14 @@ describe("a territory's Apps tab", () => {
 
     fireEvent.click(within(panel).getByRole("button", { name: "+ Assign app" }));
     const dialog = await screen.findByRole("dialog", { name: "Assign an app to North" });
-    // Only the organisation's apps that North does not run yet.
+    // Only the organisation's apps that North does not run yet -- the Admin
+    // panel among them, for territory admins (TB2).
     expect(
       within(within(dialog).getByLabelText("App"))
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["CRM"]);
+    ).toEqual(["Admin panel", "CRM"]);
+    fireEvent.change(within(dialog).getByLabelText("App"), { target: { value: "crm" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign" }));
 
     await waitFor(() => expect(mockSwitchOn).toHaveBeenCalledWith("acme-motors", "north", "crm"));
@@ -1137,5 +1143,137 @@ describe("Delete territory", () => {
       expect(mockDeleteTerritory).toHaveBeenCalledWith("acme-motors", "noida", "delhi"),
     );
     await waitFor(() => expect(router.state.location.pathname).toBe(PAGE));
+  });
+});
+
+// --- Territory admins on screen (TB2, 2026-12-16) -------------------------------------
+
+/** Ravi: a territory admin at North -- the server sends him North and what is ticked. */
+function ravi() {
+  return { ...realOwner(), role: "member" as const, territory_admin: true, territory: { id: "north", name: "North" } };
+}
+
+const RAVIS_TREE = TREE.filter((t) => ["north", "delhi", "noida"].includes(t.id));
+
+describe("a territory admin's Territory Management (TB2)", () => {
+  beforeEach(() => {
+    mockFetchMe.mockResolvedValue(me({ memberships: [ravi()] }));
+    mockFetchTerritories.mockResolvedValue(RAVIS_TREE);
+  });
+
+  it("starts the chart at their own territory", async () => {
+    await showTree();
+
+    expect(boxNamed("North")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: boxPattern("Acme Motors") })).toBeNull();
+  });
+
+  it("greys every change to their own territory, saying why", async () => {
+    await showTree(`${PAGE}/north`);
+    await screen.findByRole("complementary", { name: "North" });
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for North" }), {
+      key: "Enter",
+    });
+    const menu = await screen.findByRole("menu");
+
+    for (const action of ["Edit", "Close", "Delete"]) {
+      expect(within(menu).getByRole("menuitem", { name: action })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    }
+    expect(within(menu).getByText("Your own territory is changed by somebody above you.")).toBeInTheDocument();
+  });
+
+  it("greys Assign app on their own territory", async () => {
+    const { panel } = await openTab("north", "North", /Apps/);
+
+    expect(within(panel).getByRole("button", { name: "+ Assign app" })).toHaveAttribute(
+      "title",
+      "Your own territory is changed by somebody above you",
+    );
+  });
+
+  it("leaves what is ticked for them theirs to change", async () => {
+    await showTree(`${PAGE}/delhi`);
+    await screen.findByRole("complementary", { name: "Delhi Motors" });
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for Delhi Motors" }), {
+      key: "Enter",
+    });
+    const menu = await screen.findByRole("menu");
+
+    expect(within(menu).getByRole("menuitem", { name: "Edit" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+  });
+});
+
+describe("the Admin panel's people on a territory (TB2)", () => {
+  const ADMIN_AT_NORTH = treeWith("north", [
+    { code: "admin", name: "Admin panel" },
+    { code: "dms", name: "DMS" },
+  ]);
+  const admin = (overrides: Partial<TerritoryPerson>) =>
+    personAt({
+      apps: ["Admin panel", "DMS"],
+      places: [{ id: "north", name: "North" }],
+      role: { code: "admin.custom_t", name: "Territory admin" },
+      ...overrides,
+    });
+
+  async function adminRow(name: string, people: TerritoryPerson[]) {
+    mockFetchPeople.mockResolvedValue(people);
+    const { panel } = await openTab("north", "North", /People/);
+    fireEvent.change(await within(panel).findByLabelText("App"), { target: { value: "admin" } });
+    await within(panel).findByText(name);
+    fireEvent.keyDown(screen.getByRole("button", { name: `More actions for ${name}` }), {
+      key: "Enter",
+    });
+    return screen.findByRole("menu");
+  }
+
+  it("edits whose people a territory admin manages -- Can manage people of", async () => {
+    mockFetchTerritories.mockResolvedValue(ADMIN_AT_NORTH);
+    const menu = await adminRow("Ravi Sharma", [
+      admin({ id: "ravi", first_name: "Ravi", last_name: "Sharma" }),
+    ]);
+
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Edit whose people they manage" }));
+    const dialog = await screen.findByRole("dialog", { name: "Whose people Ravi Sharma manages" });
+    const list = within(dialog).getByRole("list", { name: "Ravi Sharma can manage people of" });
+
+    // People, not records: Delhi does not run the Admin panel and is still tickable.
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors/ })).toBeEnabled();
+  });
+
+  it("greys a territory admin's own ticks: set from above", async () => {
+    mockFetchMe.mockResolvedValue(me({ memberships: [ravi()] }));
+    mockFetchTerritories.mockResolvedValue(
+      ADMIN_AT_NORTH.filter((t) => ["north", "delhi", "noida"].includes(t.id)),
+    );
+    const menu = await adminRow("Anita Fernandes", [
+      admin({ id: "self", first_name: "Anita", last_name: "Fernandes", email: "anita.f@acmemotors.in" }),
+    ]);
+
+    expect(
+      within(menu).getByRole("menuitem", { name: "Edit whose people they manage" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(within(menu).getByText("Set by somebody above you.")).toBeInTheDocument();
+  });
+
+  it("greys another admin at their own territory: a peer", async () => {
+    mockFetchMe.mockResolvedValue(me({ memberships: [ravi()] }));
+    mockFetchTerritories.mockResolvedValue(
+      ADMIN_AT_NORTH.filter((t) => ["north", "delhi", "noida"].includes(t.id)),
+    );
+    const menu = await adminRow("Meena Iyer", [
+      admin({ id: "meena", first_name: "Meena", last_name: "Iyer", email: "meena@acme.test" }),
+    ]);
+
+    expect(
+      within(menu).getByText("Only somebody above you can change another admin at your territory."),
+    ).toBeInTheDocument();
   });
 });

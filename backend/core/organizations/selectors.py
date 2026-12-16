@@ -624,6 +624,15 @@ class MembershipData:
     """
     unit_closed: bool
 
+    territory: PlaceData | None = None
+    """The one territory they work at, in every app (2026-12-16); None when nowhere."""
+
+    territory_admin: bool = False
+    """
+    Their Admin panel role sits below the organisation (TB1): they manage that
+    territory and what is ticked for them, and their own box is read-only.
+    """
+
 
 @dataclass(frozen=True)
 class MeData:
@@ -742,6 +751,12 @@ def _membership_data(
         # `organization` is select_related in `me()`, so this costs no query.
         is_ready=membership.organization.is_ready,
         unit_closed=unit_closed,
+        territory=(
+            PlaceData(place.pk, place.display_name)
+            if (place := next(iter(_placements(membership)), None))
+            else None
+        ),
+        territory_admin=is_territory_admin(membership),
         apps=[
             _app_data(
                 app, membership, held, sections, granted_apps, active_subscriptions, unit_closed
@@ -1631,6 +1646,12 @@ class OrgUserData:
     may give them (TA2). Empty while they are placed nowhere: then any app.
     """
 
+    territory_is_root: bool = False
+    """
+    They work at the organisation itself (TB2): only then may they be given an
+    Admin panel role holding anything organisation-only.
+    """
+
 
 def org_users(organization: Organization, viewer: Membership) -> list[OrgUserData]:
     """
@@ -1744,6 +1765,7 @@ def _membership_row(
         ),
         territory=PlaceData(place.pk, place.display_name) if place else None,
         territory_apps=running[place.pk] if place else [],
+        territory_is_root=bool(place and place.is_root),
     )
 
 
@@ -2453,6 +2475,9 @@ class PanelRoleData:
     # Whether THE VIEWER may give it in Assign Admin (C89): it grants nothing
     # they do not hold. Never the owner's row -- ownership is not given.
     grantable: bool = False
+    # It holds an organisation-only permission (2026-12-16): never given below
+    # the organisation. The owner's row and Organization Admin always do.
+    organisation_only: bool = False
 
 
 def admin_panel_roles(
@@ -2496,6 +2521,7 @@ def admin_panel_roles(
             built_in=True,
             users=owners,
             modified_by=None,
+            organisation_only=True,
         ),
         PanelRoleData(
             code=org_admin.code,
@@ -2505,6 +2531,7 @@ def admin_panel_roles(
             users=admin_members,
             modified_by=None,
             grantable=may_give(org_admin),
+            organisation_only=any(p.organisation_only for p in org_admin.permissions.all()),
         ),
         *_custom_panel_roles(organization, may_give),
     ]
@@ -2557,6 +2584,7 @@ def _custom_panel_roles(organization: Organization, may_give) -> list[PanelRoleD
             users=holders.get(role.id, 0),
             modified_by=editors.get(role.updated_by_user_id or role.created_by_user_id),
             grantable=may_give(role),
+            organisation_only=any(p.organisation_only for p in role.permissions.all()),
         )
         for role in roles
     ]
@@ -2636,6 +2664,8 @@ class BuilderActionData:
     name: str
     kind: str
     permission: str
+    # Only for the whole organisation (2026-12-16): the grid tags it.
+    organisation_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -2697,6 +2727,7 @@ def role_builder(organization: Organization, app: str = AppCode.ADMIN) -> RoleBu
                 name=permission.action.name,
                 kind=permission.action.kind,
                 permission=permission.code,
+                organisation_only=permission.organisation_only,
             )
         )
 

@@ -113,7 +113,7 @@ export interface OrgUser {
    * ("organisation"), or holding a role that grants `admin.*` at a dealership
    * ("dealer"). A dealer admin keeps `member` standing.
    */
-  administers: "organisation" | "dealer" | null;
+  administers: "organisation" | "dealer" | "territory" | null;
 
   /**
    * The one territory they work at, in every app (2026-12-16) -- null while
@@ -125,6 +125,11 @@ export interface OrgUser {
    * may give them. Empty while placed nowhere -- then any app.
    */
   territory_apps: string[];
+  /**
+   * They work at the organisation itself (TB2): only then may they be given an
+   * Admin panel role holding anything organisation-only.
+   */
+  territory_is_root: boolean;
 }
 
 /**

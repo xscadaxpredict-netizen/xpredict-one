@@ -16,6 +16,11 @@ export interface TreeNode {
 }
 
 export interface Tree {
+  /**
+   * The top of the chart: the organisation -- or, for a TERRITORY ADMIN (TB1),
+   * who is sent only their own territory and what is ticked for them, their
+   * own territory (the first box, tree order).
+   */
   root: TreeNode | null;
   byId: Map<string, TreeNode>;
 }
@@ -25,7 +30,11 @@ export function buildTree(territories: Territory[]): Tree {
   let root: TreeNode | null = null;
 
   for (const territory of territories) {
-    const parent = territory.parent_id ? (byId.get(territory.parent_id) ?? null) : null;
+    // A box whose parent is not in the list (a territory admin's view, TB1)
+    // hangs under the top: everything they see is under their own territory.
+    const parent = territory.parent_id
+      ? (byId.get(territory.parent_id) ?? (territory.is_root ? null : root))
+      : null;
     const node: TreeNode = {
       territory,
       parent,
@@ -35,7 +44,7 @@ export function buildTree(territories: Territory[]): Tree {
     };
     byId.set(territory.id, node);
     if (parent) parent.children.push(node);
-    else if (territory.is_root) root = node;
+    else if (territory.is_root || root === null) root = node;
   }
 
   // Counts from the bottom up: tree order reversed puts every child first.
@@ -121,7 +130,10 @@ export function sightRows(
   locked: string[],
 ): SightRow[] {
   const lockedIds = new Set(locked);
-  const runs = (node: TreeNode) => node.territory.apps.some((a) => a.code === app.code);
+  // THE ADMIN PANEL'S TICKS ARE PEOPLE, NOT RECORDS (TB1): a territory admin
+  // manages people wherever they are ticked, whatever runs there.
+  const runs = (node: TreeNode) =>
+    app.code === "admin" || node.territory.apps.some((a) => a.code === app.code);
   const tickable = (node: TreeNode) => runs(node) && !lockedIds.has(node.territory.id);
   const under = (node: TreeNode): string[] =>
     node.children.flatMap((child) => [

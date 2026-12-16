@@ -73,6 +73,7 @@ const OWNER: rolesApi.PanelRole = {
   users: 1,
   modified_by: null,
   grantable: false,
+  organisation_only: false,
 };
 const ORG_ADMIN: rolesApi.PanelRole = {
   code: "admin.org_admin",
@@ -82,6 +83,7 @@ const ORG_ADMIN: rolesApi.PanelRole = {
   users: 1,
   modified_by: null,
   grantable: true,
+  organisation_only: true,
 };
 const CUSTOM: rolesApi.PanelRole = {
   code: "admin.custom_abc",
@@ -91,6 +93,7 @@ const CUSTOM: rolesApi.PanelRole = {
   users: 0,
   modified_by: "Anita Fernandes",
   grantable: true,
+  organisation_only: false,
 };
 
 const BUILDER: rolesApi.RoleBuilder = {
@@ -187,6 +190,18 @@ describe("a role opened beside the list", () => {
       "Permissions",
       "Users",
     ]);
+  });
+
+  it("says when a role is only for the whole organisation (TB2)", async () => {
+    const admin = await openRole("admin.org_admin", "Organization Admin");
+    expect(
+      within(admin).getByText("Organisation only — never given to a territory admin"),
+    ).toBeInTheDocument();
+  });
+
+  it("says nothing of the kind for a role a territory admin may hold", async () => {
+    const custom = await openRole("admin.custom_abc", "AU Admin");
+    expect(within(custom).queryByText(/Organisation only/)).toBeNull();
   });
 
   it("shows what the role holds, page by page", async () => {
