@@ -364,6 +364,16 @@ class HoldsAppNotRunHereError(ConflictError):
     message = "They hold an app that does not run at that territory."
 
 
+class InvitationTerritoryGoneError(ConflictError):
+    """
+    Accepting an invitation whose territory has closed, or stopped running one
+    of its apps, since it was sent (TC1). Says which; nothing is created.
+    """
+
+    code = "invitation_territory_gone"
+    message = "The territory you were invited to can no longer take you."
+
+
 class PeerAdminError(AuthorizationError):
     """
     A territory admin acting on another admin at their OWN territory (the

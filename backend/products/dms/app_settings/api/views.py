@@ -24,6 +24,7 @@ from core.organizations.selectors import (
     app_roles,
     app_users,
     invitable_roles,
+    invite_territories,
     position_chart,
     position_choices,
     position_people,
@@ -82,7 +83,7 @@ class DmsUsersView(OrgScopedAPIView):
     }
 
     def get(self, request: Request, org_slug: str) -> Response:
-        people = app_users(self.organization, AppCode.DMS)
+        people = app_users(self.organization, AppCode.DMS, self.membership)
         return Response(AppUserSerializer(people, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
@@ -98,8 +99,34 @@ class DmsUsersView(OrgScopedAPIView):
 
         # The new row as the list would show it, so create and list cannot
         # disagree about the shape -- as the Admin panel's Add User does.
-        row = next(p for p in app_users(self.organization, AppCode.DMS) if p.id == invitation.pk)
+        row = next(
+            p
+            for p in app_users(self.organization, AppCode.DMS, self.membership)
+            if p.id == invitation.pk
+        )
         return Response(AppUserSerializer(row).data, status=status.HTTP_201_CREATED)
+
+
+class DmsInviteTerritoriesView(OrgScopedAPIView):
+    """
+    `GET .../dms/settings/invite-territories/` -- where Add User may place
+    somebody (TC1): territories running DMS inside the inviter's reach, and
+    whether they must choose one. Whoever may invite may read them.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.user.create"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        data = invite_territories(self.organization, self.membership, AppCode.DMS)
+        return Response(
+            {
+                "required": data.required,
+                "territories": [
+                    {"id": str(t.id), "name": t.name, "kind": t.kind, "depth": t.depth}
+                    for t in data.territories
+                ],
+            }
+        )
 
 
 class DmsInviteRolesView(OrgScopedAPIView):

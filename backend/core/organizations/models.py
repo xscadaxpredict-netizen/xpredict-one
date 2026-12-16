@@ -873,6 +873,19 @@ class Invitation(BaseModel):
         related_name="invitations_sent",
     )
 
+    # WHERE THEY WILL WORK (TC1, the owner 2026-12-16): an app's Add User
+    # places the person at a territory inside the inviter's reach, and
+    # accepting puts every app they hold there. Null = placed when they have
+    # joined (the Admin panel's Add User, an organisation-wide admin's).
+    # PROTECT: Delete territory moves pending invitations to its target first.
+    territory = models.ForeignKey(
+        Territory,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="invitations",
+    )
+
     class Meta:
         ordering = ["-created_at"]
 

@@ -101,6 +101,9 @@ class DmsInviteSerializer(serializers.Serializer):
     role = serializers.CharField(max_length=80)
     # Their DMS position (step 5, 2026-11-27): required -- the services' rule.
     position = serializers.UUIDField(required=False, allow_null=True, default=None)
+    # Where they will work (TC1, 2026-12-16): required of anybody narrower than
+    # the organisation -- the services' rule.
+    territory = serializers.UUIDField(required=False, allow_null=True, default=None)
 
     def validate(self, attrs: dict) -> dict:
         unexpected = sorted(set(self.initial_data) - set(self.fields))
@@ -108,7 +111,8 @@ class DmsInviteSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 dict.fromkeys(
                     unexpected,
-                    "Add User takes first name, last name, email, role and position only."
+                    "Add User takes first name, last name, email, role, position and territory "
+                    "only.",
                 )
             )
         return attrs

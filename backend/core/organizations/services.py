@@ -57,6 +57,7 @@ from core.organizations.exceptions import (
     InvitationAlreadyAcceptedError,
     InvitationExpiredError,
     InvitationNeedsSignInError,
+    InvitationTerritoryGoneError,
     InvitationWrongAccountError,
     MoveLosesAppError,
     NotAnAdminError,
@@ -121,12 +122,14 @@ from core.organizations.selectors import (
     ORGANISATION_ADMIN_ROLE,
     active_admin_grant,
     admin_panel_role,
+    administers_within,
     apps_running_at,
     can_manage,
     can_manage_person,
     is_territory_admin,
     permissions_for,
     reach,
+    runs_at,
     territories_seen_by,
 )
 from core.organizations.tasks import schedule_provisioning
@@ -1156,6 +1159,8 @@ def delete_territory(
     people = {grant.membership_id: grant.membership for grant in _people_at(territory)}
     for person in people.values():
         _place_person(person, target, actor.user_id)
+    # People invited to it will work at the target instead (TC1).
+    Invitation.objects.filter(territory=territory).update(territory=target)
     # Through the tree manager's queryset, which keeps the parent's
     # `numchild` right.
     Territory.objects.filter(pk=territory.pk).delete()
@@ -1898,10 +1903,15 @@ def invite_person(
     email: str,
     first_name: str,
     last_name: str,
+    territory: Territory | None = None,
 ) -> Invitation:
     """
     Invite somebody into this organisation: a PERSON -- first name, last name,
     email -- and nothing else (the owner, 2026-11-20, as Zoho's admin panel).
+
+    `territory` (TC1, the owner 2026-12-16): an app's Add User places them
+    where they will work -- somewhere the inviter reaches (404 otherwise), so
+    an inviter narrower than the organisation may invite into their own part.
 
     NO APP, NO ROLE, NO PLACE. The Admin panel invites a person; apps are
     assigned afterwards (Assign app, or Edit), and an APP's own invite -- built
@@ -1917,8 +1927,11 @@ def invite_person(
     placed narrower (`reach()`), is refused -- a capability answer, 403, which
     discloses nothing. Territories are being redesigned per app (C82).
     """
-    if reach(actor) is not None:
-        raise AuthorizationError
+    if territory is None:
+        if reach(actor) is not None:
+            raise AuthorizationError
+    else:
+        _assert_can_manage(actor, territory.pk)
 
     _assert_email_free(organization, email)
 
@@ -1930,6 +1943,7 @@ def invite_person(
         token=secrets.token_urlsafe(INVITATION_TOKEN_BYTES),
         expires_at=timezone.now() + INVITATION_LIFETIME,
         invited_by=actor.user,
+        territory=territory,
     )
 
 
@@ -2144,10 +2158,17 @@ def invite_to_app(
     last_name: str,
     role: str,
     position: uuid.UUID | None = None,
+    territory: uuid.UUID | None = None,
 ) -> Invitation:
     """
     AN APP'S OWN ADD USER (the owner, 2026-11-24: DMS settings -> Users -> Add
     User): a person, AND the app they are invited from, with that app's role.
+
+    WITH A TERRITORY (TC1, the owner 2026-12-16): where they will work --
+    inside the inviter's reach (404 otherwise) and running the app (refused,
+    naming it). Required of anybody narrower than the organisation, so nobody
+    they invite vanishes from their sight; an organisation-wide inviter may
+    leave it for later. Accepting places them there.
     "Since the user is getting created in the app they will get the app in
     which they are created."
 
@@ -2161,12 +2182,27 @@ def invite_to_app(
     of its roles (the owner, 2026-11-24: only app roles), and accepting places
     the person nowhere: no territory until one is assigned.
     """
+    place = None
+    if territory is not None:
+        [place] = _territories_of(organization, [territory])
+        _assert_app_runs_at(app, [place])
+    elif administers_within(actor) is not None:
+        raise InvalidInputError(
+            field_errors=[
+                FieldError(
+                    field="territory",
+                    code="required",
+                    detail="Choose the territory where they will work.",
+                )
+            ]
+        )
     invitation = invite_person(
         actor=actor,
         organization=organization,
         email=email,
         first_name=first_name,
         last_name=last_name,
+        territory=place,
     )
     assign_apps(
         actor=actor,
@@ -3045,13 +3081,28 @@ def accept_invitation(
         created_by_user_id=invitation.invited_by_id,
     )
 
+    # WHERE THEY WILL WORK (TC1): the invitation's territory, checked again --
+    # it may have closed, or stopped running an app, in the week since.
+    # Otherwise nowhere yet: a territory is assigned once they have joined.
+    place = invitation.territory
+    if place is not None:
+        if place.status != UnitStatus.ACTIVE:
+            raise InvitationTerritoryGoneError(
+                f"{place.display_name} has closed since you were invited. Ask whoever "
+                "invited you for a new link."
+            )
+        for app, _role in grants:
+            if not runs_at(place, app):
+                raise InvitationTerritoryGoneError(
+                    f"{place.display_name} no longer runs {_app_names_of([app])}. Ask "
+                    "whoever invited you for a new link."
+                )
     for app, role in grants:
         grant_app_access(
             membership=membership,
             app=app,
             role=role,
-            # Nowhere yet: a territory is assigned once they have joined.
-            territories=[],
+            territories=[place] if place else [],
             actor_id=invitation.invited_by_id,
             position=positions.get(app),
         )

@@ -72,7 +72,12 @@ GRANTS_PREFETCH: tuple[str | Prefetch, ...] = (
     Prefetch("grants", queryset=MembershipAppAccess.objects.select_related("position")),
     Prefetch("grants__roles", queryset=MembershipAppRole.objects.select_related("role")),
     "grants__roles__role__permissions",
-    Prefetch("grants__territories",queryset=MembershipAppTerritory.objects.select_related("territory"),),
+    # The territory's organisation too: the organisation's own box is named
+    # after it (`display_name`), and `/me` names where somebody works (TB2).
+    Prefetch(
+        "grants__territories",
+        queryset=MembershipAppTerritory.objects.select_related("territory__organization"),
+    ),
     # The territories ticked for them (T4): ids only, for the territory wall.
     Prefetch("grants__view_territories", queryset=MembershipAppViewTerritory.objects.all()),
 )
@@ -369,8 +374,10 @@ def administers_within(membership: Membership) -> frozenset[uuid.UUID] | None:
     - placed nowhere -> NOBODY, so removing a territory admin from their
       territory can never make them organisation-wide.
 
-    Without an Admin panel role, the older rule: their places and everything
-    below them (C72 piece 3 step 2) -- a DMS System administrator at North.
+    Without an Admin panel role -- somebody managing an app's people through
+    that app's role (DMS settings -> Users, `dms.user.*`): at the organisation
+    -> everybody; below it -> their territory + what is ticked for them,
+    exactly (the owner, 2026-12-16, Q140 item 6; was "and everything below").
 
     One query. Callers checking many people -- the users list -- ask this
     ONCE and compare each person against it, never once per person.
@@ -390,7 +397,15 @@ def administers_within(membership: Membership) -> frozenset[uuid.UUID] | None:
         )
     if reach(membership) is None:
         return None
-    return with_subtrees(membership.organization_id, _placements(membership))
+    return frozenset(
+        {territory.pk for territory in _placements(membership)}
+        | {
+            view.territory_id
+            for grant in membership.grants.all()
+            if grant.status == GrantStatus.ACTIVE
+            for view in grant.view_territories.all()
+        }
+    )
 
 
 def active_admin_grant(membership: Membership) -> MembershipAppAccess | None:
@@ -1146,7 +1161,8 @@ def can_manage_person(actor: Membership, person: Membership | Invitation) -> boo
     no grants, only organisation-wide admins reach it.
     """
     if isinstance(person, Invitation):
-        return can_manage(actor, None)
+        # Where they were invited to work (TC1); nowhere = organisation-wide only.
+        return can_manage(actor, person.territory_id)
     return _person_inside(administers_within(actor), person)
 
 
@@ -1674,6 +1690,7 @@ def org_users(organization: Organization, viewer: Membership) -> list[OrgUserDat
     )
     invitations = (
         Invitation.objects.filter(organization=organization, accepted_at__isnull=True)
+        .select_related("territory__organization")
         .prefetch_related("app_grants__role__permissions", "app_grants__position")
     )
 
@@ -1682,7 +1699,8 @@ def org_users(organization: Organization, viewer: Membership) -> list[OrgUserDat
     # viewer's scope, subtrees included, is worked out ONCE -- not once per row.
     scope = administers_within(viewer)
     if scope is not None:
-        invitations = invitations.none()
+        # An invitation sits where it was sent to work (TC1), or nowhere.
+        invitations = invitations.filter(territory_id__in=scope)
     members = [m for m in memberships if _person_inside(scope, m)]
 
     running: dict[uuid.UUID, list[str]] = {}
@@ -1787,6 +1805,16 @@ def _invitation_row(invitation: Invitation) -> OrgUserData:
         apps=[_grant(g.app_id, g.role, position=g.position) for g in grants],
         created_at=invitation.created_at,
         administers=None,
+        # Where they will work once they join (TC1), if the invite said.
+        territory=(
+            PlaceData(invitation.territory.pk, invitation.territory.display_name)
+            if invitation.territory
+            else None
+        ),
+        territory_apps=sorted(apps_running_at(invitation.territory))
+        if invitation.territory
+        else [],
+        territory_is_root=bool(invitation.territory and invitation.territory.is_root),
     )
 
 
@@ -2210,7 +2238,9 @@ def _position_data(position: Position | None) -> AppPositionData | None:
     return AppPositionData(id=position.pk, name=position.display_name) if position else None
 
 
-def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
+def app_users(
+    organization: Organization, app_code: str, viewer: Membership | None = None
+) -> list[AppUserData]:
     """
     Everybody who holds one app, for that app's own Users page (the owner,
     2026-11-23): the OWNER FIRST AND ALWAYS -- every app has the owner by
@@ -2224,9 +2254,10 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
     An app that is not subscribed opens for nobody (C16): an empty list.
     Administration, or a code that is not an app, is 404.
 
-    WHOLE ORGANISATION, NOT SCOPED to the caller's places: only the owner
-    reaches it today (`dms.user.view`, held by no role). An app admin narrowed
-    to a territory will need scoping here before they are given it.
+    SCOPED TO THE VIEWER (TC1, the owner 2026-12-16): somebody narrower than
+    the organisation sees the people inside their reach (`administers_within()`)
+    and the invitations sent to work there -- never the owner, who sits
+    everywhere. Without `viewer`, the whole organisation.
     """
     app = App.objects.exclude(code=AppCode.ADMIN).filter(code=app_code).first()
     if app is None:
@@ -2268,7 +2299,18 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
         app=app,
         invitation__organization=organization,
         invitation__accepted_at__isnull=True,
-    ).select_related("invitation", "role", "position")
+    ).select_related("invitation__territory__organization", "role", "position")
+    scope = administers_within(viewer) if viewer is not None else None
+    if scope is not None:
+        inside = {
+            m.pk
+            for m in Membership.objects.filter(
+                organization=organization, grants__app=app
+            ).prefetch_related(*GRANTS_PREFETCH)
+            if _person_inside(scope, m)
+        }
+        grants = grants.filter(membership_id__in=inside)
+        invitation_grants = invitation_grants.filter(invitation__territory_id__in=scope)
 
     people: list[AppUserData] = []
     for grant in grants:
@@ -2312,9 +2354,14 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
                 email=invitation.email,
                 is_owner=False,
                 role=AppRoleData(invitation_grant.role.code, invitation_grant.role.name),
-                # AN INVITATION SITS NOWHERE (C83): placed when they join.
-                territories=[],
-                places=[],
+                # WHERE THEY WILL WORK (TC1), if the invite said; else nowhere
+                # (C83) -- placed when they join.
+                territories=[invitation.territory.display_name] if invitation.territory else [],
+                places=[
+                    PlaceData(invitation.territory.pk, invitation.territory.display_name)
+                ]
+                if invitation.territory
+                else [],
                 position=_position_data(invitation_grant.position),
                 status=APP_USER_PENDING,
                 access_status=None,
@@ -2326,7 +2373,7 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
     # share a timestamp) -- as `org_users()` does, and for the same reason.
     people.sort(key=lambda person: (person.created_at, str(person.id)))
 
-    if owner is None:
+    if owner is None or scope is not None:
         return people
     owner_row = AppUserData(
         id=owner.pk,
@@ -2348,6 +2395,45 @@ def app_users(organization: Organization, app_code: str) -> list[AppUserData]:
         created_at=owner.created_at,
     )
     return [owner_row, *people]
+
+
+@dataclass(frozen=True)
+class InviteTerritoryData:
+    id: uuid.UUID
+    name: str
+    kind: str
+    depth: int
+
+
+@dataclass(frozen=True)
+class InviteTerritoriesData:
+    """Where an app's Add User may place somebody (TC1)."""
+
+    required: bool
+    """The inviter is narrower than the organisation: they must choose one."""
+    territories: list[InviteTerritoryData]
+
+
+def invite_territories(
+    organization: Organization, viewer: Membership, app_code: str
+) -> InviteTerritoriesData:
+    """
+    The territories an app's Add User offers (TC1, the owner 2026-12-16): where
+    `app_code` runs, inside the viewer's reach (`administers_within()`), in
+    tree order. The organisation-wide may leave it out; anybody narrower must
+    choose one -- the services' rule, said here so the form can say it too.
+    """
+    scope = administers_within(viewer)
+    places = territories_running(organization, app_code).order_by("path")
+    if scope is not None:
+        places = places.filter(pk__in=scope)
+    return InviteTerritoriesData(
+        required=scope is not None,
+        territories=[
+            InviteTerritoryData(t.pk, t.display_name, t.kind, t.depth - 1)
+            for t in places.select_related("organization")
+        ],
+    )
 
 
 @dataclass(frozen=True)

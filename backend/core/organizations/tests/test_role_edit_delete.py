@@ -165,6 +165,8 @@ class TestEditing:
             "modified_by": "owner@acme.test",
             # The owner may give any role (C89).
             "grantable": True,
+            # Nothing organisation-only in it (2026-12-16, TB2).
+            "organisation_only": False,
         }
         assert held(code) == {"admin.user.view", "admin.user.update"}
 

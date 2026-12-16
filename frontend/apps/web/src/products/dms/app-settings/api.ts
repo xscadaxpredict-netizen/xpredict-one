@@ -65,6 +65,17 @@ export async function fetchInviteRoles(orgSlug: string): Promise<InvitableRole[]
   return request<InvitableRole[]>(`/api/v1/orgs/${orgSlug}/dms/settings/invite-roles/`);
 }
 
+/** Where Add User may place somebody (TC1): inside the inviter's reach, where DMS runs. */
+export interface InviteTerritories {
+  /** The inviter is narrower than the organisation: they must choose one. */
+  required: boolean;
+  territories: { id: string; name: string; kind: string; depth: number }[];
+}
+
+export async function fetchInviteTerritories(orgSlug: string): Promise<InviteTerritories> {
+  return request<InviteTerritories>(`/api/v1/orgs/${orgSlug}/dms/settings/invite-territories/`);
+}
+
 /** What Add User sends. DMS is implied: they are added from it. */
 export interface NewDmsInvitation {
   first_name: string;
@@ -73,6 +84,8 @@ export interface NewDmsInvitation {
   role: string;
   /** Required (step 5, 2026-11-27). */
   position: string;
+  /** Where they will work (TC1); null leaves it for later (organisation-wide inviters). */
+  territory: string | null;
 }
 
 /** Invite somebody into DMS; answers with their new (pending) row. */

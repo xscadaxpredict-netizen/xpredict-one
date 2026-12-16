@@ -206,6 +206,8 @@ export const DMS_TREE_PERMISSIONS: string[] = [
   "dms.amc_type.create",
   "dms.amc_type.update",
   "dms.amc_type.delete",
+  // Calculator Constants' page gate (TC2): the owner holds it by rule.
+  "dms.calculator.manage",
 ];
 
 /**

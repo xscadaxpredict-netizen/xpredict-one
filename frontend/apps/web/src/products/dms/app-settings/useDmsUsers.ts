@@ -4,6 +4,7 @@ import { PEOPLE_CHANGED } from "../../../shell/admin/hooks/useUsers";
 import {
   fetchDmsUsers,
   fetchInviteRoles,
+  fetchInviteTerritories,
   fetchPositionChoices,
   fetchPersonRoles,
   inviteDmsUser,
@@ -18,6 +19,7 @@ import {
 export const dmsSettingsKeys = {
   users: () => ["dms", "settings", "users"] as const,
   inviteRoles: () => ["dms", "settings", "invite-roles"] as const,
+  inviteTerritories: () => ["dms", "settings", "invite-territories"] as const,
   personRoles: (userId: string) => ["dms", "settings", "users", userId, "roles"] as const,
   positionChoices: () => ["dms", "settings", "position-choices"] as const,
 };
@@ -35,6 +37,14 @@ export function useDmsInviteRoles() {
   return useOrgQuery({
     key: dmsSettingsKeys.inviteRoles(),
     queryFn: (orgSlug) => fetchInviteRoles(orgSlug),
+  });
+}
+
+/** Where Add User may place somebody, and whether they must choose (TC1). */
+export function useDmsInviteTerritories() {
+  return useOrgQuery({
+    key: dmsSettingsKeys.inviteTerritories(),
+    queryFn: (orgSlug) => fetchInviteTerritories(orgSlug),
   });
 }
 

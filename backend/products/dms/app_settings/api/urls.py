@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     DmsInviteRolesView,
+    DmsInviteTerritoriesView,
     DmsPositionChoicesView,
     DmsPositionDetailView,
     DmsPositionPeopleView,
@@ -29,6 +30,12 @@ urlpatterns = [
         name="dms-settings-user-status",
     ),
     path("invite-roles/", DmsInviteRolesView.as_view(), name="dms-settings-invite-roles"),
+    # Where Add User may place somebody (TC1, 2026-12-16).
+    path(
+        "invite-territories/",
+        DmsInviteTerritoriesView.as_view(),
+        name="dms-settings-invite-territories",
+    ),
     # Users & Roles -> Roles (2026-11-28): DMS's own role builder.
     path("roles/", DmsRolesView.as_view(), name="dms-settings-roles"),
     path("roles/<str:role_code>/", DmsRoleDetailView.as_view(), name="dms-settings-role"),

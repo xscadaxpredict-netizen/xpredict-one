@@ -12,6 +12,7 @@ import type * as authApi from "../api/auth";
 import {
   fetchDmsUsers,
   fetchInviteRoles,
+  fetchInviteTerritories,
   fetchPersonRoles,
   inviteDmsUser,
   removeDmsUser,
@@ -35,6 +36,16 @@ vi.mock("../api/auth", async (importOriginal) => ({
 vi.mock("../../products/dms/app-settings/api", () => ({
   fetchDmsUsers: vi.fn(),
   fetchInviteRoles: vi.fn(),
+  // Where Add User may place somebody (TC1): the owner may leave it for later.
+  fetchInviteTerritories: vi.fn(() =>
+    Promise.resolve({
+      required: false,
+      territories: [
+        { id: "t-org", name: "Acme Motors", kind: "organisation", depth: 0 },
+        { id: "t-south", name: "South Region", kind: "region", depth: 1 },
+      ],
+    }),
+  ),
   inviteDmsUser: vi.fn(),
   fetchPersonRoles: vi.fn(),
   updateDmsUser: vi.fn(),
@@ -314,6 +325,46 @@ describe("Add User", () => {
     return screen.findByRole("dialog", { name: "Add user" });
   }
 
+  it("places them at the territory chosen (TC1)", async () => {
+    mockInviteDmsUser.mockResolvedValue({
+      ...PEOPLE[1]!,
+      id: "inv-priya",
+      email: "priya@acme.test",
+      status: "pending",
+    });
+    const dialog = await openDialog();
+    await within(dialog).findByRole("option", { name: "Fleet viewer" });
+    await within(dialog).findByRole("option", { name: "South Region (Region)" });
+
+    fill(dialog);
+    fireEvent.change(within(dialog).getByLabelText("Territory"), { target: { value: "t-south" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
+
+    await waitFor(() =>
+      expect(mockInviteDmsUser).toHaveBeenCalledWith(
+        "acme-motors",
+        expect.objectContaining({ territory: "t-south" }),
+      ),
+    );
+  });
+
+  it("makes somebody narrower than the organisation choose one (TC1)", async () => {
+    vi.mocked(fetchInviteTerritories).mockResolvedValueOnce({
+      required: true,
+      territories: [{ id: "t-south", name: "South Region", kind: "region", depth: 0 }],
+    });
+    const dialog = await openDialog();
+    await within(dialog).findByRole("option", { name: "Select a territory…" });
+
+    fill(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
+
+    expect(
+      await within(dialog).findByText("Choose the territory where they will work."),
+    ).toBeInTheDocument();
+    expect(mockInviteDmsUser).not.toHaveBeenCalled();
+  });
+
   function fill(dialog: HTMLElement, role = "dms.fleet_viewer", position = "p-mgr") {
     fireEvent.change(within(dialog).getByLabelText("First name"), { target: { value: "Priya" } });
     fireEvent.change(within(dialog).getByLabelText("Last name"), { target: { value: "M" } });
@@ -372,6 +423,8 @@ describe("Add User", () => {
       email: "priya@acme.test",
       role: "dms.fleet_viewer",
       position: "p-mgr",
+      // Left for later: the owner is organisation-wide (TC1).
+      territory: null,
     });
     await waitFor(() => {
       expect(screen.getByLabelText("Invitation link")).toHaveValue(

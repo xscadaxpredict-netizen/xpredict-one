@@ -16,6 +16,7 @@ import { Link, useLocation } from "react-router-dom";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { SearchIcon, SettingsIcon } from "lucide-react";
 
+import { accessFor } from "../access";
 import type { Me, Membership } from "../api/auth";
 import {
   APP_SETTINGS_SEGMENT,
@@ -152,7 +153,7 @@ export function Topbar({ me, membership, app }: TopbarProps) {
         */}
         <div className={styles.actions}>
           <NotificationMenu orgSlug={membership.org_slug} />
-          {app && canOpenAppSettings(membership, app) && (
+          {app && canOpenAppSettings(membership, app, accessFor(membership, app.key)) && (
             <AppSettingsButton
               orgSlug={membership.org_slug}
               app={app}
