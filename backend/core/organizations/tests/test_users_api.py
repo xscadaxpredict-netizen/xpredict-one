@@ -211,8 +211,9 @@ class TestTheList:
         assert owner["apps"] == [
             {
                 "app": "dms",
-                "role_code": "dms.group_operations",
-                "role_name": "Group operations",
+                # DMS Owner since 2026-12-17 (Group operations before).
+                "role_code": "dms.owner",
+                "role_name": "DMS Owner",
                 # The app tile's Disabled badge reads this (2026-11-20).
                 "status": "active",
                 # The app's chart position (step 5); this grant has none.

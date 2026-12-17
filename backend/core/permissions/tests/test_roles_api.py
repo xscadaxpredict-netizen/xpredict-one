@@ -77,12 +77,14 @@ class TestTheCatalogue:
 
         assert response.status_code == 200
         body = response.json()
-        # Nine: the app roles -- DMS's and CRM's single default. The database
-        # holds ten: "Organisation admin" (Q60) is Administration's own role,
-        # given through the form's `role: "admin"`, and left out of this list
-        # until C72 piece 7.
-        assert len(body) == Role.objects.exclude(app_id=AppCode.ADMIN).count() == 9
-        assert Role.objects.count() == 10
+        # Every app role but the Admin panel's own ("Organisation admin", Q60)
+        # and DMS OWNER, which is the owner's alone and never offered
+        # (2026-12-17). The test database also holds the eight old DMS roles as
+        # test-only rows (`conftest.legacy_dms_roles`); they are app roles too.
+        offered = Role.objects.exclude(app_id=AppCode.ADMIN).exclude(code="dms.owner")
+        assert len(body) == offered.count()
+        assert "dms.owner" not in {role["code"] for role in body}
+        assert "dms.admin" in {role["code"] for role in body}
 
     def test_the_fields_are_exactly_what_roles_ts_declares(self, client):
         """
@@ -196,7 +198,7 @@ class TestWhoMayAsk:
         response = client.get(ROLES_URL.format(slug=result.organization.slug))
 
         assert response.status_code == 200
-        assert len(response.json()) == 9
+        assert "dms.admin" in {role["code"] for role in response.json()}
 
     def test_a_sales_representative_is_refused_with_403(self, client):
         result = found()

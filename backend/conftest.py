@@ -158,6 +158,55 @@ def private_media(settings, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# THE EIGHT OLD BUILT-IN DMS ROLES, AS TEST-ONLY ROWS (2026-12-17).
+# `permissions/0050` deleted them from every real database: DMS ships DMS
+# Owner and DMS Admin. Hundreds of tests build people with PARTIAL permissions
+# (a manager, a sales representative...) to test refusals, scopes and the
+# people test, rules that do not depend on which roles ship -- so every test
+# that touches the database finds the eight again, made on demand with the
+# permissions they held the day they went (`tests/legacy_dms_roles.py`).
+# PRODUCTION HAS NO SUCH ROWS. Tests about the built-ins themselves read
+# `catalogue.ROLES` or name `dms.owner` / `dms.admin`.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def legacy_dms_roles(request):
+    uses_db = request.node.get_closest_marker("django_db") is not None or bool(
+        {"db", "transactional_db"} & set(request.fixturenames)
+    )
+    if not uses_db:
+        return
+    request.getfixturevalue("_django_db_helper")
+
+    from core.permissions.models import Permission, Role, RolePermission
+    from tests.legacy_dms_roles import LEGACY_DMS_ROLES, RETARGETED
+
+    if Role.objects.filter(code__in=LEGACY_DMS_ROLES).count() == len(LEGACY_DMS_ROLES):
+        return
+    # EVERY APP'S PERMISSIONS, not DMS's alone: System administrator also held
+    # the Admin panel's `admin.user.*` (a dealer admin, C40).
+    by_code = {p.code: p for p in Permission.objects.all()}
+    for code, (name, level, order, summary, codes) in LEGACY_DMS_ROLES.items():
+        role, _ = Role.objects.get_or_create(
+            code=code,
+            app_id="dms",
+            defaults={
+                "name": name,
+                "level": level,
+                "display_order": order,
+                "summary": summary,
+                "organization_id": None,
+            },
+        )
+        wanted = {code for c in codes for code in RETARGETED.get(c, [c])}
+        RolePermission.objects.bulk_create(
+            [RolePermission(role=role, permission=by_code[c]) for c in wanted if c in by_code],
+            ignore_conflicts=True,
+        )
+
+
+# ---------------------------------------------------------------------------
 # EVERY TERRITORY A TEST BUILDS RUNS DMS, as every territory did before T3
 # (apps per territory, 2026-12-14) -- `organizations/0035` switched DMS on at
 # all of them. Hundreds of tests build a dealer and place DMS people there;

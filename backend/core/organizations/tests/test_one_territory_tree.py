@@ -171,7 +171,9 @@ class TestTheMerge:
         grant_app_access(
             membership=rep,
             app=AppCode.DMS,
-            role=Role.objects.get(code="dms.sales_representative"),
+            # DMS Admin: going forward again replays `0042`, which stops for
+            # anybody holding one of the old roles (2026-12-17).
+            role=Role.objects.get(code="dms.admin"),
             territories=[dealer],
             # Going forward again passes `0041` (2026-12-17), which stops for
             # anybody holding an app with no position.

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 
-from core.permissions.models import AppCode, Role, roles_for_organization
+from core.permissions.models import OWNER_ROLE_CODES, AppCode, Role, roles_for_organization
 
 
 def role_catalogue(organization_id: uuid.UUID | None = None) -> list[Role]:
@@ -43,4 +43,6 @@ def role_catalogue(organization_id: uuid.UUID | None = None) -> list[Role]:
         roles_for_organization(organization_id)
         .prefetch_related("permissions")
         .exclude(app_id=AppCode.ADMIN)
+        # An app's Owner role is the owner's alone (2026-12-17): never offered.
+        .exclude(code__in=OWNER_ROLE_CODES)
     )

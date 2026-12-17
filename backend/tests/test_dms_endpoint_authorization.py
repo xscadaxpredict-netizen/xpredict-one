@@ -262,24 +262,14 @@ class TestTheGrantsMatchTheScopeOfTheData:
     change what all the others see.
     """
 
-    UNIT_LEVEL: ClassVar[list[str]] = [
-        "dms.store_order.create",
-        "dms.store_order.manage",
-    ]
+    # The unit-scoped pair, `dms.store_order.*`, went with DMS's retired
+    # E-commerce module (`permissions/0050`, 2026-12-17).
     ORG_LEVEL: ClassVar[list[str]] = [
         "dms.manual.manage",
         "dms.video.manage",
         "dms.marketing_asset.manage",
         "dms.calculator.manage",
     ]
-
-    def test_a_manager_holds_the_unit_scoped_codes(self):
-        org = make_org()
-        unit = Territory.objects.create(organization=org, name="Dealer A")
-        user = add_member(org, "dms.manager", "mgr@dms-authz.test", unit=unit)
-        held = permissions_for(Membership.objects.get(user=user, organization=org))
-
-        assert set(self.UNIT_LEVEL).issubset(held)
 
     def test_a_manager_does_not_hold_the_organisation_wide_ones(self):
         """
@@ -303,7 +293,6 @@ class TestTheGrantsMatchTheScopeOfTheData:
         user = add_member(org, "dms.group_operations", "groupops@dms-authz.test")
         held = permissions_for(Membership.objects.get(user=user, organization=org))
 
-        assert set(self.UNIT_LEVEL).issubset(held)
         assert set(self.ORG_LEVEL).issubset(held)
 
     def test_a_dealer_admin_does_not_get_them_by_being_an_admin(self):

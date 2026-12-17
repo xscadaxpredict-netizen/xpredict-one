@@ -235,8 +235,11 @@ class TestWhoMayAsk:
     case below is somebody who might reasonably have expected to get in.
     """
 
-    def test_no_role_holds_the_permission(self):
-        assert not Role.objects.filter(permissions__code="dms.user.view").exists()
+    def test_only_dms_owner_and_admin_hold_the_permission(self):
+        holders = set(
+            Role.objects.filter(permissions__code="dms.user.view").values_list("code", flat=True)
+        )
+        assert holders == {"dms.owner", "dms.admin"}  # 2026-12-17; no role before
 
     def test_an_organisation_admin_is_refused(self, client):
         result = found()
@@ -401,8 +404,11 @@ class TestInviteUser:
         fields = {error["field"] for error in response.json()["errors"]}
         assert {"first_name", "email", "role"} <= fields
 
-    def test_no_role_holds_the_permission(self):
-        assert not Role.objects.filter(permissions__code="dms.user.create").exists()
+    def test_only_dms_owner_and_admin_hold_the_permission(self):
+        holders = set(
+            Role.objects.filter(permissions__code="dms.user.create").values_list("code", flat=True)
+        )
+        assert holders == {"dms.owner", "dms.admin"}  # 2026-12-17; no role before
 
     def test_an_organisation_admin_is_refused(self, client):
         result = found()
@@ -440,11 +446,12 @@ class TestTheRolesItOffers:
         assert response.status_code == 200
         codes = {role["code"] for role in response.json()}
         assert codes == set(
-            Role.objects.filter(app_id=AppCode.DMS, organization_id__isnull=True).values_list(
-                "code", flat=True
-            )
+            Role.objects.filter(app_id=AppCode.DMS, organization_id__isnull=True)
+            .exclude(code="dms.owner")  # the owner's alone (2026-12-17)
+            .values_list("code", flat=True)
         )
-        assert {"dms.group_operations", "dms.manager", "dms.technician"} <= codes
+        assert "dms.admin" in codes
+        assert "dms.owner" not in codes
         assert set(response.json()[0]) == {"code", "name", "summary"}
 
     def test_an_organisation_admin_is_refused(self, client):
@@ -641,9 +648,9 @@ class TestTheRolesEditOffers:
         pending = invite(result, email="soon@acme.test", role_code="dms.group_operations")
         owner_client = as_owner(client, result)
         every = set(
-            Role.objects.filter(app_id=AppCode.DMS, organization_id__isnull=True).values_list(
-                "code", flat=True
-            )
+            Role.objects.filter(app_id=AppCode.DMS, organization_id__isnull=True)
+            .exclude(code="dms.owner")  # the owner's alone (2026-12-17)
+            .values_list("code", flat=True)
         )
 
         for person_id in (at_dealer.pk, at_root.pk, pending.pk):

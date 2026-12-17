@@ -544,6 +544,17 @@ class NotAnInvitationError(ConflictError):
     message = "That person has already accepted their invitation."
 
 
+class OwnerRoleNotGivenError(ConflictError):
+    """
+    An app's Owner role (DMS Owner, 2026-12-17) belongs to the organisation's
+    owner alone, given at sign-up. Nobody else is given it -- they get the
+    app's Admin role, or one of the organisation's own.
+    """
+
+    code = "owner_role_not_given"
+    message = "That role is the owner's alone. Give DMS Admin or one of your own roles instead."
+
+
 class AdministrationNotGrantableError(ConflictError):
     """
     A payload asked for Administration as if it were a product.

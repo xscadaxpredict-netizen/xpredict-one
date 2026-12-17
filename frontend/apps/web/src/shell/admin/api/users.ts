@@ -30,7 +30,7 @@ export interface UserAppRole {
   /** Matches AppKey. A plain string so a new app does not need a frontend release. */
   app: string;
   /**
-   * The role's stable code — `dms.manager`. What the edit form matches on.
+   * The role's stable code — `dms.admin`. What the edit form matches on.
    *
    * IT USED TO BE THE NAME ALONE, and the edit dialog compared display strings
    * to work out which role somebody already held. That breaks the first time a

@@ -99,7 +99,13 @@ from .serializers import (
 #: Holding either of these means managing visits: seeing every visit in the
 #: units one can see, and assigning them. Anyone else sees only the visits
 #: assigned to them. Which roles grant these is set in Administration.
-VISIT_MANAGER_PERMISSIONS = frozenset({"dms.appointment.create", "dms.appointment.update"})
+# The old Site Services gates moved onto surviving codes when the car-dealer
+# permissions went (`permissions/0050`, 2026-12-17): appointments ->
+# Service Appointments, job cards -> sales orders (a site is a confirmed
+# order) and Service Reports.
+VISIT_MANAGER_PERMISSIONS = frozenset(
+    {"dms.service_appointment.create", "dms.service_appointment.update"}
+)
 
 
 def manages_visits(view: TenantAPIView) -> bool:
@@ -139,7 +145,7 @@ def _kept_attachment_ids(request: Request) -> list[str] | None:
 
 
 class SiteListView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.jobcard.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
         sites = selectors.list_sites()
@@ -147,7 +153,7 @@ class SiteListView(TenantAPIView):
 
 
 class SiteProfileUpdateView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.jobcard.update"]
+    required_permissions: ClassVar[list[str]] = ["dms.order.update"]
 
     def patch(self, request: Request, org_slug: str, pk: str) -> Response:
         payload = SiteProfileUpdateSerializer(data=request.data)
@@ -165,7 +171,10 @@ class SitePeopleView(TenantAPIView):
 
     # Visits and complaints both assign people from here.
     required_permissions: ClassVar[list[str]] = []  # see required_any_permission
-    required_any_permission: ClassVar[list[str]] = ["dms.appointment.view", "dms.ticket.view"]
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.service_appointment.view",
+        "dms.ticket.view",
+    ]
 
     def get(self, request: Request, org_slug: str, pk: str) -> Response:
         site = selectors.get_site(site_id=pk)
@@ -176,8 +185,10 @@ class SitePeopleView(TenantAPIView):
 
 
 class ScheduleListCreateView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.appointment.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.appointment.create"]}
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["dms.service_appointment.create"],
+    }
 
     def get(self, request: Request, org_slug: str) -> Response:
         # MANAGERS SEE EVERY VISIT, everybody else only their own.
@@ -199,10 +210,10 @@ class ScheduleListCreateView(TenantAPIView):
 
 
 class ScheduleDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.appointment.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": ["dms.appointment.update"],
-        "DELETE": ["dms.appointment.cancel"],
+        "PATCH": ["dms.service_appointment.update"],
+        "DELETE": ["dms.service_appointment.cancel"],
     }
 
     def patch(self, request: Request, org_slug: str, pk: str) -> Response:
@@ -228,7 +239,7 @@ class ScheduleDetailView(TenantAPIView):
 class VisitRescheduleView(TenantAPIView):
     """Put a cancelled visit back on the schedule, on a new date."""
 
-    required_permissions: ClassVar[list[str]] = ["dms.appointment.update"]
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.update"]
 
     def post(self, request: Request, org_slug: str, pk: str) -> Response:
         payload = VisitRescheduleSerializer(data=request.data)
@@ -243,7 +254,7 @@ class VisitRescheduleView(TenantAPIView):
 
 
 class VisitCancelView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.appointment.cancel"]
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.cancel"]
 
     def post(self, request: Request, org_slug: str, pk: str) -> Response:
         payload = VisitCancelSerializer(data=request.data)
@@ -257,7 +268,7 @@ class VisitCancelView(TenantAPIView):
 class ScheduleDependenciesView(TenantAPIView):
     """What deleting a visit would affect, for the confirmation dialog."""
 
-    required_permissions: ClassVar[list[str]] = ["dms.appointment.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.service_appointment.view"]
 
     def get(self, request: Request, org_slug: str, pk: str) -> Response:
         return Response(services.schedule_dependencies(schedule_id=pk))
@@ -265,8 +276,8 @@ class ScheduleDependenciesView(TenantAPIView):
 
 class ServiceReportListCreateView(TenantAPIView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
-    required_permissions: ClassVar[list[str]] = ["dms.jobcard.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.jobcard.create"]}
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.service_report.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         site_id = request.query_params.get("site_id")
@@ -290,10 +301,10 @@ class ServiceReportListCreateView(TenantAPIView):
 
 class ServiceReportDetailView(TenantAPIView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
-    required_permissions: ClassVar[list[str]] = ["dms.jobcard.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": ["dms.jobcard.update"],
-        "DELETE": ["dms.jobcard.close"],
+        "PATCH": ["dms.service_report.update"],
+        "DELETE": ["dms.service_report.update"],  # no delete code of its own
     }
 
     def patch(self, request: Request, org_slug: str, pk: str) -> Response:
@@ -319,8 +330,8 @@ class ServiceReportDetailView(TenantAPIView):
 
 class WaterReportListCreateView(TenantAPIView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
-    required_permissions: ClassVar[list[str]] = ["dms.jobcard.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.jobcard.create"]}
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.service_report.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         site_id = request.query_params.get("site_id")
@@ -349,10 +360,10 @@ class WaterReportListCreateView(TenantAPIView):
 
 class WaterReportDetailView(TenantAPIView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
-    required_permissions: ClassVar[list[str]] = ["dms.jobcard.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.service_report.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": ["dms.jobcard.update"],
-        "DELETE": ["dms.jobcard.close"],
+        "PATCH": ["dms.service_report.update"],
+        "DELETE": ["dms.service_report.update"],  # no delete code of its own
     }
 
     def patch(self, request: Request, org_slug: str, pk: str) -> Response:

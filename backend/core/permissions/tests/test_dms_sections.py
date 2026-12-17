@@ -232,12 +232,11 @@ class TestThePermissions:
             )
         )
 
+        # Job cards, appointments and store orders went (`permissions/0050`,
+        # 2026-12-17); Tech Support, Tools and the shortcut's codes stay.
         assert {
-            "dms.jobcard.view",
-            "dms.appointment.view",
             "dms.ticket.view",
             "dms.manual.manage",
-            "dms.store_order.create",
             "dms.calculator.manage",
             "dms.enquiry.close",
             "dms.quotation.approve",
@@ -248,8 +247,16 @@ class TestThePermissions:
 class TestWhoHoldsThem:
     """Switching the checks to these codes changes nothing for any built-in role."""
 
-    def test_the_gears_are_held_by_no_role(self):
-        for role in Role.objects.filter(app_id="dms"):
+    def test_the_gears_are_held_by_dms_owner_and_admin_only(self):
+        """No role held them until DMS Owner and DMS Admin (2026-12-17). The
+        eight old roles are left out: they are test-only rows now
+        (`conftest.legacy_dms_roles`), given the old screens' new codes."""
+        from tests.legacy_dms_roles import LEGACY_DMS_ROLES
+
+        others = Role.objects.filter(app_id="dms").exclude(
+            code__in=["dms.owner", "dms.admin", *LEGACY_DMS_ROLES]
+        )
+        for role in others:
             assert not held(role.code) & OWNER_ONLY, role.code
 
     def test_every_dms_role_sees_the_dashboard(self):

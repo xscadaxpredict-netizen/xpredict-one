@@ -45,6 +45,7 @@ from core.organizations.models import (
     UnitStatus,
 )
 from core.permissions.models import (
+    OWNER_ROLE_CODES,
     VIEW_ACTION,
     App,
     AppCode,
@@ -2478,7 +2479,11 @@ def invitable_roles(organization: Organization, app_code: str) -> list[Invitable
     organisation-level ones. The same rule `invite_to_app()` enforces, so the
     picker never offers a role the save would refuse.
     """
-    roles = roles_for_organization(organization.id).filter(app_id=app_code)
+    roles = (
+        roles_for_organization(organization.id)
+        .filter(app_id=app_code)
+        .exclude(code__in=OWNER_ROLE_CODES)  # the owner's alone (2026-12-17)
+    )
     # ONLY APP ROLES (the owner, 2026-11-24): an app that uses territories
     # offers every role -- the territory, assigned later, says where.
     if not App.objects.filter(code=app_code, unit_aware=True).exists():
@@ -2524,7 +2529,11 @@ def roles_for_app_person(
     if level is None:
         raise not_found("User")
 
-    roles = roles_for_organization(organization.id).filter(app_id=app_code)
+    roles = (
+        roles_for_organization(organization.id)
+        .filter(app_id=app_code)
+        .exclude(code__in=OWNER_ROLE_CODES)  # the owner's alone (2026-12-17)
+    )
     # Every role in an app that uses territories (2026-11-24); else the level.
     if not App.objects.filter(code=app_code, unit_aware=True).exists():
         roles = roles.filter(level=level)
@@ -2742,15 +2751,25 @@ def app_roles(organization: Organization, app: str) -> list[PanelRoleData]:
     } - {None}
     editors = {user.id: _owner_data(user).name for user in User.objects.filter(id__in=editor_ids)}
 
+    # THE OWNER: the app's real Owner role when it has one (DMS Owner,
+    # 2026-12-17, listed with the built-ins below); otherwise the rule, shown
+    # as a row of its own.
+    by_rule = (
+        []
+        if any(role.code in OWNER_ROLE_CODES for role in roles)
+        else [
+            PanelRoleData(
+                code="owner",
+                name="Owner",
+                summary="Every permission, by rule.",
+                built_in=True,
+                users=1,
+                modified_by=None,
+            )
+        ]
+    )
     return [
-        PanelRoleData(
-            code="owner",
-            name="Owner",
-            summary="Every permission, by rule.",
-            built_in=True,
-            users=1,
-            modified_by=None,
-        ),
+        *by_rule,
         *(
             PanelRoleData(
                 code=role.code,

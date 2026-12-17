@@ -70,6 +70,7 @@ from core.organizations.exceptions import (
     OwnAdminRoleError,
     OwnerHoldsEveryAppError,
     OwnerProtectedError,
+    OwnerRoleNotGivenError,
     OwnTerritoryReadOnlyError,
     OwnTicksFromAboveError,
     PeerAdminError,
@@ -136,6 +137,7 @@ from core.organizations.selectors import (
 from core.organizations.tasks import schedule_provisioning
 from core.organizations.territory_records import count_territory_records, record_apps
 from core.permissions.models import (
+    OWNER_ROLE_CODES,
     VIEW_ACTION,
     App,
     AppCode,
@@ -172,7 +174,8 @@ DEFAULT_SUBSCRIBED_APPS: tuple[str, ...] = (AppCode.DMS,)
 # Subscribing an app with no entry here raises rather than creating a
 # membership that cannot open the app it was just sold.
 OWNER_SEED_ROLE: dict[str, str] = {
-    AppCode.DMS: "dms.group_operations",
+    # DMS Owner since 2026-12-17 (Group operations went with the old roles).
+    AppCode.DMS: "dms.owner",
     AppCode.CRM: "crm.member",
 }
 
@@ -1460,6 +1463,9 @@ def grant_app_access(
     """
     if role.app_id != app:
         raise RoleNotInAppError
+    # An app's Owner role only ever on the owner's own grant (sign-up).
+    if role.code in OWNER_ROLE_CODES and not membership.is_owner:
+        raise OwnerRoleNotGivenError
     territories = list({t.pk: t for t in territories}.values())
     if len(territories) > 1:
         raise OneTerritoryOnlyError
@@ -1871,9 +1877,12 @@ def _resolve_grants(organization: Organization, apps: list[dict]) -> list[tuple[
             # builder): a custom role's code is not a secret, so a request
             # naming another organisation's must find nothing.
             role = roles_for_organization(organization.id).get(code=entry["role"], app=app)
-            grants.append((app, role))
         except Role.DoesNotExist:
             raise RoleScopeMismatchError from None
+        # THE OWNER ROLE IS THE OWNER'S ALONE (2026-12-17): no form gives it.
+        if role.code in OWNER_ROLE_CODES:
+            raise OwnerRoleNotGivenError
+        grants.append((app, role))
     return grants
 
 

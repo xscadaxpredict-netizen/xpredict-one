@@ -184,6 +184,10 @@ class TestEachActNeedsItsOwn:
 
 class TestNoRoleHoldsThem:
     def test_owner_only_until_a_custom_role(self):
-        assert not RolePermission.objects.filter(
-            permission__code__startswith="dms.purchase_order."
-        ).exists()
+        """Only DMS's two built-ins (DMS Owner, DMS Admin, 2026-12-17) hold them."""
+        holders = set(
+            RolePermission.objects.filter(
+                permission__code__startswith="dms.purchase_order."
+            ).values_list("role__code", flat=True)
+        )
+        assert holders == {"dms.owner", "dms.admin"}

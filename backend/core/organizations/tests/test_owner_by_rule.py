@@ -75,7 +75,8 @@ class TestTheOwnerHoldsEverythingWithNoRows:
     def test_the_ticket_permissions_group_operations_lacks(self):
         """The one deliberate change: see the module docstring."""
         result = found()
-        tickets = {"dms.ticket.create", "dms.ticket.update", "dms.ticket.export"}
+        # (`dms.ticket.export` went with the car-dealer codes, 2026-12-17.)
+        tickets = {"dms.ticket.create", "dms.ticket.update"}
         group_operations = set(
             Role.objects.get(code="dms.group_operations").permissions.values_list(
                 "code", flat=True

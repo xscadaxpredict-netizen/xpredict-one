@@ -46,6 +46,13 @@ class AppCode(models.TextChoices):
     PROCUREMENT = "procurement", "Procurement"
 
 
+#: THE ROLES ONLY THE ORGANISATION'S OWNER HOLDS (the owner, 2026-12-17): an
+#: app's built-in "Owner" role, given at sign-up (`OWNER_SEED_ROLE`). The
+#: services never give one to anybody else and no picker offers one. DMS's
+#: today; every app gains one as it gets its two built-ins (Owner, Admin).
+OWNER_ROLE_CODES: frozenset[str] = frozenset({"dms.owner"})
+
+
 class App(BaseModel):
     """
     One app the platform offers: DMS, CRM, Administration...

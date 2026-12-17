@@ -317,7 +317,8 @@ class TestTheGrantsAreTheWholeRecord:
         root = Territory.objects.root_for(result.organization)
 
         assert granted(result.membership) == {
-            ("dms", role("dms.group_operations").pk, frozenset({root.pk}))
+            # DMS Owner since 2026-12-17 (Group operations before).
+            ("dms", role("dms.owner").pk, frozenset({root.pk}))
         }
 
     def test_accepting_an_invitation_at_a_dealership(self):
