@@ -30,8 +30,6 @@ import { CalculatorConstantsPage } from "../settings/CalculatorConstantsPage";
 import { DmsRoleFormScreen } from "./DmsRoleFormScreen";
 import { DmsRolesScreen } from "./DmsRolesScreen";
 import { DmsUsersScreen } from "./DmsUsersScreen";
-import { PositionFormScreen } from "./PositionFormScreen";
-import { PositionSharingScreen } from "./PositionSharingScreen";
 import { TerritoriesMovedScreen } from "./TerritoriesMovedScreen";
 
 /**
@@ -50,8 +48,6 @@ const BUILT: Record<string, ReactElement> = {
   // The organisation's own AMC types (2026-12-07).
   "amc-types": <AmcTypesPage />,
   "calculator-constants": <CalculatorConstantsPage />,
-  // Position and Sharing (2026-11-25): two tabs, Position here, Sharing below.
-  "position-sharing": <PositionSharingScreen tab="position" />,
 };
 
 function ToItems() {
@@ -101,26 +97,6 @@ export default function DmsSettingsRoutes() {
       {has("amc-types") && <Route path="amc-types/:typeId" element={<AmcTypesPage />} />}
       {/* Product Catalog became DMS -> Items (2026-11-27): old links land there. */}
       <Route path="product-catalog/*" element={<ToItems />} />
-      {has("position-sharing") && (
-        <Route path="position-sharing/sharing" element={<PositionSharingScreen tab="sharing" />} />
-      )}
-      {/* The position chart (step 4, 2026-11-27): New and Edit are their own
-          page; a position opens beside the chart. `new` wins over `:positionId`. */}
-      {has("position-sharing") && (
-        <Route path="position-sharing/positions/new" element={<PositionFormScreen mode="new" />} />
-      )}
-      {has("position-sharing") && (
-        <Route
-          path="position-sharing/positions/:positionId/edit"
-          element={<PositionFormScreen mode="edit" />}
-        />
-      )}
-      {has("position-sharing") && (
-        <Route
-          path="position-sharing/positions/:positionId"
-          element={<PositionSharingScreen tab="position" />}
-        />
-      )}
       <Route path="*" element={<NotFoundScreen />} />
     </Routes>
   );

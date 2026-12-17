@@ -354,17 +354,8 @@ export const APP_CATALOG: AppDefinition[] = [
             icon: "compass",
             permission: "dms.user.view",
           },
-          // C72's reporting chart (WHOSE) and sharing, one sub-module with two tabs:
-          // Position (`position-sharing`) and Sharing (`position-sharing/sharing`).
-          // The owner, 2026-11-25; was "Position Hierarchy".
-          {
-            label: "Position and Sharing",
-            path: "position-sharing",
-            icon: "user",
-            permission: "dms.position.view",
-            // The Position tab searches the chart (2026-11-27); Sharing has nothing to search yet.
-            search: (rest) => (rest.startsWith("sharing") ? "" : "positions"),
-          },
+          // Position and Sharing went to the Admin panel (Position) and was
+          // retired (Sharing) -- the owner, 2026-12-17.
         ],
       },
       {
@@ -642,6 +633,15 @@ export const APP_CATALOG: AppDefinition[] = [
             icon: "compass",
             section: "territory",
             search: "territories",
+          },
+          // The organisation's one position chart (the owner, 2026-12-17; it
+          // was DMS settings' Position and Sharing). Organisation-only.
+          {
+            label: "Position",
+            path: "positions",
+            icon: "user",
+            section: "position",
+            search: "positions",
           },
         ],
       },

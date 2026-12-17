@@ -38,13 +38,13 @@ import { rolesFor, type Role } from "../api/roles";
 import type { OrgUser } from "../api/users";
 import { useRoles } from "../hooks/useRoles";
 import { useAssignApps } from "../hooks/useUsers";
-import { hasChart, PositionPicker } from "./PositionPicker";
+import { takesPosition, PositionPicker } from "./PositionPicker";
 import { RolePicker } from "./RolePicker";
 import { displayName } from "./UserActions";
 import dialog from "./InviteUserDialog.module.css";
 import styles from "./AssignAppsDialog.module.css";
 
-/** What one app needs to be assigned: its role, and for DMS its position (step 5). */
+/** What one app needs to be assigned: its role, and its position (step 5; every app but the Admin panel). */
 interface AppDetails {
   role: string;
   position: string;
@@ -119,7 +119,7 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
         apps: Object.entries(chosen).map(([app, details]) => ({
           app,
           role: details.role,
-          position: hasChart(app) ? details.position : null,
+          position: takesPosition(app) ? details.position : null,
         })),
       });
       onDone();
@@ -343,7 +343,7 @@ function AppDetailsStep({ app, personName, options, initial, onBack, onDone }: A
               setProblem(`Choose a role for ${app.name}.`);
               return;
             }
-            if (hasChart(app.key) && !details.position) {
+            if (takesPosition(app.key) && !details.position) {
               setProblem(`Choose a position for ${app.name}.`);
               return;
             }

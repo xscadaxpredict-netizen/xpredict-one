@@ -1,18 +1,20 @@
 /**
- * A position opened beside the chart (position chart step 4, 2026-11-27), as
+ * A position opened beside the chart (position chart step 4, 2026-11-27; in
+ * the Admin panel since 2026-12-17), as
  * on the canvas: the shared side panel (`recordPanelStyles`) -- badge, name,
  * whom it reports to, the ⋮ -- and two tabs:
  *
  *   Basic Info  reports to, description, "Share records with peers", counts
- *   People      who holds it, with their DMS role and territories
+ *   People      who holds it -- ONE ROW PER APP they hold it in, with that
+ *               app's role and their territory
  *
  * THE ⋮: Edit (its own page) and Delete. Delete is greyed for the top, and
  * while positions report to it or people hold it; the server refuses those
  * and a pending invitation's position too, and its words show here.
  *
  * THE PEOPLE TAB ONLY LISTS (the owner, 2026-11-27): there is no Assign users
- * here. A person gets their position where they get DMS -- invited from DMS
- * settings -> Users, or given DMS in the Admin panel (step 5).
+ * here. A person gets their position where they get an app -- Assign
+ * applications, Assign users, the app tile's Edit, or DMS settings -> Users.
  */
 
 import { useState } from "react";
@@ -26,11 +28,11 @@ import {
   recordPanelStyles as panel,
 } from "@xpredict/ui";
 
-import { useAccess } from "../../../shell/access";
-import { useShellContext } from "../../../shell/context";
-import { peopleWord, personName, type PositionNode } from "./positions";
-import { useDeletePosition, usePositionPeople } from "./usePositions";
-import peopleStyles from "./ChartPeople.module.css";
+import { useAccess } from "../../../access";
+import { useShellContext } from "../../../context";
+import { peopleWord, personName, type PositionNode } from "../../api/positions";
+import { useDeletePosition, usePositionPeople } from "../../hooks/usePositions";
+import peopleStyles from "../territories/TerritoryPeople.module.css";
 import styles from "./Positions.module.css";
 
 type Tab = "info" | "people";
@@ -204,7 +206,7 @@ function PeopleTab({ node }: { node: PositionNode }) {
             aria-label={`People in ${position.name}`}
           >
             {people.map((person) => (
-              <li key={person.id} className={peopleStyles.row}>
+              <li key={`${person.id}-${person.app}`} className={peopleStyles.row}>
                 <span className={peopleStyles.badge} aria-hidden="true">
                   {initialsOf(personName(person))}
                 </span>
@@ -213,13 +215,15 @@ function PeopleTab({ node }: { node: PositionNode }) {
                     {personName(person)}
                   </span>
                   <span className={peopleStyles.sub}>
+                    {person.app_name || "Every app"}
+                    {" · "}
                     {person.email}
                     {person.places.length > 0 &&
                       ` · ${person.places.join(", ")}`}
                   </span>
                 </span>
                 {person.access_status === "disabled" && (
-                  <span className={peopleStyles.off}>DMS off</span>
+                  <span className={peopleStyles.off}>{person.app_name} off</span>
                 )}
                 <span className={peopleStyles.role}>
                   {person.role?.name ?? "—"}
@@ -243,11 +247,11 @@ function PositionActions({
   const { membership } = useShellContext();
   const navigate = useNavigate();
   const access = useAccess();
-  const canEdit = access.can("dms.position.update");
-  const canDelete = access.can("dms.position.delete");
+  const canEdit = access.can("admin.position.update");
+  const canDelete = access.can("admin.position.delete");
   const [confirming, setConfirming] = useState(false);
   const remove = useDeletePosition();
-  const basePath = `/${membership.org_slug}/dms/settings/position-sharing`;
+  const basePath = `/${membership.org_slug}/admin/positions`;
 
   const hasChildren = node.children.length > 0;
   const held = position.people_count > 0;
@@ -261,7 +265,7 @@ function PositionActions({
             label: "Edit",
             disabled: !canEdit || Boolean(position.is_root),
             onSelect: () =>
-              void navigate(`${basePath}/positions/${position.id}/edit`),
+              void navigate(`${basePath}/${position.id}/edit`),
           },
           {
             label: "Delete",

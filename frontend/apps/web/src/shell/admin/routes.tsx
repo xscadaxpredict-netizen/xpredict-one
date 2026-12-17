@@ -24,6 +24,8 @@ import { AdminsAndRolesScreen } from "./screens/AdminsAndRolesScreen";
 import { AssignAdminScreen } from "./screens/AssignAdminScreen";
 import { ApplicationsScreen } from "./screens/ApplicationsScreen";
 import { EditRoleScreen, NewRoleScreen } from "./screens/NewRoleScreen";
+import { PositionFormScreen } from "./screens/positions/PositionFormScreen";
+import { PositionScreen } from "./screens/positions/PositionScreen";
 import { ProfileScreen } from "./screens/ProfileScreen";
 import { TerritoryFormScreen } from "./screens/territories/TerritoryFormScreen";
 import { TerritoryManagementScreen } from "./screens/territories/TerritoryManagementScreen";
@@ -94,6 +96,21 @@ const routes: ModuleRoute[] = [
     element: <TerritoryFormScreen mode="edit" />,
   },
   { path: "territories/:territoryId", section: "territory", element: <TerritoryManagementScreen /> },
+  // Security & Controls -> Position (the owner, 2026-12-17; moved from DMS
+  // settings): the organisation's one position chart. New and Edit are their
+  // own pages; `new` wins over `:positionId`.
+  { path: "positions", section: "position", element: <PositionScreen /> },
+  {
+    path: "positions/new",
+    permission: "admin.position.create",
+    element: <PositionFormScreen mode="new" />,
+  },
+  {
+    path: "positions/:positionId/edit",
+    permission: "admin.position.update",
+    element: <PositionFormScreen mode="edit" />,
+  },
+  { path: "positions/:positionId", section: "position", element: <PositionScreen /> },
 ];
 
 export default function AdminRoutes() {

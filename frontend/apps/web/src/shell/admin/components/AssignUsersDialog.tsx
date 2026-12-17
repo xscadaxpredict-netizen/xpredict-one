@@ -29,7 +29,7 @@ import type { Application } from "../api/applications";
 import { rolesFor } from "../api/roles";
 import { useRoles } from "../hooks/useRoles";
 import { useAssignUsersToApp, useUsers } from "../hooks/useUsers";
-import { hasChart, PositionPicker } from "./PositionPicker";
+import { takesPosition, PositionPicker } from "./PositionPicker";
 import { RolePicker } from "./RolePicker";
 import { displayName } from "./UserActions";
 import { initials } from "./UserTable";
@@ -208,7 +208,7 @@ function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
   // Organisation-wide, like Assign applications, until per-app territories (C82).
   const options = rolesFor(roles, app.code, false);
   const [role, setRole] = useState(options.length === 1 ? (options[0]?.code ?? "") : "");
-  // One position for all of them, too (step 5, 2026-11-27): required for DMS.
+  // One position for all of them, too (step 5): required for every app but the Admin panel.
   const [position, setPosition] = useState("");
   const [error, setError] = useState<{ message: string; traceId?: string } | null>(null);
   const definition = findApp(app.code);
@@ -219,7 +219,7 @@ function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
       setError({ message: `Choose a role in ${app.name}.` });
       return;
     }
-    if (hasChart(app.code) && !position) {
+    if (takesPosition(app.code) && !position) {
       setError({ message: `Choose a position in ${app.name}.` });
       return;
     }
@@ -229,7 +229,7 @@ function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
         app: app.code,
         users,
         role,
-        position: hasChart(app.code) ? position : null,
+        position: takesPosition(app.code) ? position : null,
       });
       onDone();
     } catch (failure) {

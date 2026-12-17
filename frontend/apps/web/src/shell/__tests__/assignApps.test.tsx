@@ -265,6 +265,10 @@ describe("assigning", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /CRM/ }));
     await within(dialog).findByLabelText("Role in CRM");
+    // Every app but the Admin panel takes a position (2026-12-17), from the one chart.
+    fireEvent.change(await within(dialog).findByLabelText("Position in CRM"), {
+      target: { value: "p-mgr" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign 2 apps" }));
 
@@ -273,9 +277,18 @@ describe("assigning", () => {
     });
     expect(mockAssignApps).toHaveBeenCalledWith("acme-motors", "asha", [
       { app: "dms", role: "dms.fleet_viewer", position: "p-mgr" },
-      // CRM has no chart: no position (and no Position field for it).
-      { app: "crm", role: "crm.member", position: null },
+      { app: "crm", role: "crm.member", position: "p-mgr" },
     ]);
+  });
+
+  it("needs a position for CRM too before Done", async () => {
+    const dialog = await openDialog("asha", "Asha Pillai");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /CRM/ }));
+    await within(dialog).findByLabelText("Position in CRM");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    expect(await within(dialog).findByText("Choose a position for CRM.")).toBeInTheDocument();
   });
 
   it("needs a position for DMS before Done", async () => {
@@ -296,6 +309,9 @@ describe("assigning", () => {
     const dialog = await openDialog("asha", "Asha Pillai");
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /CRM/ }));
     await within(dialog).findByLabelText("Role in CRM");
+    fireEvent.change(await within(dialog).findByLabelText("Position in CRM"), {
+      target: { value: "p-mgr" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
 
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /CRM/ }));

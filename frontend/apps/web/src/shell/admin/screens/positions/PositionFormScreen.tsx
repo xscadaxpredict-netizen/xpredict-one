@@ -8,8 +8,8 @@
  * everything under it -- no separate Move, as a territory's Parent territory.
  * Reports to never offers the position itself or anything under it.
  *
- *   position-sharing/positions/new
- *   position-sharing/positions/<id>/edit
+ *   admin/positions/new
+ *   admin/positions/<id>/edit           (the Admin panel, since 2026-12-17)
  *
  * THE SERVER DECIDES (C19): a taken name or a refused move shows on its field.
  */
@@ -24,20 +24,20 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { useAccess } from "../../../shell/access";
-import { useShellContext } from "../../../shell/context";
+import { useAccess } from "../../../access";
+import { useShellContext } from "../../../context";
 import {
   buildChart,
   positionsUnder,
   type PositionChart,
   type PositionInput,
   type PositionNode,
-} from "./positions";
+} from "../../api/positions";
 import {
   useCreatePosition,
-  useDmsPositions,
+  usePositions,
   useUpdatePosition,
-} from "./usePositions";
+} from "../../hooks/usePositions";
 import styles from "./Positions.module.css";
 
 export function PositionFormScreen({ mode }: { mode: "new" | "edit" }) {
@@ -49,15 +49,15 @@ export function PositionFormScreen({ mode }: { mode: "new" | "edit" }) {
     isError,
     error,
     refetch,
-  } = useDmsPositions();
+  } = usePositions();
   const chart = useMemo(() => buildChart(positions ?? []), [positions]);
   const navigate = useNavigate();
 
-  const chartPath = `/${membership.org_slug}/dms/settings/position-sharing`;
+  const chartPath = `/${membership.org_slug}/admin/positions`;
   const editing = mode === "edit";
   const node = positionId ? chart.byId.get(positionId) : undefined;
   const backPath =
-    editing && positionId ? `${chartPath}/positions/${positionId}` : chartPath;
+    editing && positionId ? `${chartPath}/${positionId}` : chartPath;
 
   return (
     <div className={page.page}>
@@ -104,7 +104,7 @@ export function PositionFormScreen({ mode }: { mode: "new" | "edit" }) {
             chart={chart}
             editing={node}
             onCancel={() => void navigate(backPath)}
-            onSaved={(id) => void navigate(`${chartPath}/positions/${id}`)}
+            onSaved={(id) => void navigate(`${chartPath}/${id}`)}
           />
         )}
     </div>
@@ -125,7 +125,7 @@ function PositionForm({
   onSaved: (positionId: string) => void;
 }) {
   const allowed = useAccess().can(
-    editing ? "dms.position.update" : "dms.position.create",
+    editing ? "admin.position.update" : "admin.position.create",
   );
   const create = useCreatePosition();
   const update = useUpdatePosition();

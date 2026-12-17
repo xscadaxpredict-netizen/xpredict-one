@@ -1,8 +1,9 @@
 /**
- * DMS settings -> Position and Sharing -> POSITION (position chart step 4,
- * 2026-11-27): the chart, a position's side panel, New Position and Edit on
- * their own page, Delete. The server's rules are tested in the backend; these
- * test the screens.
+ * The Admin panel -> Security & Controls -> POSITION (the owner, 2026-12-17;
+ * DMS settings' Position tab from 2026-11-27): the organisation's one chart, a
+ * position's side panel (its People tab one row per app), New Position and
+ * Edit on their own page, Delete. The server's rules are tested in the
+ * backend; these test the screens.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,10 +18,10 @@ import {
   fetchPositionPeople,
   fetchPositions,
   updatePosition,
-  type DmsPosition,
-} from "../../products/dms/app-settings/positions";
-import type * as positionsApi from "../../products/dms/app-settings/positions";
-import DmsSettingsRoutes from "../../products/dms/app-settings/routes";
+  type Position,
+} from "../admin/api/positions";
+import type * as positionsApi from "../admin/api/positions";
+import AdminRoutes from "../admin/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
 import { me, ownerMembership } from "./factories";
@@ -33,7 +34,7 @@ vi.mock("../api/auth", async (importOriginal) => ({
 
 // The chart helpers are real; only the calls are mocked.
 vi.mock(
-  "../../products/dms/app-settings/positions",
+  "../admin/api/positions",
   async (importOriginal) => ({
     ...(await importOriginal<typeof positionsApi>()),
     fetchPositions: vi.fn(),
@@ -55,10 +56,10 @@ vi.mock("../hooks/useNotifications", () => ({
 }));
 
 const ALL = [
-  "dms.position.view",
-  "dms.position.create",
-  "dms.position.update",
-  "dms.position.delete",
+  "admin.position.view",
+  "admin.position.create",
+  "admin.position.update",
+  "admin.position.delete",
 ];
 
 function signedInWith(permissions: string[]) {
@@ -69,12 +70,12 @@ function signedInWith(permissions: string[]) {
         {
           ...owner,
           apps: owner.apps.map((app) =>
-            app.key === "dms"
+            app.key === "admin"
               ? {
                   ...app,
-                  // The owner's DMS permissions, with the chart's own replaced by these.
+                  // The owner's Admin panel permissions, with the chart's own replaced by these.
                   permissions: [
-                    ...app.permissions.filter((code) => !code.startsWith("dms.position.")),
+                    ...app.permissions.filter((code) => !code.startsWith("admin.position.")),
                     ...permissions,
                   ],
                 }
@@ -86,7 +87,7 @@ function signedInWith(permissions: string[]) {
   );
 }
 
-function position(overrides: Partial<DmsPosition>): DmsPosition {
+function position(overrides: Partial<Position>): Position {
   return {
     id: "x",
     name: "",
@@ -100,7 +101,7 @@ function position(overrides: Partial<DmsPosition>): DmsPosition {
 }
 
 /** In chart order, as the server sends it. */
-const CHART: DmsPosition[] = [
+const CHART: Position[] = [
   // The top is the Owner position, held by the owner (2026-11-27).
   position({
     id: "top",
@@ -127,8 +128,8 @@ const CHART: DmsPosition[] = [
   position({ id: "tech", name: "Technician", parent_id: "md" }),
 ];
 
-const screens = [{ path: "dms/settings/*", element: <DmsSettingsRoutes /> }];
-const PAGE = "/acme-motors/dms/settings/position-sharing";
+const screens = [{ path: "admin/*", element: <AdminRoutes /> }];
+const PAGE = "/acme-motors/admin/positions";
 
 /* jsdom has no `showModal()` / `close()` on <dialog>: enough for Delete's question. */
 beforeEach(() => {
@@ -166,7 +167,7 @@ describe("the chart", () => {
   it("draws the organisation on top as a picture only, with Owner under it", async () => {
     await showChart();
 
-    const chartBox = screen.getByRole("region", { name: "DMS position chart" });
+    const chartBox = screen.getByRole("region", { name: "Position chart" });
     const org = within(chartBox).getByLabelText(
       "Acme Motors, the organisation",
     );
@@ -186,10 +187,7 @@ describe("the chart", () => {
   it("draws the Owner position and each position under whom it reports to", async () => {
     await showChart();
 
-    expect(screen.getByRole("tab", { name: "Position" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(screen.getByRole("heading", { name: "Position", level: 1 })).toBeInTheDocument();
     expect(boxNamed("Owner")).toHaveTextContent("1 person");
     expect(boxNamed("Sales Manager")).toHaveTextContent("2 people");
     expect(boxNamed("Sales Executive")).toHaveTextContent("Shares with peers");
@@ -248,32 +246,52 @@ describe("a position's panel", () => {
         first_name: "Ravi",
         last_name: "Kumar",
         email: "ravi@acme.test",
+        app: "dms",
+        app_name: "DMS",
         role: { code: "dms.manager", name: "Manager" },
         places: ["North"],
         access_status: "active",
       },
+      // Held per app (2026-12-17): the same person in CRM is a second row.
+      {
+        id: "m1",
+        first_name: "Ravi",
+        last_name: "Kumar",
+        email: "ravi@acme.test",
+        app: "crm",
+        app_name: "CRM",
+        role: { code: "crm.member", name: "CRM user" },
+        places: ["North"],
+        access_status: "disabled",
+      },
     ]);
-    await showChart(`${PAGE}/positions/sm`);
+    await showChart(`${PAGE}/sm`);
 
     const panel = await screen.findByRole("complementary", {
       name: "Sales Manager",
     });
     fireEvent.click(within(panel).getByRole("tab", { name: "People (2)" }));
 
-    expect(await within(panel).findByText("Ravi Kumar")).toBeInTheDocument();
+    expect(await within(panel).findAllByText("Ravi Kumar")).toHaveLength(2);
     expect(
-      within(panel).getByText("ravi@acme.test · North"),
+      within(panel).getByText("DMS · ravi@acme.test · North"),
+    ).toBeInTheDocument();
+    expect(
+      within(panel).getByText("CRM · ravi@acme.test · North"),
     ).toBeInTheDocument();
     expect(within(panel).getByText("Manager")).toBeInTheDocument();
+    expect(within(panel).getByText("CRM user")).toBeInTheDocument();
+    // Switched off in CRM only: the row says which app.
+    expect(within(panel).getByText("CRM off")).toBeInTheDocument();
     expect(vi.mocked(fetchPositionPeople).mock.calls[0]![1]).toBe("sm");
-    // It only lists: a position is given where DMS is given (the owner, 2026-11-27).
+    // It only lists: a position is given where an app is given (the owner, 2026-11-27).
     expect(
       within(panel).queryByRole("button", { name: /Assign users/ }),
     ).not.toBeInTheDocument();
   });
 
   it("greys Delete while positions report to it or people hold it", async () => {
-    await showChart(`${PAGE}/positions/sm`);
+    await showChart(`${PAGE}/sm`);
 
     fireEvent.keyDown(
       await screen.findByRole("button", {
@@ -291,7 +309,7 @@ describe("a position's panel", () => {
 
   it("deletes an unused position after asking", async () => {
     vi.mocked(deletePosition).mockResolvedValue(undefined);
-    const { router } = await showChart(`${PAGE}/positions/tech`);
+    const { router } = await showChart(`${PAGE}/tech`);
 
     fireEvent.keyDown(
       await screen.findByRole("button", {
@@ -324,7 +342,7 @@ describe("a position's panel", () => {
         trace_id: "",
       }),
     );
-    await showChart(`${PAGE}/positions/tech`);
+    await showChart(`${PAGE}/tech`);
 
     fireEvent.keyDown(
       await screen.findByRole("button", {
@@ -353,18 +371,22 @@ describe("a position's panel", () => {
         first_name: "Gajanan",
         last_name: "H",
         email: "owner@acme.test",
+        app: "",
+        app_name: "",
         role: { code: "owner", name: "Owner" },
         places: [],
         access_status: "active",
       },
     ]);
-    await showChart(`${PAGE}/positions/top`);
+    await showChart(`${PAGE}/top`);
 
     const panel = await screen.findByRole("complementary", { name: "Owner" });
     expect(within(panel).getByText("Top of the chart")).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("tab", { name: "People (1)" }));
 
     expect(await within(panel).findByText("Gajanan H")).toBeInTheDocument();
+    // The owner holds the top in every app.
+    expect(within(panel).getByText("Every app · owner@acme.test")).toBeInTheDocument();
     expect(within(panel).getByText("1 person")).toBeInTheDocument();
     expect(
       within(panel).queryByRole("button", { name: /Assign users/ }),
@@ -372,7 +394,7 @@ describe("a position's panel", () => {
   });
 
   it("offers nothing to change on the Owner position", async () => {
-    await showChart(`${PAGE}/positions/top`);
+    await showChart(`${PAGE}/top`);
 
     fireEvent.keyDown(
       await screen.findByRole("button", {
@@ -398,7 +420,7 @@ describe("New Position, on its own page", () => {
       position({ id: "svc", name: "Service Manager" }),
     );
     const { router } = renderRoute({
-      path: `${PAGE}/positions/new`,
+      path: `${PAGE}/new`,
       children: screens,
     });
 
@@ -425,7 +447,7 @@ describe("New Position, on its own page", () => {
       reports_to_id: "md",
     });
     await waitFor(() =>
-      expect(router.state.location.pathname).toBe(`${PAGE}/positions/svc`),
+      expect(router.state.location.pathname).toBe(`${PAGE}/svc`),
     );
   });
 
@@ -433,7 +455,7 @@ describe("New Position, on its own page", () => {
     vi.mocked(createPosition).mockResolvedValue(
       position({ id: "new", name: "Director" }),
     );
-    renderRoute({ path: `${PAGE}/positions/new`, children: screens });
+    renderRoute({ path: `${PAGE}/new`, children: screens });
 
     fireEvent.change(await screen.findByLabelText(/^Position name/), {
       target: { value: "Director" },
@@ -457,7 +479,7 @@ describe("New Position, on its own page", () => {
         trace_id: "",
       }),
     );
-    renderRoute({ path: `${PAGE}/positions/new`, children: screens });
+    renderRoute({ path: `${PAGE}/new`, children: screens });
 
     fireEvent.click(await screen.findByRole("button", { name: "Save" }));
     expect(
@@ -481,7 +503,7 @@ describe("New Position, on its own page", () => {
 
 describe("Edit Position", () => {
   it("is the form filled in, and never offers itself or what reports to it", async () => {
-    renderRoute({ path: `${PAGE}/positions/sm/edit`, children: screens });
+    renderRoute({ path: `${PAGE}/sm/edit`, children: screens });
 
     expect(
       await screen.findByRole("heading", { level: 1, name: "Edit Position" }),
@@ -500,7 +522,7 @@ describe("Edit Position", () => {
 
   it("moves it by its Reports to", async () => {
     vi.mocked(updatePosition).mockResolvedValue(CHART[2]!);
-    renderRoute({ path: `${PAGE}/positions/sm/edit`, children: screens });
+    renderRoute({ path: `${PAGE}/sm/edit`, children: screens });
 
     fireEvent.change(await screen.findByLabelText(/^Reports to/), {
       target: { value: "top" },
@@ -520,7 +542,7 @@ describe("Edit Position", () => {
   });
 
   it("is not offered for the organisation's own box", async () => {
-    renderRoute({ path: `${PAGE}/positions/top/edit`, children: screens });
+    renderRoute({ path: `${PAGE}/top/edit`, children: screens });
 
     expect(
       await screen.findByText(/This is the Owner position/),
@@ -531,8 +553,8 @@ describe("Edit Position", () => {
 
 describe("who may", () => {
   it("greys New Position, Edit and Delete for somebody who may only look", async () => {
-    signedInWith(["dms.position.view"]);
-    await showChart(`${PAGE}/positions/tech`);
+    signedInWith(["admin.position.view"]);
+    await showChart(`${PAGE}/tech`);
 
     expect(
       screen.getByRole("button", { name: /New Position/ }),

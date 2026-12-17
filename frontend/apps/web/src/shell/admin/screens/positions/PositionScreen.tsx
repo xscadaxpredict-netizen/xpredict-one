@@ -1,13 +1,16 @@
 /**
- * Position and Sharing -> POSITION (position chart step 4, 2026-11-27), as on
- * the design canvas: DMS's reporting chart, TOP-DOWN like Territory
- * Management's tree -- the organisation's box on top FOR THE PICTURE ONLY,
+ * The Admin panel -> Security & Controls -> POSITION (the owner, 2026-12-17;
+ * it was DMS settings' Position tab from 2026-11-27): the organisation's ONE
+ * reporting chart, which every app but the Admin panel places its people on.
+ * TOP-DOWN like Territory Management's tree -- the organisation's box on top FOR THE PICTURE ONLY,
  * then the OWNER position (held by the owner, above everybody), then each
  * position under the one it reports to. A box shows its name, how many hold
  * it, and "Shares with peers" when that is on.
  *
  * CLICKING A BOX opens it beside the chart (`PositionPanel`) at
- * `position-sharing/positions/<id>`. NEW POSITION and Edit are their own page.
+ * `positions/<id>`. NEW POSITION and Edit are their own page.
+ *
+ * `admin.position.*` IS ORGANISATION-ONLY: nobody at a territory reaches this.
  * The topbar's box searches the chart: matches are ringed and unfolded.
  */
 
@@ -16,21 +19,22 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
 import { ErrorState, listPageStyles as listStyles } from "@xpredict/ui";
 
-import { useAccess } from "../../../shell/access";
-import { useShellContext } from "../../../shell/context";
-import { usePageSearch } from "../../../stores/pageSearchStore";
-import { PositionPanel } from "./PositionPanel";
+import { useAccess } from "../../../access";
+import { useShellContext } from "../../../context";
+import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
   buildChart,
   peopleWord,
   positionsAbove,
   type PositionNode,
-} from "./positions";
-import { useDmsPositions } from "./usePositions";
-import chartStyles from "./Chart.module.css";
+} from "../../api/positions";
+import { usePositions } from "../../hooks/usePositions";
+import { PositionPanel } from "./PositionPanel";
+// The chart draws exactly like Territory Management's (one set of styles).
+import chartStyles from "../territories/TerritoryManagement.module.css";
 import styles from "./Positions.module.css";
 
-export function PositionChartTab() {
+export function PositionScreen() {
   const { membership } = useShellContext();
   const {
     data: positions,
@@ -38,13 +42,13 @@ export function PositionChartTab() {
     isError,
     error,
     refetch,
-  } = useDmsPositions();
+  } = usePositions();
   const query = usePageSearch((state) => state.query);
-  const canCreate = useAccess().can("dms.position.create");
+  const canCreate = useAccess().can("admin.position.create");
 
   const { positionId } = useParams<{ positionId: string }>();
   const navigate = useNavigate();
-  const basePath = `/${membership.org_slug}/dms/settings/position-sharing`;
+  const basePath = `/${membership.org_slug}/admin/positions`;
 
   const chart = useMemo(() => buildChart(positions ?? []), [positions]);
   const selected = positionId ? chart.byId.get(positionId) : undefined;
@@ -81,7 +85,10 @@ export function PositionChartTab() {
   const total = chart.byId.size > 0 ? chart.byId.size - 1 : 0;
 
   return (
-    <>
+    <div className={listStyles.page}>
+      <div className={listStyles.heading}>
+        <h1 className={listStyles.title}>Position</h1>
+      </div>
       <div className={listStyles.toolbar}>
         <button
           type="button"
@@ -120,7 +127,7 @@ export function PositionChartTab() {
         <span className={listStyles.spacer} />
         {canCreate ? (
           <Link
-            to={`${basePath}/positions/new`}
+            to={`${basePath}/new`}
             className={listStyles.primaryButton}
           >
             <PlusIcon />
@@ -157,7 +164,7 @@ export function PositionChartTab() {
             <div className={chartStyles.chart}>
               <section
                 className={chartStyles.tree}
-                aria-label="DMS position chart"
+                aria-label="Position chart"
               >
                 <ul>
                   {/*
@@ -188,7 +195,7 @@ export function PositionChartTab() {
                         query={query}
                         onToggle={toggle}
                         onOpen={(id) =>
-                          void navigate(`${basePath}/positions/${id}`)
+                          void navigate(`${basePath}/${id}`)
                         }
                       />
                     </ul>
@@ -222,7 +229,7 @@ export function PositionChartTab() {
           </div>
         )}
       </div>
-    </>
+    </div>
   );
 }
 

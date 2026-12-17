@@ -190,6 +190,18 @@ describe("the Admin panel's accordion", () => {
     );
   });
 
+  it("lists Position under Security & Controls (2026-12-17)", async () => {
+    renderRoute({ path: "/acme-motors/admin/profile", children: withAdmin });
+    await screen.findByRole("heading", { name: "Acme Motors" });
+
+    fireEvent.click(moduleRow("Security & Controls"));
+
+    expect(within(sidebar()).getByRole("link", { name: "Position" })).toHaveAttribute(
+      "href",
+      "/acme-motors/admin/positions",
+    );
+  });
+
   it("goes to Profile from the front door, with Organization open", async () => {
     renderRoute({ path: "/acme-motors/admin", children: withAdmin });
 

@@ -1,3 +1,9 @@
+/**
+ * The organisation's position chart (the Admin panel -> Security & Controls ->
+ * Position, 2026-12-17). A change also refreshes what the app forms offer:
+ * the Admin panel's position pickers and DMS settings' Add User / Edit.
+ */
+
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
 import {
@@ -7,19 +13,28 @@ import {
   fetchPositions,
   updatePosition,
   type PositionInput,
-} from "./positions";
+} from "../api/positions";
 
 export const positionKeys = {
-  all: () => ["dms", "settings", "positions"] as const,
+  all: () => ["admin", "positions"] as const,
   people: (positionId: string) =>
-    ["dms", "settings", "positions", positionId, "people"] as const,
+    ["admin", "positions", positionId, "people"] as const,
 };
 
-/* Every People tab hangs off `all()`, so one invalidation refreshes them too. */
-const POSITIONS_CHANGED = [positionKeys.all()];
+/*
+ * Every People tab hangs off `all()`, so one invalidation refreshes them too.
+ * The forms' choices are other keys: each app's picker
+ * (`["admin", "applications", <app>, "positions"]`, under the applications
+ * prefix) and DMS settings' (`["dms", "settings", "position-choices"]`).
+ */
+const POSITIONS_CHANGED = [
+  positionKeys.all(),
+  ["admin", "applications"],
+  ["dms", "settings", "position-choices"],
+];
 
-/** DMS's whole chart, in chart order. */
-export function useDmsPositions() {
+/** The organisation's whole chart, in chart order. */
+export function usePositions() {
   return useOrgQuery({
     key: positionKeys.all(),
     queryFn: (orgSlug) => fetchPositions(orgSlug),

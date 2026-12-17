@@ -59,7 +59,7 @@ export function PositionSelect({ id, registration, error, current }: PositionSel
         </select>
       )}
       {positions && positions.length === 0 && (
-        <p className={pickerStyles.hint}>Add positions in Position and Sharing first.</p>
+        <p className={pickerStyles.hint}>Add positions in the Admin panel → Security &amp; Controls → Position first.</p>
       )}
       {error && (
         <p id={errorId} className={pickerStyles.note} role="alert">

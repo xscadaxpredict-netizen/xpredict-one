@@ -209,29 +209,18 @@ describe("DMS settings", () => {
     expect(screen.queryByRole("navigation", { name: "DMS navigation" })).not.toBeInTheDocument();
   });
 
-  it("opens Security & Controls on its pages", async () => {
+  it("has no Position and Sharing any more (the owner, 2026-12-17)", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
 
-    // Position and Sharing (2026-11-25, was Position Hierarchy): its Sharing
-    // tab. (Territory Management is built -- `dmsTerritories.test.tsx`.)
-    renderRoute({ path: "/acme-motors/dms/settings/position-sharing/sharing", children: screens });
+    // Position moved to the Admin panel and Sharing was retired: the old
+    // address is not found, and Security & Controls keeps only its pointer
+    // to Territory Management.
+    renderRoute({ path: "/acme-motors/dms/settings/position-sharing", children: screens });
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Position and Sharing" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Sharing" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Position" })).toHaveAttribute(
-      "href",
-      "/acme-motors/dms/settings/position-sharing",
-    );
+    expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument();
     const sidebar = settingsSidebar();
-    // The sub-module stays "here" on its second tab.
-    expect(within(sidebar).getByRole("link", { name: "Position and Sharing" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(within(sidebar).getByRole("button", { name: "Security & Controls" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Security & Controls" }));
+    expect(within(sidebar).queryByRole("link", { name: "Position and Sharing" })).toBeNull();
     expect(within(sidebar).getByRole("link", { name: "Territory Management" })).toHaveAttribute(
       "href",
       "/acme-motors/dms/settings/territories",

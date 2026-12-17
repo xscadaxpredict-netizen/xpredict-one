@@ -232,6 +232,24 @@ describe("assigning", () => {
     });
   });
 
+  it("asks a position for CRM too, from the one chart (2026-12-17)", async () => {
+    const dialog = await openFromRow("CRM");
+
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Meena Iyer/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next (1)" }));
+    fireEvent.change(await within(dialog).findByLabelText("Role in CRM"), {
+      target: { value: "crm.member" },
+    });
+    fireEvent.change(await within(dialog).findByLabelText("Position in CRM"), {
+      target: { value: "p-exec" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign 1 user" }));
+
+    await waitFor(() => {
+      expect(mockAssign).toHaveBeenCalledWith("acme-motors", "crm", ["meena"], "crm.member", "p-exec");
+    });
+  });
+
   it("will not send DMS without a position", async () => {
     const dialog = await openFromRow("DMS");
 

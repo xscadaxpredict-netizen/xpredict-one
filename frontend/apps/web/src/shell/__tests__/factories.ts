@@ -75,13 +75,8 @@ export const DMS_TREE: AppModule[] = [
       { code: "role", tabs: [] },
     ],
   },
-  {
-    code: "security_and_controls",
-    sub_modules: [
-      { code: "territory", tabs: [] },
-      { code: "position_and_sharing", tabs: ["position", "sharing"] },
-    ],
-  },
+  // Security & Controls is the Admin panel's now: Territory Management (T2b)
+  // and Position (`permissions/0048`, 2026-12-17) went there.
   {
     code: "masters",
     sub_modules: [
@@ -192,10 +187,6 @@ export const DMS_TREE_PERMISSIONS: string[] = [
   "dms.territory.update",
   "dms.territory.set_status",
   "dms.territory.delete",
-  "dms.position.view",
-  "dms.position.create",
-  "dms.position.update",
-  "dms.position.delete",
   "dms.sharing.view",
   "dms.sharing.update",
   "dms.bank_account.view",
@@ -224,8 +215,15 @@ export const ADMIN_PANEL_TREE: AppModule[] = [
       { code: "admins_and_roles", tabs: ["admin", "app_admin", "role"] },
     ],
   },
-  // Security & Controls -> Territory Management (T2b, `permissions/0045`).
-  { code: "security_and_controls", sub_modules: [{ code: "territory", tabs: [] }] },
+  // Security & Controls -> Territory Management (T2b, `permissions/0045`) and
+  // Position (`permissions/0048`, 2026-12-17).
+  {
+    code: "security_and_controls",
+    sub_modules: [
+      { code: "territory", tabs: [] },
+      { code: "position", tabs: [] },
+    ],
+  },
 ];
 
 /** Users alone, under User Management: what `/me` sends a dealer admin (C79). */
