@@ -12,6 +12,11 @@ from __future__ import annotations
 
 from django.urls import include, path
 
+from core.organizations.api.position_views import (
+    PositionDetailView,
+    PositionPeopleView,
+    PositionsView,
+)
 from core.organizations.api.territory_views import (
     PersonCanSeeView,
     TerritoriesView,
@@ -189,6 +194,15 @@ urlpatterns = [
         "admin/territories/<str:territory_id>/<str:action>/",
         TerritoryStatusView.as_view(),
         name="territory-status",
+    ),
+    # Security & Controls -> Position (the owner, 2026-12-17; moved from DMS
+    # settings): the organisation's one position chart.
+    path("admin/positions/", PositionsView.as_view(), name="positions"),
+    path("admin/positions/<str:position_id>/", PositionDetailView.as_view(), name="position"),
+    path(
+        "admin/positions/<str:position_id>/people/",
+        PositionPeopleView.as_view(),
+        name="position-people",
     ),
     path("admin/", include("core.permissions.api.urls")),
 ]

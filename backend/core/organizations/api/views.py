@@ -671,7 +671,8 @@ class ApplicationPositionsView(OrgScopedAPIView):
     role. Never the Owner position. Empty for an app with no chart.
 
     WHOEVER MAY GIVE OR CHANGE AN APP MAY READ THEM: the Users list's view and
-    either act -- not `dms.position.view`, which is the chart's own screen.
+    either act -- not `admin.position.view`, which is the chart's own screen
+    (organisation-only, so a territory admin giving an app could not read it).
     """
 
     required_permissions: ClassVar[list[str]] = ["admin.user.view"]

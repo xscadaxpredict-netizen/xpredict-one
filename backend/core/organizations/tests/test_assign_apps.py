@@ -83,10 +83,11 @@ def holding(result, role_code, place=None, email="someone@acme.test") -> Members
 
 
 def assign(client, result, person_id, apps, user=None):
-    # Every DMS entry names a position (step 5), unless the test says otherwise.
+    # Every entry but the Admin panel's names a position (step 5; every app
+    # since 2026-12-17), unless the test says otherwise.
     apps = [
         {**a, "position": a_dms_position(result.organization)}
-        if a.get("app") == "dms" and "position" not in a
+        if a.get("app") != "admin" and "position" not in a
         else a
         for a in apps
     ]

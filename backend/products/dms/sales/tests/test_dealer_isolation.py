@@ -50,7 +50,7 @@ def _position(org, name):
     use. Everybody here is a Sales Executive unless told; a manager sees the
     executives' records, an executive only their own (peers do not share).
     """
-    chart = Position.objects.of(org, AppCode.DMS)
+    chart = Position.objects.of(org)
     if not chart.filter(name="Sales Manager").exists():
         manager = add_position(organization=org, name="Sales Manager")
         add_position(organization=org, name="Sales Executive", reports_to_id=manager.pk)

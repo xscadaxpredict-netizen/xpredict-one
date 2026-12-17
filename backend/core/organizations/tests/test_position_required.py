@@ -1,5 +1,7 @@
 """
-POSITION CHART STEP 5 (2026-11-27): a DMS POSITION WHEREVER DMS IS GIVEN.
+POSITION CHART STEP 5 (2026-11-27): a DMS POSITION WHEREVER DMS IS GIVEN --
+and since 2026-12-17 A POSITION WHEREVER ANY APP BUT THE ADMIN PANEL IS GIVEN,
+from the organisation's one chart.
 
 The owner, C77 amended 2026-11-25: nobody holds DMS without a position. Every
 flow that gives DMS names one -- Assign applications, Assign users, DMS
@@ -106,25 +108,27 @@ class TestAssignApplications:
         tile = next(a for a in response.json()["apps"] if a["app"] == "dms")
         assert (tile["position_id"], tile["position_name"]) == (position, "Sales Executive")
 
-    def test_an_app_with_no_chart_takes_none(self, client):
+    def test_every_app_needs_one_from_the_same_chart(self, client):
+        """Not DMS alone any more (the owner, 2026-12-17): CRM asks too, and takes
+        a position from the organisation's one chart."""
         result = found()
         asha = newcomer(result)
+        position = a_dms_position(result.organization)
 
         no_position = assign(client, result, asha.id, {"app": "crm", "role": "crm.member"})
         with_one = assign(
-            client,
-            result,
-            newcomer(result, "b@acme.test").id,
-            {"app": "crm", "role": "crm.member", "position": a_dms_position(result.organization)},
+            client, result, asha.id, {"app": "crm", "role": "crm.member", "position": position}
         )
 
-        assert no_position.status_code == 200, no_position.content
-        assert with_one.status_code == 409
-        assert with_one.json()["code"] == "position_of_another_app"
+        assert no_position.status_code == 422
+        assert code_of(no_position) == "position_required"
+        assert with_one.status_code == 200, with_one.content
+        crm = MembershipAppAccess.objects.get(membership=asha, app_id=AppCode.CRM)
+        assert str(crm.position_id) == position
 
     def test_the_owner_position_is_refused(self, client):
         result = found()
-        top = Position.objects.root_for(result.organization, AppCode.DMS)
+        top = Position.objects.root_for(result.organization)
 
         response = assign(
             client,
@@ -139,7 +143,7 @@ class TestAssignApplications:
     def test_the_owner_position_is_refused_for_a_pending_person_too(self, client):
         """An invitation is not a grant: the form's own check is all that guards it."""
         result = found()
-        top = Position.objects.root_for(result.organization, AppCode.DMS)
+        top = Position.objects.root_for(result.organization)
         invitation = Invitation.objects.create(
             organization=result.organization,
             email="kiran@acme.test",
@@ -364,11 +368,23 @@ class TestThePositionChoices:
             ("Sales Executive", "Sales Manager"),
         ]
 
-    def test_an_app_with_no_chart_offers_none(self, client):
+    def test_every_app_offers_the_same_chart(self, client):
         result = found()
+        add_position(organization=result.organization, name="Accountant")
 
         response = as_owner(client, result).get(
             self.ADMIN.format(slug=result.organization.slug, app="crm")
+        )
+
+        assert response.status_code == 200
+        assert [r["name"] for r in response.json()] == ["Accountant"]
+
+    def test_the_admin_panel_offers_none(self, client):
+        result = found()
+        add_position(organization=result.organization, name="Accountant")
+
+        response = as_owner(client, result).get(
+            self.ADMIN.format(slug=result.organization.slug, app="admin")
         )
 
         assert response.status_code == 200

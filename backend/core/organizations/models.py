@@ -63,8 +63,8 @@ _ROOT_PATH_ATTEMPTS = 3
 class _RootedTreeManager(MP_NodeManager):
     """
     Treebeard's manager plus the one place a ROOT is added (`_add_root_with_retry`),
-    shared by the territory tree (one per organisation) and the position charts
-    (one per organisation per app).
+    shared by the territory tree and the position chart (one of each per
+    organisation).
     """
 
     def _locked_root(self, organization, find, create_kwargs: dict):
@@ -111,48 +111,6 @@ class _RootedTreeManager(MP_NodeManager):
                 if not is_path_clash or attempt == _ROOT_PATH_ATTEMPTS - 1:
                     raise
         raise AssertionError("unreachable")  # pragma: no cover
-
-
-class AppTreeManager(_RootedTreeManager):
-    """
-    A tree per organisation PER APP, with the organisation at each root: the
-    position charts (WHOSE) -- every app keeps its own chart (the owner,
-    2026-12-12). The territory tree was one too from 2026-11-24 until T2
-    (2026-12-12), when it became ONE PER ORGANISATION again.
-
-    A subclass says what else a root holds (`_root_fields`).
-    """
-
-    def _root_fields(self, app: str) -> dict:
-        return {}
-
-    def root_for(self, organization, app: str):
-        """
-        `app`'s top box in this organisation. NO DEFAULT APP: a root asked for
-        without saying whose chart is exactly the ambiguity per-app charts end.
-        """
-        return self._locked_root(
-            organization,
-            lambda: self.filter(organization=organization, app_id=app, is_root=True),
-            {
-                "organization": organization,
-                "app_id": app,
-                "name": "",
-                "is_root": True,
-                **self._root_fields(app),
-            },
-        )
-
-    def of(self, organization, app: str):
-        """One app's chart in one organisation -- what every chart question asks."""
-        return self.filter(organization=organization, app_id=app)
-
-    def create(self, **kwargs):
-        # DMS's unless said otherwise. The code as a literal: `AppCode` lives in
-        # `core.permissions`, which this models module does not import.
-        app = kwargs.pop("app", None) or kwargs.pop("app_id", None) or "dms"
-        kwargs["app_id"] = app
-        return self.add_child(self.root_for(kwargs["organization"], app), kwargs)
 
 
 class TerritoryManager(_RootedTreeManager):
@@ -216,18 +174,40 @@ class TerritoryManager(_RootedTreeManager):
 OWNER_POSITION_NAME = "Owner"
 
 
-class PositionManager(AppTreeManager):
+class PositionManager(_RootedTreeManager):
     """
-    The position chart's manager: `AppTreeManager`, whose `root_for(org, app)`
-    is the top of that app's chart -- THE OWNER POSITION (the owner,
+    The position chart's manager. ONE CHART PER ORGANISATION (the owner,
+    2026-12-17; it was one per app, only DMS's ever drawn), shaped like
+    `TerritoryManager`.
+
+    `root_for(organization)` IS THE TOP: THE OWNER POSITION (the owner,
     2026-11-27), named "Owner", which the organisation's owner holds BY RULE
-    (no grant row: the owner holds everything by rule, C72 step 2c). DMS's is
-    made at sign-up beside the territory tree's root; any other app's on first
-    use. Nobody else is ever placed at it (services).
+    (no grant row: the owner holds everything by rule, C72 step 2c). Made at
+    sign-up beside the territory tree's root, or on first use. Nobody else is
+    ever placed at it (services).
+
+    `create()` adds a position directly under the top; anything else goes
+    through `add_child(parent, {...})`. Sorted by `path`, not by name.
     """
 
-    def _root_fields(self, app: str) -> dict:
-        return {"name": OWNER_POSITION_NAME}
+    def root_for(self, organization):
+        """The organisation's top position -- the Owner position."""
+        return self._locked_root(
+            organization,
+            lambda: self.filter(organization=organization, is_root=True),
+            {
+                "organization": organization,
+                "name": OWNER_POSITION_NAME,
+                "is_root": True,
+            },
+        )
+
+    def of(self, organization):
+        """The organisation's chart -- what every chart question asks."""
+        return self.filter(organization=organization)
+
+    def create(self, **kwargs):
+        return self.add_child(self.root_for(kwargs["organization"]), kwargs)
 
 
 class MembershipRole(models.TextChoices):
@@ -630,27 +610,29 @@ class TerritoryApp(BaseModel):
 
 class Position(MP_Node, BaseModel):
     """
-    One position on an app's REPORTING CHART (C72's WHOSE; C77; the owner's
-    answers of 2026-11-25): "Sales Manager", with "Sales Executive" under it.
-    Somebody sees their own records and those of everybody in the positions
-    below theirs, inside their territories -- the people test, built later
-    (C72 piece 4). This step is the chart itself.
+    One position on the organisation's REPORTING CHART (C72's WHOSE; C77; the
+    owner's answers of 2026-11-25): "Sales Manager", with "Sales Executive"
+    under it. Somebody sees their own records and those of everybody in the
+    positions below theirs, inside their territories -- the people test (C72
+    piece 4; DMS's records only, so far).
 
     SHAPED LIKE `Territory`, on purpose: a django-treebeard materialised-path
-    tree, ONE PER ORGANISATION PER APP (only DMS uses one today), with the
-    organisation at the root -- where the owner sits by rule, and nobody is
-    placed. "Reports to" is simply the parent; moving a position moves
-    everything under it. Use the manager (`Position.objects.add_child(parent,
-    {...})`, `.move(...)`), never treebeard's per-node methods.
+    tree, ONE PER ORGANISATION (the owner, 2026-12-17 -- it was one per app,
+    and only DMS's existed), with the Owner position at the root -- where the
+    owner sits by rule, and nobody is placed. "Reports to" is simply the
+    parent; moving a position moves everything under it. Use the manager
+    (`Position.objects.add_child(parent, {...})`, `.move(...)`), never
+    treebeard's per-node methods. Managed in the Admin panel -> Security &
+    Controls -> Position, at the organisation only (`admin.position.*`).
 
-    ONE POSITION PER PERSON PER APP: it is a field on the grant
-    (`MembershipAppAccess.position`), not a table of placements. REQUIRED
-    whenever somebody holds DMS (the owner) -- enforced by the services in step
-    2, because the grant exists for apps without a chart too.
+    ONE POSITION PER PERSON PER APP, PICKED FROM THIS ONE CHART: it is a field
+    on each app grant (`MembershipAppAccess.position`) -- Sales Manager in
+    DMS, Accountant in Accounts. REQUIRED for every app but the Admin panel,
+    by the services (the database cannot say "required unless admin").
 
-    Every tree query filters by `organization` (and `app`): all organisations'
-    roots share one path sequence, so an unfiltered question leaks across
-    tenants -- the same rule as the territory tree.
+    Every tree query filters by `organization`: all organisations' roots share
+    one path sequence, so an unfiltered question leaks across tenants -- the
+    same rule as the territory tree.
     """
 
     # Five characters per level, as the territory tree (see `Territory.steplen`).
@@ -658,14 +640,6 @@ class Position(MP_Node, BaseModel):
 
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="positions"
-    )
-    app = models.ForeignKey(
-        "permissions.App",
-        to_field="code",
-        db_column="app",
-        on_delete=models.PROTECT,
-        related_name="+",
-        help_text="Whose chart this is: every app that uses one has its own.",
     )
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
@@ -694,10 +668,10 @@ class Position(MP_Node, BaseModel):
         # Overridden by the manager, which sorts by `path` (see `Territory`).
         ordering = ["name"]
         constraints = [
-            # EXACTLY ONE TOP PER ORGANISATION AND APP; `root_for()` makes it.
+            # EXACTLY ONE TOP PER ORGANISATION; `root_for()` makes it.
             models.UniqueConstraint(
-                fields=["organization", "app", "is_root"],
-                name="position_one_root_per_org_app",
+                fields=["organization", "is_root"],
+                name="position_one_root_per_org",
             ),
             # THE ROOT IS AT THE TOP AND NOTHING ELSE IS: no second position
             # left at the top level beside the organisation.
@@ -714,10 +688,10 @@ class Position(MP_Node, BaseModel):
                 ),
                 name="position_root_is_the_top",
             ),
-            # One "Sales Manager" per chart, case-insensitively (the collation,
-            # as for territory names). The root's "" is per app's chart too.
+            # One "Sales Manager" per organisation, case-insensitively (the
+            # collation, as for territory names).
             models.UniqueConstraint(
-                fields=["organization", "app", "name"], name="position_unique_org_app_name"
+                fields=["organization", "name"], name="position_unique_org_name"
             ),
         ]
 
@@ -734,9 +708,8 @@ class Position(MP_Node, BaseModel):
 
     def save(self, *args, **kwargs) -> None:
         """
-        REFUSE A POSITION WITH NO PLACE ON THE CHART, and one hung off another
-        app's chart -- the territory tree's two rules (`Territory.save()`), for
-        the same reasons.
+        REFUSE A POSITION WITH NO PLACE ON THE CHART -- the territory tree's
+        rule (`Territory.save()`), for the same reason.
         """
         if not self.path:
             raise ValueError(
@@ -744,21 +717,6 @@ class Position(MP_Node, BaseModel):
                 "Position.objects.create() (directly under the organisation) or "
                 "Position.objects.add_child(parent, {...})."
             )
-        if not self.is_root:
-            parent_app = (
-                type(self)
-                .objects.filter(path=self.path[: -self.steplen])
-                .values_list("app_id", flat=True)
-                .first()
-            )
-            if parent_app is not None:
-                if self.app_id is None:
-                    self.app_id = parent_app
-                elif self.app_id != parent_app:
-                    raise ValueError(
-                        f"A position on {self.app_id!r}'s chart cannot report to one on "
-                        f"{parent_app!r}'s: every app has its own chart."
-                    )
         super().save(*args, **kwargs)
 
 
@@ -911,9 +869,10 @@ class InvitationAppGrant(BaseModel):
         related_name="+",
     )
     role = models.ForeignKey("permissions.Role", on_delete=models.PROTECT, related_name="+")
-    # WHERE ON THE APP'S CHART the person joins (2026-11-25): copied onto the
-    # grant at accept time, so an invited person arrives already placed.
-    # Nullable because apps without a chart have none; DMS requires one (services).
+    # WHERE ON THE CHART the person joins in this app (2026-11-25): copied onto
+    # the grant at accept time, so an invited person arrives already placed.
+    # Nullable because the Admin panel takes none; every other app requires one
+    # (services, 2026-12-17).
     position = models.ForeignKey(
         Position, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -989,14 +948,15 @@ class MembershipAppAccess(BaseModel):
         Position, null=True, blank=True, on_delete=models.PROTECT, related_name="holders"
     )
     """
-    THE PERSON'S PLACE ON THIS APP'S REPORTING CHART (WHOSE; 2026-11-25). One
-    per grant -- one position per person per app (the owner). A field, not a
-    table, because there is only ever one.
+    THE PERSON'S PLACE ON THE REPORTING CHART IN THIS APP (WHOSE; 2026-11-25).
+    One per grant -- one position per person per app (the owner), picked from
+    the organisation's one chart (2026-12-17). A field, not a table, because
+    there is only ever one.
 
-    NULLABLE IN THE DATABASE, REQUIRED FOR DMS BY THE SERVICES: the grant
-    exists for apps with no chart (the Admin panel, CRM), and the database
-    cannot say "required when app is dms". The position must be on THIS app's
-    chart in THIS organisation, and never the chart's top -- also the services.
+    NULLABLE IN THE DATABASE, REQUIRED BY THE SERVICES FOR EVERY APP BUT THE
+    ADMIN PANEL (2026-12-17; DMS only before): the database cannot say
+    "required unless admin". The position must be on THIS organisation's
+    chart, and never its top -- also the services.
 
     PROTECT: a position people hold cannot be deleted out from under them.
     """

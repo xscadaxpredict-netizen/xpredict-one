@@ -100,6 +100,7 @@ class TestTheGrid:
             "App Admins",
             "Roles",
             "Territory Management",
+            "Position",
         ]
         users = {a["code"]: a for a in rows["Users"]["actions"]}
         assert users["view"] == {

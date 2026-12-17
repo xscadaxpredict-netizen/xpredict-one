@@ -1,7 +1,8 @@
 """
 ONE TERRITORY TREE PER ORGANISATION (T2, the owner 2026-12-12, after the
 manager's review) -- reversing a fortnight of one tree per app. Every app uses
-the organisation's tree; positions keep one chart per app.
+the organisation's tree. (Positions kept one chart per app until 2026-12-17,
+when they became one chart per organisation too -- `test_one_position_chart.py`.)
 
 Pinned: one root per organisation (asked twice, or forced twice); codes and
 names unique per organisation; grants of any app placed at the same root;
@@ -24,11 +25,10 @@ from core.organizations.models import (
     MembershipAppTerritory,
     Organization,
     OrganizationStatus,
-    Position,
     Territory,
     TerritoryKind,
 )
-from core.organizations.services import grant_app_access
+from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Role
 
 BEFORE = ("organizations", "0033_retire_territory_sharing")
@@ -119,13 +119,6 @@ class TestOneTree:
         )
         assert places == {AppCode.ADMIN: root.pk, AppCode.DMS: root.pk}
 
-    def test_positions_keep_one_chart_per_app(self):
-        org = an_org()
-        dms = Position.objects.root_for(org, AppCode.DMS)
-        crm = Position.objects.root_for(org, AppCode.CRM)
-        assert dms.pk != crm.pk
-        assert (dms.app_id, crm.app_id) == (AppCode.DMS, AppCode.CRM)
-
 
 def _migrate(target):
     executor = MigrationExecutor(connection)
@@ -180,6 +173,9 @@ class TestTheMerge:
             app=AppCode.DMS,
             role=Role.objects.get(code="dms.sales_representative"),
             territories=[dealer],
+            # Going forward again passes `0041` (2026-12-17), which stops for
+            # anybody holding an app with no position.
+            position=add_position(organization=org, name="Sales Rep"),
         )
         try:
             then = _migrate(BEFORE)

@@ -4,9 +4,6 @@ from .views import (
     DmsInviteRolesView,
     DmsInviteTerritoriesView,
     DmsPositionChoicesView,
-    DmsPositionDetailView,
-    DmsPositionPeopleView,
-    DmsPositionsView,
     DmsRoleBuilderView,
     DmsRoleDetailView,
     DmsRolesView,
@@ -58,17 +55,5 @@ urlpatterns = [
         "position-choices/",
         DmsPositionChoicesView.as_view(),
         name="dms-settings-position-choices",
-    ),
-    # Position and Sharing -> Position (2026-11-27, position chart step 3).
-    path("positions/", DmsPositionsView.as_view(), name="dms-settings-positions"),
-    path(
-        "positions/<str:position_id>/",
-        DmsPositionDetailView.as_view(),
-        name="dms-settings-position",
-    ),
-    path(
-        "positions/<str:position_id>/people/",
-        DmsPositionPeopleView.as_view(),
-        name="dms-settings-position-people",
     ),
 ]

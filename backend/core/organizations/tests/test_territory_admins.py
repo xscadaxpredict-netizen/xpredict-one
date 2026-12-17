@@ -190,6 +190,22 @@ class TestOrganisationOnly:
 
         assert not acme.meena.grants.filter(app_id=AppCode.ADMIN).exists()
 
+    def test_a_role_that_manages_positions_is_not_given_at_a_territory(self, acme):
+        """The position chart is the organisation's alone (the owner, 2026-12-17):
+        `admin.position.*` is organisation-only, even just seeing it."""
+        charter = create_admin_role(
+            actor=acme.owner,
+            organization=acme.org,
+            name="Chart keeper",
+            description="",
+            permissions=["admin.position.view"],
+        )
+
+        with pytest.raises(OrganisationOnlyRoleError, match="Chart keeper includes"):
+            acme.make_admin(acme.meena, charter)
+
+        assert not acme.meena.grants.filter(app_id=AppCode.ADMIN).exists()
+
     def test_edit_role_may_not_add_one_while_it_is_held_below(self, acme):
         with pytest.raises(OrganisationOnlyRoleError, match="held by 1 person below"):
             update_admin_role(
@@ -429,4 +445,9 @@ class TestTheScreensAreTold:
             "admin.role.update",
             "admin.role.delete",
             "admin.user.create",
+            # The position chart (`permissions/0048`, 2026-12-17).
+            "admin.position.view",
+            "admin.position.create",
+            "admin.position.update",
+            "admin.position.delete",
         }

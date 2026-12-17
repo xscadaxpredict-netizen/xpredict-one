@@ -102,6 +102,26 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "Territory Management",
         "Place people at a territory, in an app that runs there",
     ),
+    # Security & Controls -> Position (`permissions/0048`, the owner 2026-12-17):
+    # ONE position chart per organisation, every app's people placed on it --
+    # it was DMS's own (`dms.position.*`). ORGANISATION-ONLY (below): never
+    # given to somebody placed at a territory.
+    (
+        "admin.position.view",
+        "admin",
+        "security_and_controls",
+        "Position",
+        "See the organisation's position chart",
+    ),
+    ("admin.position.create", "admin", "security_and_controls", "Position", "Add a position"),
+    (
+        "admin.position.update",
+        "admin",
+        "security_and_controls",
+        "Position",
+        "Edit a position, or change whom it reports to",
+    ),
+    ("admin.position.delete", "admin", "security_and_controls", "Position", "Delete a position"),
     ("admin.role.view", "admin", "roles", "Roles", "Read what each role grants"),
     # The Admin panel's Organization -> Profile page (C78, `permissions/0012`).
     (
@@ -503,13 +523,10 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.user.delete", "dms", "users", "Users", "Take DMS away from somebody"),
     # `dms.territory.*` (`permissions/0024`-`0025`) WENT to the Admin panel as
     # `admin.territory.*` (T2b, `permissions/0045`): one tree per organisation.
-    # Security & Controls -> Position and Sharing -> Position (`permissions/0027`,
-    # 2026-11-25): DMS's reporting chart. Owner only too. Placing people at a
-    # position is `dms.user.update`.
-    ("dms.position.view", "dms", "positions", "Positions", "See DMS's position chart"),
-    ("dms.position.create", "dms", "positions", "Positions", "Add a position to DMS's chart"),
-    ("dms.position.update", "dms", "positions", "Positions", "Edit or move a position"),
-    ("dms.position.delete", "dms", "positions", "Positions", "Delete a position"),
+    # `dms.position.*` (`permissions/0027`) and `dms.sharing.*` (`0029`) WENT
+    # too (`permissions/0048`, 2026-12-17): one position chart per organisation,
+    # `admin.position.*`; data sharing was retired (T1). Placing a DMS person at
+    # a position is still `dms.user.update`.
     # DMS -> Items (`permissions/0028`, 2026-11-27): the master list of what DMS
     # sells, grown from the Product Catalog. Owner only until DMS roles are
     # re-mapped (C73 hold); the quote form reads items on dms.enquiry.view.
@@ -518,13 +535,11 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.item.update", "dms", "items", "Items", "Edit an item"),
     ("dms.item.deactivate", "dms", "items", "Items", "Mark an item inactive, or active again"),
     # The gear's new pages (`permissions/0029`, 2026-11-28). Owner only, like the
-    # rest of the gear: DMS settings -> Roles, Sharing, Masters -> Bank Accounts.
+    # rest of the gear: DMS settings -> Roles, Masters -> Bank Accounts.
     ("dms.role.view", "dms", "users", "Roles", "See DMS's roles"),
     ("dms.role.create", "dms", "users", "Roles", "Build a DMS role"),
     ("dms.role.update", "dms", "users", "Roles", "Edit a DMS role"),
     ("dms.role.delete", "dms", "users", "Roles", "Delete a DMS role"),
-    ("dms.sharing.view", "dms", "positions", "Sharing", "See how records are shared"),
-    ("dms.sharing.update", "dms", "positions", "Sharing", "Change how records are shared"),
     ("dms.bank_account.view", "dms", "masters", "Bank Accounts", "See the bank accounts"),
     ("dms.bank_account.create", "dms", "masters", "Bank Accounts", "Add a bank account"),
     ("dms.bank_account.update", "dms", "masters", "Bank Accounts", "Edit a bank account"),
@@ -563,6 +578,12 @@ ORGANISATION_ONLY = [
     "admin.role.update",
     "admin.role.delete",
     "admin.user.create",
+    # The position chart (`permissions/0048`, the owner 2026-12-17): built and
+    # changed at the organisation only, never by a territory.
+    "admin.position.view",
+    "admin.position.create",
+    "admin.position.update",
+    "admin.position.delete",
 ]
 
 _SALES = [code for code, _app, module, *_ in PERMISSIONS if module == "sales"]
@@ -594,10 +615,6 @@ _OWNER_ONLY = [
     "dms.user.update",
     "dms.user.deactivate",
     "dms.user.delete",
-    "dms.position.view",
-    "dms.position.create",
-    "dms.position.update",
-    "dms.position.delete",
     "dms.item.view",
     "dms.item.create",
     "dms.item.update",
@@ -606,8 +623,6 @@ _OWNER_ONLY = [
     "dms.role.create",
     "dms.role.update",
     "dms.role.delete",
-    "dms.sharing.view",
-    "dms.sharing.update",
     "dms.bank_account.view",
     "dms.bank_account.create",
     "dms.bank_account.update",

@@ -796,8 +796,9 @@ class OwnAdminRoleError(ConflictError):
 
 
 # ---------------------------------------------------------------------------
-# The position chart (C72's WHOSE; step 2, 2026-11-27): DMS settings ->
-# Position and Sharing -> Position. Shaped like the territory errors above.
+# The position chart (C72's WHOSE; step 2, 2026-11-27), managed in
+# the Admin panel -> Security & Controls -> Position (one chart per organisation
+# since 2026-12-17). Shaped like the territory errors above.
 # ---------------------------------------------------------------------------
 
 
@@ -865,12 +866,12 @@ class PositionHeldError(ConflictError):
         self.invitations = invitations
 
 
-class PositionOfAnotherAppError(ConflictError):
+class AppTakesNoPositionError(ConflictError):
     """
-    A grant's position must be on THAT app's chart in THIS organisation (every
-    app has its own chart). A position given for an app with no chart is this
-    too.
+    A position given for the Admin panel: it has no records for a reporting
+    chart to filter, so it takes none (the owner, 2026-12-17). Every other app
+    takes one from the organisation's chart.
     """
 
-    code = "position_of_another_app"
-    message = "That position is on another app's chart."
+    code = "app_takes_no_position"
+    message = "The Admin panel takes no position."

@@ -110,14 +110,15 @@ def add_dealer(*, organization, name, parent_id=None, gstin=TEST_GSTIN, **detail
 
 def a_dms_position(organization, name="Sales Executive"):
     """
-    A position on the organisation's DMS chart, for a test that gives somebody
-    DMS: every flow that gives DMS needs one (position chart step 5,
-    2026-11-27). The same name gives the same position. Its id, as a form sends it.
+    A position on the organisation's chart, for a test that gives somebody an
+    app: every flow that gives one needs a position, the Admin panel apart
+    (position chart step 5, 2026-11-27; every app since 2026-12-17). The name
+    says DMS because DMS was the only app with a chart. The same name gives
+    the same position. Its id, as a form sends it.
     """
     from core.organizations.models import Position
-    from core.permissions.models import AppCode
 
-    existing = Position.objects.of(organization, AppCode.DMS).filter(name=name).first()
+    existing = Position.objects.of(organization).filter(name=name).first()
     if existing:
         return str(existing.pk)
     from core.organizations.services import add_position

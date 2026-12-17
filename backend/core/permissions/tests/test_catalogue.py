@@ -59,7 +59,10 @@ class TestPermissions:
         # 155: Services -> Service Reports' five (`0041`, 2026-12-08).
         # 161: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
         # 162: Territory Management's Assign people (T3, `0046`, 2026-12-14).
-        assert Permission.objects.count() == 162
+        # 160: the position chart moves to the Admin panel (`0048`, 2026-12-17):
+        # four `admin.position.*` in, four `dms.position.*` and two
+        # `dms.sharing.*` out.
+        assert Permission.objects.count() == 160
 
     def test_split_by_app_as_decided(self):
         """
@@ -80,7 +83,8 @@ class TestPermissions:
         """
         # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14).
         # 29: its Assign people (T3, `permissions/0046`).
-        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 29
+        # 33: Security & Controls -> Position's four (`permissions/0048`).
+        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 33
         # 98: Services -> Assets' four (`0032`, 2026-12-01).
         # 103: Services -> Requests' five (`0033`, 2026-12-01).
         # 99: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
@@ -94,7 +98,9 @@ class TestPermissions:
         # 137: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
         # 132: Territory Management's five left for the Admin panel
         # (T2b, `permissions/0045`, 2026-12-14).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 132
+        # 126: the position chart's four went to the Admin panel and Sharing's
+        # two were retired (`permissions/0048`, 2026-12-17).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 126
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
@@ -344,7 +350,8 @@ class TestModulesAreDerived:
         # Services -> Assets too (`0032`, 2026-12-01): the owner alone at first.
         # Purchase too (`0044`, 2026-12-11): its own permissions, owner only.
         # `territories` went to the Admin panel (T2b): held by Organisation admin there.
-        by_owner_alone = {"positions", "items", "masters", "services", "purchase"}
+        # `positions` went to the Admin panel too (`0048`, 2026-12-17).
+        by_owner_alone = {"items", "masters", "services", "purchase"}
 
         assert all_modules == by_role | by_standing | by_owner_alone
 

@@ -51,6 +51,11 @@ FINAL = {
     "admin.territory.delete": ("territory", "delete"),
     # Its People tab places people in any app (T3, `permissions/0046`, 2026-12-14).
     "admin.territory.assign_people": ("territory", "assign_people"),
+    # Security & Controls -> Position (`permissions/0048`, 2026-12-17).
+    "admin.position.view": ("position", "view"),
+    "admin.position.create": ("position", "create"),
+    "admin.position.update": ("position", "update"),
+    "admin.position.delete": ("position", "delete"),
 }
 
 
@@ -127,6 +132,8 @@ class TestTheAdminPanelsSections:
             # Security & Controls -> Territory Management (T2b, `permissions/0045`, 2026-12-14).
             ("module", "security_and_controls", "Security & Controls", None),
             ("sub_module", "territory", "Territory Management", "security_and_controls"),
+            # Security & Controls -> Position (`permissions/0048`, 2026-12-17).
+            ("sub_module", "position", "Position", "security_and_controls"),
         ]
 
 

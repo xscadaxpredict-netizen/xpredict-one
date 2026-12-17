@@ -16,12 +16,12 @@ from django.utils import timezone
 from conftest import TEST_TENANT_ALIAS
 from core.accounts.models import User
 from core.organizations.exceptions import (
+    AppTakesNoPositionError,
     PositionHasChildrenError,
     PositionHeldError,
     PositionIsTheTopError,
     PositionMoveIntoItselfError,
     PositionNameTakenError,
-    PositionOfAnotherAppError,
 )
 from core.organizations.models import (
     ActivationCode,
@@ -81,6 +81,16 @@ def give_dms(membership: Membership, **extra) -> MembershipAppAccess:
     )
 
 
+def give_crm(membership: Membership, **extra) -> MembershipAppAccess:
+    return grant_app_access(
+        membership=membership,
+        app=AppCode.CRM,
+        role=Role.objects.get(app_id=AppCode.CRM, organization_id__isnull=True),
+        territories=[],
+        **extra,
+    )
+
+
 class TestAddPosition:
     def test_adds_under_the_organisation_by_default(self):
         org = make_org()
@@ -88,7 +98,6 @@ class TestAddPosition:
         manager = add_position(organization=org, name="  Sales Manager ")
 
         assert manager.name == "Sales Manager"
-        assert manager.app_id == AppCode.DMS
         assert reports_to(manager).is_root is True
         # "Share records with peers" is off unless asked (the owner).
         assert manager.share_with_peers is False
@@ -200,7 +209,7 @@ class TestEditPosition:
         assert edit_position(position=other, name="Service Manager").name == "Service Manager"
 
     def test_the_top_is_not_edited(self):
-        top = Position.objects.root_for(make_org(), AppCode.DMS)
+        top = Position.objects.root_for(make_org())
 
         with pytest.raises(PositionIsTheTopError):
             edit_position(position=top, name="Head Office")
@@ -215,7 +224,7 @@ class TestDeletePosition:
 
         assert not Position.objects.filter(pk=manager.pk).exists()
         # The top's count of positions under it follows (the tree manager's delete).
-        assert Position.objects.root_for(org, AppCode.DMS).numchild == 0
+        assert Position.objects.root_for(org).numchild == 0
 
     def test_refused_while_positions_report_to_it(self):
         org = make_org()
@@ -229,6 +238,19 @@ class TestDeletePosition:
         org = make_org()
         manager = add_position(organization=org, name="Sales Manager")
         give_dms(person(org), position=manager)
+
+        with pytest.raises(PositionHeldError) as caught:
+            delete_position(position=manager)
+
+        assert (caught.value.people, caught.value.invitations) == (1, 0)
+
+    def test_somebody_holding_it_in_two_apps_counts_once(self):
+        """People, not grants (2026-12-17): DMS and CRM are one person."""
+        org = make_org()
+        manager = add_position(organization=org, name="Sales Manager")
+        membership = person(org)
+        give_dms(membership, position=manager)
+        give_crm(membership, position=manager)
 
         with pytest.raises(PositionHeldError) as caught:
             delete_position(position=manager)
@@ -252,7 +274,7 @@ class TestDeletePosition:
         assert (caught.value.people, caught.value.invitations) == (0, 1)
 
     def test_the_top_is_never_deleted(self):
-        top = Position.objects.root_for(make_org(), AppCode.DMS)
+        top = Position.objects.root_for(make_org())
 
         with pytest.raises(PositionIsTheTopError):
             delete_position(position=top)
@@ -297,7 +319,7 @@ class TestAPersonsPosition:
 
     def test_nobody_is_placed_at_the_top(self):
         org = make_org()
-        top = Position.objects.root_for(org, AppCode.DMS)
+        top = Position.objects.root_for(org)
 
         with pytest.raises(PositionIsTheTopError):
             give_dms(person(org), position=top)
@@ -308,16 +330,34 @@ class TestAPersonsPosition:
         with pytest.raises(NotFoundError):
             give_dms(person(make_org()), position=theirs)
 
-    def test_never_on_another_apps_chart(self):
+    def test_every_app_takes_one_from_the_same_chart(self):
+        """One chart per organisation (2026-12-17): CRM's people are placed on it too."""
         org = make_org()
-        crm_manager = Position.objects.create(organization=org, app_id=AppCode.CRM, name="CRM Lead")
+        lead = add_position(organization=org, name="CRM Lead")
 
-        with pytest.raises(PositionOfAnotherAppError):
-            give_dms(person(org), position=crm_manager)
+        grant = give_crm(person(org), position=lead)
+
+        assert grant.position_id == lead.pk
+
+    def test_the_admin_panel_takes_none(self):
+        org = make_org()
+        manager = add_position(organization=org, name="Sales Manager")
+        membership = person(org)
+
+        with pytest.raises(AppTakesNoPositionError):
+            grant_app_access(
+                membership=membership,
+                app=AppCode.ADMIN,
+                role=Role.objects.get(code="admin.org_admin"),
+                territories=[],
+                position=manager,
+            )
+
+        assert not MembershipAppAccess.objects.filter(membership=membership).exists()
 
     def test_a_refused_position_writes_no_grant(self):
         org = make_org()
-        top = Position.objects.root_for(org, AppCode.DMS)
+        top = Position.objects.root_for(org)
         membership = person(org)
 
         with pytest.raises(PositionIsTheTopError):

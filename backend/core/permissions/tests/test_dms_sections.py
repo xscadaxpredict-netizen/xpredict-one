@@ -116,12 +116,8 @@ LINKED = {
     "dms.role.create": ("role", "create"),
     "dms.role.update": ("role", "update"),
     "dms.role.delete": ("role", "delete"),
-    "dms.position.view": ("position", "view"),
-    "dms.position.create": ("position", "create"),
-    "dms.position.update": ("position", "update"),
-    "dms.position.delete": ("position", "delete"),
-    "dms.sharing.view": ("sharing", "view"),
-    "dms.sharing.update": ("sharing", "update"),
+    # `dms.position.*` and `dms.sharing.*` went to the Admin panel / were
+    # retired (`permissions/0048`, 2026-12-17).
     "dms.bank_account.view": ("bank_account", "view"),
     "dms.bank_account.create": ("bank_account", "create"),
     "dms.bank_account.update": ("bank_account", "update"),
@@ -138,7 +134,7 @@ OWNER_ONLY = {
     code
     for code, (section, _action) in LINKED.items()
     if section
-    in {"item", "user", "role", "position", "sharing", "bank_account", "amc_type",
+    in {"item", "user", "role", "bank_account", "amc_type",
         "asset",
         "request", "work_order", "service_appointment", "amc_plan",
         "maintenance_schedule", "service_report"}
@@ -204,16 +200,9 @@ class TestTheTree:
             ("module", "users_and_roles", "Users & Roles", None),
             ("sub_module", "user", "Users", "users_and_roles"),
             ("sub_module", "role", "Roles", "users_and_roles"),
-            ("module", "security_and_controls", "Security & Controls", None),
-            # Territory Management went to the Admin panel (T2b, `permissions/0045`, 2026-12-14).
-            (
-                "sub_module",
-                "position_and_sharing",
-                "Position and Sharing",
-                "security_and_controls",
-            ),
-            ("tab", "position", "Position", "position_and_sharing"),
-            ("tab", "sharing", "Sharing", "position_and_sharing"),
+            # Security & Controls is the Admin panel's now: Territory Management
+            # went in T2b (`permissions/0045`), Position and Sharing with
+            # `permissions/0048` (2026-12-17), and the empty module with it.
             ("module", "masters", "Masters", None),
             ("sub_module", "bank_account", "Bank Accounts", "masters"),
             # AMC Types, second (`permissions/0040`, 2026-12-07).

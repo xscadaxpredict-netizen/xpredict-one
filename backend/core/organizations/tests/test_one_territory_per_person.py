@@ -25,7 +25,7 @@ from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.accounts.models import User
 from core.billing.models import AppSubscription
 from core.organizations.exceptions import (
@@ -118,7 +118,9 @@ def give_crm(result, person):
         actor=owner_of(result),
         organization=result.organization,
         person_id=person.pk,
-        apps=[{"app": "crm", "role": "crm.member"}],
+        apps=[
+            {"app": "crm", "role": "crm.member", "position": a_dms_position(result.organization)}
+        ],
     )
 
 

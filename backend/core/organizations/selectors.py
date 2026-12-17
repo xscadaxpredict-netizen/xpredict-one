@@ -233,7 +233,10 @@ def resolve_visible_people(membership: Membership, app: str) -> frozenset[uuid.U
     another, changes who sees what on the very next request. One query.
     """
     if app != AppCode.DMS:
-        return None  # Only DMS has a reporting chart (Position) today.
+        # Every app but the Admin panel holds a position on the one chart
+        # (2026-12-17), but only DMS has records filed to people so far: the
+        # other apps get their people test with their own records.
+        return None
     if membership.is_owner:
         return None
     grant = next((g for g in membership.grants.all() if g.app_id == app and g.is_active), None)
@@ -885,12 +888,11 @@ def _role_in_app(
         admin = admin_role_of(membership)
         return (AppRoleData(code=admin.code, name=admin.name) if admin else None), [], None
     if membership.is_owner:
-        # The owner holds the top of every chart, the Owner position (2026-11-27).
-        # Only DMS has a chart today.
-        position = None
-        if app == AppCode.DMS:
-            top = Position.objects.root_for(membership.organization, app)
-            position = AppPositionData(id=top.pk, name=top.display_name)
+        # The owner holds the top of the chart, the Owner position (2026-11-27),
+        # in every app that takes a position -- all but the Admin panel, which
+        # returned above.
+        top = Position.objects.root_for(membership.organization)
+        position = AppPositionData(id=top.pk, name=top.display_name)
         return AppRoleData(*OWNER_APP_ROLE), [], position
 
     for grant in membership.grants.all():
@@ -1410,31 +1412,40 @@ def territory_candidates(
 
 
 # ---------------------------------------------------------------------------
-# The position chart (2026-11-27, step 3): DMS settings -> Position and Sharing
-# -> Position. Shaped like `territory_tree()` / `territory_people()`.
+# The position chart (2026-11-27, step 3): ONE PER ORGANISATION since
+# 2026-12-17, the Admin panel -> Security & Controls -> Position. Shaped like
+# `territory_tree()` / `territory_people()`.
 # ---------------------------------------------------------------------------
+
+
+def app_takes_a_position(app: str) -> bool:
+    """
+    EVERY APP BUT THE ADMIN PANEL (the owner, 2026-12-17; DMS alone before):
+    the Admin panel has no records for a reporting chart to filter.
+    """
+    return app != AppCode.ADMIN
 
 
 def position_chart(organization: Organization) -> list[Position]:
     """
-    DMS's whole chart in chart order, the top first, each position with
-    `parent_id` (whom it reports to) and `people_count` -- the people who hold
-    it. Like the territory tree, the screen builds the chart from `parent_id`.
+    The organisation's whole chart in chart order, the top first, each
+    position with `parent_id` (whom it reports to) and `people_count` -- the
+    PEOPLE who hold it, in any app (one person in DMS and Accounts counts
+    once). Like the territory tree, the screen builds the chart from
+    `parent_id`.
 
     THE TOP IS ALWAYS THERE: `root_for()` makes it on first use (nothing at
     sign-up does), so a new organisation's chart is the organisation alone,
     never empty.
     """
-    Position.objects.root_for(organization, AppCode.DMS)
+    Position.objects.root_for(organization)
     positions = list(
-        Position.objects.of(organization, AppCode.DMS)
+        Position.objects.of(organization)
         .select_related("organization")
-        .annotate(people_count=Count("holders", distinct=True))
+        .annotate(people_count=Count("holders__membership", distinct=True))
         .order_by("path")
     )
-    ids_by_path = dict(
-        Position.objects.of(organization, AppCode.DMS).values_list("path", "id")
-    )
+    ids_by_path = dict(Position.objects.of(organization).values_list("path", "id"))
     for position in positions:
         parent_path = position.path[: -Position.steplen]
         position.parent_id = ids_by_path.get(parent_path) if parent_path else None
@@ -1455,21 +1466,22 @@ class PositionChoiceData:
 
 def position_choices(organization: Organization, app: str) -> list[PositionChoiceData]:
     """
-    THE POSITIONS A FORM MAY GIVE, wherever DMS is given (step 5, 2026-11-27):
-    the app's chart in chart order WITHOUT ITS TOP -- the Owner position is
-    the owner's alone. Empty for an app with no chart.
+    THE POSITIONS A FORM MAY GIVE for `app` (step 5, 2026-11-27): the
+    organisation's one chart (2026-12-17) in chart order WITHOUT ITS TOP --
+    the Owner position is the owner's alone. Empty for the Admin panel, which
+    takes none.
     """
-    if app != AppCode.DMS:
+    if not app_takes_a_position(app):
         return []
-    names = {p.pk: p.display_name for p in Position.objects.of(organization, app)}
-    ids_by_path = dict(Position.objects.of(organization, app).values_list("path", "id"))
+    names = {p.pk: p.display_name for p in Position.objects.of(organization)}
+    ids_by_path = dict(Position.objects.of(organization).values_list("path", "id"))
     return [
         PositionChoiceData(
             id=position.pk,
             name=position.name,
             reports_to=names.get(ids_by_path.get(position.path[: -Position.steplen]), ""),
         )
-        for position in Position.objects.of(organization, app)
+        for position in Position.objects.of(organization)
         .filter(is_root__isnull=True)
         .order_by("path")
     ]
@@ -1477,23 +1489,31 @@ def position_choices(organization: Organization, app: str) -> list[PositionChoic
 
 @dataclass(frozen=True)
 class PositionPersonData:
-    """One person holding a position -- its People tab (2026-11-27)."""
+    """
+    One person holding a position IN ONE APP -- its People tab (2026-11-27).
+    A position is held per app (2026-12-17), so somebody holding it in DMS
+    and in Accounts is two rows, each with that app's role.
+    """
 
     id: uuid.UUID
-    """Their MEMBERSHIP id -- the same id DMS settings -> Users uses."""
+    """Their MEMBERSHIP id -- the same id the Users lists use."""
     first_name: str
     last_name: str
     email: str
+    app: str
+    """The app they hold it in; "" for the owner, who holds the top in every app."""
+    app_name: str
     role: AppRoleData | None
     places: list[str]
-    """Where they work in DMS, by name."""
+    """Where they work in that app, by name."""
     access_status: str
 
 
 def position_people(organization: Organization, position: Position) -> list[PositionPersonData]:
     """
-    The people who hold this position, by name. Joined people only -- an
-    invitation that gives it is counted by Delete, not listed here.
+    The people who hold this position, by name, ONE ROW PER APP they hold it
+    in (2026-12-17). Joined people only -- an invitation that gives it is
+    counted by Delete, not listed here.
 
     THE OWNER POSITION'S ONE HOLDER IS THE OWNER (2026-11-27), by rule: they
     have no grant, so they are listed from their membership.
@@ -1512,6 +1532,8 @@ def position_people(organization: Organization, position: Position) -> list[Posi
                 first_name=owner.user.first_name,
                 last_name=owner.user.last_name,
                 email=owner.user.email,
+                app="",
+                app_name="",
                 role=AppRoleData(*OWNER_APP_ROLE),
                 places=[],
                 access_status="active",
@@ -1522,7 +1544,7 @@ def position_people(organization: Organization, position: Position) -> list[Posi
             position=position, membership__organization=organization
         )
         .exclude(membership__is_owner=True)
-        .select_related("membership__user")
+        .select_related("membership__user", "app")
         .prefetch_related(
             Prefetch("roles", queryset=MembershipAppRole.objects.select_related("role")),
             Prefetch(
@@ -1541,12 +1563,16 @@ def position_people(organization: Organization, position: Position) -> list[Posi
                 first_name=user.first_name,
                 last_name=user.last_name,
                 email=user.email,
+                app=grant.app_id,
+                app_name=grant.app.name,
                 role=AppRoleData(held.role.code, held.role.name) if held else None,
                 places=sorted(p.territory.display_name for p in grant.territories.all()),
                 access_status=str(grant.status),
             )
         )
-    people.sort(key=lambda p: (f"{p.first_name} {p.last_name}".strip() or p.email).lower())
+    people.sort(
+        key=lambda p: ((f"{p.first_name} {p.last_name}".strip() or p.email).lower(), p.app_name)
+    )
     return people
 
 
@@ -2384,10 +2410,10 @@ def app_users(
         role=None,
         territories=[],
         places=[],
-        # The Owner position, by rule (2026-11-27) -- only DMS has a chart.
+        # The Owner position, by rule (2026-11-27), in every app that takes one.
         position=(
-            _position_data(Position.objects.root_for(organization, app.code))
-            if app.code == AppCode.DMS
+            _position_data(Position.objects.root_for(organization))
+            if app_takes_a_position(app.code)
             else None
         ),
         status=APP_USER_ACTIVE,

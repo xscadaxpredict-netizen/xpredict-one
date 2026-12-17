@@ -83,8 +83,9 @@ def assign(client, result, app, users, role, user=None):
         {
             "users": [str(u) for u in users],
             "role": role,
-            # Every flow that gives DMS names a position (step 5).
-            **({"position": a_dms_position(result.organization)} if app == "dms" else {}),
+            # Every flow that gives an app names a position (step 5), the
+            # Admin panel apart (2026-12-17).
+            **({"position": a_dms_position(result.organization)} if app != "admin" else {}),
         },
         format="json",
     )

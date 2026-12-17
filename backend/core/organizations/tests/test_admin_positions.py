@@ -1,12 +1,13 @@
 """
-DMS settings -> Position and Sharing -> Position, the endpoints (position
-chart step 3, 2026-11-27), and each person's position on `/me`.
+The Admin panel -> Security & Controls -> Position, the endpoints (the owner,
+2026-12-17; DMS settings' until then), and each person's position on `/me`.
 
-`/api/v1/orgs/<slug>/dms/settings/positions/`: the chart (GET), New Position
-(POST), Edit with Reports to (PUT `<id>/`), Delete (DELETE `<id>/`), and the
-People tab (GET `<id>/people/`). Gated on `dms.position.*`, which no role
-holds: the owner alone, for now. The rules are the services' (step 2,
-`core/organizations/tests/test_position_services.py`); these test the doors.
+`/api/v1/orgs/<slug>/admin/positions/`: the organisation's ONE chart (GET), New
+Position (POST), Edit with Reports to (PUT `<id>/`), Delete (DELETE `<id>/`),
+and the People tab (GET `<id>/people/`). Gated on `admin.position.*`, held by
+the Organisation admin role and ORGANISATION-ONLY (never given at a territory --
+`test_territory_admins.py`). The rules are the services'
+(`test_position_services.py`); these test the doors.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from rest_framework.test import APIClient
 
 from conftest import TEST_TENANT_ALIAS
 from core.accounts.models import User
+from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.exceptions import PositionIsTheTopError
 from core.organizations.models import ActivationCode, Membership, Position, Territory
 from core.organizations.services import add_position, grant_app_access, sign_up
@@ -57,7 +59,20 @@ def member(result, *, email, role_code="dms.manager", position=None, place=None)
 
 
 def url(result, rest=""):
-    return f"/api/v1/orgs/{result.organization.slug}/dms/settings/positions/{rest}"
+    return f"/api/v1/orgs/{result.organization.slug}/admin/positions/{rest}"
+
+
+def organisation_admin(result, *, email, role=None):
+    """Somebody holding an Admin panel role at the organisation (the root)."""
+    user = User.objects.create_user(email=email, password="x")
+    membership = Membership.objects.create(user=user, organization=result.organization)
+    grant_app_access(
+        membership=membership,
+        app=AppCode.ADMIN,
+        role=role or Role.objects.get(code="admin.org_admin"),
+        territories=[Territory.objects.root_for(result.organization)],
+    )
+    return membership
 
 
 def as_owner(client, result):
@@ -201,7 +216,7 @@ class TestEdit:
 
     def test_the_top_is_409(self, client):
         result = found()
-        top = Position.objects.root_for(result.organization, AppCode.DMS)
+        top = Position.objects.root_for(result.organization)
 
         response = as_owner(client, result).put(
             url(result, f"{top.pk}/"), {"name": "Head Office"}, format="json"
@@ -268,9 +283,54 @@ class TestPeople:
         assert [p["email"] for p in people] == ["arun@acme.test", "zara@acme.test"]
         assert people[0]["role"] == {"code": "dms.manager", "name": "Manager"}
         assert people[0]["places"] == ["Acme Water"]
+        assert (people[0]["app"], people[0]["app_name"]) == ("dms", "DMS")
+
+    def test_one_row_per_app_and_the_chart_counts_people(self, client):
+        """Held per app (2026-12-17): DMS and CRM are two rows, one person."""
+        result = found()
+        manager = add_position(organization=result.organization, name="Sales Manager")
+        ravi = member(result, email="ravi@acme.test", position=manager)
+        AppSubscription.objects.create(
+            organization=result.organization, app_id=AppCode.CRM, status=SubscriptionStatus.ACTIVE
+        )
+        grant_app_access(
+            membership=ravi,
+            app=AppCode.CRM,
+            role=Role.objects.get(code="crm.member"),
+            territories=[Territory.objects.root_for(result.organization)],
+            position=manager,
+        )
+
+        people = as_owner(client, result).get(url(result, f"{manager.pk}/people/")).json()
+        rows = {row["name"]: row for row in chart(client, result)}
+
+        assert [(p["email"], p["app"]) for p in people] == [
+            ("ravi@acme.test", "crm"),
+            ("ravi@acme.test", "dms"),
+        ]
+        assert rows["Sales Manager"]["people_count"] == 1
 
 
 class TestWhoMay:
+    def test_an_organisation_admin_may(self, client):
+        result = found()
+        admin = organisation_admin(result, email="admin@acme.test")
+
+        client.force_authenticate(user=admin.user)
+        response = client.post(url(result), {"name": "Accountant"}, format="json")
+
+        assert response.status_code == 201, response.content
+        assert client.get(url(result)).status_code == 200
+
+    def test_the_old_dms_settings_address_is_gone(self, client):
+        result = found()
+
+        response = as_owner(client, result).get(
+            f"/api/v1/orgs/{result.organization.slug}/dms/settings/positions/"
+        )
+
+        assert response.status_code == 404
+
     @pytest.mark.parametrize("role_code", ["dms.group_operations", "dms.system_admin"])
     def test_a_dms_role_is_refused_every_act(self, client, role_code):
         result = found()
@@ -299,23 +359,23 @@ class TestWhoMay:
 
 
 class TestEachActIsItsOwnPermission:
-    """A role that may SEE the chart and nothing else is refused each change."""
+    """An Admin panel role that may SEE the chart and nothing else is refused each change."""
 
     @pytest.fixture
     def looker(self, client):
         result = found()
         role = Role.objects.create(
-            code="dms.chart_looker",
+            code="admin.chart_looker",
             name="Chart looker",
-            app_id=AppCode.DMS,
+            app_id=AppCode.ADMIN,
             level="org",
-            summary="Sees DMS's position chart.",
+            summary="Sees the position chart.",
             organization_id=result.organization.pk,
         )
         RolePermission.objects.create(
-            role=role, permission=Permission.objects.get(code="dms.position.view")
+            role=role, permission=Permission.objects.get(code="admin.position.view")
         )
-        person = member(result, email="looker@acme.test", role_code=role.code)
+        person = organisation_admin(result, email="looker@acme.test", role=role)
         manager = add_position(organization=result.organization, name="Sales Manager")
         client.force_authenticate(user=person.user)
         return result, manager
@@ -368,7 +428,7 @@ class TestMe:
 
     def test_the_owner_holds_the_owner_position(self, client):
         result = found()
-        top = Position.objects.root_for(result.organization, AppCode.DMS)
+        top = Position.objects.root_for(result.organization)
 
         assert self._dms(client, result.user)["position"] == {"id": str(top.pk), "name": "Owner"}
 
@@ -383,14 +443,12 @@ class TestTheOwnerPosition:
     def test_sign_up_makes_it(self):
         result = found()
 
-        top = Position.objects.get(
-            organization=result.organization, app_id=AppCode.DMS, is_root=True
-        )
+        top = Position.objects.get(organization=result.organization, is_root=True)
         assert top.name == "Owner"
 
     def test_its_people_tab_is_the_owner(self, client):
         result = found()
-        top = Position.objects.root_for(result.organization, AppCode.DMS)
+        top = Position.objects.root_for(result.organization)
 
         people = as_owner(client, result).get(url(result, f"{top.pk}/people/")).json()
 
@@ -399,7 +457,7 @@ class TestTheOwnerPosition:
 
     def test_nobody_else_is_given_it(self):
         result = found()
-        top = Position.objects.root_for(result.organization, AppCode.DMS)
+        top = Position.objects.root_for(result.organization)
 
         with pytest.raises(PositionIsTheTopError):
             member(result, email="ravi@acme.test", position=top)
