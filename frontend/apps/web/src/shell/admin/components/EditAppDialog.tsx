@@ -120,13 +120,13 @@ function EditApp({
           <button type="button" className={styles.later} aria-disabled="true" title="Coming later">
             Create a new role
           </button>
+          <PositionPicker
+            appName={appName}
+            appKey={grant.app}
+            value={position}
+            onChange={setPosition}
+          />
         </div>
-        <PositionPicker
-          appName={appName}
-          appKey={grant.app}
-          value={position}
-          onChange={setPosition}
-        />
 
         <p className={styles.notice}>
           {atDealership
