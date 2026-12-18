@@ -175,7 +175,7 @@ def _dealer(name):
 def _root():
     from core.organizations.models import Territory
 
-    return Territory.objects.get(app_id=AppCode.DMS, is_root=True)
+    return Territory.objects.get(is_root=True)
 
 
 class TestFiledAtATerritory:

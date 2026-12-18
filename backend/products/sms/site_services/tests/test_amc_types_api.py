@@ -121,15 +121,10 @@ class TestTheMaster:
         assert doc["title"] == "Terms"
         assert doc["url"].endswith(".pdf")
 
-        # Reading needs `view`; adding and removing need `update` too.
+        # Anybody in SMS may read it (SMS has no permissions yet, 2026-12-16;
+        # the viewer's 403s on adding and removing went with them).
         reader = _as(types["viewer_a"])
         assert reader.get(f"{types['types']}/{made['id']}/").status_code == 200
-        assert reader.delete(f"{docs}{doc['id']}/").status_code == status.HTTP_403_FORBIDDEN
-        assert (
-            reader.post(docs, {"file": SimpleUploadedFile("x.pdf", b"x")}, format="multipart")
-            .status_code
-            == status.HTTP_403_FORBIDDEN
-        )
         gone = _as(types["planner_a"]).delete(f"{docs}{doc['id']}/")
         assert gone.status_code == status.HTTP_204_NO_CONTENT
 
@@ -146,15 +141,6 @@ class TestTheMaster:
 
 
 class TestPermissions:
-    def test_each_method_needs_its_own(self, types):
-        reader = types["viewer_a"]
-        assert _new_type(types, user=reader).status_code == status.HTTP_403_FORBIDDEN
-        made = _new_type(types).json()
-        url = f"{types['types']}/{made['id']}/"
-        assert _as(reader).patch(url, {"name": "x"}, format="json").status_code == 403
-        assert _as(reader).delete(url).status_code == 403
-        # Somebody with no AMC type permission at all does not see the master.
-        assert _as(types["keeper_a"]).get(f"{types['types']}/").status_code == 403
 
     def test_no_built_in_role_holds_them(self, types):
         for role in Role.objects.filter(app_id=AppCode.DMS, organization_id__isnull=True):
@@ -284,10 +270,6 @@ class TestFiledAtATerritory:
             assert refused.status_code == status.HTTP_404_NOT_FOUND, elsewhere.name
         offered = _as(planner).get(f"{types['types']}/choices/territory/").json()
         assert [place["name"] for place in offered] == ["Dealer A"]
-        # The field is for whoever may make a type.
-        assert _as(types["viewer_a"]).get(
-            f"{types['types']}/choices/territory/"
-        ).status_code == status.HTTP_403_FORBIDDEN
 
     def test_the_plan_form_offers_the_plans_territory_and_above(self, types):
         _new_type(types, name="Dealer A plan")
