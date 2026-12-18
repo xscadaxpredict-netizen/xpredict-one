@@ -6,10 +6,13 @@
  * undoes a confirmed one while nothing happened under it.
  */
 
-import { request } from "../../shared/api/request";
+import { isAccountsRoute } from "../../../../shared/appContext";
+import { request } from "../../../../shared/api/request";
 import type { NewSalesOrder, SalesOrder, SalesOrderUpdate, SiteChoice } from "./types";
 
-const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales`;
+// Each app's own views (2026-12-17): Accounts' sales orders call Accounts.
+const base = (orgSlug: string) =>
+  isAccountsRoute() ? `/api/v1/orgs/${orgSlug}/accounts` : `/api/v1/orgs/${orgSlug}/dms/sales`;
 
 export async function fetchSalesOrders(orgSlug: string): Promise<SalesOrder[]> {
   return request<SalesOrder[]>(`${base(orgSlug)}/sales-orders/`);

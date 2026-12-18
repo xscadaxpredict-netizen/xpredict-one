@@ -6,7 +6,8 @@
  *   GET contacts/picker/   the people of every customer you may see (dms.enquiry.view)
  */
 
-import { request } from "../../shared/api/request";
+import { request } from "../../../../shared/api/request";
+import { isAccountsRoute, isSmsRoute } from "../../../../shared/appContext";
 
 /** A contact person the enquiry form offers, with the customer it brings. */
 export interface ContactChoice {
@@ -17,7 +18,12 @@ export interface ContactChoice {
   customer: { id: string; name: string };
 }
 
-const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales/contacts`;
+// Each app's own contact picker (2026-12-17): SMS's, Accounts' or DMS's.
+const base = (orgSlug: string) => {
+  if (isSmsRoute()) return `/api/v1/orgs/${orgSlug}/sms/contacts`;
+  if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts/contacts`;
+  return `/api/v1/orgs/${orgSlug}/dms/sales/contacts`;
+};
 
 export function fetchContactPicker(orgSlug: string): Promise<ContactChoice[]> {
   return request<ContactChoice[]>(`${base(orgSlug)}/picker/`);

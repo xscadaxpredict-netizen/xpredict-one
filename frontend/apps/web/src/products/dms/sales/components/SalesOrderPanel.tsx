@@ -116,9 +116,7 @@ function DetailsTab({ order }: { order: SalesOrder }) {
       <Fact label="Type">{QUOTE_TYPE_LABEL[order.type]}</Fact>
       <Fact label="Owner">{order.owner?.name}</Fact>
       <Fact label="Order date">{longDate(order.order_date)}</Fact>
-      <Fact label={amc ? "Start of service" : "Expected delivery"}>
-        {longDate(order.expected_date)}
-      </Fact>
+      {amc && <Fact label="Start of service">{longDate(order.expected_date)}</Fact>}
       <Fact label="Amount">
         <span className={styles.amount}>{money(order.amount)}</span>
       </Fact>

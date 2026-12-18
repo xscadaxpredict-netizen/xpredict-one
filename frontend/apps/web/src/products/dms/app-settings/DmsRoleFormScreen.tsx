@@ -24,7 +24,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { useAccess } from "../../../shell/access";
+import { useSettingsAccess } from "./settingsAccess";
 import { useShellContext } from "../../../shell/context";
 import type { DmsRoleBuilder } from "./roles";
 import {
@@ -42,11 +42,11 @@ interface EditedRole {
 }
 
 export function DmsRoleFormScreen({ mode }: { mode: "new" | "edit" }) {
-  const { membership } = useShellContext();
+  const { membership, app } = useShellContext();
   const { roleCode = "" } = useParams<{ roleCode: string }>();
   const roles = useDmsRoles();
   const builder = useDmsRoleBuilder();
-  const rolesPath = `/${membership.org_slug}/dms/settings/roles`;
+  const rolesPath = `/${membership.org_slug}/${app?.key ?? "dms"}/settings/roles`;
   const editing = mode === "edit";
   const backPath = editing ? `${rolesPath}/${roleCode}` : rolesPath;
 
@@ -116,7 +116,7 @@ interface RoleFormProps {
 }
 
 function RoleForm({ builder, backPath, editing }: RoleFormProps) {
-  const access = useAccess();
+  const access = useSettingsAccess();
   const navigate = useNavigate();
   const create = useCreateDmsRole();
   const update = useUpdateDmsRole();

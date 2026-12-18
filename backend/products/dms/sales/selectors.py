@@ -23,9 +23,11 @@ from .models import (
     PAYABLE_INVOICE_STATUSES,
     WON_ORDER_STATUSES,
     BankAccount,
+    ConfirmedSite,
     Contact,
     Customer,
     Enquiry,
+    EnquiryStatus,
     Followup,
     Invoice,
     Package,
@@ -43,6 +45,20 @@ from .models import (
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
+
+
+def list_confirmed_sites() -> QuerySet[ConfirmedSite]:
+    """
+    Live confirmed sites, newest first: made by a confirmed sales order (their
+    enquiry is Closed). Techno-commercial documents pick one. (Served by the old
+    Site Services' `sites/` until it was removed, 2026-12-16.)
+    """
+    return (
+        ConfirmedSite.objects.filter(is_active=True, enquiry__status=EnquiryStatus.CLOSED)
+        .select_related("enquiry__customer")
+        .prefetch_related("enquiry__quotations", "sales_orders__quotation")
+        .order_by("-created_at")
+    )
 
 
 def list_enquiries() -> QuerySet[Enquiry]:
@@ -519,6 +535,10 @@ def list_agent_commissions(
 
     results = []
     for q in quotes_qs:
+        # A LOST deal owes nothing: a rejected quote's commission is left off,
+        # unless something was already paid on it (2026-12-16).
+        if q.status == QuotationStatus.REJECTED and not q.payouts.all():
+            continue
         payouts_data = []
         total_paid = 0.0
         for p in q.payouts.all():

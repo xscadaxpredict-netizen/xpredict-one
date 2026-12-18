@@ -40,9 +40,9 @@ export function VideoList({ videos, onEdit, onDelete }: Props) {
             <RowMenu
               label={`More actions for ${video.title}`}
               items={[
-                { label: "Edit", onSelect: () => onEdit?.(video) },
+                { label: "Edit", disabled: !onEdit, onSelect: () => onEdit?.(video) },
                 { label: "Download", disabled: !video.file, onSelect: () => handleDownload(video) },
-                { label: "Delete", danger: true, onSelect: () => onDelete?.(video.id) },
+                { label: "Delete", danger: true, disabled: !onDelete, onSelect: () => onDelete?.(video.id) },
               ]}
             />
           </div>

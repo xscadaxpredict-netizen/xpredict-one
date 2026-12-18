@@ -17,7 +17,7 @@ import { DetailPanel, RowMenu, recordPanelStyles as panel } from "@xpredict/ui";
 import { useAccess } from "../../../../shell/access";
 
 import type { Enquiry, Followup, Quotation } from "../api/types";
-import { formatDate, formatDateTime } from "../../shared/format/date";
+import { formatDate, formatDateTime } from "../../../../shared/format/date";
 import {
   ENQUIRY_STATUS_LABEL,
   canEditQuote,

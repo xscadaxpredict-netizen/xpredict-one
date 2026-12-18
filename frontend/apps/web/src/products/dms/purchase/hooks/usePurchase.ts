@@ -1,5 +1,6 @@
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
+import { isAccountsRoute } from "../../../../shared/appContext";
 import { purchaseKeys } from "../api/keys";
 import {
   cancelPurchaseOrder,
@@ -61,14 +62,17 @@ export function useSetVendorStatus() {
 
 export function usePurchaseOrders() {
   return useOrgQuery({
-    key: purchaseKeys.orders(),
+    // Accounts reads its own copy (each order's bill rides along): its own cache.
+    key: isAccountsRoute() ? purchaseKeys.accountsOrders() : purchaseKeys.orders(),
     queryFn: (orgSlug) => fetchPurchaseOrders(orgSlug),
   });
 }
 
 export function usePurchaseOrder(poId: string | undefined) {
   return useOrgQuery({
-    key: purchaseKeys.order(poId ?? ""),
+    key: isAccountsRoute()
+      ? [...purchaseKeys.order(poId ?? ""), "accounts"]
+      : purchaseKeys.order(poId ?? ""),
     queryFn: (orgSlug) => fetchPurchaseOrder(orgSlug, poId ?? ""),
     enabled: Boolean(poId),
   });

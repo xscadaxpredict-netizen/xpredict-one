@@ -10,10 +10,10 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
+import { dmsAccess, isOpenAppRoute } from "../../../../shared/appContext";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import type { Vendor, VendorStatus } from "../api/types";
 import { useSetVendorStatus, useVendors } from "../hooks/usePurchase";
 import { VendorPanel, VendorStatusBadge } from "../components/VendorPanel";
@@ -39,7 +39,7 @@ export function VendorsScreen({
   ordersPath?: string;
 } = {}) {
   const { membership } = useShellContext();
-  const access = accessFor(membership, "dms");
+  const access = dmsAccess(membership);
   const { data: vendors, isPending, isError, error, refetch } = useVendors();
   const setStatus = useSetVendorStatus();
   const query = usePageSearch((state) => state.query);
@@ -52,7 +52,7 @@ export function VendorsScreen({
   const { pathname } = useLocation();
   const basePath = customBasePath ?? `/${membership.org_slug}/dms/purchase/vendors`;
   const ordersPath = customOrdersPath ?? `/${membership.org_slug}/dms/purchase/orders`;
-  const canCreate = access.can("dms.order.create");
+  const canCreate = isOpenAppRoute(pathname) || access.can("dms.order.create");
 
   const shown = vendors?.filter(
     (v) => (filter === "all" || v.status === filter) && matches(v, query),

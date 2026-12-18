@@ -7,7 +7,7 @@
 
 import type { Customer } from "../api/types";
 import { primaryContact } from "./salesWords";
-import { SearchPicker } from "./SearchPicker";
+import { SearchPicker } from "../../../../shared/components/SearchPicker";
 
 interface CustomerPickerProps {
   customers: Customer[] | undefined;

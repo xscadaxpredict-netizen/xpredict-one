@@ -254,7 +254,7 @@ export default tseslint.config(
     // service report BY LINK is signed in as nobody, so there is no
     // organisation to scope by; the key names the organisation and the token.
     // DMS's own boundary patterns still apply.
-    files: ["src/products/dms/services/service-reports/hooks/usePublicSign.ts"],
+    files: ["src/products/sms/services/service-reports/hooks/usePublicSign.ts"],
     rules: {
       "no-restricted-imports": [
         "error",

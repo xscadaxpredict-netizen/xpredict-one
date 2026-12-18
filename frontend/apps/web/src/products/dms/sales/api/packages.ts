@@ -1,4 +1,4 @@
-import { request } from "../../shared/api/request";
+import { request } from "../../../../shared/api/request";
 import type { CreatePackagePayload, PackableOrder, PackageRecord } from "./types";
 
 const salesBase = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales`;

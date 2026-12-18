@@ -1195,6 +1195,8 @@ class InvoiceReadSerializer(serializers.ModelSerializer):
             "total",
             "amount_paid",
             "balance_due",
+            "credits_applied",
+            "return_status",
             "bank_account_id",
             "bank",
             "terms",

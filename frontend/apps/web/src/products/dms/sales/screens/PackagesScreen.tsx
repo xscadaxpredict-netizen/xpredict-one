@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { dmsAccess } from "../../../../shared/appContext";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
 import {
@@ -9,7 +10,6 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { usePackages } from "../hooks/usePackages";
@@ -44,7 +44,7 @@ export function PackagesScreen({
   basePath?: string;
 } = {}) {
   const { membership } = useShellContext();
-  const access = accessFor(membership, "dms");
+  const access = dmsAccess(membership);
   const { data: packages, isPending, isError, error, refetch } = usePackages();
   const query = usePageSearch((state) => state.query);
   const [search, setSearch] = useSearchParams();
@@ -53,7 +53,7 @@ export function PackagesScreen({
   const { packageId } = useParams<{ packageId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const basePath = customBasePath ?? `/${membership.org_slug}/dms/sales/packages`;
+  const basePath = customBasePath ?? `/${membership.org_slug}/inventory/logistics/packages`;
   const canCreate = access.can("dms.order.confirm");
 
   const [printing, setPrinting] = useState<PackageRecord | null>(null);

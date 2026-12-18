@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { Route, Routes, Navigate } from "react-router-dom";
+import { Route, Routes, Navigate, useLocation } from "react-router-dom";
 import { allows, useAccess, type Gate } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { NotFoundRoute } from "../../../shell/routing";
@@ -9,17 +9,29 @@ import { EnquiryListScreen } from "./screens/EnquiryListScreen";
 import { EnquiryFormScreen } from "./screens/EnquiryFormScreen";
 import { SalesOrdersScreen } from "./screens/SalesOrdersScreen";
 import { SalesOrderFormScreen } from "./screens/SalesOrderFormScreen";
-import { InvoicesScreen } from "./screens/InvoicesScreen";
-import { InvoiceFormScreen } from "./screens/InvoiceFormScreen";
-import { PaymentsScreen } from "./screens/PaymentsScreen";
-import { PaymentFormScreen } from "./screens/PaymentFormScreen";
-import { PackagesScreen } from "./screens/PackagesScreen";
-import { PackageFormScreen } from "./screens/PackageFormScreen";
 import { QuotationsScreen } from "./screens/QuotationsScreen";
 import { QuoteFormScreen } from "./screens/QuoteFormScreen";
 import { TechnoCommercialScreen } from "./screens/TechnoCommercialScreen";
-import { CommissionsScreen } from "./screens/CommissionsScreen";
 import { SalesLayout } from "./screens/SalesLayout";
+
+/**
+ * INVOICES, PAYMENTS RECEIVED AND COMMISSIONS ARE ACCOUNTS', PACKAGING IS
+ * INVENTORY'S (the owner, 2026-12-17: "remove them from DMS"). An old DMS link
+ * opens the same page there, the rest of the address kept (`/new?order=...` too).
+ */
+const MOVED_OUT: Record<string, string> = {
+  invoices: "accounts/sales/invoices",
+  payments: "accounts/sales/payments",
+  commissions: "accounts/payouts/commissions",
+  packages: "inventory/logistics/packages",
+};
+
+function ToNewHome({ from }: { from: string }) {
+  const { membership } = useShellContext();
+  const { pathname, search } = useLocation();
+  const rest = pathname.split(`/dms/sales/${from}`)[1] ?? "";
+  return <Navigate to={`/${membership.org_slug}/${MOVED_OUT[from]}${rest}${search}`} replace />;
+}
 
 /** Old bookmarks and links: the per-module dashboard now lives in Home -> Dashboard. */
 function ToConsolidatedDashboard({ view }: { view: string }) {
@@ -55,23 +67,12 @@ const PAGES: ({ path: string; element: ReactElement } & Gate)[] = [
   { path: "orders/new", section: "order", element: <SalesOrderFormScreen /> },
   { path: "orders/:orderId/edit", section: "order", element: <SalesOrderFormScreen /> },
   { path: "orders/:orderId", section: "order", element: <SalesOrdersScreen /> },
-  // INVOICES (2026-11-30): no draft -- `new` is the one invoice form (`?order=` from a sales order).
-  { path: "invoices", section: "invoice", element: <InvoicesScreen /> },
-  { path: "invoices/new", section: "invoice", element: <InvoiceFormScreen /> },
-  { path: "invoices/:invoiceId", section: "invoice", element: <InvoicesScreen /> },
-  { path: "payments", section: "invoice", element: <PaymentsScreen /> },
-  { path: "payments/new", section: "invoice", element: <PaymentFormScreen /> },
-  { path: "payments/:paymentId", section: "invoice", element: <PaymentsScreen /> },
-  { path: "packages", section: "order", element: <PackagesScreen /> },
-  { path: "packages/new", section: "order", element: <PackageFormScreen /> },
-  { path: "packages/:packageId", section: "order", element: <PackagesScreen /> },
   { path: "techno-commercial", section: "techno_commercial", element: <TechnoCommercialScreen /> },
   {
     path: "techno-commercial/:documentId",
     section: "techno_commercial",
     element: <TechnoCommercialScreen />,
   },
-  { path: "commissions", section: "commission", element: <CommissionsScreen /> },
 ];
 
 export default function SalesRoutes() {
@@ -87,6 +88,9 @@ export default function SalesRoutes() {
         {/* Companies and Contacts became Customers again (2026-12-01): old links still land. */}
         <Route path="companies/*" element={<Navigate to="../customers" replace />} />
         <Route path="contacts/*" element={<Navigate to="../customers" replace />} />
+        {Object.keys(MOVED_OUT).map((from) => (
+          <Route key={from} path={`${from}/*`} element={<ToNewHome from={from} />} />
+        ))}
         {permitted.map((page) => (
           <Route key={page.path} path={page.path} element={page.element} />
         ))}

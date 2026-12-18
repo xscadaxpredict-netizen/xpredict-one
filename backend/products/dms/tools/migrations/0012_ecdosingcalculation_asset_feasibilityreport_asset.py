@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('dms_site_services', '0031_amc_plan_type_required'),
+        ('sms_services', '0031_amc_plan_type_required'),
         ('dms_tools', '0011_remove_ecdosingcalculation_dms_tools_e_unit_id_e15da6_idx_and_more'),
     ]
 
@@ -15,11 +15,11 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='ecdosingcalculation',
             name='asset',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='ec_calculations', to='dms_site_services.asset'),
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='ec_calculations', to='sms_services.asset'),
         ),
         migrations.AddField(
             model_name='feasibilityreport',
             name='asset',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='feasibility_reports', to='dms_site_services.asset'),
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='feasibility_reports', to='sms_services.asset'),
         ),
     ]

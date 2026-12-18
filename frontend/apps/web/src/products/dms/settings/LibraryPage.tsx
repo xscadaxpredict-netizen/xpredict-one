@@ -24,7 +24,7 @@ import type { MachineVideo, UserManual } from "../tech-support/api/types";
 import { UploadManualDialog } from "../tech-support/components/UploadManualDialog";
 import { UploadVideoDialog } from "../tech-support/components/UploadVideoDialog";
 import { useDmsPermissions } from "../shared/hooks/useDmsPermissions";
-import { PlusIcon } from "./icons";
+import { PlusIcon } from "../../../shared/components/icons";
 import styles from "./Masters.module.css";
 
 type Kind = "manual" | "video";

@@ -255,3 +255,21 @@ class TestFromAndTo:
         fresh(order)
         assert order.from_phone == "080-1234"
         assert order.place_of_supply == "Goa"
+
+
+class TestNoDraftStep:
+    """The owner, 2026-12-15: an order is confirmed as it is made; Edit until invoiced."""
+
+    def test_confirmed_at_once(self, delhi):  # noqa: F811
+        order = direct(a_customer(delhi.pk, name="Direct Buyer"), confirm=True)
+        assert order.status == SalesOrderStatus.CONFIRMED
+
+    def test_an_amc_still_waits_for_its_confirm(self, delhi):  # noqa: F811
+        customer = a_customer(delhi.pk, name="AMC Buyer")
+        order = direct(customer, order_type=QuoteType.AMC, confirm=True)
+        assert order.status == SalesOrderStatus.DRAFT
+
+    def test_without_confirm_it_is_a_draft(self, delhi):  # noqa: F811
+        order = direct(a_customer(delhi.pk, name="Rep's Buyer"))
+        assert order.status == SalesOrderStatus.DRAFT
+

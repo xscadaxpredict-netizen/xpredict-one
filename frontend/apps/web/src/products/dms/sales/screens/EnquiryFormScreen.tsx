@@ -29,16 +29,16 @@ import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { useCreateEnquiry, useCustomers, useEnquiries, useUpdateEnquiry } from "../hooks/useEnquiries";
 import { CustomerPicker } from "../components/CustomerPicker";
-import { SearchPicker } from "../components/SearchPicker";
+import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
 import { useContactPicker } from "../hooks/useContacts";
 import type { ContactChoice } from "../api/contacts";
 import { formatAddress } from "../components/salesWords";
 import type { Customer, Enquiry, NewEnquiry } from "../api/types";
 import { enquiryBack } from "../enquiryFormPath";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import styles from "./Sales.module.css";
-import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
+import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
 
 /** What the page edits besides the customer. */
 interface Fields {

@@ -1,5 +1,5 @@
 /**
- * Sales -> Sales Orders -> NEW SALES ORDER / EDIT (a DRAFT only), on its own
+ * Sales -> Sales Orders -> NEW SALES ORDER / EDIT (draft or confirmed, until invoiced -- 2026-12-15), on its own
  * page as every big form is.
  *
  *   sales/orders/new?back=…            a DIRECT order (the owner, 2026-12-02)
@@ -17,13 +17,13 @@
  * description. A confirmed or void order is a record and opens no form.
  */
 
+import { dmsAccess } from "../../../../shared/appContext";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { accessFor } from "../../../../shell/access";
 import type {
   AmcType,
   Customer,
@@ -39,14 +39,14 @@ import {
 } from "../hooks/useSalesOrders";
 import { useCustomers, useDealerProfile, useProductPresets } from "../hooks/useEnquiries";
 import { PartyCards } from "../components/PartyCards";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { safeBack } from "../quoteFormPath";
 import { formatAddress } from "../components/salesWords";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
-import { SearchPicker } from "../components/SearchPicker";
+import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { LineItemsCard, emptyLine } from "../components/LineItemsCard";
-import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
+import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
 
 type Fields = Required<Omit<SalesOrderUpdate, "items" | "owner_user_id">>;
 
@@ -155,11 +155,14 @@ export function SalesOrderFormScreen({
       </div>
     );
   }
-  if (order.status !== "DRAFT") {
+  // Until it is invoiced (the owner, 2026-12-15: no draft step, so a confirmed
+  // order must still be correctable).
+  if (order.status !== "DRAFT" && order.status !== "CONFIRMED") {
     return (
       <div className={page.page}>
         <p className={page.body}>
-          {order.order_no} is {order.status.toLowerCase()}: only a draft sales order is edited.
+          {order.order_no} is {order.status.toLowerCase().replace("_", " ")}: it can no longer be
+          edited.
         </p>
       </div>
     );
@@ -181,7 +184,7 @@ function OrderForm({
   /** A direct order: made with no quote (and so no enquiry). */
   const direct = creating || order.quotation_id === null;
   const { membership } = useShellContext();
-  const access = accessFor(membership, "dms");
+  const access = dmsAccess(membership);
   const save = useUpdateSalesOrder();
   const create = useCreateSalesOrder();
   const saving = save.isPending || create.isPending;
@@ -403,7 +406,7 @@ function OrderForm({
                 ? "A direct order for a customer. An order from a quote is made by converting the quote."
                 : direct
                   ? "A direct order: no quote or enquiry."
-                  : `Draft from ${[order.quote_no, order.enquiry_no].filter(Boolean).join(" · ")}`}
+                  : `From ${[order.quote_no, order.enquiry_no].filter(Boolean).join(" · ")}`}
             </p>
           </div>
         </div>
@@ -490,7 +493,7 @@ function OrderForm({
               </>
             )}
             {date("order_date", "Order date")}
-            {date("expected_date", amc ? "Start of service" : "Expected delivery")}
+            {amc && date("expected_date", "Start of service")}
           </div>
           <OwnerField
             module="sales"
@@ -601,7 +604,15 @@ function OrderForm({
 
       <footer className={page.footer}>
         <button type="submit" form="sales-order-form" className={page.btnPrimary} disabled={saving}>
-          {saving ? "Saving…" : "Save draft"}
+          {saving
+            ? "Saving…"
+            : !creating
+              ? "Save"
+              : // Confirmed as it is made by whoever may confirm (2026-12-15); an AMC
+                // still waits for its Confirm, which chooses its site.
+                access.can("dms.order.confirm") && !amc
+                ? "Create sales order"
+                : "Save draft"}
         </button>
         <button type="button" className={page.btnSecondary} onClick={onClose} disabled={saving}>
           Cancel

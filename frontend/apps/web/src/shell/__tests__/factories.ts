@@ -355,6 +355,20 @@ export function ownerMembership(): Membership {
 }
 
 /**
+ * The owner with SMS too: Services lives in SMS only since 2026-12-16 (the
+ * owner), so the Services tests open it there.
+ */
+export function ownerWithApps(...keys: AppKey[]): Membership {
+  const owner = ownerMembership();
+  return { ...owner, apps: [...owner.apps, ...keys.map((key) => appAccess(key))] };
+}
+
+export function smsOwnerMembership(): Membership {
+  const owner = ownerMembership();
+  return { ...owner, apps: [...owner.apps, appAccess("sms")] };
+}
+
+/**
  * A dealer admin: Administration is open to them, but only its Users module
  * and only for their own dealer (C23). They can grant DMS and nothing else.
  *

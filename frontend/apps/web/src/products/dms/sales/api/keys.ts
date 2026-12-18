@@ -15,6 +15,8 @@ export interface EnquiryFilters {
 
 export const salesKeys = {
   all: () => ["dms", "sales"] as const,
+  // The confirmed sites a techno-commercial document is filed against (2026-12-16).
+  confirmedSites: () => [...salesKeys.all(), "confirmed-sites"] as const,
 
   enquiries: () => [...salesKeys.all(), "enquiries"] as const,
   enquiryList: (filters?: EnquiryFilters) =>

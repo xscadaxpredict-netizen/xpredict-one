@@ -9,9 +9,9 @@ path, not in the token (C2).
 from django.urls import path
 
 from .views import (
-    AgentCommissionListView,
     BankAccountDetailView,
     BankAccountListView,
+    ConfirmedSiteListView,
     ContactPickerView,
     CurrentDealerProfileView,
     CustomerDetailView,
@@ -24,29 +24,19 @@ from .views import (
     EnquiryQuotationDependenciesView,
     EnquiryQuotationDetailView,
     EnquiryQuotationListCreateView,
-    InvoiceDetailView,
-    InvoiceListView,
-    InvoicePreviewView,
-    InvoiceVoidView,
     ItemDetailView,
     ItemListCreateView,
     ItemStatusView,
-    OpenInvoicesView,
     PackableOrdersView,
     PackageDetailView,
     PackageListView,
     PackageVoidView,
-    PaymentAttachmentCreateView,
-    PaymentDetailView,
-    PaymentListView,
-    PaymentVoidView,
     ProductPresetListView,
     QuotationConvertView,
     QuotationListCreateView,
     QuotationRejectView,
     QuotationReopenView,
     QuotationReviseView,
-    RecordCommissionPaymentView,
     SalesOrderConfirmView,
     SalesOrderDetailView,
     SalesOrderListView,
@@ -111,20 +101,7 @@ urlpatterns = [
         name="quotation-convert",
     ),
     # Invoices (2026-11-30). Every URL ends in a slash (CLAUDE.md).
-    path("invoices/", InvoiceListView.as_view(), name="invoice-list"),
-    path("invoices/open/", OpenInvoicesView.as_view(), name="invoice-open-list"),
-    path("invoices/preview/", InvoicePreviewView.as_view(), name="invoice-preview"),
-    path("invoices/<uuid:invoice_id>/", InvoiceDetailView.as_view(), name="invoice-detail"),
-    path("invoices/<uuid:invoice_id>/void/", InvoiceVoidView.as_view(), name="invoice-void"),
     # Payments Received
-    path("payments/", PaymentListView.as_view(), name="payment-list"),
-    path("payments/<uuid:payment_id>/", PaymentDetailView.as_view(), name="payment-detail"),
-    path("payments/<uuid:payment_id>/void/", PaymentVoidView.as_view(), name="payment-void"),
-    path(
-        "payments/<uuid:payment_id>/attachments/",
-        PaymentAttachmentCreateView.as_view(),
-        name="payment-attachment-create",
-    ),
     # QUOTES WITH NO ENQUIRY (the owner, 2026-12-02): the same acts as above,
     # on a quote made on its own for a customer.
     path("quotations/", QuotationListCreateView.as_view(), name="quotation-list-create"),
@@ -201,6 +178,8 @@ urlpatterns = [
     path("items/", ItemListCreateView.as_view(), name="item-list-create"),
     path("items/<uuid:pk>/", ItemDetailView.as_view(), name="item-detail"),
     path("items/<uuid:pk>/status/", ItemStatusView.as_view(), name="item-status"),
+    # Confirmed sites, for a techno-commercial document (2026-12-16).
+    path("confirmed-sites/", ConfirmedSiteListView.as_view(), name="confirmed-site-list"),
     # Techno-Commercial Documents
     path(
         "techno-commercial/",
@@ -213,10 +192,4 @@ urlpatterns = [
         name="techno-commercial-detail",
     ),
     # Agent Commissions & Dues
-    path("commissions/", AgentCommissionListView.as_view(), name="agent-commission-list"),
-    path(
-        "commissions/record-payment/",
-        RecordCommissionPaymentView.as_view(),
-        name="record-commission-payment",
-    ),
 ]

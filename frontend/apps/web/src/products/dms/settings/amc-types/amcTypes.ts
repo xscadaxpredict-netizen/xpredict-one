@@ -1,16 +1,17 @@
 /**
- * DMS SETTINGS -> MASTERS -> AMC TYPES (the owner, 2026-12-07): the
+ * DMS SETTINGS -> MASTERS -> AMC TYPES (the owner, 2026-12-07; DMS's own views
+ * again on 2026-12-17 -- SMS has its own copy, both on one table): the
  * organisation's own AMC types -- a name, whether it covers parts, its CLAUSES
  * (copied onto each plan when it is made) and its DOCUMENTS (terms, brochure).
  *
- *   GET    site-services/amc-types/                          every type (amc_type.view)
- *   POST   site-services/amc-types/                          a new one (amc_type.create)
- *   PATCH  site-services/amc-types/<id>/                     Edit / active (amc_type.update)
- *   DELETE site-services/amc-types/<id>/                     Delete, no plan on it (amc_type.delete)
- *   POST   site-services/amc-types/<id>/documents/           upload (amc_type.update)
- *   DELETE site-services/amc-types/<id>/documents/<doc>/     remove (amc_type.update)
+ *   GET    dms/amc-types/                          every type (amc_type.view)
+ *   POST   dms/amc-types/                          a new one (amc_type.create)
+ *   PATCH  dms/amc-types/<id>/                     Edit / active (amc_type.update)
+ *   DELETE dms/amc-types/<id>/                     Delete, no plan on it (amc_type.delete)
+ *   POST   dms/amc-types/<id>/documents/           upload (amc_type.update)
+ *   DELETE dms/amc-types/<id>/documents/<doc>/     remove (amc_type.update)
  *
- *   GET    site-services/amc-types/choices/territory/       New's Territory field (amc_type.create)
+ *   GET    dms/amc-types/choices/territory/       New's Territory field (amc_type.create)
  *
  * FILED AT A TERRITORY (the owner, 2026-12-08): a type is offered on AMC plans
  * at its territory and every territory under it, never at a sibling. People
@@ -21,7 +22,7 @@
  * address.
  */
 
-import { request } from "../../shared/api/request";
+import { request } from "../../../../shared/api/request";
 
 export interface AmcClause {
   id: string;
@@ -65,7 +66,7 @@ export interface AmcTypeInput {
   clauses: string[];
 }
 
-const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/site-services/amc-types`;
+const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/amc-types`;
 
 export function fetchAmcTypes(orgSlug: string): Promise<AmcTypeRecord[]> {
   return request<AmcTypeRecord[]>(`${base(orgSlug)}/`);

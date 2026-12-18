@@ -10,7 +10,8 @@
  * customers (your territory and everything below it), without the counts.
  */
 
-import { request } from "../../shared/api/request";
+import { request } from "../../../../shared/api/request";
+import { isAccountsRoute, isSmsRoute } from "../../../../shared/appContext";
 import type { Customer } from "./types";
 
 export interface CustomerRecord extends Customer {
@@ -63,7 +64,11 @@ export interface CustomerInput {
   contact_persons: ContactPersonInput[];
 }
 
-const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales/customers`;
+const base = (orgSlug: string) => {
+  if (isSmsRoute()) return `/api/v1/orgs/${orgSlug}/sms/customers`;
+  if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts/customers`;
+  return `/api/v1/orgs/${orgSlug}/dms/sales/customers`;
+};
 
 export function fetchCustomerDirectory(orgSlug: string): Promise<CustomerRecord[]> {
   return request<CustomerRecord[]>(`${base(orgSlug)}/directory/`);

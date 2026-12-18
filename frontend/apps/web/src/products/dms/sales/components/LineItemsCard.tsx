@@ -20,14 +20,14 @@
  * a Goods item a Part. Nothing on the line chooses it.
  */
 
+import { useServiceAccess } from "../../../../shared/appContext";
 import { useState, type ReactNode } from "react";
 import { formPageStyles as page } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
 import { UNITS } from "../../items/itemWords";
 import { ItemFormDialog } from "../../items/ItemFormDialog";
 import type { LineType, ProductPreset, QuotationItem } from "../api/types";
-import { SearchPicker } from "./SearchPicker";
+import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import styles from "./QuoteForm.module.css";
 
 /** A new, empty line. */
@@ -99,7 +99,7 @@ export function LineItemsCard({
   itemsOnly = false,
   embedded = false,
 }: LineItemsCardProps) {
-  const canAddItem = useAccess().can("dms.item.create");
+  const canAddItem = useServiceAccess().can("dms.item.create");
   const [itemTyped, setItemTyped] = useState<Record<string, string>>({});
   const [newItemFor, setNewItemFor] = useState<{ lineId: string; name: string } | null>(null);
 

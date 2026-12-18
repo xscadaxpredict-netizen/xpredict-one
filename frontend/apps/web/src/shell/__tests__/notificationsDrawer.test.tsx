@@ -64,7 +64,7 @@ describe("the notifications drawer", () => {
     markAllAsRead.mockReset();
     notifications = [
       notification("fu-1", "followup", "Follow-up: Ramesh"),
-      notification("comp-1", "complaint", "Complaint: Site 4"),
+      notification("fu-2", "followup", "Follow-up: Site 4"),
       notification("call-1", "call", "Call Request: Arun"),
     ];
     readIds = new Set(["call-1"]);
@@ -93,17 +93,17 @@ describe("the notifications drawer", () => {
     const drawer = await openDrawer();
 
     openFilter(drawer);
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Complaints/ }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /Calls/ }));
 
-    expect(within(drawer).getByRole("button", { name: "Show: Complaints" })).toBeInTheDocument();
+    expect(within(drawer).getByRole("button", { name: "Show: Calls" })).toBeInTheDocument();
     expect(within(drawer).getAllByRole("listitem")).toHaveLength(1);
-    expect(within(drawer).getByText("Complaint: Site 4")).toBeInTheDocument();
+    expect(within(drawer).getByText("Call Request: Arun")).toBeInTheDocument();
     // Choosing a filter is a click inside the drawer, so it stays open.
     expect(screen.getByRole("dialog", { name: "Notifications" })).toBeInTheDocument();
   });
 
   it("says so when the filter leaves nothing", async () => {
-    readIds = new Set(["fu-1", "comp-1", "call-1"]);
+    readIds = new Set(["fu-1", "fu-2", "call-1"]);
     renderRoute({ path: "/acme-motors" });
     const drawer = await openDrawer();
 
@@ -128,7 +128,7 @@ describe("the notifications drawer", () => {
     const drawer = await openDrawer();
 
     fireEvent.click(within(drawer).getByRole("button", { name: "Mark all as read" }));
-    expect(markAllAsRead).toHaveBeenCalledWith(["fu-1", "comp-1", "call-1"]);
+    expect(markAllAsRead).toHaveBeenCalledWith(["fu-1", "fu-2", "call-1"]);
   });
 
   it("says there is nothing when there is nothing", async () => {

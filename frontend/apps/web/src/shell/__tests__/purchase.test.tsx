@@ -145,6 +145,7 @@ vi.mock("../../products/dms/purchase/api/purchase", async (importOriginal) => ({
   sendPurchaseOrder: vi.fn(),
   cancelPurchaseOrder: vi.fn(),
   deletePurchaseOrder: vi.fn(),
+  createPurchaseOrder: vi.fn(),
 }));
 
 const mockedPurchase = vi.mocked(
@@ -236,3 +237,38 @@ describe("Purchase's own section (2b-2a)", () => {
     expect(screen.queryByRole("button", { name: "Purchase" })).not.toBeInTheDocument();
   });
 });
+
+describe("New Purchase Order: from the organization or a vendor (2026-12-15)", () => {
+  it("a vendor picked fills the To card, and the order goes to that vendor", async () => {
+    mockedPurchase.createPurchaseOrder.mockResolvedValue(po());
+    renderRoute({
+      path: "/acme-motors/dms/purchase/orders/new",
+      children: [{ path: "dms/*", element: <DmsRoutes /> }],
+    });
+
+    expect(await screen.findByRole("heading", { name: "Items" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Order From")).toHaveValue("ORGANIZATION");
+    expect(screen.queryByLabelText("Vendor")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Order From"), { target: { value: "VENDOR" } });
+    expect(screen.getByText("To (Vendor)")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Vendor"), { target: { value: "Apex" } });
+    fireEvent.mouseDown(await screen.findByRole("option", { name: /Apex Pumps Pvt Ltd/ }));
+
+    await waitFor(() => expect(screen.getByLabelText(/Vendor Name/)).toHaveValue("Apex Pumps Pvt Ltd"));
+    expect(screen.getByDisplayValue("27AAACA1234A1Z5")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Description on line 1"), {
+      target: { value: "Valve" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save as Draft" }));
+
+    await waitFor(() => expect(mockedPurchase.createPurchaseOrder).toHaveBeenCalled());
+    expect(mockedPurchase.createPurchaseOrder.mock.calls[0]![1]).toMatchObject({
+      vendor_id: "v1",
+      vendor_name: "Apex Pumps Pvt Ltd",
+      vendor_gst: "27AAACA1234A1Z5",
+    });
+  });
+});
+

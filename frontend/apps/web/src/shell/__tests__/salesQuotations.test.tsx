@@ -242,7 +242,7 @@ describe("Sales -> Quotations in the list format", () => {
     ]);
   });
 
-  it("offers what each status allows, and Agent payout only with an agent", async () => {
+  it("offers what each status allows (no Agent payout: Accounts records payouts, 2026-12-17)", async () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
     const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
@@ -257,7 +257,7 @@ describe("Sales -> Quotations in the list format", () => {
     ]);
     escape();
     // A draft is edited (and sent from the form); nothing more yet.
-    expect(await menuOf("AMC yearly")).toEqual(["View", "Edit", "Agent payout", "Delete"]);
+    expect(await menuOf("AMC yearly")).toEqual(["View", "Edit", "Delete"]);
     escape();
     // Confirmed through its order: a record, reached through the order.
     expect(await menuOf("STP 20 KLD")).toEqual(["View", "Open sales order OC/HO/26-27/0001", "Delete"]);
@@ -333,7 +333,8 @@ describe("Sales -> Quotations in the list format", () => {
     const tab = within(panel).getByRole("tabpanel");
     expect(within(tab).getByText("₹1,000")).toBeInTheDocument(); // balance due
     expect(within(tab).getByText("UTR123")).toBeInTheDocument();
-    expect(within(tab).getByRole("button", { name: "Record payout" })).toBeInTheDocument();
+    // Read only in DMS: payouts are recorded in Accounts (2026-12-17).
+    expect(within(tab).queryByRole("button", { name: "Record payout" })).not.toBeInTheDocument();
   });
 
   it("has no Agent commission tab for a quote without an agent", async () => {

@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react";
+import { useServiceAccess } from "../../../shared/appContext";
 import type { BankAccount, NewBankAccount } from "../sales/api/types";
 import { useCreateBank, useUpdateBank } from "../sales/hooks/useEnquiries";
 import { useShellContext } from "../../../shell/context";
-import { useAccess } from "../../../shell/access";
 import styles from "./SettingsDialog.module.css";
 
 interface Props {
@@ -14,7 +14,7 @@ interface Props {
 export function BankAccountModal({ open, onClose, bank }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const { membership } = useShellContext();
-  const access = useAccess();
+  const access = useServiceAccess();
   const isOrgAdmin = !membership.unit_id && (
     membership.role === "owner" ||
     membership.role === "admin" ||

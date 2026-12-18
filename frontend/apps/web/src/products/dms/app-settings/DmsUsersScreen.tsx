@@ -23,7 +23,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
 import { ErrorState, InfoHint, TableSkeleton } from "@xpredict/ui";
 
-import { useAccess } from "../../../shell/access";
+import { useSettingsAccess } from "./settingsAccess";
 import { useShellContext } from "../../../shell/context";
 import { ListFilter } from "@xpredict/ui";
 import { listPageStyles as listStyles } from "@xpredict/ui";
@@ -58,17 +58,17 @@ const STATUS_LABEL: Record<AppUserStatus, string> = {
 };
 
 export function DmsUsersScreen() {
-  const { membership } = useShellContext();
+  const { membership, app } = useShellContext();
   const { data: users, isPending, isError, error, refetch } = useDmsUsers();
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<Filter>("all");
   const [statusError, setStatusError] = useState<string | null>(null);
   // Add User is `dms.user.create` -- the owner's, for now (C78 amended).
-  const canAdd = useAccess().can("dms.user.create");
+  const canAdd = useSettingsAccess().can("dms.user.create");
 
   const { userId } = useParams<{ userId: string }>();
   const navigate = useNavigate();
-  const basePath = `/${membership.org_slug}/dms/settings/users`;
+  const basePath = `/${membership.org_slug}/${app?.key ?? "dms"}/settings/users`;
 
   /*
    * `shown` is the LIST's view (filter, search); `selected` is what the URL says

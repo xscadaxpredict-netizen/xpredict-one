@@ -28,9 +28,9 @@ import {
 import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
-import styles from "../../services/requests/Requests.module.css";
-import { PlusIcon } from "../icons";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
+import styles from "./AmcTypes.module.css";
+import { PlusIcon } from "../../../../shared/components/icons";
 import type { AmcTypeRecord } from "./amcTypes";
 import { AmcTypePanel } from "./AmcTypePanel";
 import { amcTypesPath, coversPartsWord, madeAboveNote } from "./amcTypeWords";

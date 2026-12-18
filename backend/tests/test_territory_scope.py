@@ -17,11 +17,10 @@ that were reading "every dealership" by accident and now say so on purpose.
 from __future__ import annotations
 
 import uuid
-from datetime import date
 from typing import ClassVar
 
 import pytest
-from django.urls import include, path
+from django.urls import path
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.test import APIClient
@@ -36,8 +35,7 @@ from core.organizations.models import (
     Organization,
     OrganizationStatus,
 )
-from products.dms.sales.models import ConfirmedSite, Customer, Enquiry
-from products.dms.site_services.models import ReportAttachment, ServiceReport
+from products.dms.sales.models import Enquiry
 from shared.base_models import (
     NOT_SET,
     TerritoryScopeMissingError,
@@ -72,10 +70,6 @@ class ForgetfulDmsReader(OrgScopedAPIView):
 
 urlpatterns = [
     path("api/v1/orgs/<slug:org_slug>/forgetful/", ForgetfulDmsReader.as_view()),
-    path(
-        "api/v1/orgs/<str:org_slug>/dms/site-services/",
-        include("products.dms.site_services.api.urls"),
-    ),
 ]
 
 
@@ -235,69 +229,3 @@ class TestARequestStartsUndecided:
 
         assert seen_inside == [NOT_SET]
         assert response.status_code == 500
-
-
-# ---------------------------------------------------------------------------
-# The public sign links: nobody signed in, so they say what they mean.
-# ---------------------------------------------------------------------------
-
-
-def report_at(territory_id: uuid.UUID) -> ServiceReport:
-    with territory_scope(None), people_scope(None):
-        customer = Customer.objects.create(territory_id=territory_id, name="Customer")
-        enquiry = Enquiry.objects.create(
-            enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-            territory_id=territory_id,
-            customer=customer,
-        )
-        site = ConfirmedSite.objects.create(
-            territory_id=territory_id, enquiry=enquiry
-        )
-        report = ServiceReport.objects.create(
-            territory_id=territory_id,
-            site=site,
-            service_date=date(2026, 11, 12),
-            service_person_name="Tech",
-        )
-        ReportAttachment.objects.create(
-            territory_id=territory_id, service_report=report, file="reports/attachments/a.pdf"
-        )
-    return report
-
-
-class TestThePublicSignLink:
-    def url(self, organization, report, suffix=""):
-        return (
-            f"/api/v1/orgs/{organization.slug}/dms/site-services/"
-            f"public/report/{report.sign_link_token}/{suffix}"
-        )
-
-    def test_the_link_opens_the_report_with_its_attachments(self, tenant_db):
-        organization = make_org()
-        report = report_at(uuid.uuid4())
-
-        response = APIClient().get(self.url(organization, report))
-
-        assert response.status_code == 200
-        assert response.json()["id"] == str(report.pk)
-        assert len(response.json()["attachments"]) == 1
-
-    def test_the_link_can_be_signed(self, tenant_db, settings, tmp_path):
-        settings.MEDIA_ROOT = tmp_path  # the signature is a real file
-        organization = make_org()
-        report = report_at(uuid.uuid4())
-        # A 1x1 PNG.
-        png = (
-            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA"
-            "DUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
-        )
-
-        response = APIClient().post(
-            self.url(organization, report, "sign/"),
-            {"signature": png, "client_name": "Customer"},
-            format="json",
-        )
-
-        assert response.status_code == 200
-        with territory_scope(None), people_scope(None):
-            assert ServiceReport.objects.get(pk=report.pk).client_name == "Customer"

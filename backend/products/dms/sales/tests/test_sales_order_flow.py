@@ -383,15 +383,26 @@ class TestConfirm:
         with pytest.raises(InvalidStatusMoveError):
             services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
 
-    def test_a_confirmed_order_is_not_edited_or_deleted(self, delhi):
+    def test_a_confirmed_order_is_edited_but_not_deleted(self, delhi):
+        """No draft step (the owner, 2026-12-15): a confirmed order is still correctable."""
         _enquiry, _quote, order = confirmed(delhi)
-        for act in (
-            lambda: services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, notes="x"),
-            lambda: services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR),
-        ):
-            with pytest.raises(ConflictError) as refused:
-                act()
-            assert refused.value.code == "order_not_draft"
+        services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, notes="x")
+        order.refresh_from_db()
+        assert order.notes == "x"
+        assert order.status == SalesOrderStatus.CONFIRMED
+        with pytest.raises(ConflictError) as refused:
+            services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        assert refused.value.code == "order_not_draft"
+
+    def test_converted_by_somebody_who_may_confirm_is_confirmed_at_once(self, delhi):
+        enquiry = new_enquiry(delhi)
+        quote = save_quote(enquiry)
+        order = services.create_sales_order(
+            enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR, confirm=True
+        )
+        fresh(enquiry, quote, order)
+        assert order.status == SalesOrderStatus.CONFIRMED
+        assert quote.status == QuotationStatus.CONFIRMED
 
     def test_commission_is_not_payable_on_confirm(self, delhi):
         """

@@ -1,1 +1,1 @@
-export { InvoiceStatusBadge } from "../../dms/sales/components/InvoicePanel";
+export { InvoiceStatusBadge } from "./InvoicePanel";

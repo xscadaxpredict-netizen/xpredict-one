@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { fitTabs } from "./OverflowTabs";
+import { fitTabs } from "../../../../shared/components/OverflowTabs";
 
 const TABS = ["details", "address", "contacts", "enquiries", "quotations", "orders"].map((id) => ({
   id,

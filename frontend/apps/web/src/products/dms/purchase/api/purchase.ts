@@ -1,4 +1,5 @@
-import { request } from "../../shared/api/request";
+import { request } from "../../../../shared/api/request";
+import { isAccountsRoute, isEcommerceRoute } from "../../../../shared/appContext";
 import type {
   PurchaseOrder,
   PurchaseOrderWritePayload,
@@ -7,7 +8,12 @@ import type {
   VendorWritePayload,
 } from "./types";
 
-const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/purchase`;
+// Each app's own views (2026-12-17): Accounts', E-commerce's, else DMS Purchase's.
+const base = (orgSlug: string) => {
+  if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts`;
+  if (isEcommerceRoute()) return `/api/v1/orgs/${orgSlug}/ecommerce`;
+  return `/api/v1/orgs/${orgSlug}/dms/purchase`;
+};
 
 export async function fetchVendors(orgSlug: string, status?: string): Promise<Vendor[]> {
   const qs = status ? `?status=${encodeURIComponent(status)}` : "";

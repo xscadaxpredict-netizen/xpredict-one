@@ -9,11 +9,11 @@
 import { useState, type ReactNode } from "react";
 import { ConfirmDialog, DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
-import { apiErrorMessage } from "../../shared/api/errorMessage";
-import { formatDateTime } from "../../shared/format/date";
-import { OverflowTabs, type TabSpec } from "../../sales/components/OverflowTabs";
-import clauseStyles from "../../services/amc-plans/Clauses.module.css";
-import styles from "../../services/requests/Requests.module.css";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
+import { formatDateTime } from "../../../../shared/format/date";
+import { OverflowTabs, type TabSpec } from "../../../../shared/components/OverflowTabs";
+import clauseStyles from "../../../../shared/components/Clauses.module.css";
+import styles from "./AmcTypes.module.css";
 import type { AmcTypeDocument, AmcTypeRecord } from "./amcTypes";
 import { coversPartsWord, madeAboveNote } from "./amcTypeWords";
 import { UploadAmcTypeDocumentDialog } from "./UploadAmcTypeDocumentDialog";

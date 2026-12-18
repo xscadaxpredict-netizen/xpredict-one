@@ -14,7 +14,7 @@ import { formDialogStyles as styles } from "@xpredict/ui";
 
 import type { SalesOrder } from "../api/types";
 import { useConfirmSalesOrder, useSiteChoices, useVoidSalesOrder } from "../hooks/useSalesOrders";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { longDate } from "./salesWords";
 
 /** Opens the native dialog while `open` is true. */

@@ -1,4 +1,4 @@
-import { SearchPicker } from "../../sales/components/SearchPicker";
+import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import type { Vendor } from "../api/types";
 
 interface VendorPickerProps {

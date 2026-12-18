@@ -1,3 +1,3 @@
-export { InvoicePanel } from "../../dms/sales/components/InvoicePanel";
-export { PaymentPanel } from "../../dms/sales/components/PaymentPanel";
+export { InvoicePanel } from "./InvoicePanel";
+export { PaymentPanel } from "./PaymentPanel";
 export { SalesOrderPanel } from "../../dms/sales/components/SalesOrderPanel";

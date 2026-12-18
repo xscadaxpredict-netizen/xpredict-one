@@ -47,7 +47,6 @@ import { useConvertToSalesOrder } from "../hooks/useSalesOrders";
 import { QuotationPreviewDialog } from "../components/QuotationPreviewDialog";
 import { ReviseQuoteDialog } from "../components/ReviseQuoteDialog";
 import { QuotationDetailPanel } from "../components/QuotationDetailPanel";
-import { RecordPayoutModal, type PayoutTargetRecord } from "../components/RecordPayoutModal";
 import {
   QUOTE_TYPE_LABEL,
   canEditQuote,
@@ -60,9 +59,9 @@ import {
   versionsOf,
 } from "../components/salesWords";
 import type { Quotation, QuoteEnquiry, QuoteType } from "../api/types";
-import { formatDate } from "../../shared/format/date";
+import { formatDate } from "../../../../shared/format/date";
 import { planQuotationDelete } from "../../shared/deleteChecks";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import styles from "./Sales.module.css";
 import { quoteFormPath } from "../quoteFormPath";
 
@@ -142,9 +141,6 @@ export function QuotationsScreen() {
 
   const [viewingQuote, setViewingQuote] = useState<QuoteRow | null>(null);
   const [revising, setRevising] = useState<QuoteRow | null>(null);
-  const [payingCommissionRecord, setPayingCommissionRecord] = useState<PayoutTargetRecord | null>(
-    null,
-  );
   const [confirmState, setConfirmState] = useState<{
     title: string;
     message: string | ReactNode;
@@ -181,24 +177,6 @@ export function QuotationsScreen() {
       matches(row, query),
   );
   const selected = quoteId ? allQuotes?.find((row) => row.quote.id === quoteId) : undefined;
-
-  const openAgentPayout = ({ quote, enquiry }: QuoteRow) => {
-    setPayingCommissionRecord({
-      type: "COMMISSION",
-      reference_id: quote.id,
-      agent_name: quote.agent_name || enquiry?.agent_name || "",
-      customer_name: quote.customer_name || enquiry?.customer_name || "",
-      deal_title: quote.title || quote.quote_no,
-      amount: quote.commission_amount || 0,
-      paid_amount: quote.paid_amount || 0,
-      balance_amount:
-        quote.balance_amount !== undefined
-          ? quote.balance_amount
-          : Math.max(0, (quote.commission_amount || 0) - (quote.paid_amount || 0)),
-      status: quote.commission_status || "PAYABLE",
-      payouts: quote.payouts,
-    });
-  };
 
   const handleDelete = async (enquiryId: string | null, quoteId: string) => {
     // Ask the backend what depends on this quote and say so in the dialog.
@@ -353,15 +331,7 @@ export function QuotationsScreen() {
                 },
               ]
             : []),
-          ...(quote.agent_name
-            ? [
-                {
-                  label: "Agent payout",
-                  disabled: !access.can("dms.commission.record_payout"),
-                  onSelect: () => openAgentPayout(row),
-                },
-              ]
-            : []),
+          // Paying an agent is Accounts' work (Payouts -> Commissions, 2026-12-17).
           // An earlier version is a record: only the latest may be deleted.
           ...(isLatestVersion(quote)
             ? [
@@ -496,7 +466,6 @@ export function QuotationsScreen() {
               versions={versionsOf(selected.quote, quotes ?? [])}
               basePath={basePath}
               onClose={() => void navigate(basePath)}
-              onRecordPayout={() => openAgentPayout(selected)}
             />
           </div>
         )}
@@ -543,13 +512,6 @@ export function QuotationsScreen() {
           setConfirmState(null);
         }}
         onCancel={() => setConfirmState(null)}
-      />
-
-      <RecordPayoutModal
-        open={payingCommissionRecord !== null}
-        onClose={() => setPayingCommissionRecord(null)}
-        record={payingCommissionRecord}
-        onSuccess={() => void refetch()}
       />
     </div>
   );

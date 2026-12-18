@@ -21,7 +21,7 @@ import type {
   QuoteValidityDays,
   SalesOrderStatus,
 } from "../api/types";
-import { formatDate } from "../../shared/format/date";
+import { formatDate } from "../../../../shared/format/date";
 
 /** What the Enquiries list and panel call each status (2026-11-28). */
 export const ENQUIRY_STATUS_LABEL: Record<EnquiryStatus, string> = {

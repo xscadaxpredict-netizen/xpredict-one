@@ -44,6 +44,7 @@ class AppCode(models.TextChoices):
     ACCOUNTS = "accounts", "Accounts"
     INVENTORY = "inventory", "Inventory"
     PROCUREMENT = "procurement", "Procurement"
+    SMS = "sms", "SMS"
 
 
 class App(BaseModel):

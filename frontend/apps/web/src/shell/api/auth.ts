@@ -25,6 +25,7 @@ export type AppKey =
   | "accounts"
   | "inventory"
   | "procurement"
+  | "sms"
   | "admin";
 
 /**

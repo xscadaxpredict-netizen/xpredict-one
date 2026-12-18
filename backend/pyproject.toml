@@ -112,7 +112,7 @@ containers = []
 [[tool.importlinter.contracts]]
 name = "DMS: nobody imports dms.sales models/selectors directly"
 type = "forbidden"
-source_modules = ["products.dms.site_services", "products.dms.tech_support"]
+source_modules = ["products.sms.site_services", "products.dms.tech_support"]
 forbidden_modules = ["products.dms.sales.models", "products.dms.sales.selectors"]
 # ONE MODEL IS EXEMPT, AND IT IS NAMED RATHER THAN THE RULE RELAXED.
 #
@@ -147,22 +147,20 @@ forbidden_modules = ["products.dms.sales.models", "products.dms.sales.selectors"
 # That is a decision with risk attached, not a lint fix, so it is written down
 # here rather than done quietly.
 ignore_imports = [
-    "products.dms.site_services.selectors -> products.dms.sales.models",
-    "products.dms.site_services.services -> products.dms.sales.models",
-    "products.dms.site_services.api.serializers -> products.dms.sales.models",
-    "products.dms.site_services.api.serializers -> products.dms.sales.api.serializers",
+    "products.sms.site_services.selectors -> products.dms.sales.models",
+    "products.sms.site_services.services -> products.dms.sales.models",
 ]
 
 [[tool.importlinter.contracts]]
-name = "DMS: nobody imports dms.site_services models/selectors directly"
+name = "Nobody imports site_services (now in SMS) models/selectors directly"
 type = "forbidden"
 source_modules = ["products.dms.sales", "products.dms.tech_support"]
-forbidden_modules = ["products.dms.site_services.models", "products.dms.site_services.selectors"]
+forbidden_modules = ["products.sms.site_services.models", "products.sms.site_services.selectors"]
 
 [[tool.importlinter.contracts]]
 name = "DMS: nobody imports dms.tech_support models/selectors directly"
 type = "forbidden"
-source_modules = ["products.dms.sales", "products.dms.site_services"]
+source_modules = ["products.dms.sales", "products.sms.site_services"]
 forbidden_modules = [
     "products.dms.tech_support.models",
     "products.dms.tech_support.selectors",

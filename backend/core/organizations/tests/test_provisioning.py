@@ -344,7 +344,7 @@ class TestWhatGetsMigratedIntoATenant:
             "crm",
             "dms_purchase",
             "dms_sales",
-            "dms_site_services",
+            "sms_services",
             "dms_tech_support",
             "dms_tools",
             "events",
@@ -354,6 +354,9 @@ class TestWhatGetsMigratedIntoATenant:
             "product_ecommerce",
             "product_inventory",
             "product_procurement",
+            # SMS (2026-12-15); it owns Services since 2026-12-16, whose app
+            # is `sms_services` above (was `dms_site_services`).
+            "product_sms",
         }
 
     def test_nothing_is_migratable_yet(self):

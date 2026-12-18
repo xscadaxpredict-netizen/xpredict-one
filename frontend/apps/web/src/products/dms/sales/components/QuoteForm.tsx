@@ -26,7 +26,7 @@ import {
 } from "../hooks/useEnquiries";
 import { CustomerPicker } from "./CustomerPicker";
 import { CustomerFormDialog } from "./CustomerFormDialog";
-import { SearchPicker } from "./SearchPicker";
+import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { LineItemsCard, emptyLine, lineTotals } from "./LineItemsCard";
 import { PartyCards } from "./PartyCards";
 import { useDialog } from "../../shared/hooks/useDialog";
@@ -35,9 +35,9 @@ import { useShellContext } from "../../../../shell/context";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 import styles from "./QuoteForm.module.css";
-import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
+import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
 import { fieldLabel, serverFieldErrors, validateQuote, type FieldErrors } from "./quoteValidation";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { VALIDITY_OPTIONS, formatAddress } from "./salesWords";
 
 interface QuoteFormProps {

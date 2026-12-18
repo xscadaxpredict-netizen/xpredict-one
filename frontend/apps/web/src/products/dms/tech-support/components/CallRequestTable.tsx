@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { PhoneCallIcon, Trash2Icon, EyeIcon, CheckCircleIcon, XCircleIcon, PencilIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { FileAttachmentCell } from "../../site-services/components/FileAttachmentCell";
+import { FileAttachmentCell } from "../../../../shared/components/FileAttachmentCell";
 import { useDmsPermissions } from "../../shared/hooks/useDmsPermissions";
 import type { RequestCall } from "../api/types";
 import styles from "./CallRequestTable.module.css";

@@ -464,10 +464,6 @@ export type NewProductPreset = Omit<ProductPreset, "id">;
 export interface QuotationDependencies {
   quote_type: QuoteType;
   is_confirmed: boolean;
-  /** Visits booked under this AMC that have not happened yet --- cancelled on delete. */
-  upcoming_visits: number;
-  /** Visits already done --- kept as history. */
-  past_visits: number;
   techno_commercial_documents: number;
   commission_payouts: number;
   /** Set when the quote cannot be deleted at all; the reason is shown as-is. */
@@ -636,6 +632,10 @@ export interface Invoice {
   total: string;
   amount_paid: string;
   balance_due: string;
+  /** Of amount_paid, how much credit notes settled rather than money. */
+  credits_applied?: string;
+  /** A tag beside the payment status, from received sales returns (2026-12-15). */
+  return_status?: InvoiceReturnStatus;
   bank_account_id: string | null;
   bank: { bank_name: string; account_no: string; ifsc_code: string; branch_name: string } | null;
   terms: string;
@@ -760,6 +760,8 @@ export interface SiteChoice {
 }
 
 export type PaymentStatus = "RECORDED" | "VOID";
+export type InvoiceReturnStatus = "NONE" | "PARTIALLY_RETURNED" | "RETURNED";
+
 export type PaymentMode = "CASH" | "CHEQUE" | "BANK_TRANSFER" | "UPI" | "CARD" | "OTHER";
 export type DepositKind = "BANK" | "CASH" | "UNDEPOSITED_FUNDS";
 

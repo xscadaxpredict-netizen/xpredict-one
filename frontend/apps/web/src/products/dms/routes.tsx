@@ -4,8 +4,6 @@ import SalesRoutes from "./sales/routes";
 import PurchaseRoutes from "./purchase/routes";
 import InstallationRoutes from "./installation/routes";
 import ItemsRoutes from "./items/routes";
-import ServicesRoutes from "./services/routes";
-import SiteServicesRoutes from "./site-services/routes";
 import TechSupportRoutes from "./tech-support/routes";
 import ToolsRoutes from "./tools/routes";
 import { Navigate, useLocation } from "react-router-dom";
@@ -39,6 +37,17 @@ function ToHome() {
   return <Navigate to={`/${membership.org_slug}/dms/${tab}${search}`} replace />;
 }
 
+/**
+ * SERVICES MOVED TO SMS (the owner, 2026-12-16). A bookmark or old link to
+ * `/dms/services/<page>` opens the same page in SMS, the rest of the path kept.
+ */
+function ToSmsServices() {
+  const { membership } = useShellContext();
+  const { pathname, search } = useLocation();
+  const rest = pathname.split("/dms/services/")[1] ?? "work-orders";
+  return <Navigate to={`/${membership.org_slug}/sms/services/${rest}${search}`} replace />;
+}
+
 const routes: ModuleRoute[] = [
   { path: "", module: null, element: <ToHome /> },
   { path: "welcome", module: null, element: <ToHome /> },
@@ -50,10 +59,8 @@ const routes: ModuleRoute[] = [
   { path: "sales/*", module: "sales", element: <SalesRoutes /> },
   { path: "purchase/*", section: "purchase_order", element: <PurchaseRoutes /> },
   { path: "installation/*", section: "asset", element: <InstallationRoutes /> },
-  // Services (2026-12-01): Requests and Assets, owner only for now (`dms.request.*`,
-  // `dms.asset.*` held by no role). The module opens; each page gates on its section.
-  { path: "services/*", section: "services", element: <ServicesRoutes /> },
-  { path: "site-services/*", module: "service", element: <SiteServicesRoutes /> },
+  // Services lives in SMS only (the owner, 2026-12-16): an old DMS link lands there.
+  { path: "services/*", module: null, element: <ToSmsServices /> },
   { path: "tech-support/*", module: "tech-support", element: <TechSupportRoutes /> },
   { path: "tools/*", module: "tools", element: <ToolsRoutes /> },
   { path: "master-data/*", module: null, element: <MasterDataMoved /> },

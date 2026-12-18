@@ -1,0 +1,116 @@
+"""
+ACCOUNTS' OWN FORM HELPERS (2026-12-17): who a form's Owner field offers, the
+line items' item presets, and the "from" details (your company) on sales orders
+and purchase orders -- Accounts' own views, so Accounts' roles will fall on
+them, instead of its forms calling DMS's.
+"""
+
+from __future__ import annotations
+
+from typing import ClassVar
+
+from rest_framework.request import Request
+from rest_framework.response import Response
+
+from core.organizations.models import Territory
+from products.accounts.api.forms.serializers import (
+    ProductPresetReadSerializer,
+)
+from products.accounts.api.views import AccountsBaseView
+from products.dms.owners import owner_choices
+from products.dms.sales import selectors as sales_selectors
+from products.dms.sales.models import (
+    Enquiry,
+)
+from shared.exceptions import ConflictError
+
+
+class AccountsProductPresetListView(AccountsBaseView):
+    """
+    The quote form's item picker: active items the person may see, on
+    `dms.enquiry.view` (quoting needs no Items permission). Read only: items
+    are added and edited in DMS -> Items (`AccountsItemListCreateView`, 2026-11-27).
+    """
+
+    required_permissions: ClassVar[list[str]] = []
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        products = sales_selectors.list_products()
+        return Response(
+            ProductPresetReadSerializer(products, many=True, context={"request": request}).data
+        )
+
+
+class AccountsCurrentDealerProfileView(AccountsBaseView):
+    """
+    Returns the current business unit (dealership) profile for the requesting user,
+    or organization fallback if the user is org-scoped.
+    """
+
+    required_permissions: ClassVar[list[str]] = []
+
+    def get(self, request: Request, org_slug: str) -> Response:
+
+        territory_id = request.territory_id
+        if territory_id:
+            unit = Territory.objects.using("default").filter(id=territory_id).first()
+            if unit:
+                address_parts = [p for p in [unit.city, unit.state, unit.postal_code] if p]
+                return Response(
+                    {
+                        "id": str(unit.id),
+                        "company_name": unit.name,
+                        "address": ", ".join(address_parts),
+                        "city": unit.city or "",
+                        "state": unit.state or "",
+                        "postal_code": unit.postal_code or "",
+                        "contact_person": unit.contact_person or "",
+                        "email": unit.email or "",
+                        "phone": unit.phone or "",
+                        "gstin": unit.gstin or "",
+                        "pan": unit.pan or "",
+                        "is_dealer": True,
+                    }
+                )
+
+        return Response(
+            {
+                "id": None,
+                "company_name": self.organization.name,
+                "address": "",
+                "city": "",
+                "state": "",
+                "postal_code": "",
+                "contact_person": "",
+                "email": "",
+                "phone": "",
+                "gstin": "",
+                "pan": "",
+                "is_dealer": False,
+            }
+        )
+
+
+class AccountsOwnerChoicesView(AccountsBaseView):
+    """
+    GET: who a Sales form's OWNER picker offers (the owner, 2026-12-09) -- the
+    people who can see the record's territory, by name. For anybody who may make or change a
+    Sales record. The owner is one of the record's people in the people test.
+    """
+
+    # Nothing required on its own: any one of the Sales writes below opens it.
+    required_permissions: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = []
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        # WHO MAY OWN IT (2026-12-09): people who can see the record's territory
+        # -- the one it is filed at (`territory_id`: an existing record's, or its
+        # parent's), else where a new one of yours would be filed. Unsure where
+        # (several places, none chosen): every DMS person; the save checks.
+        territory_id = request.query_params.get("territory_id") or None
+        if territory_id is None:
+            try:
+                territory_id = self.home_for(Enquiry)
+            except ConflictError:
+                territory_id = None
+        return Response(owner_choices(self.organization, territory_id))

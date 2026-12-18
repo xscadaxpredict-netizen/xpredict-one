@@ -16,19 +16,19 @@
  * instead of loading anything.
  */
 
+import { useServiceAccess } from "../../../../shared/appContext";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { DetailPanel, listPageStyles as listStyles, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { CustomerRecord } from "../api/customers";
-import { OverflowTabs, type TabSpec } from "./OverflowTabs";
+import { OverflowTabs, type TabSpec } from "../../../../shared/components/OverflowTabs";
 import type { CustomerAddress, Enquiry, Quotation, SalesOrder } from "../api/types";
 import { CUSTOMER_TYPE_LABEL, GST_TREATMENT_LABEL, PAYMENT_TERMS_LABEL } from "./customerWords";
 import { useEnquiries, useQuotations } from "../hooks/useEnquiries";
 import { useSalesOrders } from "../hooks/useSalesOrders";
-import { formatDate } from "../../shared/format/date";
+import { formatDate } from "../../../../shared/format/date";
 import { useShellContext } from "../../../../shell/context";
-import { useAccess } from "../../../../shell/access";
 import styles from "../screens/Sales.module.css";
 import {
   ENQUIRY_STATUS_LABEL,
@@ -225,7 +225,7 @@ function QuotationsTab({ customer }: { customer: CustomerRecord }) {
   // The customer's quotes from the quote list (2026-12-09: with or without an
   // enquiry, and those the person sees as their owner); without the
   // permission to list quotes, those of the enquiries they see.
-  const canSeeQuotes = useAccess().can("dms.quotation.view");
+  const canSeeQuotes = useServiceAccess().can("dms.quotation.view");
   const quoteList = useQuotations({ enabled: canSeeQuotes });
   if (enquiries.state !== "ready") return <Waiting state={enquiries.state} what="quotations" />;
   if (canSeeQuotes && !quoteList.data && !quoteList.isError) return <Waiting state="loading" what="quotations" />;
@@ -311,7 +311,7 @@ type Loaded<T> =
 
 /** The customer's enquiries, from the Enquiries list the person may read. */
 function useCompanyEnquiries(companyId: string): Loaded<Enquiry> {
-  const allowed = useAccess().can("dms.enquiry.view");
+  const allowed = useServiceAccess().can("dms.enquiry.view");
   const query = useEnquiries({ enabled: allowed });
   if (!allowed) return { state: "forbidden" };
   if (query.isError) return { state: "error" };
@@ -324,7 +324,7 @@ function useCompanyEnquiries(companyId: string): Loaded<Enquiry> {
  * lists, since an order names its enquiry, not its company.
  */
 function useCompanyOrders(companyId: string): Loaded<SalesOrder> {
-  const allowed = useAccess().can("dms.order.view");
+  const allowed = useServiceAccess().can("dms.order.view");
   const enquiries = useCompanyEnquiries(companyId);
   const query = useSalesOrders({ enabled: allowed });
   if (!allowed) return { state: "forbidden" };

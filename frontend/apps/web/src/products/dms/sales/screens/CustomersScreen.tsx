@@ -20,12 +20,12 @@ import { asProblem } from "@xpredict/api-client";
 import { ErrorState, RowMenu, TableSkeleton, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useAccess } from "../../../../shell/access";
+import { useServiceAccess } from "../../../../shared/appContext";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { useCustomerDirectory } from "../hooks/useCustomerDirectory";
 import type { CustomerRecord } from "../api/customers";
 import { CustomerPanel } from "../components/CustomerPanel";
-import { customerFormPath } from "../customerFormPath";
+import { customerFormPath, customersPath } from "../customerFormPath";
 import { primaryContact } from "../components/salesWords";
 import styles from "./Sales.module.css";
 
@@ -33,7 +33,7 @@ import styles from "./Sales.module.css";
 
 export function CustomersScreen() {
   const { membership } = useShellContext();
-  const access = useAccess();
+  const access = useServiceAccess();
   const canCreate = access.can("dms.customer.create");
   const canUpdate = access.can("dms.customer.update");
 
@@ -49,7 +49,7 @@ export function CustomersScreen() {
     void navigate(
       customerFormPath({ orgSlug: membership.org_slug, customerId: id, back: pathname }),
     );
-  const basePath = `/${membership.org_slug}/dms/sales/customers`;
+  const basePath = customersPath(membership.org_slug);
 
   /*
    * `shown` is the LIST's view (the search); `selected` is what the URL says

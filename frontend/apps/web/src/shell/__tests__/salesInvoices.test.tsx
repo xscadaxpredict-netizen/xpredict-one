@@ -10,12 +10,12 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
-import type * as invoicesApi from "../../products/dms/sales/api/invoices";
+import type * as invoicesApi from "../../products/accounts/api/invoices";
 import {
   createInvoice,
   previewInvoice,
   voidInvoice,
-} from "../../products/dms/sales/api/invoices";
+} from "../../products/accounts/api/invoices";
 import type * as customersApi from "../../products/dms/sales/api/customers";
 import type * as contactsApi from "../../products/dms/sales/api/contacts";
 import { createCustomer } from "../../products/dms/sales/api/customers";
@@ -25,9 +25,10 @@ import { createItem } from "../../products/dms/items/api/items";
 import type * as salesOrdersApi from "../../products/dms/sales/api/salesOrders";
 import type { Invoice, InvoicePreview, SalesOrder } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
+import AccountsRoutes from "../../products/accounts/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { me, ownerWithApps } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -140,7 +141,7 @@ const PREVIEW: InvoicePreview = {
   missing: ["seller_gstin"],
 };
 
-vi.mock("../../products/dms/sales/api/invoices", async (importOriginal) => ({
+vi.mock("../../products/accounts/api/invoices", async (importOriginal) => ({
   ...(await importOriginal<typeof invoicesApi>()),
   fetchInvoices: vi.fn(() => Promise.resolve(INVOICES)),
   fetchInvoice: vi.fn(() => Promise.resolve(INVOICES[0])),
@@ -260,8 +261,8 @@ vi.mock("../hooks/useNotifications", () => ({
   }),
 }));
 
-const screens = [{ path: "dms/*", element: <DmsRoutes /> }];
-const BASE = "/acme-motors/dms/sales/invoices";
+const screens = [{ path: "dms/*", element: <DmsRoutes /> }, { path: "accounts/*", element: <AccountsRoutes /> }];
+const BASE = "/acme-motors/accounts/sales/invoices";
 
 /* jsdom has no `showModal()` / `close()` on <dialog>. */
 beforeEach(() => {
@@ -273,7 +274,7 @@ beforeEach(() => {
     this.dispatchEvent(new Event("close"));
   };
   vi.clearAllMocks();
-  vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerMembership()] }));
+  vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerWithApps("accounts")] }));
   window.localStorage.clear();
   useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
 });
@@ -313,7 +314,13 @@ describe("Sales -> Invoices", () => {
     const escape = () =>
       fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 
-    expect(await menuOf("IN/DLM/2627/0001")).toEqual(["View / print", "Record payment", "Void"]);
+    expect(await menuOf("IN/DLM/2627/0001")).toEqual([
+      "View / print",
+      "Record payment",
+      "Create sales return",
+      "Create credit note",
+      "Void",
+    ]);
     escape();
     expect(await menuOf("IN/DLM/2627/0003")).toEqual(["View / print"]);
   });

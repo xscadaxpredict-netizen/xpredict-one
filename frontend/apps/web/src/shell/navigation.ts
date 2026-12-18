@@ -239,11 +239,9 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Enquiries", path: "sales/enquiries", icon: "users", section: "enquiry", search: "enquiries" },
           { label: "Quotations", path: "sales/quotations", icon: "file-text", section: "quotation", search: "quotations" },
           { label: "Sales Orders", path: "sales/orders", icon: "clipboard-check", section: "order", search: "sales orders" },
-          { label: "Packaging", path: "sales/packages", icon: "package", section: "order", search: "packaging" },
-          { label: "Invoices", path: "sales/invoices", icon: "file-text", section: "invoice", search: "invoices" },
-          { label: "Payments Received", path: "sales/payments", icon: "file-text", section: "invoice", search: "payments" },
+          // Packaging (Inventory), Invoices, Payments Received and Commissions
+          // (Accounts) left DMS on 2026-12-17 (the owner).
           { label: "Techno-Commercial", path: "sales/techno-commercial", icon: "file-text", section: "techno_commercial", search: "documents" },
-          { label: "Commissions", path: "sales/commissions", icon: "percent", section: "commission" },
         ],
       },
       {
@@ -254,30 +252,9 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Purchase Orders", path: "purchase/orders", icon: "file-text", section: "purchase_order", search: "purchase orders" },
         ],
       },
-      // SERVICES (the owner, 2026-12-01): rebuilt after Zoho FSM, starting from
-      // the ASSET (one installed machine). On DMS's section tree (`permissions/0032`):
-      // shown with `dms.asset.view`. It REPLACES the old Site Services, which was
-      // taken off the sidebar on 2026-12-11 (the owner; its code stays for now).
-      {
-        label: "Services",
-        icon: "gauge",
-        items: [
-          // Requests first, Zoho's order (`permissions/0033`): the day's work.
-          // Assets, Requests, Work Orders (the owner, 2026-12-03): the machine,
-          // what is asked about it, then the job.
-          { label: "Assets", path: "services/assets", icon: "gauge", section: "asset", search: "assets" },
-          { label: "Requests", path: "services/requests", icon: "alert-circle", section: "request", search: "requests" },
-          { label: "Work Orders", path: "services/work-orders", icon: "wrench", section: "work_order", search: "work orders" },
-          // The visits made for a work order's services (2026-12-03).
-          { label: "Service Appointments", path: "services/appointments", icon: "calendar", section: "service_appointment", search: "appointments" },
-          // The signed record of each visit (Zoho FSM's Service Reports, 2026-12-08).
-          { label: "Service Reports", path: "services/service-reports", icon: "file-text", section: "service_report", search: "service reports" },
-          // The maintenance contracts (Zoho FSM's Scheduled Maintenance, 2026-12-04).
-          { label: "AMC Plans", path: "services/amc-plans", icon: "shield-check", section: "amc_plan", search: "AMC plans" },
-          // What each asset under a plan gets, and how often (2026-12-07).
-          { label: "Scheduled Maintenance", path: "services/scheduled-maintenance", icon: "clock", section: "maintenance_schedule", search: "scheduled maintenance" },
-        ],
-      },
+      // SERVICES LIVES IN SMS ONLY (the owner, 2026-12-16): Assets, Requests, Work
+      // Orders, Appointments, Service Reports, AMC Plans and Scheduled Maintenance
+      // were taken out of DMS. Old `/dms/services/...` links land on SMS.
       {
         label: "Installation & Commissioning",
         icon: "wrench",
@@ -375,7 +352,8 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "database",
         items: [
           { label: "Bank Accounts", path: "bank-accounts", icon: "card", module: null, search: "bank accounts" },
-          // The organisation's own AMC types, with clauses and documents (2026-12-07).
+          // The organisation's own AMC types (2026-12-07). In SMS settings too
+          // (2026-12-17): each app has its own views and permissions, one table.
           { label: "AMC Types", path: "amc-types", icon: "shield-check", module: null, search: "AMC types" },
           { label: "Calculator Constants", path: "calculator-constants", icon: "calculator", module: null },
         ],
@@ -391,6 +369,16 @@ export const APP_CATALOG: AppDefinition[] = [
     kind: "product",
     // Built after DMS ships. An empty sidebar is honest; invented links are not.
     nav: [],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+        ],
+      },
+    ],
   },
   {
     key: "ecommerce",
@@ -430,6 +418,16 @@ export const APP_CATALOG: AppDefinition[] = [
         ],
       },
     ],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+        ],
+      },
+    ],
   },
   {
     key: "accounts",
@@ -449,6 +447,8 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Sales",
         icon: "file-text",
         items: [
+          { label: "Customers", path: "sales/customers", icon: "building", module: null, search: "customers" },
+          { label: "Items", path: "sales/items", icon: "package", module: null, search: "items" },
           { label: "Sales Orders", path: "sales/orders", icon: "clipboard-check", module: null, search: "sales orders" },
           { label: "Invoices", path: "sales/invoices", icon: "file-text", module: null, search: "invoices" },
           { label: "Payments Received", path: "sales/payments", icon: "card", module: null, search: "payments" },
@@ -460,6 +460,8 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Payables",
         icon: "clipboard-check",
         items: [
+          { label: "Vendors", path: "payables/vendors", icon: "building", module: null, search: "vendors" },
+          { label: "Purchase Orders", path: "payables/purchase-orders", icon: "clipboard-check", module: null, search: "purchase orders" },
           { label: "Bills", path: "payables/bills", icon: "file-text", module: null, search: "bills" },
           { label: "Payments Made", path: "payables/payments", icon: "card", module: null, search: "payments" },
           { label: "Expenses", path: "payables/expenses", icon: "calculator", module: null, search: "expenses" },
@@ -473,12 +475,21 @@ export const APP_CATALOG: AppDefinition[] = [
         ],
       },
       {
-        label: "Banking & Accounting",
+        // Chart of Accounts and GST & Tax Reports hidden until built (the owner, 2026-12-16).
+        label: "Banking",
         icon: "building",
         items: [
           { label: "Bank Accounts", path: "banking/accounts", icon: "card", module: null, search: "bank accounts" },
-          { label: "Chart of Accounts", path: "accounting/chart-of-accounts", icon: "database", module: null, search: "accounts" },
-          { label: "GST & Tax Reports", path: "accounting/tax-reports", icon: "shield-check", module: null, search: "tax reports" },
+        ],
+      },
+    ],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
         ],
       },
     ],
@@ -529,6 +540,16 @@ export const APP_CATALOG: AppDefinition[] = [
         ],
       },
     ],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+        ],
+      },
+    ],
   },
   {
     key: "procurement",
@@ -558,6 +579,78 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Purchase Indents", path: "buying/indents", icon: "clipboard-check", module: null, search: "indents" },
           { label: "Purchase Orders", path: "buying/orders", icon: "file-text", module: null, search: "purchase orders" },
           { label: "Vendor Credits", path: "buying/vendor-credits", icon: "file-text", module: null, search: "vendor credits" },
+        ],
+      },
+    ],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "sms",
+    name: "SMS",
+    description: "Service management system",
+    initials: "SM",
+    section: "Operations",
+    kind: "product",
+    nav: [
+      {
+        label: "Home",
+        icon: "home",
+        single: true,
+        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+      },
+      {
+        label: "Items",
+        icon: "package",
+        items: [
+          { label: "Items", path: "items", icon: "package", module: null, search: "items" },
+        ],
+      },
+      {
+        label: "Customers",
+        icon: "building",
+        items: [
+          { label: "Customers", path: "customers", icon: "building", module: null, search: "customers" },
+        ],
+      },
+      {
+        label: "Services",
+        icon: "wrench",
+        items: [
+          { label: "Assets", path: "services/assets", icon: "wrench", module: null, search: "assets" },
+          { label: "Requests", path: "services/requests", icon: "clipboard-check", module: null, search: "requests" },
+          { label: "Work Orders", path: "services/work-orders", icon: "wrench", module: null, search: "work orders" },
+          { label: "Service Appointments", path: "services/appointments", icon: "calendar", module: null, search: "appointments" },
+          { label: "Service Reports", path: "services/service-reports", icon: "file-text", module: null, search: "service reports" },
+          { label: "AMC Plans", path: "services/amc-plans", icon: "file-text", module: null, search: "amc plans" },
+          { label: "Scheduled Maintenance", path: "services/scheduled-maintenance", icon: "calendar", module: null, search: "scheduled maintenance" },
+        ],
+      },
+    ],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+        ],
+      },
+      {
+        // The organisation's own AMC types, with clauses and documents (2026-12-07);
+        // SMS's since 2026-12-16 -- the AMC plans that use them are SMS's.
+        label: "Masters",
+        icon: "database",
+        items: [
+          { label: "AMC Types", path: "amc-types", icon: "shield-check", module: null, search: "AMC types" },
         ],
       },
     ],

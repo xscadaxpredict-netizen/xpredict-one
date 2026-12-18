@@ -31,8 +31,8 @@ import { ArrowLeftIcon } from "lucide-react";
 import { asProblem } from "@xpredict/api-client";
 import { formDialogStyles as dialog, formPageStyles as page } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { useServiceAccess } from "../../../../shared/appContext";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { useCreateCustomer, useUpdateCustomer } from "../hooks/useCustomerDirectory";
 import type { ContactPersonInput, CustomerInput, CustomerRecord } from "../api/customers";
 import type { CustomerAddress, CustomerType, GstTreatment, PaymentTerms } from "../api/types";
@@ -45,7 +45,7 @@ import {
   SALUTATIONS,
 } from "./customerWords";
 import styles from "../screens/CustomerForm.module.css";
-import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
+import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
 
 type Tab = "other" | "address" | "people";
 type AddressKind = "billing_address" | "shipping_address";
@@ -173,7 +173,7 @@ export function CustomerForm({
 }) {
   const owner = useOwnerPick("sales", existing?.owner, existing?.territory_id);
   const formId = variant === "dialog" ? "customer-form-dialog" : "customer-form";
-  const access = useAccess();
+  const access = useServiceAccess();
   const allowed = access.can(existing ? "dms.customer.update" : "dms.customer.create");
   const [values, setValues] = useState<CustomerInput>(() => inputOf(existing, initialName));
   // The display name follows the company / person until somebody types it.

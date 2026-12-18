@@ -1,7 +1,6 @@
 import { Link } from "react-router-dom";
 import {
   TrendingUp,
-  Wrench,
   Headphones,
   Calculator,
   ArrowRight,
@@ -48,25 +47,6 @@ export function GettingStarted() {
         { label: "Enquiries & Leads", path: `${basePath}/sales/enquiries` },
         { label: "Sales Orders", path: `${basePath}/sales/orders` },
         { label: "Quotations", path: `${basePath}/sales/quotations` },
-      ],
-    },
-    {
-      // SERVICES replaced the old Site Services (the owner, 2026-12-11).
-      id: "services",
-      section: "services",
-      title: "Services",
-      description:
-        "After-sales work on installed assets: service requests, work orders, technician appointments, signed service reports, AMC plans and scheduled maintenance.",
-      icon: Wrench,
-      iconBg: "linear-gradient(135deg, #059669, #047857)",
-      primaryPath: `${basePath}/services/work-orders`,
-      primaryActionLabel: "Open Work Orders",
-      screens: [
-        { label: "Assets", path: `${basePath}/services/assets` },
-        { label: "Requests", path: `${basePath}/services/requests` },
-        { label: "Work Orders", path: `${basePath}/services/work-orders` },
-        { label: "Service Reports", path: `${basePath}/services/service-reports` },
-        { label: "AMC Plans", path: `${basePath}/services/amc-plans` },
       ],
     },
     {

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { dmsAccess } from "../../../../shared/appContext";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { PlusIcon } from "lucide-react";
 import { asProblem } from "@xpredict/api-client";
@@ -11,10 +12,9 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import type { PurchaseOrder, PurchaseOrderStatus } from "../api/types";
 import { useDeletePurchaseOrder, usePurchaseOrders } from "../hooks/usePurchase";
 import { POStatusBadge, PurchaseOrderPanel } from "../components/PurchaseOrderPanel";
@@ -38,11 +38,14 @@ function readFilter(value: string | null): Filter {
 
 export function PurchaseOrdersScreen({
   basePath: customBasePath,
+  billsPath,
 }: {
   basePath?: string;
+  /** Accounts (2026-12-15): where its bills live -- turns on Create bill / Open bill. */
+  billsPath?: string;
 } = {}) {
   const { membership } = useShellContext();
-  const access = accessFor(membership, "dms");
+  const access = dmsAccess(membership);
   const { data: orders, isPending, isError, error, refetch } = usePurchaseOrders();
   const deletePO = useDeletePurchaseOrder();
   const query = usePageSearch((state) => state.query);
@@ -109,12 +112,32 @@ export function PurchaseOrdersScreen({
               },
             ]
           : []),
+        ...(billsPath && po.bill
+          ? [
+              {
+                label: "Open bill",
+                onSelect: () => void navigate(`${billsPath}/${po.bill?.id ?? ""}`),
+              },
+            ]
+          : []),
+        ...(billsPath && po.status === "SENT" && !po.bill
+          ? [
+              {
+                label: "Create bill",
+                onSelect: () =>
+                  void navigate(
+                    `${billsPath}/new?po=${po.id}&back=${encodeURIComponent(pathname)}`,
+                  ),
+              },
+            ]
+          : []),
         ...(po.status === "SENT"
           ? [
               {
                 label: "Cancel PO",
                 danger: true,
-                disabled: !access.can("dms.purchase_order.cancel"),
+                // A billed order stays: void its bill first (Accounts, 2026-12-15).
+                disabled: !access.can("dms.purchase_order.cancel") || Boolean(po.bill),
                 onSelect: () => setCancelling(po),
               },
             ]

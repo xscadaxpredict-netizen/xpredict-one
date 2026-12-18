@@ -14,7 +14,7 @@ import { useState, type ReactNode } from "react";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { TechnoCommercialDocument } from "../api/technoCommercial";
-import { formatDate } from "../../shared/format/date";
+import { formatDate } from "../../../../shared/format/date";
 import styles from "../screens/Sales.module.css";
 
 type Tab = "details";

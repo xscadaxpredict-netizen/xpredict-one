@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import datetime
 import uuid
-from datetime import date
 
 import pytest
 from django.apps import apps
@@ -61,14 +60,6 @@ from products.dms.sales.models import (
     QuotationItem,
     SalesOrder,
     SalesOrderItem,
-)
-from products.dms.site_services.models import (
-    Complaint,
-    ReportAttachment,
-    ServiceReport,
-    ServiceSchedule,
-    SiteServiceProfile,
-    WaterReport,
 )
 from shared.base_models import HomeMissingError, TerritoryScopedModel, people_scope, territory_scope
 from shared.exceptions import ConflictError
@@ -168,6 +159,13 @@ class TestEveryRecordTypeDeclaresItsHome:
             # Purchase (Nishanth, 2026-12-09): a vendor and a purchase order.
             "Vendor",
             "PurchaseOrder",
+            # Accounts (2026-12-15): a sales return, a credit note and a vendor's
+            # bill -- filed where the person works, an order's bill at its order's.
+            "SalesReturn",
+            "CreditNote",
+            "Bill",
+            "PaymentMade",
+            "Expense",
         }
 
 
@@ -321,22 +319,11 @@ class TestAChildTakesItsParentsHome:
 
         assert followup.territory_id == t.delhi_east.pk
 
-    def test_an_attachment_follows_whichever_parent_it_has(self, tenant_db):
-        result = found(tenant=True)
-        t = build_tree(result.organization)
-        with territory_scope(None), people_scope(None):
-            site = make_site(t.jaipur.pk)
-            water = WaterReport.objects.create(site=site, date_tested=date(2026, 11, 16))
-            attachment = ReportAttachment.objects.create(
-                water_report=water, file="reports/attachments/a.pdf"
-            )
-
-        assert attachment.territory_id == t.jaipur.pk
-
     def test_a_child_with_no_parent_refuses_to_save(self, tenant_db):
         found(tenant=True)
         with territory_scope(None), pytest.raises(HomeMissingError), people_scope(None):
-            ReportAttachment.objects.create(file="reports/attachments/a.pdf")
+            # (Was the old Site Services' attachment, removed 2026-12-16.)
+            Followup.objects.create(remarks="Orphan")
 
 
 def make_site(territory_id) -> ConfirmedSite:
@@ -439,13 +426,11 @@ class TestThroughTheApi:
         )
         with territory_scope(None), people_scope(None):
             quotation = Quotation.objects.get(enquiry=enquiry)
-        # Convert to sales order, then confirm it (2026-11-28).
+        # Convert to sales order: somebody who may confirm gets it Confirmed at
+        # once (no draft step, 2026-12-15), its site made with it.
         order = client.post(f"{url}/quotations/{quotation.pk}/convert/", {}, format="json")
         assert order.status_code == 201, order.content
-        confirmed = client.post(
-            f"{base}/sales/sales-orders/{order.json()['id']}/confirm/", {}, format="json"
-        )
-        assert confirmed.status_code == 200, confirmed.content
+        assert order.json()["status"] == "CONFIRMED"
 
         assert self.homes(Followup, enquiry=enquiry) == {t.delhi_east.pk}
         assert self.homes(Quotation, enquiry=enquiry) == {t.delhi_east.pk}
@@ -454,54 +439,6 @@ class TestThroughTheApi:
         assert self.homes(SalesOrder, enquiry=enquiry) == {t.delhi_east.pk}
         assert self.homes(SalesOrderItem, sales_order__enquiry=enquiry) == {t.delhi_east.pk}
         assert self.homes(Customer, enquiries=enquiry) == {t.delhi_east.pk}
-
-    def test_everything_hanging_off_a_site(self, tenant_db):
-        t, client, base = self.setup()
-        with territory_scope(None), people_scope(None):
-            site = make_site(t.delhi_east.pk)
-        site_id = str(site.pk)
-
-        made = {
-            "profile": client.patch(
-                f"{base}/site-services/sites/{site_id}/profile/", {"notes": "n"}, format="json"
-            ),
-            "schedule": client.post(
-                f"{base}/site-services/schedules/",
-                {"site_id": site_id, "scheduled_date": "2026-11-20"},
-                format="json",
-            ),
-            "service report": client.post(
-                f"{base}/site-services/service-reports/",
-                {"site_id": site_id, "service_date": "2026-11-16", "service_person_name": "T"},
-                format="json",
-            ),
-            "water report": client.post(
-                f"{base}/site-services/water-reports/",
-                {"site_id": site_id, "date_tested": "2026-11-16"},
-                format="json",
-            ),
-            # A complaint is a ticket, which a Manager does not raise: a
-            # regional Tech support person does.
-            "complaint": self.client_for(
-                person(self.organization, "ts@apex.test", [t.north], role="dms.tech_support")
-            ).post(
-                f"{base}/site-services/complaints/",
-                {"site_id": site_id, "description": "Leak"},
-                format="json",
-            ),
-            # ("timer calculation" went with Timer Calculation: `main`, merged 2026-11-26.)
-        }
-        failed = {name: r.status_code for name, r in made.items() if r.status_code >= 300}
-        assert not failed, failed
-
-        for model in (
-            SiteServiceProfile,
-            ServiceSchedule,
-            ServiceReport,
-            WaterReport,
-            Complaint,
-        ):
-            assert self.homes(model, site=site) == {t.delhi_east.pk}, model.__name__
 
     def test_an_item_is_filed_where_it_is_made(self, tenant_db):
         """

@@ -13,7 +13,7 @@ import { formDialogStyles as styles } from "@xpredict/ui";
 
 import type { Quotation, QuoteEnquiry } from "../api/types";
 import { useReviseQuotation } from "../hooks/useEnquiries";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 
 interface ReviseQuoteDialogProps {
   /** The quote to revise; null keeps the dialog closed. */

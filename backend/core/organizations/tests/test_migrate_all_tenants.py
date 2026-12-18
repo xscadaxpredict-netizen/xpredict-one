@@ -128,7 +128,7 @@ class TestNowThatTenantAppsHaveMigrations:
         for label in (
             "dms_purchase",
             "dms_sales",
-            "dms_site_services",
+            "sms_services",
             "dms_tech_support",
             "dms_tools",
         ):

@@ -12,9 +12,9 @@ import { UploadCloudIcon, FileTextIcon, XIcon } from "lucide-react";
 import { formDialogStyles as form } from "@xpredict/ui";
 
 import type { TechnoCommercialDocument } from "../api/technoCommercial";
-import { useSites } from "../../site-services/hooks/useSiteServices";
+import { useConfirmedSites } from "../hooks/useTechnoCommercial";
 import styles from "./TechnoCommercialDialog.module.css";
-import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
+import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
 
 interface TechnoCommercialDialogProps {
   open: boolean;
@@ -45,7 +45,7 @@ export function TechnoCommercialDialog({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // The org-scoped hook (the raw useQuery let the cache key forget the organisation).
-  const { data: sites = [] } = useSites();
+  const { data: sites = [] } = useConfirmedSites();
 
   // The document's owner (2026-12-09): the uploader unless changed here.
   const owner = useOwnerPick("sales", initialData?.owner, initialData?.territory_id);

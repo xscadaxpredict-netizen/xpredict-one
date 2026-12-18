@@ -38,8 +38,8 @@ import {
   downloadDocument,
 } from "../components/TechnoCommercialPanel";
 import { DocumentViewerDialog } from "../components/DocumentViewerDialog";
-import { formatDate } from "../../shared/format/date";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { formatDate } from "../../../../shared/format/date";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import styles from "./Sales.module.css";
 
 type Filter = "all" | "site" | "general";

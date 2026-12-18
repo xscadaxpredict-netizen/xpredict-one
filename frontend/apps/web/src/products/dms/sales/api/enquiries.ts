@@ -5,7 +5,6 @@
 // Removed local ApiError import as it is in request.ts
 
 import type {
-  AgentCommissionRecord,
   BankAccount,
   Customer,
   Enquiry,
@@ -17,7 +16,8 @@ import type {
   QuotationDependencies,
 } from "./types";
 
-import { request } from "../../shared/api/request";
+import { request } from "../../../../shared/api/request";
+import { isAccountsRoute, isSmsRoute } from "../../../../shared/appContext";
 
 
 // ---- API functions ---------------------------------------------------------
@@ -190,16 +190,31 @@ export async function updateEnquiry(
   });
 }
 
+/** Item presets and your company's details for a form: Accounts' own inside Accounts (2026-12-17). */
+const formHelpersBase = (orgSlug: string) =>
+  isAccountsRoute() ? `/api/v1/orgs/${orgSlug}/accounts` : `/api/v1/orgs/${orgSlug}/dms/sales`;
+
+/** The customer picker's search: each app's own customers list (2026-12-17). */
+const customersBase = (orgSlug: string) => {
+  if (isSmsRoute()) return `/api/v1/orgs/${orgSlug}/sms/customers`;
+  if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts/customers`;
+  return `/api/v1/orgs/${orgSlug}/dms/sales/customers`;
+};
+
+/** Bank accounts: each app's own views (2026-12-17) -- Accounts' or DMS's. */
+const banksBase = (orgSlug: string) =>
+  isAccountsRoute() ? `/api/v1/orgs/${orgSlug}/accounts/banks` : `/api/v1/orgs/${orgSlug}/dms/sales/banks`;
+
 export async function fetchBanks(
   orgSlug: string,
 ): Promise<BankAccount[]> {
-  return request<BankAccount[]>(`/api/v1/orgs/${orgSlug}/dms/sales/banks/`);
+  return request<BankAccount[]>(`${banksBase(orgSlug)}/`);
 }
 
 export async function fetchProductPresets(
   orgSlug: string,
 ): Promise<ProductPreset[]> {
-  return request<ProductPreset[]>(`/api/v1/orgs/${orgSlug}/dms/sales/products/`);
+  return request<ProductPreset[]>(`${formHelpersBase(orgSlug)}/products/`);
 }
 
 
@@ -209,7 +224,7 @@ export async function createBank(
   orgSlug: string,
   body: Partial<BankAccount>,
 ): Promise<BankAccount> {
-  return request<BankAccount>(`/api/v1/orgs/${orgSlug}/dms/sales/banks/`, {
+  return request<BankAccount>(`${banksBase(orgSlug)}/`, {
     method: "POST",
     body: JSON.stringify(body),
   });
@@ -220,7 +235,7 @@ export async function updateBank(
   bankId: string,
   body: Partial<BankAccount>,
 ): Promise<BankAccount> {
-  return request<BankAccount>(`/api/v1/orgs/${orgSlug}/dms/sales/banks/${bankId}/`, {
+  return request<BankAccount>(`${banksBase(orgSlug)}/${bankId}/`, {
     method: "PATCH",
     body: JSON.stringify(body),
   });
@@ -230,7 +245,7 @@ export async function deleteBank(
   orgSlug: string,
   bankId: string,
 ): Promise<void> {
-  return request<void>(`/api/v1/orgs/${orgSlug}/dms/sales/banks/${bankId}/`, {
+  return request<void>(`${banksBase(orgSlug)}/${bankId}/`, {
     method: "DELETE",
   });
 }
@@ -283,39 +298,12 @@ export interface DealerProfile {
 }
 
 export async function fetchDealerProfile(orgSlug: string): Promise<DealerProfile> {
-  return request<DealerProfile>(`/api/v1/orgs/${orgSlug}/dms/sales/dealer-profile/`);
-}
-
-export async function fetchCommissions(orgSlug: string): Promise<AgentCommissionRecord[]> {
-  return request<AgentCommissionRecord[]>(`/api/v1/orgs/${orgSlug}/dms/sales/commissions/`);
-}
-
-export async function recordCommissionPayment(
-  orgSlug: string,
-  payload:
-    | FormData
-    | {
-        type: "COMMISSION" | "LEAD_FEE";
-        reference_id: string;
-        payment_ref: string;
-        amount?: number;
-        paid_at?: string;
-        notes?: string;
-      }
-): Promise<{ status: string; payment_ref: string; paid_amount?: number; balance_amount?: number }> {
-  const isFormData = payload instanceof FormData;
-  return request<{ status: string; payment_ref: string; paid_amount?: number; balance_amount?: number }>(
-    `/api/v1/orgs/${orgSlug}/dms/sales/commissions/record-payment/`,
-    {
-      method: "POST",
-      body: isFormData ? payload : JSON.stringify(payload),
-    }
-  );
+  return request<DealerProfile>(`${formHelpersBase(orgSlug)}/dealer-profile/`);
 }
 
 export async function fetchCustomers(orgSlug: string, search?: string): Promise<Customer[]> {
   const url = search
-    ? `/api/v1/orgs/${orgSlug}/dms/sales/customers/?search=${encodeURIComponent(search)}`
-    : `/api/v1/orgs/${orgSlug}/dms/sales/customers/`;
+    ? `${customersBase(orgSlug)}/?search=${encodeURIComponent(search)}`
+    : `${customersBase(orgSlug)}/`;
   return request<Customer[]>(url);
 }

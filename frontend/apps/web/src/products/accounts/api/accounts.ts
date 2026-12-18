@@ -1,10 +1,26 @@
-import { request } from "../../dms/shared/api/request";
+import { request } from "../../../shared/api/request";
 import type {
+  AccountsDashboard,
   AgentCommissionRecord,
+  CustomerStatement,
+  DashboardFilters,
+  Bill,
+  BillChoices,
+  BillWritePayload,
+  ApplyCreditInvoicePayload,
   BankAccount,
+  CreditNote,
+  CreditNoteWritePayload,
+  Expense,
+  ExpenseWritePayload,
   Invoice,
+  PaymentMade,
+  PaymentMadeWritePayload,
   PaymentReceived,
+  RefundCreditNotePayload,
   SalesOrder,
+  SalesReturn,
+  SalesReturnWritePayload,
 } from "./types";
 
 export function fetchAccountsSalesOrders(orgSlug: string): Promise<SalesOrder[]> {
@@ -24,5 +40,268 @@ export function fetchAccountsCommissions(orgSlug: string): Promise<AgentCommissi
 }
 
 export function fetchAccountsBankAccounts(orgSlug: string): Promise<BankAccount[]> {
-  return request<BankAccount[]>(`/api/v1/orgs/${orgSlug}/accounts/bank-accounts/`);
+  return request<BankAccount[]>(`/api/v1/orgs/${orgSlug}/accounts/banks/`);
+}
+
+// ---- Sales Returns ----------------------------------------------------------
+
+export function fetchSalesReturns(orgSlug: string): Promise<SalesReturn[]> {
+  return request<SalesReturn[]>(`/api/v1/orgs/${orgSlug}/accounts/sales-returns/`);
+}
+
+export function createSalesReturn(
+  orgSlug: string,
+  payload: SalesReturnWritePayload,
+): Promise<SalesReturn> {
+  return request<SalesReturn>(`/api/v1/orgs/${orgSlug}/accounts/sales-returns/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateSalesReturn(
+  orgSlug: string,
+  returnId: string,
+  payload: Partial<SalesReturnWritePayload>,
+): Promise<SalesReturn> {
+  return request<SalesReturn>(`/api/v1/orgs/${orgSlug}/accounts/sales-returns/${returnId}/`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function receiveSalesReturn(orgSlug: string, returnId: string): Promise<SalesReturn> {
+  return request<SalesReturn>(
+    `/api/v1/orgs/${orgSlug}/accounts/sales-returns/${returnId}/receive/`,
+    { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+export function cancelSalesReturn(orgSlug: string, returnId: string): Promise<SalesReturn> {
+  return request<SalesReturn>(
+    `/api/v1/orgs/${orgSlug}/accounts/sales-returns/${returnId}/cancel/`,
+    { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+export function deleteSalesReturn(orgSlug: string, returnId: string): Promise<void> {
+  return request<void>(`/api/v1/orgs/${orgSlug}/accounts/sales-returns/${returnId}/`, {
+    method: "DELETE",
+  });
+}
+
+// ---- Credit Notes -----------------------------------------------------------
+
+export function fetchCreditNotes(orgSlug: string): Promise<CreditNote[]> {
+  return request<CreditNote[]>(`/api/v1/orgs/${orgSlug}/accounts/credit-notes/`);
+}
+
+export function createCreditNote(
+  orgSlug: string,
+  payload: CreditNoteWritePayload,
+): Promise<CreditNote> {
+  return request<CreditNote>(`/api/v1/orgs/${orgSlug}/accounts/credit-notes/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function applyCreditToInvoice(
+  orgSlug: string,
+  creditNoteId: string,
+  payload: ApplyCreditInvoicePayload,
+): Promise<CreditNote> {
+  return request<CreditNote>(
+    `/api/v1/orgs/${orgSlug}/accounts/credit-notes/${creditNoteId}/apply-invoice/`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function refundCreditNote(
+  orgSlug: string,
+  creditNoteId: string,
+  payload: RefundCreditNotePayload,
+): Promise<CreditNote> {
+  return request<CreditNote>(
+    `/api/v1/orgs/${orgSlug}/accounts/credit-notes/${creditNoteId}/refund/`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export function voidCreditNote(
+  orgSlug: string,
+  creditNoteId: string,
+  reason = "",
+): Promise<CreditNote> {
+  return request<CreditNote>(
+    `/api/v1/orgs/${orgSlug}/accounts/credit-notes/${creditNoteId}/void/`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}
+
+// ---- Bills ------------------------------------------------------------------
+
+export function fetchBills(orgSlug: string): Promise<Bill[]> {
+  return request<Bill[]>(`/api/v1/orgs/${orgSlug}/accounts/bills/`);
+}
+
+/** New Bill's start: `poId` for an order's bill; `vendorId` for a picked vendor's details. */
+export function fetchBillChoices(
+  orgSlug: string,
+  poId: string,
+  vendorId: string,
+): Promise<BillChoices> {
+  const qs = poId
+    ? `?purchase_order=${encodeURIComponent(poId)}`
+    : vendorId
+      ? `?vendor=${encodeURIComponent(vendorId)}`
+      : "";
+  return request<BillChoices>(`/api/v1/orgs/${orgSlug}/accounts/bills/choices/${qs}`);
+}
+
+/** View & Confirm: the bill as Create would save it -- nothing is saved. */
+export function previewBill(orgSlug: string, payload: BillWritePayload): Promise<Bill> {
+  return request<Bill>(`/api/v1/orgs/${orgSlug}/accounts/bills/preview/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createBill(orgSlug: string, payload: BillWritePayload): Promise<Bill> {
+  return request<Bill>(`/api/v1/orgs/${orgSlug}/accounts/bills/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function voidBill(orgSlug: string, billId: string, reason: string): Promise<Bill> {
+  return request<Bill>(`/api/v1/orgs/${orgSlug}/accounts/bills/${billId}/void/`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+// ---- Payments Made ----------------------------------------------------------
+
+export function fetchPaymentsMade(orgSlug: string): Promise<PaymentMade[]> {
+  return request<PaymentMade[]>(`/api/v1/orgs/${orgSlug}/accounts/payments-made/`);
+}
+
+/** The bills a payment can settle: a vendor's open ones, or `billId`'s vendor's. */
+export function fetchOpenBills(orgSlug: string, vendorId: string, billId: string): Promise<Bill[]> {
+  const qs = billId
+    ? `?bill=${encodeURIComponent(billId)}`
+    : `?vendor=${encodeURIComponent(vendorId)}`;
+  return request<Bill[]>(`/api/v1/orgs/${orgSlug}/accounts/payments-made/open-bills/${qs}`);
+}
+
+/**
+ * A body as JSON, or -- when proof files go with it -- as a form, list fields
+ * as JSON text (the backend reads either).
+ */
+function withProofs(payload: object & { attachments?: File[] }): BodyInit {
+  const { attachments, ...rest } = payload;
+  if (!attachments || attachments.length === 0) return JSON.stringify(rest);
+  const form = new FormData();
+  for (const [key, value] of Object.entries(rest)) {
+    if (value === undefined || value === null) continue;
+    form.append(
+      key,
+      typeof value === "string" ? value : JSON.stringify(value),
+    );
+  }
+  for (const file of attachments) form.append("attachments", file);
+  return form;
+}
+
+function proofForm(files: File[]): FormData {
+  const form = new FormData();
+  for (const file of files) form.append("attachments", file);
+  return form;
+}
+
+export function recordPaymentMade(
+  orgSlug: string,
+  payload: PaymentMadeWritePayload,
+): Promise<PaymentMade> {
+  return request<PaymentMade>(`/api/v1/orgs/${orgSlug}/accounts/payments-made/`, {
+    method: "POST",
+    body: withProofs(payload),
+  });
+}
+
+export function addPaymentMadeProof(
+  orgSlug: string,
+  paymentId: string,
+  files: File[],
+): Promise<PaymentMade> {
+  return request<PaymentMade>(
+    `/api/v1/orgs/${orgSlug}/accounts/payments-made/${paymentId}/proofs/`,
+    { method: "POST", body: proofForm(files) },
+  );
+}
+
+export function addExpenseProof(orgSlug: string, expenseId: string, files: File[]): Promise<Expense> {
+  return request<Expense>(`/api/v1/orgs/${orgSlug}/accounts/expenses/${expenseId}/proofs/`, {
+    method: "POST",
+    body: proofForm(files),
+  });
+}
+
+export function voidPaymentMade(
+  orgSlug: string,
+  paymentId: string,
+  reason: string,
+): Promise<PaymentMade> {
+  return request<PaymentMade>(
+    `/api/v1/orgs/${orgSlug}/accounts/payments-made/${paymentId}/void/`,
+    { method: "POST", body: JSON.stringify({ reason }) },
+  );
+}
+
+// ---- Expenses ---------------------------------------------------------------
+
+export function fetchExpenses(orgSlug: string): Promise<Expense[]> {
+  return request<Expense[]>(`/api/v1/orgs/${orgSlug}/accounts/expenses/`);
+}
+
+export function recordExpense(orgSlug: string, payload: ExpenseWritePayload): Promise<Expense> {
+  return request<Expense>(`/api/v1/orgs/${orgSlug}/accounts/expenses/`, {
+    method: "POST",
+    body: withProofs(payload),
+  });
+}
+
+export function voidExpense(orgSlug: string, expenseId: string, reason: string): Promise<Expense> {
+  return request<Expense>(`/api/v1/orgs/${orgSlug}/accounts/expenses/${expenseId}/void/`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}
+
+function dashboardQuery(filters: Record<string, string | undefined>): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) {
+    if (value) params.set(key, value);
+  }
+  const text = params.toString();
+  return text ? `?${text}` : "";
+}
+
+export function fetchAccountsDashboard(
+  orgSlug: string,
+  filters: DashboardFilters,
+): Promise<AccountsDashboard> {
+  return request<AccountsDashboard>(
+    `/api/v1/orgs/${orgSlug}/accounts/dashboard/${dashboardQuery({ ...filters })}`,
+  );
+}
+
+export function fetchCustomerStatement(
+  orgSlug: string,
+  filters: { customer: string; date_from?: string; date_to?: string },
+): Promise<CustomerStatement> {
+  return request<CustomerStatement>(
+    `/api/v1/orgs/${orgSlug}/accounts/customer-statement/${dashboardQuery(filters)}`,
+  );
 }

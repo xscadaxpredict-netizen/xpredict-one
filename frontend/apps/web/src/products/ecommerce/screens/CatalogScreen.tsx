@@ -7,7 +7,7 @@ import { accessFor } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import type { Item } from "../../dms/items/api/items";
-import { apiErrorMessage } from "../../dms/shared/api/errorMessage";
+import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import { ItemFormDialog } from "../components/ItemFormDialog";
 import { OrderCartCard, type CartEntry } from "../components/OrderCartCard";
 import { ProductCard } from "../components/ProductCard";

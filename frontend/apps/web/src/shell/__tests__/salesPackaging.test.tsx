@@ -7,9 +7,10 @@ import type * as packagesApi from "../../products/dms/sales/api/packages";
 import { voidPackage } from "../../products/dms/sales/api/packages";
 import type { PackageRecord } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
+import InventoryRoutes from "../../products/inventory/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { me, ownerWithApps } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -75,8 +76,8 @@ vi.mock("../../products/dms/sales/api/packages", async (importOriginal) => ({
   voidPackage: vi.fn(() => Promise.resolve(PACKAGES[1])),
 }));
 
-const BASE = "/acme-motors/dms/sales/packages";
-const screens = [{ path: "dms/*", element: <DmsRoutes /> }];
+const BASE = "/acme-motors/inventory/logistics/packages";
+const screens = [{ path: "dms/*", element: <DmsRoutes /> }, { path: "inventory/*", element: <InventoryRoutes /> }];
 
 describe("Sales -> Packaging", () => {
   beforeEach(() => {
@@ -88,7 +89,7 @@ describe("Sales -> Packaging", () => {
       this.dispatchEvent(new Event("close"));
     };
     vi.clearAllMocks();
-    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerMembership()] }));
+    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerWithApps("inventory")] }));
     useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
   });
 

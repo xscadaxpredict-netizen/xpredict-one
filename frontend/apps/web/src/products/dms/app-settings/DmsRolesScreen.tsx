@@ -23,7 +23,7 @@ import {
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { useAccess } from "../../../shell/access";
+import { useSettingsAccess } from "./settingsAccess";
 import { useShellContext } from "../../../shell/context";
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import { DmsRoleActions, DmsRolePanel } from "./DmsRolePanel";
@@ -45,11 +45,11 @@ const FILTER_WORD: Record<RoleFilter, string> = {
 };
 
 export function DmsRolesScreen() {
-  const access = useAccess();
-  const { membership } = useShellContext();
+  const access = useSettingsAccess();
+  const { membership, app } = useShellContext();
   const navigate = useNavigate();
   const { roleCode } = useParams<{ roleCode: string }>();
-  const basePath = `/${membership.org_slug}/dms/settings/roles`;
+  const basePath = `/${membership.org_slug}/${app?.key ?? "dms"}/settings/roles`;
   const { data: roles, isPending, isError, error, refetch } = useDmsRoles();
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<RoleFilter>("all");

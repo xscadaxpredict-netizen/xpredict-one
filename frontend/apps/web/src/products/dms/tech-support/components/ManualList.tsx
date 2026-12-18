@@ -40,9 +40,9 @@ export function ManualList({ manuals, onEdit, onDelete }: Props) {
             <RowMenu
               label={`More actions for ${manual.title}`}
               items={[
-                { label: "Edit", onSelect: () => onEdit?.(manual) },
+                { label: "Edit", disabled: !onEdit, onSelect: () => onEdit?.(manual) },
                 { label: "Download", disabled: !manual.file, onSelect: () => handleDownload(manual) },
-                { label: "Delete", danger: true, onSelect: () => onDelete?.(manual.id) },
+                { label: "Delete", danger: true, disabled: !onDelete, onSelect: () => onDelete?.(manual.id) },
               ]}
             />
           </div>

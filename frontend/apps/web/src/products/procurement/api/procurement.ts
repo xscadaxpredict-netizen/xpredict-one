@@ -1,4 +1,4 @@
-import { request } from "../../dms/shared/api/request";
+import { request } from "../../../shared/api/request";
 import type { PurchaseOrder, Vendor } from "./types";
 
 export function fetchProcurementOrders(orgSlug: string): Promise<PurchaseOrder[]> {

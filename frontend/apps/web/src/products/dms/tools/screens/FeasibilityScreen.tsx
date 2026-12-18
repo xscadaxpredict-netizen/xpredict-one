@@ -21,8 +21,8 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@xpredict/ui";
 import { useTools } from "../api/tools";
-import { useAssets } from "../../services/assets/hooks/useAssets";
-import { SearchPicker } from "../../sales/components/SearchPicker";
+import { useAssets } from "../../../sms/services/assets/hooks/useAssets";
+import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { formatAddress } from "../../sales/components/salesWords";
 import { FeasibilityReportsTable } from "../components/FeasibilityReportsTable";
 import type { FeasibilityReport, CalculatedSpecs, AttachmentCategory } from "../api/types";

@@ -24,7 +24,7 @@ import { useBanks, useDeleteBank } from "../sales/hooks/useEnquiries";
 import type { BankAccount } from "../sales/api/types";
 import { useDmsPermissions } from "../shared/hooks/useDmsPermissions";
 import { BankAccountModal } from "./BankAccountModal";
-import { PlusIcon } from "./icons";
+import { PlusIcon } from "../../../shared/components/icons";
 import styles from "./Masters.module.css";
 
 type Filter = "all" | "org" | "dealer";

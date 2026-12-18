@@ -1,4 +1,4 @@
-import { request } from "../../shared/api/request";
+import { request } from "../../../../shared/api/request";
 
 export interface TechnoCommercialDocument {
   owner?: { id: string; name: string } | null;
@@ -76,4 +76,17 @@ export async function deleteTechnoCommercialDocument(
       method: "DELETE",
     },
   );
+}
+
+/** A confirmed site, as a techno-commercial document picks one (2026-12-16). */
+export interface ConfirmedSiteChoice {
+  id: string;
+  site_name: string;
+  customer_name: string;
+  oc_number: string;
+  quotes: { id: string; quote_no: string }[];
+}
+
+export function fetchConfirmedSites(orgSlug: string): Promise<ConfirmedSiteChoice[]> {
+  return request<ConfirmedSiteChoice[]>(`/api/v1/orgs/${orgSlug}/dms/sales/confirmed-sites/`);
 }

@@ -23,7 +23,7 @@ import {
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { useAccess } from "../../../shell/access";
+import { useSettingsAccess } from "./settingsAccess";
 import { useShellContext } from "../../../shell/context";
 import { roleInitials, type DmsRole } from "./roles";
 import { useDeleteDmsRole, useDmsRoleBuilder } from "./useDmsRoles";
@@ -31,11 +31,11 @@ import { useDmsUsers } from "./useDmsUsers";
 
 /** A custom role's ⋮, on its row or in its panel: Edit Role, Delete Role. */
 export function DmsRoleActions({ role }: { role: DmsRole }) {
-  const access = useAccess();
-  const { membership } = useShellContext();
+  const access = useSettingsAccess();
+  const { membership, app } = useShellContext();
   const navigate = useNavigate();
   const location = useLocation();
-  const rolesPath = `/${membership.org_slug}/dms/settings/roles`;
+  const rolesPath = `/${membership.org_slug}/${app?.key ?? "dms"}/settings/roles`;
   const remove = useDeleteDmsRole();
   const [confirming, setConfirming] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);

@@ -16,7 +16,7 @@
 import { useState } from "react";
 import { asProblem } from "@xpredict/api-client";
 
-import { useAccess } from "../../../shell/access";
+import { useSettingsAccess } from "./settingsAccess";
 import { RowMenu } from "@xpredict/ui";
 import type { AppUser } from "./api";
 import { EditDmsUserDialog } from "./EditDmsUserDialog";
@@ -39,7 +39,7 @@ export function displayName(user: Pick<AppUser, "first_name" | "last_name" | "em
 export function DmsUserActions({ user, onRemoved, onStatusError }: DmsUserActionsProps) {
   const [opened, setOpened] = useState<"edit" | "remove" | null>(null);
   const { mutate: setStatus, isPending } = useSetDmsUserStatus();
-  const access = useAccess();
+  const access = useSettingsAccess();
   const canEdit = access.can("dms.user.update");
   const canSwitch = access.can("dms.user.deactivate");
   const canDelete = access.can("dms.user.delete");

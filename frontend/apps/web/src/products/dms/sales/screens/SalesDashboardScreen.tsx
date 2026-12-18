@@ -15,7 +15,7 @@ import {
 import { useEnquiries } from "../hooks/useEnquiries";
 import { useShellContext } from "../../../../shell/context";
 import styles from "./SalesDashboardScreen.module.css";
-import { formatDate } from "../../shared/format/date";
+import { formatDate } from "../../../../shared/format/date";
 
 export function SalesDashboardScreen() {
   // Links are absolute, not relative: this panel is also rendered inside the

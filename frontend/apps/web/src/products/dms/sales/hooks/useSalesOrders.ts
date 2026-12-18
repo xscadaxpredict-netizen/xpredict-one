@@ -19,7 +19,7 @@ import {
 } from "../api/salesOrders";
 import type { NewSalesOrder, SalesOrderUpdate } from "../api/types";
 
-const AFTER_A_WRITE = [salesKeys.salesOrders(), salesKeys.enquiries(), ["site-services"]] as const;
+const AFTER_A_WRITE = [salesKeys.salesOrders(), salesKeys.enquiries(), salesKeys.confirmedSites()] as const;
 
 /** `enabled: false` when the person may not see sales orders (a company's tabs). */
 export function useSalesOrders({ enabled = true }: { enabled?: boolean } = {}) {

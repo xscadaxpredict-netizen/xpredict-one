@@ -3,13 +3,14 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
-import type * as paymentsApi from "../../products/dms/sales/api/payments";
-import { voidPayment } from "../../products/dms/sales/api/payments";
+import type * as paymentsApi from "../../products/accounts/api/payments";
+import { voidPayment } from "../../products/accounts/api/payments";
 import type { PaymentReceived } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
+import AccountsRoutes from "../../products/accounts/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { me, ownerWithApps } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -71,7 +72,7 @@ const PAYMENTS: PaymentReceived[] = [
   }),
 ];
 
-vi.mock("../../products/dms/sales/api/payments", async (importOriginal) => ({
+vi.mock("../../products/accounts/api/payments", async (importOriginal) => ({
   ...(await importOriginal<typeof paymentsApi>()),
   fetchPayments: vi.fn(() => Promise.resolve(PAYMENTS)),
   fetchPayment: vi.fn(() => Promise.resolve(PAYMENTS[0])),
@@ -80,8 +81,8 @@ vi.mock("../../products/dms/sales/api/payments", async (importOriginal) => ({
   voidPayment: vi.fn(() => Promise.resolve(PAYMENTS[1])),
 }));
 
-const BASE = "/acme-motors/dms/sales/payments";
-const screens = [{ path: "dms/*", element: <DmsRoutes /> }];
+const BASE = "/acme-motors/accounts/sales/payments";
+const screens = [{ path: "dms/*", element: <DmsRoutes /> }, { path: "accounts/*", element: <AccountsRoutes /> }];
 
 describe("Sales -> Payments Received", () => {
   beforeEach(() => {
@@ -93,7 +94,7 @@ describe("Sales -> Payments Received", () => {
       this.dispatchEvent(new Event("close"));
     };
     vi.clearAllMocks();
-    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerMembership()] }));
+    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerWithApps("accounts")] }));
     useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
   });
 
@@ -132,5 +133,22 @@ describe("Sales -> Payments Received", () => {
     await waitFor(() => {
       expect(voidPayment).toHaveBeenCalledWith("acme-motors", "p1", "Wrong UTR");
     });
+  });
+
+  it("shows History as a passbook: received, applied to each invoice, what is left", async () => {
+    renderRoute({ path: `${BASE}/p1`, children: screens });
+    fireEvent.click(await screen.findByRole("tab", { name: "History" }));
+    const summary = await screen.findByLabelText("PAY/DLM/2627/0001 summary");
+    expect(summary).toHaveTextContent("Received₹1,180.00");
+    expect(summary).toHaveTextContent("Unapplied₹0.00");
+    const items = within(
+      screen.getByRole("list", { name: "PAY/DLM/2627/0001 history" }),
+    ).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Payment received from Acme Foods");
+    expect(items[0]).toHaveTextContent("Ref UTR123456");
+    expect(items[0]).toHaveTextContent("+ ₹1,180.00");
+    expect(items[1]).toHaveTextContent("Applied to IN/DLM/2627/0001");
+    expect(items[1]).toHaveTextContent("now Paid");
+    expect(items[1]).toHaveTextContent("Balance ₹0.00");
   });
 });

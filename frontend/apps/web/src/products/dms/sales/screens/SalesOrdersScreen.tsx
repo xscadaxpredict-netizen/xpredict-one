@@ -10,6 +10,7 @@
  * is viewed and printed as a document. Paid comes with Payments Received.
  */
 
+import { dmsAccess, isAccountsRoute } from "../../../../shared/appContext";
 import { useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
@@ -22,8 +23,12 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
+import {
+  PeriodFilter,
+  companyOptions,
+  usePeriodFilter,
+} from "../../../../shared/components/PeriodFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { useDeleteSalesOrder, useSalesOrders } from "../hooks/useSalesOrders";
 import { SalesOrderPanel } from "../components/SalesOrderPanel";
@@ -31,7 +36,7 @@ import { SalesOrderDocument } from "../components/SalesOrderDocument";
 import { ConfirmOrderDialog, VoidOrderDialog } from "../components/OrderActionDialogs";
 import { ORDER_STATUS_LABEL, QUOTE_TYPE_LABEL, longDate, money } from "../components/salesWords";
 import type { SalesOrder, SalesOrderStatus, QuoteType } from "../api/types";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import styles from "./Sales.module.css";
 
 type Filter = "all" | SalesOrderStatus | QuoteType;
@@ -72,7 +77,7 @@ export function SalesOrdersScreen({
   invoicesPath?: string;
 } = {}) {
   const { membership } = useShellContext();
-  const access = accessFor(membership, "dms");
+  const access = dmsAccess(membership);
   const canCreate = access.can("dms.order.create");
   const { data: orders, isPending, isError, error, refetch } = useSalesOrders();
   const query = usePageSearch((state) => state.query);
@@ -88,7 +93,11 @@ export function SalesOrdersScreen({
   const basePath = customBasePath ?? `/${membership.org_slug}/dms/sales/orders`;
 
   const deleteOrder = useDeleteSalesOrder();
-  const invoicesPath = customInvoicesPath ?? `/${membership.org_slug}/dms/sales/invoices`;
+  const invoicesPath = customInvoicesPath ?? `/${membership.org_slug}/accounts/sales/invoices`;
+  // INVOICING AND PACKING ARE NOT DMS'S (the owner, 2026-12-17): Open / Create
+  // invoice and Convert to package are offered only where this screen runs in
+  // Accounts. In DMS a sales order is made, edited, confirmed and voided.
+  const billing = isAccountsRoute(pathname);
   const [viewing, setViewing] = useState<SalesOrder | null>(null);
   const [confirming, setConfirming] = useState<SalesOrder | null>(null);
   const [voiding, setVoiding] = useState<SalesOrder | null>(null);
@@ -96,9 +105,13 @@ export function SalesOrdersScreen({
     null,
   );
 
+  const period = usePeriodFilter();
+  const companies = companyOptions(orders, (o) => ({ id: o.company_id, name: o.customer_name }));
   const shown = orders?.filter(
     (order) =>
-      (filter === "all" || order.status === filter || order.type === filter) && matches(order, query),
+      (filter === "all" || order.status === filter || order.type === filter) &&
+      matches(order, query) &&
+      period.matches(order.order_date, order.company_id, order.customer_name),
   );
   const selected = orderId ? orders?.find((order) => order.id === orderId) : undefined;
 
@@ -123,7 +136,8 @@ export function SalesOrdersScreen({
       label={`More actions for ${order.order_no}`}
       items={[
         { label: "View document", onSelect: () => setViewing(order) },
-        ...(order.packing_status &&
+        ...(billing &&
+        order.packing_status &&
         order.packing_status !== "NOT_APPLICABLE" &&
         order.packing_status !== "PACKED"
           ? [
@@ -132,12 +146,13 @@ export function SalesOrdersScreen({
                 disabled: !access.can("dms.order.confirm"),
                 onSelect: () =>
                   void navigate(
-                    `/${membership.org_slug}/dms/sales/packages/new?order=${order.id}&back=${encodeURIComponent(pathname)}`,
+                    `/${membership.org_slug}/inventory/logistics/packages/new?order=${order.id}&back=${encodeURIComponent(pathname)}`,
                   ),
               },
             ]
           : []),
-        ...(order.status === "DRAFT"
+        // Edit until invoiced (the owner, 2026-12-15).
+        ...(order.status === "DRAFT" || order.status === "CONFIRMED"
           ? [
               {
                 label: "Edit",
@@ -145,6 +160,10 @@ export function SalesOrdersScreen({
                 onSelect: () =>
                   void navigate(`${basePath}/${order.id}/edit?back=${encodeURIComponent(pathname)}`),
               },
+            ]
+          : []),
+        ...(order.status === "DRAFT"
+          ? [
               {
                 label: "Confirm",
                 disabled: !access.can("dms.order.confirm"),
@@ -158,7 +177,9 @@ export function SalesOrdersScreen({
               },
             ]
           : []),
-        ...(order.invoice
+        ...(!billing
+          ? []
+          : order.invoice
           ? [
               {
                 label: "Open invoice",
@@ -201,6 +222,12 @@ export function SalesOrdersScreen({
 
       <div className={listStyles.toolbar}>
         <ListFilter id="orders-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        <PeriodFilter
+          id="orders-period"
+          state={period.state}
+          onChange={period.setState}
+          companies={companies}
+        />
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 sales order" : `${String(shown.length)} sales orders`}

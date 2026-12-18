@@ -1,4 +1,4 @@
-import { request } from "../../dms/shared/api/request";
+import { request } from "../../../shared/api/request";
 import type { Item, PackageRecord } from "./types";
 
 export function fetchInventoryItems(orgSlug: string): Promise<Item[]> {

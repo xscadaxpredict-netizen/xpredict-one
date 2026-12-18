@@ -1352,6 +1352,18 @@ PAYABLE_INVOICE_STATUSES = (
 )
 
 
+class InvoiceReturnStatus(models.TextChoices):
+    """
+    A TAG BESIDE THE PAYMENT STATUS, never instead of it (the owner, 2026-12-15):
+    how much of the invoice's goods came back on RECEIVED sales returns. Set by
+    Accounts (`set_invoice_return_status`), which owns sales returns.
+    """
+
+    NONE = "NONE", "Not returned"
+    PARTIALLY_RETURNED = "PARTIALLY_RETURNED", "Partially returned"
+    RETURNED = "RETURNED", "Returned"
+
+
 class TaxMode(models.TextChoices):
     """Same state as the seller: CGST + SGST, half each. Another state: IGST."""
 
@@ -1445,6 +1457,11 @@ class Invoice(TerritoryScopedModel):
     total = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     amount_paid = models.DecimalField(max_digits=14, decimal_places=2, default=0)
     balance_due = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    # Of `amount_paid`, how much was settled by credit notes rather than money.
+    credits_applied = models.DecimalField(max_digits=14, decimal_places=2, default=0)
+    return_status = models.CharField(
+        max_length=20, choices=InvoiceReturnStatus.choices, default=InvoiceReturnStatus.NONE
+    )
 
     # Printed so the customer knows where to pay.
     bank_account = models.ForeignKey(
@@ -1464,14 +1481,13 @@ class Invoice(TerritoryScopedModel):
         ]
         constraints = [
             models.UniqueConstraint(fields=["invoice_no"], name="uq_invoice_no"),
-            # An order's invoice belongs to that order's enquiry; a standalone
-            # one has neither.
+            # An enquiry only with its order. An order may have NO enquiry (a
+            # direct order, or one from a quote without one, 2026-12-02) -- the
+            # old "both or neither" made those orders impossible to invoice
+            # (found 2026-12-15).
             models.CheckConstraint(
-                condition=(
-                    models.Q(sales_order__isnull=True, enquiry__isnull=True)
-                    | models.Q(sales_order__isnull=False, enquiry__isnull=False)
-                ),
-                name="invoice_order_and_enquiry_together",
+                condition=models.Q(enquiry__isnull=True) | models.Q(sales_order__isnull=False),
+                name="invoice_enquiry_needs_order",
             ),
         ]
 

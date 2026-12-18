@@ -1,4 +1,3 @@
-import json
 from typing import ClassVar
 
 from rest_framework import status
@@ -9,6 +8,7 @@ from rest_framework.response import Response
 
 from core.api import TenantAPIView
 from core.organizations.models import Territory
+from core.organizations.selectors import permissions_for
 from core.permissions.models import AppCode
 from products.dms.owners import owner_choices, owner_input, territory_of, with_checked_owner
 from shared.exceptions import ConflictError
@@ -17,8 +17,6 @@ from .. import selectors, services
 from ..models import (
     Customer,
     Enquiry,
-    Invoice,
-    PaymentReceived,
     Quotation,
     QuotationStatus,
     SalesOrder,
@@ -36,20 +34,15 @@ from .serializers import (
     EnquiryReadSerializer,
     EnquiryUpdateSerializer,
     FollowupCreateSerializer,
-    InvoiceChoicesSerializer,
-    InvoiceReadSerializer,
     ItemReadSerializer,
     ItemStatusSerializer,
     ItemWriteSerializer,
     PackableOrderSerializer,
     PackageReadSerializer,
-    PaymentAttachmentReadSerializer,
-    PaymentReceivedReadSerializer,
     ProductPresetReadSerializer,
     QuotationCreateSerializer,
     QuotationReadSerializer,
     ReasonSerializer,
-    RecordPaymentSerializer,
     ReviseSerializer,
     SalesOrderConfirmSerializer,
     SalesOrderCreateSerializer,
@@ -503,12 +496,24 @@ class QuotationConvertView(TenantAPIView):
         _quote_in_reach(pk, quote_id)
         # A quote with no enquiry makes an order with none (2026-12-02, step B).
         order = services.create_sales_order(
-            enquiry_id=pk, quote_id=quote_id, actor_user_id=request.user.id
+            enquiry_id=pk,
+            quote_id=quote_id,
+            actor_user_id=request.user.id,
+            confirm=_may_confirm(self),
         )
         return Response(
             SalesOrderReadSerializer(selectors.get_sales_order(order_id=order.id)).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+def _may_confirm(view) -> bool:
+    """
+    NO DRAFT STEP (the owner, 2026-12-15): an order made by somebody who may
+    confirm one is confirmed as it is made; a sales representative's (create
+    only) waits as a draft for a manager's Confirm.
+    """
+    return "dms.order.confirm" in permissions_for(view.membership)
 
 
 def _get_order_or_404(order_id: str):
@@ -544,6 +549,7 @@ class SalesOrderListView(TenantAPIView):
             contact_id=data.pop("contact_id"),
             order_type=data.pop("type"),
             actor_user_id=request.user.id,
+            confirm=_may_confirm(self),
             **data,
         )
         return Response(
@@ -624,96 +630,6 @@ class SalesOrderVoidView(TenantAPIView):
 # ---------------------------------------------------------------------------
 # Invoices (2026-11-30): review (preview, nothing saved) -> Create -> Void
 # ---------------------------------------------------------------------------
-
-
-def _get_invoice_or_404(invoice_id: str):
-    # Out of reach (its enquiry's walls, or its company's) is "not found".
-    invoice = selectors.get_invoice(invoice_id=invoice_id)
-    if not invoice:
-        raise NotFound("Invoice not found or access denied.")
-    return invoice
-
-
-def _invoice_data(invoice_id) -> dict:
-    return InvoiceReadSerializer(selectors.get_invoice(invoice_id=invoice_id)).data
-
-
-def _invoice_choices(view: TenantAPIView, data: dict) -> dict:
-    """
-    The page's choices plus WHERE THE INVOICE IS FILED: an order's at its
-    enquiry's territory (the service takes it from there, once the order is
-    found in reach); a standalone one where this person files records.
-    """
-    if data.get("order_id"):
-        _get_order_or_404(data["order_id"])
-        return data
-    return {**data, "territory_id": view.home_for(Invoice)}
-
-
-class InvoiceListView(TenantAPIView):
-    """Sales -> Invoices; POST is Create invoice (from an order, or standalone)."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.invoice.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.invoice.create"]}
-
-    def get(self, request: Request, org_slug: str) -> Response:
-        return Response(InvoiceReadSerializer(selectors.list_invoices(), many=True).data)
-
-    def post(self, request: Request, org_slug: str) -> Response:
-        payload = InvoiceChoicesSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        invoice = services.create_invoice(
-            actor_user_id=request.user.id, **_invoice_choices(self, payload.validated_data)
-        )
-        return Response(_invoice_data(invoice.id), status=status.HTTP_201_CREATED)
-
-
-class InvoicePreviewView(TenantAPIView):
-    """
-    THE REVIEW PAGE (2026-11-30): the whole invoice as Create would save it --
-    seller, buyer, place of supply, lines, tax, totals -- with NOTHING SAVED,
-    and `missing`: what Create still needs (`territory_code`, `seller_gstin`,
-    `place_of_supply`). POST because it takes the page's choices, not because
-    it changes anything; it needs `create`, as only somebody who may create one
-    reviews one.
-    """
-
-    required_permissions: ClassVar[list[str]] = ["dms.invoice.view", "dms.invoice.create"]
-
-    def post(self, request: Request, org_slug: str) -> Response:
-        payload = InvoiceChoicesSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        invoice, items = services.prepare_invoice(
-            **_invoice_choices(self, payload.validated_data)
-        )
-        data = InvoiceReadSerializer(invoice, context={"items": items}).data
-        data["missing"] = services.missing_for_invoice(invoice)
-        return Response(data)
-
-
-class InvoiceDetailView(TenantAPIView):
-    """One invoice. Never edited or deleted: a tax invoice is a legal document."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.invoice.view"]
-
-    def get(self, request: Request, org_slug: str, invoice_id: str) -> Response:
-        invoice = _get_invoice_or_404(invoice_id)
-        return Response(InvoiceReadSerializer(invoice).data)
-
-
-class InvoiceVoidView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.invoice.view", "dms.invoice.void"]
-
-    def post(self, request: Request, org_slug: str, invoice_id: str) -> Response:
-        _get_invoice_or_404(invoice_id)
-        payload = ReasonSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        services.void_invoice(
-            invoice_id=invoice_id,
-            actor_user_id=request.user.id,
-            reason=payload.validated_data["reason"],
-        )
-        return Response(_invoice_data(invoice_id))
 
 
 class SalesOrderSiteChoicesView(TenantAPIView):
@@ -919,6 +835,28 @@ class ItemStatusView(_ItemView):
         return self.respond(request, pk)
 
 
+class ConfirmedSiteListView(TenantAPIView):
+    """
+    GET: the confirmed sites a techno-commercial document can be filed against
+    -- id, name, customer, order confirmation number and the site's quotes.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.techno_commercial.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        rows = [
+            {
+                "id": str(site.id),
+                "site_name": site.site_name,
+                "customer_name": site.enquiry.party_name if site.enquiry else "",
+                "oc_number": site.oc_number,
+                "quotes": [{"id": str(q.id), "quote_no": q.quote_no} for q in site.site_quotes],
+            }
+            for site in selectors.list_confirmed_sites()
+        ]
+        return Response(rows)
+
+
 class TechnoCommercialDocumentListCreateView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.techno_commercial.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
@@ -1078,185 +1016,6 @@ class CurrentDealerProfileView(TenantAPIView):
                 "pan": "",
                 "is_dealer": False,
             }
-        )
-
-
-class AgentCommissionListView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.commission.view"]
-
-    def get(self, request: Request, org_slug: str) -> Response:
-        is_org_admin = bool(
-            self.is_org_admin
-        )
-        commissions = selectors.list_agent_commissions(
-            territory_id=request.territory_id,
-            is_org_admin=is_org_admin,
-        )
-        return Response(commissions)
-
-
-class RecordCommissionPaymentView(TenantAPIView):
-    # Write-only: the page's view beside the action (C81).
-    required_permissions: ClassVar[list[str]] = [
-        "dms.commission.view",
-        "dms.commission.record_payout",
-    ]
-    parser_classes = (MultiPartParser, FormParser, JSONParser)
-
-    def post(self, request: Request, org_slug: str) -> Response:
-        comm_type = request.data.get("type", "COMMISSION")
-        reference_id = request.data.get("reference_id")
-        payment_ref = request.data.get("payment_ref", "").strip()
-        amount_raw = request.data.get("amount")
-        amount = (
-            float(amount_raw) if amount_raw is not None and str(amount_raw).strip() != "" else None
-        )
-        paid_at = request.data.get("paid_at") or None
-        notes = request.data.get("notes", "").strip()
-        proof_files = request.FILES.getlist("proofs") or request.FILES.getlist("proof_files") or []
-
-        if not reference_id:
-            return Response(
-                {"error": "reference_id is required"}, status=status.HTTP_400_BAD_REQUEST
-            )
-        if not payment_ref:
-            return Response(
-                {"error": "Payment reference / UTR is required"}, status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if comm_type == "LEAD_FEE":
-            enquiry = services.record_lead_fee_payment(
-                enquiry_id=reference_id,
-                payment_ref=payment_ref,
-                actor_user_id=request.user.id,
-                territory_id=request.territory_id,
-                amount=amount,
-                paid_at=paid_at,
-                notes=notes,
-                proof_files=proof_files,
-            )
-            return Response(
-                {
-                    "status": enquiry.lead_fee_status,
-                    "payment_ref": payment_ref,
-                    "paid_amount": enquiry.total_lead_fee_paid,
-                    "balance_amount": enquiry.lead_fee_balance,
-                }
-            )
-        else:
-            quote = services.record_commission_payment(
-                quote_id=reference_id,
-                payment_ref=payment_ref,
-                actor_user_id=request.user.id,
-                territory_id=request.territory_id,
-                amount=amount,
-                paid_at=paid_at,
-                notes=notes,
-                proof_files=proof_files,
-            )
-            return Response(
-                {
-                    "status": quote.commission_status,
-                    "payment_ref": payment_ref,
-                    "paid_amount": quote.total_commission_paid,
-                    "balance_amount": quote.commission_balance,
-                }
-            )
-
-
-def _get_payment_or_404(payment_id: str) -> PaymentReceived:
-    payment = selectors.get_payment(payment_id=payment_id)
-    if not payment:
-        raise NotFound("Payment not found.")
-    return payment
-
-
-class OpenInvoicesView(TenantAPIView):
-    """Unpaid / partially paid invoices for a customer (Record Payment grid)."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.invoice.view"]
-
-    def get(self, request: Request, org_slug: str) -> Response:
-        invoices = selectors.list_open_invoices(
-            company_id=request.query_params.get("company_id") or None,
-            contact_id=request.query_params.get("contact_id") or None,
-            invoice_id=request.query_params.get("invoice_id") or None,
-        )
-        return Response(InvoiceReadSerializer(invoices, many=True).data)
-
-
-class PaymentListView(TenantAPIView):
-    """Sales -> Payments Received; POST records a new customer payment."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.invoice.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.invoice.create"]}
-    parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
-
-    def get(self, request: Request, org_slug: str) -> Response:
-        return Response(PaymentReceivedReadSerializer(selectors.list_payments(), many=True).data)
-
-    def post(self, request: Request, org_slug: str) -> Response:
-        raw = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
-        if isinstance(raw.get("allocations"), str):
-            try:
-                raw["allocations"] = json.loads(raw["allocations"])
-            except ValueError:
-                raw["allocations"] = []
-        payload = RecordPaymentSerializer(data=raw)
-        payload.is_valid(raise_exception=True)
-        proof_files = request.FILES.getlist("proofs") or request.FILES.getlist("attachments") or []
-        payment = services.record_payment(
-            actor_user_id=request.user.id,
-            territory_id=self.home_for(PaymentReceived),
-            proof_files=proof_files,
-            **payload.validated_data,
-        )
-        fresh = selectors.get_payment(payment_id=payment.id) or payment
-        return Response(PaymentReceivedReadSerializer(fresh).data, status=status.HTTP_201_CREATED)
-
-
-class PaymentDetailView(TenantAPIView):
-    """One recorded/voided payment."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.invoice.view"]
-
-    def get(self, request: Request, org_slug: str, payment_id: str) -> Response:
-        payment = _get_payment_or_404(payment_id)
-        return Response(PaymentReceivedReadSerializer(payment).data)
-
-
-class PaymentVoidView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.invoice.view", "dms.invoice.void"]
-
-    def post(self, request: Request, org_slug: str, payment_id: str) -> Response:
-        _get_payment_or_404(payment_id)
-        payload = ReasonSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        services.void_payment(
-            payment_id=payment_id,
-            actor_user_id=request.user.id,
-            reason=payload.validated_data["reason"],
-        )
-        fresh = _get_payment_or_404(payment_id)
-        return Response(PaymentReceivedReadSerializer(fresh).data)
-
-
-class PaymentAttachmentCreateView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.invoice.view", "dms.invoice.create"]
-    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
-
-    def post(self, request: Request, org_slug: str, payment_id: str) -> Response:
-        _get_payment_or_404(payment_id)
-        file_obj = request.FILES.get("file")
-        if not file_obj:
-            return Response({"detail": "file is required."}, status=status.HTTP_400_BAD_REQUEST)
-        attachment = services.add_payment_attachment(
-            payment_id=payment_id,
-            actor_user_id=request.user.id,
-            file=file_obj,
-        )
-        return Response(
-            PaymentAttachmentReadSerializer(attachment).data, status=status.HTTP_201_CREATED
         )
 
 

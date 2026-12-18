@@ -23,14 +23,14 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../shell/context";
-import { accessFor } from "../../../shell/access";
+import { dmsAccess, isOpenAppRoute } from "../../../shared/appContext";
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import type { Item } from "./api/items";
 import { useItems, useSetItemActive } from "./hooks/useItems";
 import { ItemPanel } from "./ItemPanel";
 import { ITEM_TYPE_LABEL, isLowStock, quantity, rupees } from "./itemWords";
 import { itemFormPath } from "./itemFormPath";
-import { apiErrorMessage } from "../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import styles from "./Items.module.css";
 
 type Filter =
@@ -86,10 +86,14 @@ export function ItemsScreen({
   basePath?: string;
 } = {}) {
   const { membership } = useShellContext();
-  const access = accessFor(membership, "dms");
-  const canCreate = access.can("dms.item.create");
-  const canUpdate = access.can("dms.item.update");
-  const canDeactivate = access.can("dms.item.deactivate");
+  const { itemId } = useParams<{ itemId: string }>();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const sms = isOpenAppRoute(pathname);
+  const access = dmsAccess(membership);
+  const canCreate = sms || access.can("dms.item.create");
+  const canUpdate = sms || access.can("dms.item.update");
+  const canDeactivate = sms || access.can("dms.item.deactivate");
 
   const { data: items, isPending, isError, error, refetch } = useItems();
   // The TOPBAR's box searches this page ("Search items", `NavItem.search`).
@@ -98,9 +102,6 @@ export function ItemsScreen({
   const [failure, setFailure] = useState<string | null>(null);
   const setActive = useSetItemActive();
 
-  const { itemId } = useParams<{ itemId: string }>();
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
   const basePath = customBasePath ?? `/${membership.org_slug}/dms/items`;
   const openForm = (id?: string) => {
     if (customBasePath) {

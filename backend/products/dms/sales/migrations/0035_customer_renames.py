@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
     # renaming first would leave them pointing at a model that no longer exists.
     dependencies = [
         ("dms_sales", "0034_quotation_validity"),
-        ("dms_site_services", "0017_service_requests"),
+        ("sms_services", "0017_service_requests"),
     ]
 
     operations = [

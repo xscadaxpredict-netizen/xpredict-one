@@ -3,7 +3,7 @@ import { formDialogStyles as styles } from "@xpredict/ui";
 
 import type { PurchaseOrder } from "../api/types";
 import { useCancelPurchaseOrder, useSendPurchaseOrder } from "../hooks/usePurchase";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 
 function useModal(open: boolean) {
   const ref = useRef<HTMLDialogElement>(null);

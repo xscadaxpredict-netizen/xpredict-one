@@ -20,9 +20,10 @@ import {
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
 import type { SalesOrder } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
+import AccountsRoutes from "../../products/accounts/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { contactPerson, CUSTOMER_EXTRAS, me, ownerMembership } from "./factories";
+import { contactPerson, CUSTOMER_EXTRAS, me, ownerMembership, ownerWithApps } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -224,9 +225,25 @@ describe("Sales -> Sales Orders", () => {
 
     expect(await menuOf("OC/HO/26-27/0002")).toEqual(["View document", "Edit", "Confirm", "Delete"]);
     escape();
-    expect(await menuOf("OC/HO/26-27/0001")).toEqual(["View document", "Create invoice", "Void"]);
+    // No invoice or package actions in DMS (the owner, 2026-12-17): Accounts' work.
+    expect(await menuOf("OC/HO/26-27/0001")).toEqual([
+      "View document",
+      "Edit", // until invoiced (2026-12-15)
+      "Void",
+    ]);
     escape();
     expect(await menuOf("OC/HO/26-27/0003")).toEqual(["View document"]);
+  });
+
+  it("offers Create invoice in Accounts, not in DMS (2026-12-17)", async () => {
+    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerWithApps("accounts")] }));
+    renderRoute({
+      path: "/acme-motors/accounts/sales/orders",
+      children: [{ path: "accounts/*", element: <AccountsRoutes /> }],
+    });
+    await screen.findByRole("table");
+
+    expect(await menuOf("OC/HO/26-27/0001")).toContain("Create invoice");
   });
 
   it("confirms an AMC onto one of the customer's sites", async () => {
@@ -293,7 +310,7 @@ describe("a DIRECT sales order (the owner, 2026-12-02)", () => {
 
     fireEvent.change(screen.getByLabelText("Reference"), { target: { value: "PO-77" } });
     fireEvent.change(screen.getByLabelText("Description on line 1"), { target: { value: "RO plant" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create sales order" }));
 
     await waitFor(() => expect(createSalesOrder).toHaveBeenCalled());
     expect(vi.mocked(createSalesOrder).mock.calls[0]![1]).toMatchObject({
@@ -326,7 +343,7 @@ describe("a DIRECT sales order (the owner, 2026-12-02)", () => {
     await screen.findByRole("heading", { level: 1, name: "New Sales Order" });
 
     fireEvent.change(screen.getByLabelText("Description on line 1"), { target: { value: "RO plant" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create sales order" }));
 
     expect(await screen.findByText(/Choose the customer this sales order is for/)).toBeInTheDocument();
     expect(createSalesOrder).not.toHaveBeenCalled();

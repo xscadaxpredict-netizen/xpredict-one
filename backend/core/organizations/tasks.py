@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from core.organizations.models import Organization
 from core.organizations.tenancy import (
+    apply_label_renames,
     create_tenant_database,
     register_tenant_connection,
     tenant_migration_targets,
@@ -70,6 +71,9 @@ def provision_tenant(org_id: str) -> str:
 
     create_tenant_database(organization)
     alias = register_tenant_connection(organization)
+    # A database that already exists (a retried or re-run provision) may hold
+    # an app under an old label: move it first, as `migrate_all_tenants` does.
+    apply_label_renames(alias)
 
     # NAMED APPS, NOT A BARE `migrate`. A bare migrate means "apply
     # everything" and leaves the router to veto each operation one at a time.

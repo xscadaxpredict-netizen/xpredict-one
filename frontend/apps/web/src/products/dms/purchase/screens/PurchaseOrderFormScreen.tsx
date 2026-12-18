@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
+import { dmsAccess } from "../../../../shared/appContext";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { safeBack } from "../../sales/quoteFormPath";
 import { useDealerProfile, useProductPresets } from "../../sales/hooks/useEnquiries";
 import { PartyCards } from "../../sales/components/PartyCards";
@@ -14,20 +14,45 @@ import {
   useCreatePurchaseOrder,
   usePurchaseOrder,
   useUpdatePurchaseOrder,
+  useVendors,
 } from "../hooks/usePurchase";
+import { VendorPicker } from "../components/VendorPicker";
+import type { Vendor } from "../api/types";
 import {
   PurchaseLineItemsCard,
   emptyPurchaseLine,
   type PurchaseLineDraft,
 } from "../components/PurchaseLineItemsCard";
 import { PAYMENT_TERMS_OPTIONS } from "../components/purchaseWords";
-import { OwnerField, useOwnerPick } from "../../shared/components/OwnerField";
+import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
 import styles from "../../sales/components/QuoteForm.module.css";
 
 function today(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * WHO THE ORDER GOES TO (the owner, 2026-12-15): the ORGANIZATION -- a dealer
+ * ordering from it, filled in from DMS as before -- or a VENDOR (a standalone
+ * purchase): picked from Vendors, whose details fill the "To" card and stay
+ * editable, or typed as a new one.
+ */
+type Supplier = "ORGANIZATION" | "VENDOR";
+
+/** A vendor's details in the "To" card's shape. */
+function vendorParty(vendor: Vendor): AddressDetails {
+  return {
+    company_name: vendor.company_name || vendor.name,
+    contact_person: [vendor.first_name, vendor.last_name].filter(Boolean).join(" "),
+    phone: vendor.mobile || vendor.work_phone || vendor.billing_phone || "",
+    email: vendor.email || "",
+    address: vendor.billing_address || "",
+    state: vendor.source_of_supply || vendor.billing_state || "",
+    gst: vendor.gstin || "",
+    pan: vendor.pan || "",
+  };
 }
 
 const EMPTY_PARTY: AddressDetails = {
@@ -78,6 +103,26 @@ export function PurchaseOrderFormScreen({
 
   const [fromDetails, setFromDetails] = useState<AddressDetails>(EMPTY_PARTY);
   const [orgDetails, setOrgDetails] = useState<AddressDetails>(EMPTY_PARTY);
+  const [supplier, setSupplier] = useState<Supplier>("ORGANIZATION");
+  const [vendorId, setVendorId] = useState<string | null>(null);
+  const { data: vendors } = useVendors("ACTIVE");
+
+  /** The organization's own details, as a new PO starts with. */
+  const organizationParty = (): AddressDetails => ({
+    ...EMPTY_PARTY,
+    company_name: membership.org_name || dealer?.company_name || membership.unit_name || "",
+  });
+
+  const chooseSupplier = (next: Supplier) => {
+    setSupplier(next);
+    setVendorId(null);
+    setOrgDetails(next === "ORGANIZATION" ? organizationParty() : EMPTY_PARTY);
+  };
+
+  const pickVendor = (vendor: Vendor) => {
+    setVendorId(vendor.id);
+    setOrgDetails(vendorParty(vendor));
+  };
 
   const [terms, setTerms] = useState("");
   const [notes, setNotes] = useState("");
@@ -137,6 +182,8 @@ export function PurchaseOrderFormScreen({
       gst: existing.from_gst,
       pan: existing.from_pan,
     });
+    setSupplier(existing.vendor_id ? "VENDOR" : "ORGANIZATION");
+    setVendorId(existing.vendor_id || null);
     setOrgDetails({
       company_name: existing.vendor_name,
       contact_person: existing.contact_person,
@@ -184,13 +231,17 @@ export function PurchaseOrderFormScreen({
         gst_rate: String(l.gst_rate ?? 18),
       }));
 
+    if (supplier === "VENDOR" && !orgDetails.company_name.trim()) {
+      setError("Pick the vendor this order goes to, or type a new vendor's name.");
+      return;
+    }
     if (cleanItems.length === 0) {
       setError("Add at least one item to the purchase order.");
       return;
     }
 
     const payload = {
-      vendor_id: null,
+      vendor_id: supplier === "VENDOR" ? vendorId : null,
       vendor_name: orgDetails.company_name.trim(),
       contact_person: (orgDetails.contact_person ?? "").trim(),
       phone: (orgDetails.phone ?? "").trim(),
@@ -238,7 +289,10 @@ export function PurchaseOrderFormScreen({
 
   const busy = createPO.isPending || updatePO.isPending;
   // Saving AND sending needs its own permission (`permissions/0044`).
-  const canSend = useAccess().can("dms.purchase_order.send");
+  // DMS's grant under DMS; open in Accounts (no permissions outside DMS yet,
+  // the owner 2026-12-16). `useAccess()` read the Accounts grant here, which
+  // holds no dms.* code, so Save & Mark Sent was always off in Accounts.
+  const canSend = dmsAccess(membership).can("dms.purchase_order.send");
 
   return (
     <div className={page.page}>
@@ -257,7 +311,7 @@ export function PurchaseOrderFormScreen({
               {editing ? `Edit ${existing?.po_no ?? "Purchase Order"}` : "New Purchase Order"}
             </h1>
             <p className={page.subtitle}>
-              Enter reference, organization details, and items to generate a PO.
+              Order from the organization or a vendor: reference, details and items.
             </p>
           </div>
         </div>
@@ -283,6 +337,42 @@ export function PurchaseOrderFormScreen({
             Order
           </h2>
           <div className={page.pair}>
+            <div className={page.field}>
+              <label className={page.label} htmlFor="po-supplier">
+                Order From
+              </label>
+              <select
+                id="po-supplier"
+                className={page.select}
+                value={supplier}
+                onChange={(e) => chooseSupplier(e.target.value as Supplier)}
+              >
+                <option value="ORGANIZATION">Organization ({membership.org_name})</option>
+                <option value="VENDOR">A vendor</option>
+              </select>
+            </div>
+
+            {supplier === "VENDOR" ? (
+              <div className={page.field}>
+                <label className={page.label} htmlFor="po-vendor">
+                  Vendor
+                </label>
+                <VendorPicker
+                  vendors={vendors}
+                  value={orgDetails.company_name}
+                  selectedId={vendorId}
+                  inputId="po-vendor"
+                  onType={(name) => {
+                    setVendorId(null);
+                    setOrgDetails((prev) => ({ ...prev, company_name: name }));
+                  }}
+                  onPick={pickVendor}
+                />
+              </div>
+            ) : (
+              <div className={page.field} aria-hidden="true" />
+            )}
+
             <div className={page.field}>
               <label className={page.label} htmlFor="po-ref">
                 Reference
@@ -343,9 +433,15 @@ export function PurchaseOrderFormScreen({
           onFrom={(patch) => setFromDetails((prev) => ({ ...prev, ...patch }))}
           onTo={(patch) => setOrgDetails((prev) => ({ ...prev, ...patch }))}
           toNameTitle=""
-          toTitle="To (Organization)"
-          toSubtitle="Organization details · editable"
-          toNameLabel="Organization Name"
+          toTitle={supplier === "VENDOR" ? "To (Vendor)" : "To (Organization)"}
+          toSubtitle={
+            supplier === "VENDOR"
+              ? vendorId
+                ? "From the vendor picked · editable"
+                : "A new vendor · type the details"
+              : "Organization details · editable"
+          }
+          toNameLabel={supplier === "VENDOR" ? "Vendor Name" : "Organization Name"}
           toNameEditable={true}
           toStateLabel="Source of Supply (State)"
           toExtra={

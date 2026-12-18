@@ -54,7 +54,12 @@ from django.db import connections
 from django.db.migrations.executor import MigrationExecutor
 
 from core.organizations.models import Organization
-from core.organizations.tenancy import register_tenant_connection, tenant_migration_targets
+from core.organizations.tenancy import (
+    apply_label_renames,
+    pending_label_renames,
+    register_tenant_connection,
+    tenant_migration_targets,
+)
 
 
 class Command(BaseCommand):
@@ -179,6 +184,10 @@ class Command(BaseCommand):
         of their tables.
         """
         alias = register_tenant_connection(organization)
+        # A RENAMED APP LABEL MOVES FIRST (2026-12-16, `dms_site_services` ->
+        # `sms_services`): otherwise `migrate` would build new, empty tables
+        # under the new name and leave the data in the old ones.
+        renamed = apply_label_renames(alias)
         before = self._applied_count(alias)
 
         from config.routers import current_tenant_db
@@ -199,7 +208,7 @@ class Command(BaseCommand):
         finally:
             current_tenant_db.reset(token)
 
-        return self._applied_count(alias) > before
+        return bool(renamed) or self._applied_count(alias) > before
 
     @staticmethod
     def _pending(alias: str, targets: list[str]) -> list[str]:
@@ -268,7 +277,15 @@ class Command(BaseCommand):
 
         for organization in organizations:
             alias = register_tenant_connection(organization)
+            renames = pending_label_renames(alias)
+            for old, new in renames:
+                self.stdout.write(f"  {organization.slug}: rename app {old} -> {new} first")
             pending = self._pending(alias, targets)
+            if renames:
+                # Until the rename, the engine counts the renamed app's whole
+                # history as unapplied; after it, only what is really new runs.
+                pending = [p for p in pending if p.split(".")[0] not in {n for _, n in renames}]
+                pending.append("(then whatever the renamed app has that is new)")
 
             if pending:
                 behind.append(organization.slug)

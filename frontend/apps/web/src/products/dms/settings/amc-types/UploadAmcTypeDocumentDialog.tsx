@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formDialogStyles as styles } from "@xpredict/ui";
 
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import type { AmcTypeRecord } from "./amcTypes";
 import { useUploadAmcTypeDocument } from "./useAmcTypes";
 

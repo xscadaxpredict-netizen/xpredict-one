@@ -2,8 +2,8 @@ import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeftIcon } from "lucide-react";
 import { formDialogStyles as dialog, formPageStyles as page } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { useServiceAccess } from "../../../../shared/appContext";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import {
   GST_TREATMENT_LABEL,
   GSTIN_TREATMENTS,
@@ -143,7 +143,7 @@ export function VendorForm({
   onCancel,
   onSaved,
 }: VendorFormProps) {
-  const access = useAccess();
+  const access = useServiceAccess();
   const allowed = existing ? access.can("dms.order.update") : access.can("dms.order.create");
   const createVendor = useCreateVendor();
   const updateVendor = useUpdateVendor();

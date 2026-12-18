@@ -18,7 +18,7 @@ import { PurchaseOrderDocument } from "../../dms/purchase/components/PurchaseOrd
 import { POStatusBadge, PurchaseOrderPanel } from "../../dms/purchase/components/PurchaseOrderPanel";
 import { longDate, money } from "../../dms/purchase/components/purchaseWords";
 import { useDeletePurchaseOrder, usePurchaseOrders } from "../../dms/purchase/hooks/usePurchase";
-import { apiErrorMessage } from "../../dms/shared/api/errorMessage";
+import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import styles from "../../dms/sales/screens/Sales.module.css";
 
 type Filter = "all" | PurchaseOrderStatus;

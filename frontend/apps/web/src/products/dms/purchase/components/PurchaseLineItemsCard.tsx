@@ -1,13 +1,13 @@
 import { useState } from "react";
+import { useServiceAccess } from "../../../../shared/appContext";
 import { createPortal } from "react-dom";
 import { Trash2Icon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 
-import { useAccess } from "../../../../shell/access";
 import { UNITS } from "../../items/itemWords";
 import { ItemFormDialog } from "../../items/ItemFormDialog";
 import type { ProductPreset } from "../../sales/api/types";
-import { SearchPicker } from "../../sales/components/SearchPicker";
+import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import styles from "../../sales/components/QuoteForm.module.css";
 
 export interface PurchaseLineDraft {
@@ -46,14 +46,18 @@ interface PurchaseLineItemsCardProps {
   lines: PurchaseLineDraft[];
   onChange: (update: (current: PurchaseLineDraft[]) => PurchaseLineDraft[]) => void;
   products: ProductPreset[] | undefined;
+  /** The card's heading: "Items" (the owner, 2026-12-15: not "Line Items"). */
+  title?: string;
 }
 
 export function PurchaseLineItemsCard({
   lines,
   onChange,
   products,
+  title = "Items",
 }: PurchaseLineItemsCardProps) {
-  const canAddItem = useAccess().can("dms.item.create");
+  // Open in Accounts / SMS (no permissions outside DMS yet, the owner 2026-12-16).
+  const canAddItem = useServiceAccess().can("dms.item.create");
   const [itemTyped, setItemTyped] = useState<Record<string, string>>({});
   const [newItemFor, setNewItemFor] = useState<{ lineId: string; name: string } | null>(null);
 
@@ -99,7 +103,7 @@ export function PurchaseLineItemsCard({
   return (
     <div className={page.card}>
       <div className={page.cardHeader}>
-        <h2 className={page.cardTitle}>Line Items</h2>
+        <h2 className={page.cardTitle}>{title}</h2>
         <button
           type="button"
           className={page.btnSecondary}

@@ -22,12 +22,11 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   DetailPanel,
-  listPageStyles as listStyles,
   recordPanelStyles as panel,
 } from "@xpredict/ui";
 
 import type { Quotation, QuoteEnquiry } from "../api/types";
-import { formatDate } from "../../shared/format/date";
+import { formatDate } from "../../../../shared/format/date";
 import {
   QUOTE_TYPE_LABEL,
   VALIDITY_OPTIONS,
@@ -35,7 +34,7 @@ import {
   quoteStatusKey,
   quoteStatusLabel,
 } from "./salesWords";
-import { OverflowTabs, type TabSpec } from "./OverflowTabs";
+import { OverflowTabs, type TabSpec } from "../../../../shared/components/OverflowTabs";
 import styles from "../screens/Sales.module.css";
 
 type Tab = "details" | "items" | "agent" | "revisions";
@@ -51,7 +50,6 @@ interface QuotationDetailPanelProps {
   /** Where a version opens: `<basePath>/<quote id>`. */
   basePath: string;
   onClose: () => void;
-  onRecordPayout: () => void;
 }
 
 export function QuotationDetailPanel({
@@ -61,7 +59,6 @@ export function QuotationDetailPanel({
   versions,
   basePath,
   onClose,
-  onRecordPayout,
 }: QuotationDetailPanelProps) {
   const [tab, setTab] = useState<Tab>("details");
   const hasAgent = Boolean(quote.agent_name);
@@ -105,7 +102,7 @@ export function QuotationDetailPanel({
         <div className={panel.scroll}>
           {tab === "details" && <DetailsTab quote={quote} enquiry={enquiry} />}
           {tab === "items" && <ItemsTab quote={quote} />}
-          {tab === "agent" && hasAgent && <AgentTab quote={quote} onRecordPayout={onRecordPayout} />}
+          {tab === "agent" && hasAgent && <AgentTab quote={quote} />}
           {tab === "revisions" && revised && (
             <RevisionsTab quote={quote} versions={versions} basePath={basePath} />
           )}
@@ -243,7 +240,8 @@ function ItemsTab({ quote }: { quote: Quotation }) {
 
 // ---- Agent commission ------------------------------------------------------
 
-function AgentTab({ quote, onRecordPayout }: { quote: Quotation; onRecordPayout: () => void }) {
+/** Read only in DMS: payouts are recorded in Accounts -> Payouts -> Commissions (2026-12-17). */
+function AgentTab({ quote }: { quote: Quotation }) {
   const total = Number(quote.commission_amount ?? 0);
   const paid = Number(quote.paid_amount ?? 0);
   const balance = quote.balance_amount !== undefined ? Number(quote.balance_amount) : Math.max(0, total - paid);
@@ -252,12 +250,6 @@ function AgentTab({ quote, onRecordPayout }: { quote: Quotation; onRecordPayout:
 
   return (
     <>
-      <div className={styles.tabToolbar}>
-        <button type="button" className={listStyles.primaryButton} onClick={onRecordPayout}>
-          {settled ? "View proofs & history" : "Record payout"}
-        </button>
-      </div>
-
       <dl className={styles.details}>
         <Fact label="Agent">{quote.agent_name}</Fact>
         <Fact label="Rate">

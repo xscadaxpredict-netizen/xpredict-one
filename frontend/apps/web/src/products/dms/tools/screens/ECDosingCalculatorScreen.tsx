@@ -14,9 +14,9 @@ import {
 } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 import { useTools } from "../api/tools";
-import { useAssets } from "../../services/assets/hooks/useAssets";
-import type { Asset } from "../../services/assets/api/assets";
-import { SearchPicker } from "../../sales/components/SearchPicker";
+import { useAssets } from "../../../sms/services/assets/hooks/useAssets";
+import type { Asset } from "../../../sms/services/assets/api/assets";
+import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
   DEFAULT_MACHINES,

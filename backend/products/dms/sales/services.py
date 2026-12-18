@@ -104,7 +104,6 @@ from .models import (
     quote_today,
 )
 from .selectors import party_sites, visible_orders_q, visible_quotes_q
-from .signals import amc_quote_unconfirmed
 
 logger = logging.getLogger(__name__)
 
@@ -1040,11 +1039,6 @@ def _stamp_validity(quote: Quotation) -> None:
     quote.save(update_fields=["sent_on", "valid_until", "updated_at"])
 
 
-#: Statuses of a visit that has not happened yet (site_services' ScheduleStatus;
-#: spelled out because sales may not import that module).
-_UPCOMING_VISIT_STATUSES = ("SCHEDULED", "IN_PROGRESS")
-
-
 def _quotation_dependencies(enquiry: Enquiry | None, quote: Quotation) -> dict:
     """What hangs off a quote, counted WHOLE -- also what the caller cannot see (step 2)."""
     with whole_deal():
@@ -1052,15 +1046,11 @@ def _quotation_dependencies(enquiry: Enquiry | None, quote: Quotation) -> dict:
 
 
 def _count_quotation_dependencies(enquiry: Enquiry | None, quote: Quotation) -> dict:
-    # Read through the reverse relation: counting needs no import of site_services.
-    visits = quote.service_schedules.all()
-    upcoming = visits.filter(status__in=_UPCOMING_VISIT_STATUSES).count()
-    visits = {"upcoming_visits": upcoming, "past_visits": visits.count() - upcoming}
+    # The old Site Services' visits went on 2026-12-16 (the owner): an AMC's
+    # service is SMS's AMC Plans now, which do not hang off the quote.
     deps = {
         "quote_type": quote.quote_type,
         "is_confirmed": quote.status == QuotationStatus.CONFIRMED,
-        "upcoming_visits": visits["upcoming_visits"],
-        "past_visits": visits["past_visits"],
         "techno_commercial_documents": quote.techno_commercial_documents.count(),
         "commission_payouts": quote.payouts.count(),
         "blocked_reason": None,
@@ -1089,10 +1079,7 @@ def _count_quotation_dependencies(enquiry: Enquiry | None, quote: Quotation) -> 
         )
 
     deps["has_dependents"] = bool(
-        deps["is_confirmed"]
-        or deps["upcoming_visits"]
-        or deps["past_visits"]
-        or deps["techno_commercial_documents"]
+        deps["is_confirmed"] or deps["techno_commercial_documents"]
     )
     return deps
 
@@ -1143,8 +1130,6 @@ def delete_quotation(
             message="This quotation has linked records. Review them and confirm to delete.",
         )
 
-    # An AMC's upcoming visits are cancelled by site_services, which owns them:
-    # its handler listens for this delete (pre_delete on dms_sales.Quotation).
     _record_change(
         enquiry=enquiry,
         customer=quote.customer,
@@ -1750,7 +1735,11 @@ def _write_order_items(order: SalesOrder, items: list[dict], actor_user_id: uuid
 
 @tenant_atomic
 def create_sales_order(
-    *, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID, actor_user_id: uuid.UUID
+    *,
+    enquiry_id: uuid.UUID | None,
+    quote_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    confirm: bool = False,
 ) -> SalesOrder:
     """
     CONVERT TO SALES ORDER: a DRAFT order from a sent quote, copying its
@@ -1854,6 +1843,18 @@ def create_sales_order(
         to_status=SalesOrderStatus.DRAFT,
         actor_user_id=actor_user_id,
     )
+    return _confirm_on_create(order, confirm=confirm, actor_user_id=actor_user_id)
+
+
+def _confirm_on_create(order: SalesOrder, *, confirm: bool, actor_user_id) -> SalesOrder:
+    """
+    NO DRAFT STEP (the owner, 2026-12-15): an order is confirmed as it is made,
+    by somebody who may confirm (`confirm`). Not an AMC: confirming one chooses
+    the site it covers, so an AMC still waits for its Confirm. A person who may
+    only create (a sales representative) leaves a draft for a manager.
+    """
+    if confirm and order.order_type != QuoteType.AMC:
+        return confirm_sales_order(order_id=order.id, actor_user_id=actor_user_id)
     return order
 
 
@@ -1881,6 +1882,7 @@ def create_direct_sales_order(
     order_type: str = QuoteType.STANDARD,
     contact_id: uuid.UUID | None = None,
     items: list[dict] | None = None,
+    confirm: bool = False,
     **fields,
 ) -> SalesOrder:
     """
@@ -1949,20 +1951,31 @@ def create_direct_sales_order(
         to_status=SalesOrderStatus.DRAFT,
         actor_user_id=actor_user_id,
     )
-    return order
+    return _confirm_on_create(order, confirm=confirm, actor_user_id=actor_user_id)
+
+
+#: An order that may still be edited: until it is invoiced (the owner, 2026-12-15).
+EDITABLE_ORDER_STATUSES = (SalesOrderStatus.DRAFT, SalesOrderStatus.CONFIRMED)
 
 
 @tenant_atomic
 def update_sales_order(
     *, order_id: uuid.UUID, actor_user_id: uuid.UUID, items: list[dict] | None = None, **fields
 ) -> SalesOrder:
-    """Edit a DRAFT order. A confirmed or void order is a record and is not edited."""
+    """
+    Edit an order, draft or CONFIRMED (the owner, 2026-12-15: with no draft step
+    a confirmed order must still be correctable) -- until it is invoiced; then
+    the invoice is the record, and a mistake means voiding it. A confirmed AMC's
+    new period may not overlap another AMC on its site.
+    """
     order = _get_order(order_id)
     _lock_order_deal(order)
     order.refresh_from_db()
-    if order.status != SalesOrderStatus.DRAFT:
+    if order.status not in EDITABLE_ORDER_STATUSES:
         raise ConflictError(
-            code="order_not_draft", message="Only a draft sales order can be edited."
+            code="order_not_editable",
+            message=f"{order.order_no} is {SalesOrderStatus(order.status).label.lower()}: "
+            "it can no longer be edited. Void its invoice first.",
         )
     if order.quotation_id is not None:
         fields.pop("reference_no", None)
@@ -1973,6 +1986,21 @@ def update_sales_order(
     if order.order_type != QuoteType.AMC:
         order.amc_type, order.service_interval = "", ""
         order.amc_start = order.amc_end = None
+    if order.order_type == QuoteType.AMC and order.status == SalesOrderStatus.CONFIRMED:
+        if not order.amc_start or not order.amc_end:
+            raise InvalidInputError(message="An AMC order needs its contract start and end dates.")
+        if order.amc_end < order.amc_start:
+            raise InvalidInputError(message="The AMC cannot end before it starts.")
+        if order.site_id:
+            clash = _overlapping_amc(
+                site=order.site, start=order.amc_start, end=order.amc_end, except_id=order.id
+            )
+            if clash is not None:
+                raise ConflictError(
+                    code="amc_overlap",
+                    message=f"This site already has AMC {clash.order_no} from {clash.amc_start} "
+                    f"to {clash.amc_end}. A renewal starts after it ends.",
+                )
     order.updated_by_user_id = actor_user_id
     order.save()
     if items is not None:
@@ -2133,8 +2161,6 @@ def confirm_sales_order(
     return order
 
 
-#: Visit statuses that mean the service was (being) carried out.
-_DELIVERED_VISIT_STATUSES = ("IN_PROGRESS", "COMPLETED")
 
 
 def _order_quote(order: SalesOrder) -> Quotation | None:
@@ -2158,19 +2184,11 @@ def _count_void_blockers(order: SalesOrder, quote: Quotation | None) -> list[str
     if quote.commission_status == "PAID" or quote.total_commission_paid > 0:
         reasons.append("commission already paid out")
     if order.order_type == QuoteType.AMC:
-        delivered = quote.service_schedules.filter(status__in=_DELIVERED_VISIT_STATUSES).count()
-        if delivered:
-            reasons.append(f"{delivered} service visit(s) carried out under this AMC")
         return reasons
-    # A standard order's site and everything recorded at it.
+    # A standard order's site: a confirmed AMC on it. (The old Site Services'
+    # reports and complaints at a site went on 2026-12-16.)
     site = order.site
     if site is not None and site.enquiry_id == order.enquiry_id:
-        if site.service_reports.exists():
-            reasons.append("service reports")
-        if site.water_reports.exists():
-            reasons.append("water reports")
-        if site.complaints.exists():
-            reasons.append("complaints")
         if site.sales_orders.filter(
             order_type=QuoteType.AMC, status__in=WON_ORDER_STATUSES
         ).exists():
@@ -2189,9 +2207,9 @@ def void_sales_order(
     """
     VOID a confirmed order (recommendation D): it stays on record as Void, its
     quote goes back to Sent and its enquiry back to Quoted. Refused while
-    anything happened under it. An AMC's upcoming visits are cancelled (the
-    caller is told how many first and must confirm); a standard order's site is
-    closed again.
+    anything happened under it. A standard order's site is closed again.
+    (`confirmed` is kept for the API; it confirmed cancelling the old Site
+    Services' AMC visits, which went on 2026-12-16.)
     """
     order = _get_order(order_id)
     enquiry = _lock_order_deal(order)
@@ -2217,14 +2235,8 @@ def void_sales_order(
             code="order_has_records",
             message="This order cannot be voided: " + ", ".join(blockers) + ".",
         )
-    if order.order_type == QuoteType.AMC and quote is not None:
-        upcoming = quote.service_schedules.filter(status="SCHEDULED").count()
-        if upcoming and not confirmed:
-            raise ConflictError(
-                code="has_dependents",
-                message=f"{upcoming} scheduled visit(s) under this AMC will be cancelled.",
-            )
-    elif order.site is not None and order.site.enquiry_id == order.enquiry_id:
+    own_site = order.site is not None and order.site.enquiry_id == order.enquiry_id
+    if order.order_type != QuoteType.AMC and own_site:
         ConfirmedSite.all_territories.filter(id=order.site_id).update(is_active=False)
 
     order.voided_at = timezone.now()
@@ -2237,8 +2249,6 @@ def void_sales_order(
     if quote.commission_status == "PAYABLE":
         quote.commission_status = "PENDING"
         quote.save(update_fields=["commission_status"])
-    if order.order_type == QuoteType.AMC:
-        amc_quote_unconfirmed.send(sender=Quotation, quote_id=quote.id, actor_user_id=actor_user_id)
     sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
     return order
 
@@ -2402,6 +2412,22 @@ def _state_named(name: str | None) -> tuple[str, str]:
     return GST_STATES[code], code
 
 
+def _invoice_line_text(product_id, item_name: str, description: str) -> str:
+    """
+    WHAT AN INVOICE LINE SAYS (the owner, 2026-12-15): the ITEM'S NAME first --
+    a picked item's line was printing its HSN code alone -- then the line's own
+    description, if it adds anything.
+    """
+    name = (item_name or "").strip()
+    if not name and product_id:
+        product = ProductCatalog.all_territories.filter(id=product_id).only("name").first()
+        name = product.name.strip() if product else ""
+    description = (description or "").strip()
+    if name and description and description.lower() != name.lower():
+        return f"{name} — {description}"[:500]
+    return (name or description)[:500]
+
+
 def _typed_lines(lines: list[dict] | None) -> list[InvoiceItem]:
     """
     A STANDALONE invoice's lines, as typed or picked from Items: a description,
@@ -2415,13 +2441,15 @@ def _typed_lines(lines: list[dict] | None) -> list[InvoiceItem]:
         product_id = line.get("product_id")
         if product_id and not ProductCatalog.objects.filter(id=product_id, is_active=True).exists():
             raise not_found("Item")
-        description = (line.get("description") or "").strip()
+        description = _invoice_line_text(product_id, "", line.get("description") or "")
         quantity = int(line.get("quantity") or 0)
         base = Decimal(str(line.get("base_price") or 0))
         margin = Decimal(str(line.get("margin") or 0))
         gst_rate = Decimal(str(line.get("gst_rate") if line.get("gst_rate") is not None else 18))
         if not description:
-            raise _field_error("lines", "description", f"Line {number} needs a description.")
+            raise _field_error(
+                "lines", "description", f"Line {number}: pick an item or type a description."
+            )
         if quantity < 1:
             raise _field_error("lines", "quantity", f"Line {number} needs a quantity of 1 or more.")
         if base < 0 or margin < 0 or not Decimal("0") <= gst_rate <= Decimal("100"):
@@ -2607,7 +2635,9 @@ def prepare_invoice(
     )
     if order is not None:
         items = [
-            _line(line.product_id, line.description, line.hsn_code, line.unit, line.quantity,
+            _line(line.product_id,
+                  _invoice_line_text(line.product_id, line.item_name, line.description),
+                  line.hsn_code, line.unit, line.quantity,
                   line.locked_base_price, line.locked_margin, line.locked_gst_rate)
             for line in order.items.all()
         ]
@@ -2757,6 +2787,42 @@ def _get_invoice(invoice_id: uuid.UUID) -> Invoice:
     if not invoice:
         raise not_found("Invoice")
     return invoice
+
+
+# ---- What Accounts may change on an invoice (it owns returns and credit notes) --
+
+
+@tenant_atomic
+def apply_invoice_credit(
+    *, invoice_id: uuid.UUID, amount: Decimal, actor_user_id: uuid.UUID | None, reason: str
+) -> Invoice:
+    """
+    A CREDIT NOTE SETTLES PART OF AN INVOICE, as a payment does: paid / balance /
+    status move (Sent -> Partially paid -> Paid) and its sales order follows.
+    `credits_applied` keeps how much of that was credit, not money.
+    """
+    invoice = Invoice.all_territories.select_for_update().filter(pk=invoice_id).first()
+    if invoice is None:
+        raise not_found("Invoice")
+    amount = _paise(amount)
+    if invoice.status not in PAYABLE_INVOICE_STATUSES:
+        raise InvoiceNotPayableError(invoice.invoice_no, InvoiceStatus(invoice.status).label)
+    if amount <= Decimal("0.00") or amount > invoice.balance_due:
+        raise InvalidInputError(
+            message=f"The credit must be more than 0 and at most {invoice.balance_due} "
+            f"(what is due on {invoice.invoice_no})."
+        )
+    invoice.credits_applied = _paise(invoice.credits_applied + amount)
+    invoice.save(update_fields=["credits_applied", "updated_at"])
+    _apply_invoice_payment_totals(invoice, delta=amount, actor_user_id=actor_user_id, reason=reason)
+    return invoice
+
+
+def set_invoice_return_status(*, invoice_id: uuid.UUID, return_status: str) -> None:
+    """The Returned tag beside an invoice's payment status -- worked out by Accounts."""
+    Invoice.all_territories.filter(pk=invoice_id).update(
+        return_status=return_status, updated_at=timezone.now()
+    )
 
 
 @tenant_atomic
@@ -3344,14 +3410,25 @@ def record_commission_payment(
 
     if remaining_balance <= 0:
         raise ConflictError(code="already_paid", message="This commission is already fully paid.")
+    # PAYABLE ONLY ONCE THE DEAL IS INVOICED (Q102). The screen offered Record
+    # Payout on a Pending commission too, and this paid it (found 2026-12-16).
+    if quote.commission_status not in ("PAYABLE", "PARTIALLY_PAID"):
+        raise ConflictError(
+            code="commission_not_payable",
+            message=f"The commission on {quote.quote_no} is payable once its sales order is "
+            "invoiced.",
+        )
 
     if amount is not None:
-        installment_amount = Decimal(str(amount))
+        installment_amount = _paise(amount)
     else:
         installment_amount = remaining_balance
 
     if installment_amount > remaining_balance:
-        installment_amount = remaining_balance
+        # Refused, not quietly cut down: the payer must see what is owed.
+        raise InvalidInputError(
+            message=f"Only {remaining_balance} is left to pay on this commission."
+        )
 
     if installment_amount <= 0:
         raise ConflictError(code="invalid_amount", message="Payment amount must be greater than 0.")
@@ -3446,12 +3523,14 @@ def record_lead_fee_payment(
         raise ConflictError(code="already_paid", message="This lead fee is already fully paid.")
 
     if amount is not None:
-        installment_amount = Decimal(str(amount))
+        installment_amount = _paise(amount)
     else:
         installment_amount = remaining_balance
 
     if installment_amount > remaining_balance:
-        installment_amount = remaining_balance
+        raise InvalidInputError(
+            message=f"Only {remaining_balance} is left to pay on this lead fee."
+        )
 
     if installment_amount <= 0:
         raise ConflictError(code="invalid_amount", message="Payment amount must be greater than 0.")

@@ -12,7 +12,11 @@
  * so the enquiry form that asked for it picks it.
  */
 
+import { isAccountsRoute, isSmsRoute } from "../../../shared/appContext";
+
 export function customersPath(orgSlug: string): string {
+  if (isSmsRoute()) return `/${orgSlug}/sms/customers`;
+  if (isAccountsRoute()) return `/${orgSlug}/accounts/sales/customers`;
   return `/${orgSlug}/dms/sales/customers`;
 }
 
@@ -39,7 +43,12 @@ export function customerFormPath({
 /** `back` if it is a page of this organisation's DMS, else the Customers list. */
 export function customerBack(value: string | null, orgSlug: string): string {
   const fallback = customersPath(orgSlug);
-  if (!value || !value.startsWith(`/${orgSlug}/dms/`) || value.startsWith("//")) return fallback;
+  const prefix = isSmsRoute()
+    ? `/${orgSlug}/sms/`
+    : isAccountsRoute()
+      ? `/${orgSlug}/accounts/`
+      : `/${orgSlug}/dms/`;
+  if (!value || !value.startsWith(prefix) || value.startsWith("//")) return fallback;
   return value;
 }
 

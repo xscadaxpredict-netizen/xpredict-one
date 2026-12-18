@@ -4,7 +4,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { apiErrorMessage } from "../../shared/api/errorMessage";
+import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { safeBack } from "../quoteFormPath";
 import type { PackableOrder } from "../api/types";
 import { useCustomers } from "../hooks/useEnquiries";
@@ -26,7 +26,7 @@ export function PackageFormScreen({
   const { membership } = useShellContext();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const packagesPath = customPackagesPath ?? `/${membership.org_slug}/dms/sales/packages`;
+  const packagesPath = customPackagesPath ?? `/${membership.org_slug}/inventory/logistics/packages`;
   const rawBack = search.get("back");
   const back = customPackagesPath
     ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")

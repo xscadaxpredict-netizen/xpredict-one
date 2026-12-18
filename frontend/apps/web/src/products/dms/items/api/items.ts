@@ -14,7 +14,8 @@
  * keeps reading active items from `sales/products/`.
  */
 
-import { request } from "../../shared/api/request";
+import { request } from "../../../../shared/api/request";
+import { isAccountsRoute, isEcommerceRoute, isSmsRoute } from "../../../../shared/appContext";
 import type { ProductPreset } from "../../sales/api/types";
 
 export type ItemType = "GOODS" | "SERVICE";
@@ -62,7 +63,12 @@ export interface ItemInput {
   reorder_point: string;
 }
 
-const base = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales/items`;
+const base = (orgSlug: string) => {
+  if (isSmsRoute()) return `/api/v1/orgs/${orgSlug}/sms/items`;
+  if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts/items`;
+  if (isEcommerceRoute()) return `/api/v1/orgs/${orgSlug}/ecommerce/items`;
+  return `/api/v1/orgs/${orgSlug}/dms/sales/items`;
+};
 
 /** Multipart, because an image may travel with it. */
 function formOf(input: Partial<ItemInput>): FormData {

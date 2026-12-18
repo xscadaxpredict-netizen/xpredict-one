@@ -17,11 +17,11 @@ const CrmRoutes = lazy(() => import("./products/crm/routes"));
 const AccountsRoutes = lazy(() => import("./products/accounts/routes"));
 const InventoryRoutes = lazy(() => import("./products/inventory/routes"));
 const ProcurementRoutes = lazy(() => import("./products/procurement/routes"));
+const SmsRoutes = lazy(() => import("./products/sms/routes"));
 const EcommerceRoutes = lazy(() => import("./products/ecommerce/routes"));
 const AdminRoutes = lazy(() => import("./shell/admin/routes"));
-const PublicReportSignScreen = lazy(() => import("./products/dms/site-services/screens/PublicReportSignScreen"));
 const PublicServiceReportSignScreen = lazy(
-  () => import("./products/dms/services/service-reports/PublicSignScreen"),
+  () => import("./products/sms/services/service-reports/PublicSignScreen"),
 );
 
 import { Loading } from "./shell/components/Loading";
@@ -58,14 +58,6 @@ export const router = createBrowserRouter([
    * customer's name out of a URL that gets pasted into chat messages.
    */
   { path: "/invite/:token", element: <InviteAcceptRoute /> },
-  {
-    path: "/public/report/:orgSlug/:token",
-    element: (
-      <Suspense fallback={<Loading />}>
-        <PublicReportSignScreen />
-      </Suspense>
-    ),
-  },
   /*
    * A CUSTOMER SIGNS A SERVICE REPORT BY LINK (step 4, 2026-12-09): signed in as
    * nobody, so outside the shell and not wrapped in `RedirectIfSignedIn` (a
@@ -140,6 +132,14 @@ export const router = createBrowserRouter([
         element: (
           <Suspense fallback={<Loading />}>
             <ProcurementRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "sms/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <SmsRoutes />
           </Suspense>
         ),
       },

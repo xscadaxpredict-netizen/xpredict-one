@@ -95,7 +95,7 @@ class ECDosingCalculation(TerritoryScopedModel):
         related_name="ec_calculations",
     )
     asset = models.ForeignKey(
-        "dms_site_services.Asset",
+        "sms_services.Asset",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -143,7 +143,7 @@ class FeasibilityReport(BaseModel):
         related_name="feasibility_reports",
     )
     asset = models.ForeignKey(
-        "dms_site_services.Asset",
+        "sms_services.Asset",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

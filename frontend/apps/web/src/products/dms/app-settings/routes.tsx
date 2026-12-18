@@ -21,9 +21,9 @@ import { useShellContext } from "../../../shell/context";
 import { canOpenAppSettings } from "../../../shell/navigation";
 import { NotFoundScreen } from "../../../shell/screens/NotFoundScreen";
 import { SettingsPlaceholderScreen } from "../../../shell/screens/SettingsPlaceholderScreen";
+import { BankAccountsPage } from "../settings/BankAccountsPage";
 import { AmcTypeFormScreen } from "../settings/amc-types/AmcTypeFormScreen";
 import { AmcTypesPage } from "../settings/amc-types/AmcTypesPage";
-import { BankAccountsPage } from "../settings/BankAccountsPage";
 import { CalculatorConstantsPage } from "../settings/CalculatorConstantsPage";
 import { DmsRoleFormScreen } from "./DmsRoleFormScreen";
 import { DmsRolesScreen } from "./DmsRolesScreen";
@@ -45,7 +45,7 @@ const BUILT: Record<string, ReactElement> = {
   // Masters (2026-11-25): Load Master Data's old tabs, one page each, in the
   // shared list format.
   "bank-accounts": <BankAccountsPage />,
-  // The organisation's own AMC types (2026-12-07).
+  // The organisation's own AMC types (2026-12-07); DMS's own views again 2026-12-17.
   "amc-types": <AmcTypesPage />,
   "calculator-constants": <CalculatorConstantsPage />,
   // Position and Sharing (2026-11-25): two tabs, Position here, Sharing below.
@@ -84,8 +84,8 @@ export default function DmsSettingsRoutes() {
       <Route path="roles/new" element={<DmsRoleFormScreen mode="new" />} />
       <Route path="roles/:roleCode/edit" element={<DmsRoleFormScreen mode="edit" />} />
       <Route path="roles/:roleCode" element={<DmsRolesScreen />} />
-      {/* AMC Types (2026-12-07): New and Edit are their own page; a type opens
-          beside the list. `new` is a fixed segment, so it wins over `:typeId`. */}
+      {/* AMC Types: New and Edit are their own page; a type opens beside the
+          list. `new` is a fixed segment, so it wins over `:typeId`. */}
       <Route path="amc-types/new" element={<AmcTypeFormScreen />} />
       <Route path="amc-types/:typeId/edit" element={<AmcTypeFormScreen />} />
       <Route path="amc-types/:typeId" element={<AmcTypesPage />} />

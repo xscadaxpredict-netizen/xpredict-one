@@ -33,10 +33,8 @@ urlpatterns = [
     # DMS product routes (organization-scoped).
     path("api/v1/orgs/<str:org_slug>/dms/sales/", include("products.dms.sales.api.urls")),
     path("api/v1/orgs/<str:org_slug>/dms/purchase/", include("products.dms.purchase.api.urls")),
-    path(
-        "api/v1/orgs/<str:org_slug>/dms/site-services/",
-        include("products.dms.site_services.api.urls"),
-    ),
+    # DMS settings -> Masters -> AMC Types: DMS's own views (SMS has its own), 2026-12-17.
+    path("api/v1/orgs/<str:org_slug>/dms/amc-types/", include("products.dms.amc_types.api.urls")),
     path(
         "api/v1/orgs/<str:org_slug>/dms/tech-support/",
         include("products.dms.tech_support.api.urls"),
@@ -50,6 +48,8 @@ urlpatterns = [
     path("api/v1/orgs/<str:org_slug>/inventory/", include("products.inventory.api.urls")),
     # Procurement product routes (organization-scoped).
     path("api/v1/orgs/<str:org_slug>/procurement/", include("products.procurement.api.urls")),
+    # SMS (Service Management System) product routes (organization-scoped).
+    path("api/v1/orgs/<str:org_slug>/sms/", include("products.sms.api.urls")),
     # DMS settings, behind the gear (C78 amended): control-plane reads only.
     path(
         "api/v1/orgs/<str:org_slug>/dms/settings/",

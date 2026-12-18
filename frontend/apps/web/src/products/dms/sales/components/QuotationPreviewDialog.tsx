@@ -4,7 +4,7 @@ import { useBanks } from "../hooks/useEnquiries";
 import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { amountInWords } from "../../shared/format/amountInWords";
-import { formatDate } from "../../shared/format/date";
+import { formatDate } from "../../../../shared/format/date";
 
 import styles from "./QuotationPreviewDialog.module.css";
 

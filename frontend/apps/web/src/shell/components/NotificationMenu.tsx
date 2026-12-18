@@ -2,8 +2,8 @@
  * The bell in the topbar, and the drawer it opens.
  *
  * WHAT is a notification is not decided here. `useNotifications` builds the
- * list from the DMS modules (follow-ups due, service visits, open complaints,
- * pending call requests) and keeps which ones have been read. This file only
+ * list from the DMS modules (follow-ups due and pending call requests) and
+ * keeps which ones have been read. This file only
  * draws that list and lets somebody narrow it.
  *
  * The narrowing is a dropdown on the "All" button, as Zoho's is, rather than a
@@ -13,7 +13,6 @@
 
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
-  AlertTriangleIcon,
   BellIcon,
   CalendarIcon,
   CheckCheckIcon,
@@ -21,7 +20,6 @@ import {
   ChevronRightIcon,
   InboxIcon,
   PhoneCallIcon,
-  WrenchIcon,
   XIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -45,15 +43,11 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "unread", label: "Unread" },
   { value: "followup", label: "Follow-ups" },
-  { value: "service", label: "Visits" },
-  { value: "complaint", label: "Complaints" },
   { value: "call", label: "Calls" },
 ];
 
 const KIND: Record<NotificationType, { label: string; Icon: typeof BellIcon }> = {
   followup: { label: "Follow-up", Icon: CalendarIcon },
-  service: { label: "Visit", Icon: WrenchIcon },
-  complaint: { label: "Complaint", Icon: AlertTriangleIcon },
   call: { label: "Call", Icon: PhoneCallIcon },
 };
 
@@ -174,7 +168,7 @@ export function NotificationMenu({ orgSlug }: Props) {
                   : `No ${current.label.toLowerCase()} right now`}
             </p>
             <p className={styles.emptyText}>
-              Follow-ups due, service visits, open complaints and call requests show up here.
+              Follow-ups due and call requests show up here.
             </p>
           </div>
         ) : (

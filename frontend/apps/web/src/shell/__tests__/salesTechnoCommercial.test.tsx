@@ -64,12 +64,8 @@ const DOCUMENTS: TechnoCommercialDocument[] = [
 vi.mock("../../products/dms/sales/api/technoCommercial", async (importOriginal) => ({
   ...(await importOriginal<typeof technoApi>()),
   fetchTechnoCommercialDocuments: vi.fn(() => Promise.resolve(DOCUMENTS)),
+  fetchConfirmedSites: vi.fn(() => Promise.resolve([])),
   updateTechnoCommercialDocument: vi.fn(() => Promise.resolve(DOCUMENTS[0])),
-}));
-
-vi.mock("../../products/dms/site-services/api/siteServices", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  listSites: vi.fn(() => Promise.resolve([])),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({

@@ -193,6 +193,8 @@ export interface PurchaseOrder {
   history: PurchaseOrderHistoryItem[];
   created_at: string;
   updated_at: string;
+  /** Accounts only (2026-12-15): its live bill -- one per order -- or null. */
+  bill?: { id: string; bill_no: string; status: string } | null;
 }
 
 export interface PurchaseOrderItemWrite {

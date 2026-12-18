@@ -11,7 +11,6 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import type * as enquiriesApi from "../../products/dms/sales/api/enquiries";
-import type * as sitesApi from "../../products/dms/site-services/api/siteServices";
 import type { Enquiry } from "../../products/dms/sales/api/types";
 import {
   fetchBanks,
@@ -85,11 +84,6 @@ vi.mock("../../products/dms/items/api/items", async (importOriginal) => ({
 vi.mock("../../products/dms/sales/api/customers", async (importOriginal) => ({
   ...(await importOriginal<typeof customersApi>()),
   createCustomer: vi.fn(),
-}));
-
-vi.mock("../../products/dms/site-services/api/siteServices", async (importOriginal) => ({
-  ...(await importOriginal<typeof sitesApi>()),
-  listSites: vi.fn(() => Promise.resolve([])),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({

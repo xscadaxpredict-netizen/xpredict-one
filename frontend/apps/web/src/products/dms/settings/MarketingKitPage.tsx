@@ -25,7 +25,7 @@ import { useDmsPermissions } from "../shared/hooks/useDmsPermissions";
 import type { MaterialType } from "../tools/api/types";
 import { UploadMaterialDialog, isValidMaterialFile } from "../tools/components/UploadMaterialDialog";
 import { useMarketingKit } from "../tools/hooks/useMarketingKit";
-import { PlusIcon } from "./icons";
+import { PlusIcon } from "../../../shared/components/icons";
 import styles from "./Masters.module.css";
 
 interface Material {

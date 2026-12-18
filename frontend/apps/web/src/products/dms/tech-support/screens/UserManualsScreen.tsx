@@ -1,17 +1,24 @@
 import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { PlusIcon } from "lucide-react";
-import { ListFilter, listPageStyles as listStyles } from "@xpredict/ui";
+import { ConfirmDialog, ListFilter, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { usePageSearch } from "../../../../stores/pageSearchStore";
+import { useDmsPermissions } from "../../shared/hooks/useDmsPermissions";
 import { useTechSupport } from "../api/techSupport";
+import type { UserManual } from "../api/types";
 import { ManualList } from "../components/ManualList";
+import { UploadManualDialog } from "../components/UploadManualDialog";
 
 export function UserManualsScreen() {
   const { orgSlug } = useParams<{ orgSlug: string }>();
-  const { manuals } = useTechSupport(orgSlug!);
+  const { manuals, uploadManual, deleteManual } = useTechSupport(orgSlug!);
+  const { canUploadManual, canDeleteManual } = useDmsPermissions();
   const query = usePageSearch((state) => state.query);
   const [category, setCategory] = useState("all");
+  const [editing, setEditing] = useState<UserManual | "new" | null>(null);
+  const [form, setForm] = useState<Record<string, unknown>>({});
+  const [deleting, setDeleting] = useState<UserManual | null>(null);
 
   const categories = useMemo(() => {
     const uniq = Array.from(new Set(manuals.map((m) => m.category).filter(Boolean)));
@@ -30,6 +37,34 @@ export function UserManualsScreen() {
     );
   });
 
+  const openDialog = (item: UserManual | "new") => {
+    setForm(item === "new" ? {} : { ...item });
+    setEditing(item);
+  };
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const data = new FormData();
+    for (const [key, value] of Object.entries(form)) {
+      if (
+        key !== "file" &&
+        (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+      ) {
+        data.append(key, String(value));
+      }
+    }
+    const files = form.file as FileList | string | undefined;
+    const chosen = files && typeof files !== "string" ? files[0] : undefined;
+    if (chosen) {
+      data.append("file", chosen);
+    } else if (editing === "new") {
+      window.alert("Please select a file to upload.");
+      return;
+    }
+    uploadManual(data);
+    setEditing(null);
+  };
+
   return (
     <div className={listStyles.page}>
       <div className={listStyles.heading}>
@@ -47,7 +82,13 @@ export function UserManualsScreen() {
           {shown.length === 1 ? "1 manual" : `${String(shown.length)} manuals`}
         </span>
         <span className={listStyles.spacer} />
-        <button type="button" className={listStyles.primaryButton}>
+        <button
+          type="button"
+          className={listStyles.primaryButton}
+          aria-disabled={canUploadManual ? undefined : "true"}
+          title={canUploadManual ? undefined : "You do not have permission to upload manuals"}
+          onClick={() => canUploadManual && openDialog("new")}
+        >
           <PlusIcon size={15} />
           Upload Manual
         </button>
@@ -63,8 +104,43 @@ export function UserManualsScreen() {
           </p>
         </div>
       ) : (
-        <ManualList manuals={shown} />
+        <ManualList
+          manuals={shown}
+          onEdit={canUploadManual ? (manual) => openDialog(manual) : undefined}
+          onDelete={
+            canDeleteManual
+              ? (id) => {
+                  const match = manuals.find((m) => m.id === id) ?? null;
+                  setDeleting(match);
+                }
+              : undefined
+          }
+        />
       )}
+
+      <UploadManualDialog
+        isOpen={editing !== null}
+        isEditing={editing !== null && editing !== "new"}
+        form={form}
+        onFormChange={(updates: Record<string, unknown>) =>
+          setForm((prev) => ({ ...prev, ...updates }))
+        }
+        onSubmit={handleSubmit}
+        onClose={() => setEditing(null)}
+      />
+
+      <ConfirmDialog
+        open={deleting !== null}
+        title="Delete manual"
+        message={`Delete “${deleting?.title ?? ""}”? It will no longer be available in Help.`}
+        intent="danger"
+        confirmLabel="Delete"
+        onConfirm={() => {
+          if (deleting) deleteManual(deleting.id);
+          setDeleting(null);
+        }}
+        onCancel={() => setDeleting(null)}
+      />
     </div>
   );
 }

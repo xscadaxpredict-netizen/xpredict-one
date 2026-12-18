@@ -655,9 +655,54 @@ class TestTheAgentsCommission:
 
 
 class TestTheDatabase:
-    def test_refuses_an_order_without_its_enquiry(self, delhi):
-        _e, _q, order = confirmed_order(delhi)
+    def test_refuses_an_enquiry_without_its_order(self, delhi):
+        """
+        An order may have no enquiry (a direct order, 2026-12-02), so an order
+        alone is fine since 2026-12-15; an enquiry with no order is not.
+        """
+        enquiry, _q, _order = confirmed_order(delhi)
         with pytest.raises(IntegrityError), transaction.atomic(using=TEST_TENANT_ALIAS):
             Invoice.all_territories.bulk_create(
-                [Invoice(territory_id=delhi.pk, invoice_no="IN/X/0000/0001", sales_order=order)]
+                [Invoice(territory_id=delhi.pk, invoice_no="IN/X/0000/0001", enquiry=enquiry)]
             )
+
+
+class TestFoundInTheBrowser:
+    """The owner, 2026-12-15: a direct order would not invoice, and picked items printed no name."""
+
+    def test_a_direct_order_with_no_enquiry_is_invoiced(self, delhi):
+        buyer = company(delhi)
+        order = services.create_direct_sales_order(
+            customer_id=buyer.id, actor_user_id=ACTOR, items=[dict(LINE)], confirm=True
+        )
+        assert order.status == SalesOrderStatus.CONFIRMED  # no draft step
+
+        invoice = invoice_for(order)
+        order.refresh_from_db()
+        assert (invoice.sales_order_id, invoice.enquiry_id) == (order.id, None)
+        assert order.status == SalesOrderStatus.INVOICED
+        with pytest.raises(ConflictError) as refused:
+            services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, notes="late")
+        assert refused.value.code == "order_not_editable"
+
+    def test_a_picked_items_name_is_the_lines_text(self, delhi):
+        from products.dms.sales.models import ProductCatalog
+
+        pump = ProductCatalog.all_territories.create(territory_id=delhi.pk, name="Dosing pump")
+        # Standalone: the item picked, nothing typed -- was refused, leaving the page as it was.
+        invoice = standalone(
+            delhi,
+            company_id=company(delhi).id,
+            lines=[{"product_id": pump.id, "description": "", "quantity": 1, "base_price": "100"}],
+        )
+        assert [i.description for i in invoice.items.all()] == ["Dosing pump"]
+
+        # From an order: its item's name, then the line's own description.
+        order = services.create_direct_sales_order(
+            customer_id=company(delhi).id,
+            actor_user_id=ACTOR,
+            confirm=True,
+            items=[{**LINE, "product_id": pump.id, "description": "with stand"}],
+        )
+        invoice = invoice_for(order)
+        assert [i.description for i in invoice.items.all()] == ["Dosing pump — with stand"]

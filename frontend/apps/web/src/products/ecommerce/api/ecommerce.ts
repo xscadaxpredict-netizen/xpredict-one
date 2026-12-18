@@ -1,6 +1,6 @@
 import type { Item } from "../../dms/items/api/items";
 import type { PurchaseOrder } from "../../dms/purchase/api/types";
-import { request } from "../../dms/shared/api/request";
+import { request } from "../../../shared/api/request";
 import type { StoreCheckoutInput } from "./types";
 
 export function fetchStoreCatalog(orgSlug: string): Promise<Item[]> {

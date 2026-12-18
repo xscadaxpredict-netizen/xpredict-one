@@ -6,7 +6,6 @@
 
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
-import { amcPlanKeys } from "../../services/amc-plans/hooks/useAmcPlans";
 import {
   createAmcType,
   deleteAmcType,
@@ -23,7 +22,8 @@ export const amcTypeKeys = {
   places: () => ["dms", "amc-types", "places"] as const,
 };
 
-const AFTER_A_WRITE = [amcTypeKeys.list(), amcPlanKeys.list(), amcPlanKeys.choices("type")];
+// DMS's own copy (2026-12-17): AMC plans are SMS's, so only DMS's list refreshes here.
+const AFTER_A_WRITE = [amcTypeKeys.list()];
 
 export function useAmcTypes() {
   return useOrgQuery({ key: amcTypeKeys.list(), queryFn: (orgSlug) => fetchAmcTypes(orgSlug) });
