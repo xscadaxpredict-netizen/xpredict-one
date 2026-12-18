@@ -52,10 +52,15 @@ class AppCode(models.TextChoices):
 #: today; every app gains one as it gets its two built-ins (Owner, Admin).
 OWNER_ROLE_CODES: frozenset[str] = frozenset({"dms.owner"})
 
-#: THE APPS WHOSE CUSTOM ROLES BELONG TO A TERRITORY (R2, the owner
-#: 2026-12-18): `Role.territory_id` set, shareable from the organisation. The
-#: other apps' custom roles stay the organisation's, as before.
-TERRITORY_ROLE_APPS: frozenset[str] = frozenset({"dms"})
+#: THE APPS WHOSE CUSTOM ROLES BELONG TO A TERRITORY (R2): `Role.territory_id`
+#: set, shareable from the organisation. EVERY APP BUT THE ADMIN PANEL (the
+#: owner, 2026-12-18: "once the apps are built, the apps' roles will follow the
+#: same rule as the DMS rule") -- switched on for all of them now, so no app
+#: has to remember it when it gets its roles. The Admin panel keeps its own
+#: rules (organisation-only permissions, Assign Admin).
+TERRITORY_ROLE_APPS: frozenset[str] = frozenset(
+    code for code in AppCode.values if code != AppCode.ADMIN
+)
 
 
 def role_fits_territory(role: Role, territory_id, root_id) -> bool:

@@ -56,6 +56,12 @@ describe("rolesFor", () => {
     expect(codes(rolesFor(roles, "dms", false, null))).toEqual(["built", "shared"]);
   });
 
+  it("narrows every app the same way, the Admin panel apart (the owner, 2026-12-18)", () => {
+    const crm = [role("crm.member", BUILT_IN, "crm"), role("crm.north", NORTH, "crm")];
+    expect(codes(rolesFor(crm, "crm", false, null))).toEqual(["crm.member"]);
+    expect(codes(rolesFor(crm, "crm", false, "north"))).toEqual(["crm.member", "crm.north"]);
+  });
+
   it("narrows nothing when no place is given", () => {
     expect(codes(rolesFor(roles, "dms", false))).toEqual(["built", "shared", "own", "north"]);
   });

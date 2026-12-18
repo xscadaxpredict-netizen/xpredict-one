@@ -296,9 +296,10 @@ function RoleStep({ app, users, places, onBack, onDone }: RoleStepProps) {
           />
         </div>
 
+        {/* Which roles fit (R2; every app but the Admin panel). */}
         <p className={styles.notice}>
-          Applies across your whole organisation. Placing somebody within {app.name} comes with its
-          own territories, later.
+          One role for all of them, so only roles that fit where every one of them works are
+          offered: built-in, shared, and a territory&rsquo;s own when they all work there.
         </p>
       </div>
 

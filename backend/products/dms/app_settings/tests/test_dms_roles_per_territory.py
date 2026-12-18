@@ -45,6 +45,7 @@ from core.organizations.models import (
 )
 from core.organizations.selectors import roles_for_app_person
 from core.organizations.services import (
+    _assert_territory_role_here,
     _place_person,
     assign_apps,
     change_app_role,
@@ -55,7 +56,7 @@ from core.organizations.services import (
     sign_up,
     update_app_role,
 )
-from core.permissions.models import AppCode, Role
+from core.permissions.models import TERRITORY_ROLE_APPS, AppCode, Role
 from shared.exceptions import InvalidInputError, NotFoundError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -559,10 +560,50 @@ class TestTheSwitchOver:
             "core.organizations.migrations.0043_custom_dms_roles_at_the_root"
         )
 
+        crm_role = Role.objects.create(
+            code="crm.custom_old",
+            name="Old CRM",
+            app_id=AppCode.CRM,
+            level="org",
+            summary="",
+            organization_id=acme.org.id,
+        )
+
         migration.to_the_root(django_apps, None)
         migration.to_the_root(django_apps, None)  # idempotent
 
         old.refresh_from_db()
         admin_role.refresh_from_db()
+        crm_role.refresh_from_db()
         assert (old.territory_id, old.shared) == (acme.root.pk, True)
+        assert (crm_role.territory_id, crm_role.shared) == (acme.root.pk, True)
         assert (admin_role.territory_id, admin_role.shared) == (None, False)
+
+
+class TestEveryAppFollowsTheRule:
+    """The owner, 2026-12-18: every app's roles follow DMS's rule -- the Admin panel apart."""
+
+    def test_every_app_but_the_admin_panel(self):
+        assert set(TERRITORY_ROLE_APPS) == set(AppCode.values) - {AppCode.ADMIN}
+
+    def test_a_crm_territory_role_is_held_only_there(self, acme):
+        crm_at_a = Role.objects.create(
+            code="crm.custom_a",
+            name="A desk",
+            app_id=AppCode.CRM,
+            level="org",
+            summary="",
+            organization_id=acme.org.id,
+            territory_id=acme.dealer_a.pk,
+        )
+        _assert_territory_role_here(crm_at_a, acme.dealer_a)
+        with pytest.raises(RoleNotForThisTerritoryError):
+            _assert_territory_role_here(crm_at_a, acme.dealer_b)
+
+    def test_a_crm_role_s_home_is_a_territory_like_dms(self, acme):
+        from core.organizations.services import _role_home
+
+        assert _role_home(acme.asha, acme.org, AppCode.CRM, None) == acme.dealer_a.pk
+        assert _role_home(acme.owner, acme.org, AppCode.CRM, None) == acme.root.pk
+        with pytest.raises(InvalidInputError):
+            _role_home(acme.owner, acme.org, AppCode.ADMIN, acme.dealer_a.pk)

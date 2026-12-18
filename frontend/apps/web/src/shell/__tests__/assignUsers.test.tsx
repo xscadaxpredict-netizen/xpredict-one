@@ -248,8 +248,11 @@ describe("the one role (R2)", () => {
     expect(values).not.toContain("dms.c_org");
   });
 
-  it("offers only what fits every one of them", async () => {
+  it("offers only what fits every one of them, and says so", async () => {
     const values = await roleChoices([/Suresh Babu/, /Meena Iyer/]);
+    expect(
+      screen.getByText(/only roles that fit where every one of them works are offered/),
+    ).toBeInTheDocument();
     expect(values).toContain("dms.c_shared");
     expect(values).not.toContain("dms.c_south");
     expect(values).not.toContain("dms.c_org");

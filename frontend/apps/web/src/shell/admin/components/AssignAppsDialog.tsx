@@ -97,6 +97,7 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
       <AppDetailsStep
         app={detailsFor}
         personName={name}
+        where={where?.name ?? null}
         options={optionsFor(detailsFor.key)}
         initial={chosen[detailsFor.key]}
         onBack={() => setDetailsFor(null)}
@@ -284,6 +285,8 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
 interface AppDetailsStepProps {
   app: AppDefinition;
   personName: string;
+  /** Where they work (pending: where they are invited to); null when nowhere. */
+  where: string | null;
   options: Role[];
   initial: AppDetails | undefined;
   onBack: () => void;
@@ -291,7 +294,15 @@ interface AppDetailsStepProps {
 }
 
 /** Step 2: what one app needs to be assigned. */
-function AppDetailsStep({ app, personName, options, initial, onBack, onDone }: AppDetailsStepProps) {
+function AppDetailsStep({
+  app,
+  personName,
+  where,
+  options,
+  initial,
+  onBack,
+  onDone,
+}: AppDetailsStepProps) {
   // One role preselects itself (`RolePicker`'s rule); several start unchosen.
   const [details, setDetails] = useState<AppDetails>(
     initial ?? { role: options.length === 1 ? (options[0]?.code ?? "") : "", position: "" },
@@ -327,9 +338,11 @@ function AppDetailsStep({ app, personName, options, initial, onBack, onDone }: A
 
         <AppDetailsFields app={app} options={options} details={details} onChange={setDetails} />
 
+        {/* Which roles fit where they work (R2; every app but the Admin panel). */}
         <p className={styles.notice}>
-          Applies across your whole organisation. Placing somebody within {app.name} comes with
-          its own territories, later.
+          {where
+            ? `${app.name} goes where ${personName} works, ${where}. Roles offered: built-in, shared, and ${where}'s own.`
+            : `${personName} works at no territory yet, so only built-in and shared roles fit. Once they are placed, Edit gives that territory's own roles.`}
         </p>
       </div>
 

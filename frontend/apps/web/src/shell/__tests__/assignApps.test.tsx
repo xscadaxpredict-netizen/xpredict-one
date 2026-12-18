@@ -214,6 +214,11 @@ describe("step 2: one app's details", () => {
     const dialog = await openDialog("asha", "Asha Pillai");
 
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /DMS/ }));
+    expect(
+      await within(dialog).findByText(
+        "DMS goes where Asha Pillai works, South Region. Roles offered: built-in, shared, and South Region's own.",
+      ),
+    ).toBeInTheDocument();
 
     const picker = await within(dialog).findByLabelText("Role in DMS");
     const values = within(picker).getAllByRole("option").map((o) => o.getAttribute("value"));
@@ -226,6 +231,11 @@ describe("step 2: one app's details", () => {
     const dialog = await openDialog("asha", "Asha Pillai");
 
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /DMS/ }));
+    expect(
+      await within(dialog).findByText(
+        "Asha Pillai works at no territory yet, so only built-in and shared roles fit. Once they are placed, Edit gives that territory's own roles.",
+      ),
+    ).toBeInTheDocument();
 
     const picker = await within(dialog).findByLabelText("Role in DMS");
     const values = within(picker).getAllByRole("option").map((o) => o.getAttribute("value"));
