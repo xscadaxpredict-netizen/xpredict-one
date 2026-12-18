@@ -425,15 +425,31 @@ class TestTheUnit:
         assert resp.json()["code"] == "unit_missing"
 
 
-class TestTrackInventory:
+class TestStockLeftDms:
     """
-    TRACK INVENTORY, as in Zoho with no accounts (the owner, 2026-11-27): goods
-    only, an opening stock fixed once saved, a reorder point; one count per
-    item; stock on hand is the opening stock until movements are decided.
+    "TRACK INVENTORY" LEFT DMS (the owner, 2026-12-18; Q149): stock is the
+    Inventory app's. DMS's item form neither shows nor takes the stock figures;
+    an item tracked before keeps them, stays tracked and stays goods (the
+    services' rules still guard it), and the database still refuses
+    inconsistent figures.
     """
 
     def _new(self, world, **extra):
         return _as(world["owner"]).post(f"{world['base']}/items/", {**PUMP, **extra}, format="json")
+
+    def _tracked(self):
+        token = current_tenant_db.set(TEST_TENANT_ALIAS)
+        try:
+            with territory_scope(None), people_scope(None):
+                return ProductCatalog.objects.create(
+                    name="Stocked membrane",
+                    base_price=100,
+                    track_inventory=True,
+                    opening_stock=25,
+                    reorder_point=5,
+                )
+        finally:
+            current_tenant_db.reset(token)
 
     def test_an_item_is_untracked_by_default(self, world):
         body = self._new(world).json()
@@ -445,69 +461,44 @@ class TestTrackInventory:
             None,
         )
 
-    def test_tracking_takes_an_opening_stock_and_a_reorder_point(self, world):
+    def test_dms_takes_no_stock_figures(self, world):
         resp = self._new(world, track_inventory=True, opening_stock="25", reorder_point="5")
 
         assert resp.status_code == status.HTTP_201_CREATED, resp.content
         body = resp.json()
-        assert body["track_inventory"] is True
-        assert body["opening_stock"] == "25.00"
-        assert body["reorder_point"] == "5.00"
-        assert body["stock_on_hand"] == "25.00"
-
-    def test_no_opening_stock_given_means_zero(self, world):
-        body = self._new(world, track_inventory=True).json()
-
-        assert body["opening_stock"] == "0.00"
-
-    def test_an_untracked_item_keeps_no_stock_figures(self, world):
-        body = self._new(world, opening_stock="25", reorder_point="5").json()
-
+        assert body["track_inventory"] is False
         assert (body["opening_stock"], body["reorder_point"]) == (None, None)
 
-    def test_a_service_is_never_tracked(self, world):
-        resp = self._new(world, item_type="SERVICE", unit="visit", track_inventory=True)
-
-        assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-        assert resp.json()["code"] == "inventory_for_goods_only"
-
-    def test_a_negative_opening_stock_is_refused(self, world):
-        resp = self._new(world, track_inventory=True, opening_stock="-1")
-
-        assert resp.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
-
-    def test_the_opening_stock_is_fixed_once_saved(self, world):
-        client = _as(world["owner"])
-        item = self._new(world, track_inventory=True, opening_stock="25").json()
-        url = f"{world['base']}/items/{item['id']}/"
-
-        changed = client.patch(url, {"opening_stock": "30"}, format="json")
-        same = client.patch(url, {"opening_stock": "25", "reorder_point": "8"}, format="json")
-
-        assert changed.status_code == status.HTTP_409_CONFLICT
-        assert changed.json()["code"] == "opening_stock_fixed"
-        # Sending the same figure back (a whole form) is fine; the reorder point moves.
-        assert same.status_code == status.HTTP_200_OK, same.content
-        assert (same.json()["opening_stock"], same.json()["reorder_point"]) == ("25.00", "8.00")
-
-    def test_tracking_can_start_on_edit_and_then_stays_on(self, world):
+    def test_an_edit_cannot_switch_tracking_on(self, world):
         client = _as(world["owner"])
         item = self._new(world).json()
-        url = f"{world['base']}/items/{item['id']}/"
-
-        on = client.patch(url, {"track_inventory": True, "opening_stock": "12"}, format="json")
-        off = client.patch(url, {"track_inventory": False}, format="json")
-
-        assert on.json()["opening_stock"] == "12.00"
-        assert off.status_code == status.HTTP_409_CONFLICT
-        assert off.json()["code"] == "inventory_tracking_stays_on"
-
-    def test_a_tracked_item_cannot_become_a_service(self, world):
-        client = _as(world["owner"])
-        item = self._new(world, track_inventory=True).json()
 
         resp = client.patch(
             f"{world['base']}/items/{item['id']}/",
+            {"track_inventory": True, "opening_stock": "12"},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json()["track_inventory"] is False
+
+    def test_an_item_tracked_before_keeps_its_figures_through_an_edit(self, world):
+        stocked = self._tracked()
+        url = f"{world['base']}/items/{stocked.pk}/"
+
+        renamed = _as(world["owner"]).patch(url, {"name": "Membrane 4040"}, format="json")
+        off = _as(world["owner"]).patch(url, {"track_inventory": False}, format="json")
+
+        assert renamed.status_code == status.HTTP_200_OK, renamed.content
+        body = off.json()
+        assert body["track_inventory"] is True
+        assert (body["opening_stock"], body["reorder_point"]) == ("25.00", "5.00")
+
+    def test_a_tracked_item_cannot_become_a_service(self, world):
+        stocked = self._tracked()
+
+        resp = _as(world["owner"]).patch(
+            f"{world['base']}/items/{stocked.pk}/",
             {"item_type": "SERVICE", "unit": "visit"},
             format="json",
         )
