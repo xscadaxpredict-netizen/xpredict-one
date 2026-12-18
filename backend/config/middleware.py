@@ -32,7 +32,13 @@ from config.routers import current_tenant_db
 from core.organizations.api.base import REQUEST_ORGANIZATION_ATTR
 from core.organizations.models import Organization, OrganizationStatus
 from core.organizations.tenancy import register_tenant_connection
-from shared.base_models import NOT_SET, allowed_territories, closed_territories, visible_people
+from shared.base_models import (
+    NOT_SET,
+    allowed_territories,
+    closed_territories,
+    item_place,
+    visible_people,
+)
 
 # Everything org-scoped lives under /api/v1/orgs/<slug>/. Auth and /me do not,
 # because they are what tell the browser which slugs exist.
@@ -127,6 +133,8 @@ class TenantMiddleware:
         # NOTHING CLOSED until `TenantAPIView` says (C63): a previous request's
         # list must never decide this one's.
         closed_token = closed_territories.set(frozenset())
+        # WHERE THEY WORK, for items (R3): NOT_SET until `TenantAPIView` decides.
+        place_token = item_place.set(NOT_SET)
 
         # STOWED UNDER A PRIVATE NAME, not as `request.organization` (C49).
         # Reading it directly would skip the membership check, so the public
@@ -146,6 +154,7 @@ class TenantMiddleware:
             allowed_territories.reset(units_token)
             visible_people.reset(people_token)
             closed_territories.reset(closed_token)
+            item_place.reset(place_token)
 
     def _resolve(self, slug: str) -> Organization | None:
         """

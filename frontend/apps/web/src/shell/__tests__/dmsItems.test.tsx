@@ -14,10 +14,16 @@ import type * as authApi from "../api/auth";
 import type * as itemsApi from "../../products/dms/items/api/items";
 import {
   createItem,
+  fetchItems,
   setItemActive,
   type Item,
 } from "../../products/dms/items/api/items";
 import { ApiError } from "@xpredict/api-client";
+import {
+  fetchTerritories,
+  type Territory,
+} from "../../../../../packages/api-client/src/territories/api";
+import type * as territoriesApi from "../../../../../packages/api-client/src/territories/api";
 import DmsRoutes from "../../products/dms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
@@ -52,6 +58,8 @@ function item(overrides: Partial<Item>): Item {
     stock_on_hand: null,
     quote_count: 4,
     territory_name: "Acme Motors",
+    shared: false,
+    editable: true,
     created_at: "2026-11-20T10:00:00Z",
     updated_at: "2026-11-20T10:00:00Z",
     ...overrides,
@@ -105,6 +113,35 @@ vi.mock("../../products/dms/items/api/items", async (importOriginal) => ({
     Promise.resolve({ ...ITEMS[0]!, is_active: false }),
   ),
 }));
+
+// The owner's New Item reads the tree (R3); the package's own file, as its hooks call it.
+vi.mock("../../../../../packages/api-client/src/territories/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof territoriesApi>()),
+  fetchTerritories: vi.fn(() => Promise.resolve([])),
+}));
+
+function territory(overrides: Partial<Territory>): Territory {
+  return {
+    id: "x",
+    kind: "region",
+    name: "",
+    parent_id: "t-root",
+    is_root: false,
+    status: "active",
+    code: null,
+    gstin: "",
+    pan: "",
+    contact_person: "",
+    email: "",
+    phone: "",
+    city: "",
+    state: "",
+    postal_code: "",
+    people_count: 0,
+    apps: [{ code: "dms", name: "DMS" }],
+    ...overrides,
+  };
+}
 
 vi.mock("../hooks/useNotifications", () => ({
   useNotifications: () => ({
@@ -195,6 +232,8 @@ describe("the Items list", () => {
         .map((th) => th.textContent),
     ).toEqual([
       "Item",
+      // The owner sees whose each item is (R3).
+      "Territory",
       "Type",
       "Unit",
       "Selling price",
@@ -215,7 +254,8 @@ describe("the Items list", () => {
     const raw = within(table)
       .getByRole("rowheader", { name: /Raw membrane/ })
       .closest("tr")!;
-    expect(within(raw).getAllByRole("cell")[2]).toHaveTextContent("—");
+    // Territory (the owner's column, R3), Type, Unit, then the selling price.
+    expect(within(raw).getAllByRole("cell")[3]).toHaveTextContent("—");
   });
 
   it("filters by sellable, purchasable and active, and is searched from the topbar", async () => {
@@ -532,5 +572,76 @@ describe("New Item, on its own page", () => {
     expect(sent).not.toHaveProperty("track_inventory");
     expect(sent).not.toHaveProperty("opening_stock");
     expect(sent).not.toHaveProperty("reorder_point");
+  });
+});
+
+describe("items belong to a territory (R3)", () => {
+  it("tags a shared item, and greys changing it when it is read-only here", async () => {
+    vi.mocked(fetchItems).mockResolvedValue([
+      item({ id: "i9", name: "Shared membrane", shared: true, editable: false }),
+    ]);
+    renderRoute({ path: BASE, children: screens });
+    const table = await screen.findByRole("table");
+
+    const row = within(table).getByRole("rowheader", { name: /Shared membrane/ }).closest("tr")!;
+    expect(within(row).getByText("Shared")).toBeInTheDocument();
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: "More actions for Shared membrane" }),
+      { key: "Enter" },
+    );
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Edit" })).toHaveAttribute(
+      "data-disabled",
+    );
+  });
+
+  it("lets the owner file a new item at a territory, never shared there", async () => {
+    vi.mocked(fetchTerritories).mockResolvedValue([
+      territory({ id: "t-root", name: "Acme Motors", is_root: true, kind: "organisation" }),
+      territory({ id: "t-north", name: "North", kind: "region" }),
+    ]);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("option", { name: "North (Region)" });
+
+    expect(screen.getByRole("checkbox", { name: "Shared with every territory" })).toBeChecked();
+    fireEvent.change(screen.getByLabelText("Territory"), { target: { value: "t-north" } });
+    expect(
+      screen.queryByRole("checkbox", { name: "Shared with every territory" }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "North visit" } });
+    fireEvent.change(screen.getByLabelText(/Selling price/), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Item" }));
+
+    await waitFor(() => expect(createItem).toHaveBeenCalled());
+    const sent = vi.mocked(createItem).mock.calls[0]![1];
+    expect(sent).toMatchObject({ territory: "t-north" });
+    expect(sent.shared).toBeUndefined();
+  });
+
+  it("shares an organisation item by default, and says why a name is taken", async () => {
+    vi.mocked(fetchTerritories).mockResolvedValue([
+      territory({ id: "t-root", name: "Acme Motors", is_root: true, kind: "organisation" }),
+    ]);
+    vi.mocked(createItem).mockRejectedValueOnce(
+      new ApiError({
+        type: "about:blank",
+        title: "Conflict",
+        status: 409,
+        detail: "Another item here is already named Pump.",
+        code: "item_name_taken",
+        trace_id: "",
+      }),
+    );
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("checkbox", { name: "Shared with every territory" });
+
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Pump" } });
+    fireEvent.change(screen.getByLabelText(/Selling price/), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Item" }));
+
+    await waitFor(() => expect(createItem).toHaveBeenCalled());
+    expect(vi.mocked(createItem).mock.calls[0]![1]).toMatchObject({ shared: true });
+    const name = screen.getByLabelText(/^Name/);
+    await waitFor(() => expect(name).toHaveAttribute("aria-invalid", "true"));
   });
 });

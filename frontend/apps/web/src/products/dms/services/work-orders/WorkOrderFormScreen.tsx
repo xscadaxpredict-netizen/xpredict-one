@@ -251,7 +251,10 @@ function WorkOrderForm({
   const { data: customers } = useWorkOrderCustomerChoices(customer ? "" : customerTyped);
   const { data: contacts } = useWorkOrderContactChoices(contact ? "" : contactTyped);
   // SERVICES & PARTS (2026-12-02): the quote's line table; none to start with.
-  const { data: products } = useWorkOrderItemChoices("");
+  const { data: products } = useWorkOrderItemChoices(
+    "",
+    existing?.territory_id ?? source?.territory_id,
+  );
   const [lines, setLines] = useState<QuotationItem[]>(() =>
     (existing?.items ?? []).map((line) => ({ ...line })),
   );

@@ -121,12 +121,15 @@ def world():
 
     def rows():
         ro = ProductCatalog.all_territories.create(
+            shared=True,
             name="RO Plant 1000 LPH", item_code="RO-1000", item_type=ItemType.GOODS
         )
         service = ProductCatalog.all_territories.create(
+            shared=True,
             name="Service visit", item_type=ItemType.SERVICE, unit=""
         )
         ProductCatalog.all_territories.create(
+            shared=True,
             name="Old RO 250", item_type=ItemType.GOODS, is_active=False
         )
         narang = Customer.all_territories.create(

@@ -120,8 +120,13 @@ export function deleteAsset(orgSlug: string, assetId: string): Promise<void> {
 }
 
 /** The server sends at most 50, matching `search`: the picker asks again as you type. */
-export function fetchItemChoices(orgSlug: string, search: string): Promise<ItemChoice[]> {
-  const query = new URLSearchParams({ search });
+export function fetchItemChoices(
+  orgSlug: string,
+  search: string,
+  territory?: string | null,
+): Promise<ItemChoice[]> {
+  // R3: only items that fit the asset's territory.
+  const query = new URLSearchParams({ search, ...(territory ? { territory } : {}) });
   return request<ItemChoice[]>(`${base(orgSlug)}/choices/item/?${query.toString()}`);
 }
 

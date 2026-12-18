@@ -194,7 +194,12 @@ export function fetchServiceReportPdf(orgSlug: string, reportId: string): Promis
   return requestBlob(`${base(orgSlug)}/${reportId}/pdf/`);
 }
 
-export function fetchReportItemChoices(orgSlug: string, search: string): Promise<ProductPreset[]> {
-  const query = new URLSearchParams({ search });
+export function fetchReportItemChoices(
+  orgSlug: string,
+  search: string,
+  territory?: string | null,
+): Promise<ProductPreset[]> {
+  // R3: only items that fit the report's territory.
+  const query = new URLSearchParams({ search, ...(territory ? { territory } : {}) });
   return request<ProductPreset[]>(`${base(orgSlug)}/choices/item/?${query.toString()}`);
 }

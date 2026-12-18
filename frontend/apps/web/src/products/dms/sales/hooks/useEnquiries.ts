@@ -80,10 +80,11 @@ export function useDealerProfile() {
   });
 }
 
-export function useProductPresets() {
+/** R3: `territory` -- the record's territory, so only items that fit it are offered. */
+export function useProductPresets(territory?: string | null) {
   return useOrgQuery({
-    key: salesKeys.products(),
-    queryFn: (orgSlug) => fetchProductPresets(orgSlug),
+    key: [...salesKeys.products(), territory ?? "all"] as const,
+    queryFn: (orgSlug) => fetchProductPresets(orgSlug, territory),
   });
 }
 

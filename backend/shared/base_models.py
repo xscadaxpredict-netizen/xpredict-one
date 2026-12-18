@@ -21,6 +21,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import ClassVar, Final
 
 from django.db import models
@@ -374,6 +375,39 @@ class TerritoryScopedModel(BaseModel):
 closed_territories: ContextVar[frozenset[uuid.UUID]] = ContextVar(
     "closed_territories", default=frozenset()
 )
+
+
+# ---------------------------------------------------------------------------
+# WHERE THE PERSON ASKING WORKS -- for what belongs to ONE territory and is
+# never widened by ticks: DMS items (R3, the owner 2026-12-18). Three states,
+# like the others:
+# - an `ItemPlace`: the territory they work at (None: nowhere), the
+#   organisation's root, and whether they see everything (the owner);
+# - None: everything, on purpose (a script, a test building rows);
+# - NOT_SET: nobody decided. A reader with the territory wall also undecided
+#   refuses already; one with the wall deciding "everything" (None) reads all.
+# `TenantAPIView` decides per request; the tenant middleware resets it.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ItemPlace:
+    territory_id: uuid.UUID | None
+    root_id: uuid.UUID
+    sees_everything: bool = False
+
+
+item_place: ContextVar[ItemPlace | _NotSet | None] = ContextVar("item_place", default=NOT_SET)
+
+
+@contextmanager
+def item_scope(place: ItemPlace | None) -> Iterator[None]:
+    """Decide where the code inside works, for items (R3), then put it back."""
+    token = item_place.set(place)
+    try:
+        yield
+    finally:
+        item_place.reset(token)
 
 
 class TerritoryClosedError(ConflictError):

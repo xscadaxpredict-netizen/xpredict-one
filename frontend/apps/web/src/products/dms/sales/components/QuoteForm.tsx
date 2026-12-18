@@ -76,7 +76,6 @@ export function QuoteForm({
   const open = true;
   const { data: enquiries } = useEnquiries();
   const { data: banks, isLoading: banksLoading } = useBanks();
-  const { data: products } = useProductPresets();
   const { data: dealerProfile, isLoading: profileLoading } = useDealerProfile();
   const saveQuote = useSaveQuotation();
   const { DialogComponent } = useDialog();
@@ -96,6 +95,10 @@ export function QuoteForm({
   /** No enquiry: the customer, its contact person and the reference are picked here. */
   const withoutEnquiry = !selectedEnquiryId;
   const owner = useOwnerPick("sales", existingQuote?.owner, existingQuote?.territory_id ?? currentEnquiry?.territory_id);
+  // R3: only items that fit the territory the quote is (or will be) filed at.
+  const { data: products } = useProductPresets(
+    existingQuote?.territory_id ?? currentEnquiry?.territory_id,
+  );
 
   // ---- The customer of a quote with no enquiry ----
   const { data: customers, isFetching: customersRefreshing } = useCustomers();

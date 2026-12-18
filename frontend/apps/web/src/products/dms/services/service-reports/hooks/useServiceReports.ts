@@ -43,10 +43,10 @@ export function useServiceReports({ enabled = true }: { enabled?: boolean } = {}
   });
 }
 
-export function useReportItemChoices(search: string) {
+export function useReportItemChoices(search: string, territory?: string | null) {
   return useOrgQuery({
-    key: serviceReportKeys.items(search.trim()),
-    queryFn: (orgSlug) => fetchReportItemChoices(orgSlug, search.trim()),
+    key: [...serviceReportKeys.items(search.trim()), territory ?? "all"] as const,
+    queryFn: (orgSlug) => fetchReportItemChoices(orgSlug, search.trim(), territory),
     placeholderData: keepPreviousData,
   });
 }

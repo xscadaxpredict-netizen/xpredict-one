@@ -615,12 +615,15 @@ def appointment_service_choices(
     return choices
 
 
-def work_order_item_choices(*, search: str = "") -> QuerySet[ProductCatalog]:
+def work_order_item_choices(*, search: str = "", fits=None) -> QuerySet[ProductCatalog]:
     """
     The work order's services & parts picker: active items with Sales
-    information on (the quote's rule), that the person may see.
+    information on (the quote's rule), that the person may see -- and, given
+    `fits` (R3, a record's territory), only those that fit it.
     """
     qs = ProductCatalog.objects.filter(is_active=True, is_sellable=True).order_by("name")
+    if fits is not None:
+        qs = qs.filter(fits)
     if search:
         qs = qs.filter(Q(name__icontains=search) | Q(item_code__icontains=search))
     return qs[:PICKER_LIMIT]
@@ -654,9 +657,14 @@ def request_asset_choices(
     return qs[:PICKER_LIMIT]
 
 
-def asset_item_choices(*, search: str = "") -> QuerySet[ProductCatalog]:
-    """What an asset may be: the active GOODS items the person may see."""
+def asset_item_choices(*, search: str = "", fits=None) -> QuerySet[ProductCatalog]:
+    """
+    What an asset may be: the active GOODS items the person may see -- and,
+    given `fits` (R3, the asset's territory), only those that fit it.
+    """
     qs = ProductCatalog.objects.filter(item_type=ItemType.GOODS, is_active=True).order_by("name")
+    if fits is not None:
+        qs = qs.filter(fits)
     if search:
         qs = qs.filter(Q(name__icontains=search) | Q(item_code__icontains=search))
     return qs[:PICKER_LIMIT]

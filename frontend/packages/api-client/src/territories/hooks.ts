@@ -46,10 +46,12 @@ export function useTerritoryCandidates(territoryId: string, app: string) {
 }
 
 /** The organisation's whole territory tree, in tree order. */
-export function useTerritories() {
+export function useTerritories(options: { enabled?: boolean } = {}) {
   return useOrgQuery({
     key: territoryKeys.all(),
     queryFn: (orgSlug) => fetchTerritories(orgSlug),
+    // Off for whoever may not read the tree (R3: only the owner's New Item asks).
+    enabled: options.enabled ?? true,
   });
 }
 

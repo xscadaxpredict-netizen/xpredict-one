@@ -68,7 +68,9 @@ def world():
     )
     here = add_dealer(organization=org, name="Peenya Dealer", code="PNY")
     elsewhere = add_dealer(organization=org, name="Hosur Dealer", code="HSR")
-    ro = ProductCatalog.all_territories.create(name="RO Plant 1000 LPH", item_type=ItemType.GOODS)
+    ro = ProductCatalog.all_territories.create(
+        shared=True, name="RO Plant 1000 LPH", item_type=ItemType.GOODS
+    )
     narang = Customer.all_territories.create(
         territory_id=here.id,
         created_by_user_id=ME,

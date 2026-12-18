@@ -33,6 +33,7 @@ from products.dms.sales.models import (
     quote_today,
 )
 from products.dms.sales.selectors import confirmed_amc_quotes
+from products.dms.sales.services import assert_item_fits, assert_lines_fit
 from shared.base_models import (
     NOT_SET,
     closed_territories,
@@ -132,13 +133,17 @@ def _get_asset(asset_id: uuid.UUID | str) -> Asset:
     return asset
 
 
-def _asset_item(item_id: uuid.UUID | str | None) -> ProductCatalog:
-    """The item an asset is a copy of: required, a GOODS item, still active."""
+def _asset_item(item_id: uuid.UUID | str | None, territory_id) -> ProductCatalog:
+    """
+    The item an asset is a copy of: required, a GOODS item, still active -- and
+    one that fits the asset's territory (R3).
+    """
     if not item_id:
         raise InvalidInputError(message="Choose the item this asset is.")
     item = ProductCatalog.objects.filter(id=item_id).first()
     if item is None:
         raise not_found("Item")
+    assert_item_fits(item, territory_id)
     if item.item_type != ItemType.GOODS:
         raise InvalidInputError(
             message=f"{item.name} is a service. An asset is a machine: choose a goods item."
@@ -248,7 +253,7 @@ def create_asset(
     customer, contact = _asset_party(customer_id, contact_id)
     asset = Asset(
         territory_id=territory_id,
-        item=_asset_item(item_id),
+        item=_asset_item(item_id, territory_id),
         customer=customer,
         contact=contact,
         serial_number=_asset_serial(serial_number),
@@ -275,7 +280,7 @@ def update_asset(*, asset_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> 
     if "item_id" in fields:
         item_id = fields.pop("item_id")
         if str(item_id) != str(asset.item_id):
-            asset.item = _asset_item(item_id)
+            asset.item = _asset_item(item_id, asset.territory_id)
     if "customer_id" in fields or "contact_id" in fields:
         asset.customer, asset.contact = _asset_party(
             fields.pop("customer_id", asset.customer_id),
@@ -773,13 +778,22 @@ def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None
     existing = {str(line.id): line for line in WorkOrderItem.all_territories.filter(
         work_order=work_order
     )}
+    # R3: an item new to this work order fits its territory; lines keep theirs.
+    assert_lines_fit(
+        [item.get("product_id") for item in items or ()],
+        work_order.territory_id,
+        kept={line.product_id for line in existing.values()},
+    )
     kept: set[str] = set()
     for index, item in enumerate(items or ()):
         if not item.get("product_id"):
             raise InvalidInputError(
                 message=f"Line {index + 1}: pick an item, or add it as a new item."
             )
-        product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+        # Checked above or already on the work order (R3): read as it is.
+        product = ProductCatalog.all_territories.filter(
+            id=item["product_id"], is_active=True
+        ).first()
         if product is None:
             raise InvalidInputError(
                 message=f"Line {index + 1}: that item no longer exists. Pick it again.",
@@ -1821,6 +1835,12 @@ def _write_report_items(report: AppointmentReport, items, actor_user_id) -> None
         str(line.id): line
         for line in AppointmentReportItem.all_territories.filter(report=report)
     }
+    # R3: an item new to this report fits its territory; lines keep theirs.
+    assert_lines_fit(
+        [item.get("product_id") for item in items or ()],
+        report.territory_id,
+        kept={line.product_id for line in existing.values()},
+    )
     rows = []
     for index, item in enumerate(items or (), start=1):
         quantity = int(item.get("quantity") or 0)
@@ -1828,7 +1848,9 @@ def _write_report_items(report: AppointmentReport, items, actor_user_id) -> None
             raise InvalidInputError(message=f"Line {index}: the quantity is at least 1.")
         note = (item.get("description") or "").strip()[:500]
         if item.get("product_id"):
-            product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+            product = ProductCatalog.all_territories.filter(
+                id=item["product_id"], is_active=True
+            ).first()
             if product is None:
                 raise InvalidInputError(
                     message=f"Line {index}: that item no longer exists. Pick it again."
@@ -2917,11 +2939,23 @@ def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -
     takes (HSN and unit default to the item's, tax to 18%). The base price is
     the catalogue's: not kept here, locked when each work order is made.
     """
+    # R3: an item new to this schedule fits its territory; lines keep theirs.
+    assert_lines_fit(
+        [item.get("product_id") for item in items or ()],
+        schedule.territory_id,
+        kept=set(
+            MaintenanceScheduleItem.all_territories.filter(schedule=schedule).values_list(
+                "product_id", flat=True
+            )
+        ),
+    )
     rows = []
     for index, item in enumerate(items or ()):
         if not item.get("product_id"):
             raise InvalidInputError(message=f"Line {index + 1}: pick an item.")
-        product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+        product = ProductCatalog.all_territories.filter(
+            id=item["product_id"], is_active=True
+        ).first()
         if product is None:
             raise InvalidInputError(
                 message=f"Line {index + 1}: that item no longer exists. Pick it again."

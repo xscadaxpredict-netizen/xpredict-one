@@ -33,6 +33,7 @@ from shared.base_models import (
     TerritoryScopedModel,
     TerritoryScopeMissingError,
     allowed_territories,
+    item_place,
 )
 
 # ============================================================================
@@ -475,11 +476,34 @@ class ItemType(models.TextChoices):
 ITEM_UNITS = ("nos", "set", "kg", "litre", "metre", "hour", "visit", "year")
 
 
+def items_fitting_q(territory_id, root_id) -> models.Q:
+    """
+    THE ITEMS THAT FIT ONE TERRITORY (R3, the owner 2026-12-18), as a filter:
+    at the organisation (its root), the organisation's own (`territory_id`
+    NULL), shared or not; at a territory, its own and the organisation's
+    SHARED ones; nowhere (None), the shared ones only. Never another
+    territory's, above or below -- ticks do not widen items.
+    """
+    shared = models.Q(territory_id__isnull=True, shared=True)
+    if territory_id is None:
+        return shared
+    if territory_id == root_id:
+        return models.Q(territory_id__isnull=True)
+    return models.Q(territory_id=territory_id) | shared
+
+
+def item_fits(item, territory_id, root_id) -> bool:
+    """`items_fitting_q()` for one item already loaded."""
+    if item.territory_id is None:
+        return bool(item.shared) or territory_id == root_id
+    return territory_id is not None and item.territory_id == territory_id
+
+
 class ProductCatalogManager(models.Manager):
     """
-    Items' sharing default (2026-11-27), until the Sharing tab: the
-    organisation's items (territory_id NULL) for everyone, a territory's for
-    its part of the tree.
+    WHICH ITEMS THE PERSON ASKING SEES (R3, the owner 2026-12-18): the owner
+    every one; anybody else those that fit where they work
+    (`items_fitting_q()`) -- NOT the territory wall, which ticks widen.
     """
 
     def get_queryset(self):
@@ -492,9 +516,17 @@ class ProductCatalogManager(models.Manager):
                 f"{self.model.__name__} was queried with no dealership scope decided."
             )
         qs = super().get_queryset()
-        if allowed is None:
+        place = item_place.get()
+        if place is NOT_SET:
+            # Nobody said where they work: only "everything, on purpose" reads.
+            if allowed is None:
+                return qs
+            raise TerritoryScopeMissingError(
+                f"{self.model.__name__} was queried with no item place decided (item_scope)."
+            )
+        if place is None or place.sees_everything:
             return qs
-        return qs.filter(models.Q(territory_id__isnull=True) | models.Q(territory_id__in=allowed))
+        return qs.filter(items_fitting_q(place.territory_id, place.root_id))
 
 
 class ProductCatalog(BaseModel):
@@ -507,11 +539,16 @@ class ProductCatalog(BaseModel):
     each switched on or off -- at least one, a database check. Only a sellable
     item is offered on quotes. No category and no specs (`0028`).
 
-    Filed at the organisation (territory_id NULL: everyone sees it) or at a
-    territory (its part of the tree sees it).
+    Filed at the organisation (territory_id NULL) or at a territory (R3, the
+    owner 2026-12-18): a territory's item is seen and picked there only; the
+    organisation's at the organisation -- and everywhere when SHARED. See
+    `items_fitting_q()`.
     """
 
     territory_id = models.UUIDField(null=True, blank=True, db_index=True)
+    # "Shared with territories" (R3): only on the organisation's own items.
+    # Switching it off stops new picking; records already using it keep it.
+    shared = models.BooleanField(default=False)
 
     # ITEMS (the owner, 2026-11-27): this table IS the item list. Its own
     # code (optional; unique when given -- NULL when not, which MySQL lets

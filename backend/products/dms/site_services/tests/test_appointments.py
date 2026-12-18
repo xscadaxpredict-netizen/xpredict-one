@@ -89,12 +89,15 @@ def job(world):  # noqa: F811
         return user
 
     cleaning = ProductCatalog.all_territories.create(
+        shared=True,
         name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
     )
     filter_service = ProductCatalog.all_territories.create(
+        shared=True,
         name="Filter replacement", item_type=ItemType.SERVICE, base_price=Decimal("800")
     )
     cartridge = ProductCatalog.all_territories.create(
+        shared=True,
         name="Filter cartridge", item_type=ItemType.GOODS, base_price=Decimal("450")
     )
     work_order = services.create_work_order(

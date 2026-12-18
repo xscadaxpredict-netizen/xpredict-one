@@ -77,10 +77,10 @@ export function useMaintenanceOwnerChoices(planId: string | null) {
   });
 }
 
-export function useMaintenanceItemChoices() {
+export function useMaintenanceItemChoices(territory?: string | null) {
   return useOrgQuery({
-    key: maintenanceKeys.choices("item"),
-    queryFn: (orgSlug) => fetchMaintenanceItemChoices(orgSlug),
+    key: [...maintenanceKeys.choices("item"), territory ?? "all"] as const,
+    queryFn: (orgSlug) => fetchMaintenanceItemChoices(orgSlug, territory),
   });
 }
 

@@ -73,12 +73,15 @@ def world():
 
     def rows():
         ro = ProductCatalog.all_territories.create(
+            shared=True,
             name="RO Plant 1000 LPH", item_type=ItemType.GOODS
         )
         cartridge = ProductCatalog.all_territories.create(
+            shared=True,
             name="Filter cartridge", item_type=ItemType.GOODS, base_price=450
         )
         labour = ProductCatalog.all_territories.create(
+            shared=True,
             name="Labour", item_type=ItemType.SERVICE, base_price=800
         )
         narang = Customer.all_territories.create(

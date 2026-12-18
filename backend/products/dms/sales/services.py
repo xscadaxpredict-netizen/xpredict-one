@@ -32,7 +32,7 @@ from products.dms.numbering import (
     territory_code,
 )
 from products.dms.owners import OWNER_FIELD, set_owner
-from shared.base_models import whole_deal
+from shared.base_models import NOT_SET, item_place, whole_deal
 from shared.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -50,6 +50,8 @@ from .exceptions import (
     InvoiceHasPaymentsError,
     InvoiceNotPayableError,
     ItemCodeTakenError,
+    ItemNameTakenError,
+    ItemNotForThisTerritoryError,
     OrderNotPackableError,
     PackageAlreadyVoidError,
     PackageCodeNotThreeError,
@@ -101,6 +103,7 @@ from .models import (
     SalesStatusChange,
     TaxMode,
     TechnoCommercialDocument,
+    item_fits,
     quote_today,
 )
 from .selectors import party_sites, visible_orders_q, visible_quotes_q
@@ -733,7 +736,8 @@ def _line_item_name(item: dict, index: int) -> str:
     """
     product_id = item.get("product_id")
     if product_id:
-        product = ProductCatalog.objects.filter(id=product_id).only("name").first()
+        # Checked (`assert_lines_fit`) or already on the record (R3): read as it is.
+        product = ProductCatalog.all_territories.filter(id=product_id).only("name").first()
         if product:
             return product.name[:255]
     if not (item.get("description") or "").strip():
@@ -749,7 +753,7 @@ def _line_unit(item: dict) -> str:
         return str(item["unit"])[:20]
     product_id = item.get("product_id")
     if product_id:
-        product = ProductCatalog.objects.filter(id=product_id).only("unit").first()
+        product = ProductCatalog.all_territories.filter(id=product_id).only("unit").first()
         if product:
             return product.unit
     return ""
@@ -974,6 +978,12 @@ def save_quotation(
             actor_user_id=actor_user_id,
         )
 
+    # R3: an item new to this quote fits the territory the quote is filed at.
+    assert_lines_fit(
+        [item.get("product_id") for item in items_data],
+        quote.territory_id,
+        kept=previous_prices.keys(),
+    )
     for index, item in enumerate(items_data):
         item["base_price"] = _locked_base_price(item, previous_prices)
         QuotationItem.objects.create(
@@ -1731,6 +1741,10 @@ def _get_order(order_id: uuid.UUID) -> SalesOrder:
 
 def _write_order_items(order: SalesOrder, items: list[dict], actor_user_id: uuid.UUID) -> None:
     previous = {i.product_id: i.locked_base_price for i in order.items.all() if i.product_id}
+    # R3: an item new to this order fits the territory the order is filed at.
+    assert_lines_fit(
+        [item.get("product_id") for item in items], order.territory_id, kept=previous.keys()
+    )
     order.items.all().delete()
     for index, item in enumerate(items):
         SalesOrderItem.objects.create(
@@ -2612,6 +2626,8 @@ def prepare_invoice(
             for line in order.items.all()
         ]
     else:
+        # R3: every item a standalone invoice names fits its territory.
+        assert_lines_fit([line.get("product_id") for line in lines or ()], territory_id)
         items = _typed_lines(lines)
     _work_out_totals(invoice, items)
     invoice._lines_count = len(items)
@@ -3080,22 +3096,107 @@ def _assert_may_change_item(item: ProductCatalog, *, organisation_level: bool) -
         )
 
 
+def _assert_item_shareable(territory_id, shared: bool) -> None:
+    """Only the organisation's own items are shared with territories (R3)."""
+    if shared and territory_id is not None:
+        raise InvalidInputError(
+            field_errors=[
+                FieldError(
+                    field="shared",
+                    code="invalid",
+                    detail="Only an organisation item can be shared with territories.",
+                )
+            ]
+        )
+
+
+def _assert_item_name_free(
+    name: str, *, territory_id, shared: bool, except_id: uuid.UUID | None = None
+) -> None:
+    """
+    ITEM NAMES (R3, the owner 2026-12-18), ignoring case: unique within one
+    territory (the organisation counts as one); a territory's item never takes
+    a SHARED organisation item's name (use that one); and an organisation item
+    is not shared under a name a territory's item already has. Two territories
+    may each have their own item of the same name.
+    """
+    others = ProductCatalog.all_territories.filter(name__iexact=name)
+    if except_id is not None:
+        others = others.exclude(pk=except_id)
+    here = (
+        others.filter(territory_id__isnull=True)
+        if territory_id is None
+        else others.filter(territory_id=territory_id)
+    )
+    if here.exists():
+        raise ItemNameTakenError(f"Another item here is already named {name}.")
+    if territory_id is not None and others.filter(territory_id__isnull=True, shared=True).exists():
+        raise ItemNameTakenError(f"The organisation shares an item named {name}: use that one.")
+    if territory_id is None and shared and others.filter(territory_id__isnull=False).exists():
+        raise ItemNameTakenError(
+            f"A territory already has an item named {name}, so it cannot be shared under that "
+            "name."
+        )
+
+
+def assert_item_fits(item: ProductCatalog, territory_id) -> None:
+    """
+    A LINE PICKS ONLY AN ITEM THAT FITS ITS RECORD'S TERRITORY (R3, the owner
+    2026-12-18): that territory's own items and the organisation's shared ones;
+    at the organisation, the organisation's. Checked on every record with lines
+    -- quote, sales order, invoice, purchase order, work order, service report,
+    scheduled maintenance, asset -- for items NEW to the record; lines already
+    on it keep theirs. Only inside a request (`item_place` set); a script that
+    decided "everything" is not refused.
+    """
+    place = item_place.get()
+    if place is NOT_SET or place is None:
+        return
+    if item_fits(item, territory_id, place.root_id):
+        return
+    raise ItemNotForThisTerritoryError(
+        f"{item.name} is not one of the items of the territory this record is filed at.",
+        item_id=str(item.pk),
+    )
+
+
+def assert_lines_fit(product_ids, territory_id, *, kept=frozenset()) -> None:
+    """
+    `assert_item_fits()` for every item a set of lines names that is NEW to the
+    record. An item the person cannot see is "not found" (404) -- never named.
+    """
+    new = {str(pid) for pid in product_ids if pid} - {str(pid) for pid in kept if pid}
+    if not new:
+        return
+    seen = list(ProductCatalog.objects.filter(pk__in=new))
+    if len(seen) != len(new):
+        raise not_found("Item")
+    for item in seen:
+        assert_item_fits(item, territory_id)
+
+
 @tenant_atomic
 def create_item(
     *,
     territory_id: uuid.UUID | None,
     actor_user_id: uuid.UUID,
     image=None,
+    shared: bool = False,
     **fields,
 ) -> ProductCatalog:
     """
-    New Item. Filed at `territory_id`: None for the organisation (company-wide,
-    Public: Read), else the creator's territory (Private).
+    New Item. Filed at `territory_id`: None for the organisation, else a
+    territory (R3). `shared` only on an organisation item. Its name is free
+    where it is filed (`_assert_item_name_free()`).
     """
     cleaned = _clean_item_fields(fields)
     if not cleaned.get("name"):
         raise InvalidInputError(message="An item needs a name.")
-    item = ProductCatalog(territory_id=territory_id, created_by_user_id=actor_user_id, **cleaned)
+    _assert_item_shareable(territory_id, shared)
+    _assert_item_name_free(cleaned["name"], territory_id=territory_id, shared=shared)
+    item = ProductCatalog(
+        territory_id=territory_id, shared=shared, created_by_user_id=actor_user_id, **cleaned
+    )
     if "base_price" not in cleaned and item.is_sellable:
         item.base_price = None  # not given: _assert_sold_or_bought says so
     _assert_sold_or_bought(item)
@@ -3120,14 +3221,28 @@ def update_item(
     organisation_level: bool,
     image=None,
     remove_image: bool = False,
+    shared: bool | None = None,
     **fields,
 ) -> ProductCatalog:
-    """Edit Item. An item the person cannot see is 404; one they may only read, 403."""
+    """
+    Edit Item. An item the person cannot see is 404; one they may only read, 403.
+    `shared` (None: unchanged) only on an organisation item; its territory is
+    fixed. The name is re-checked when it or sharing changes (R3).
+    """
     item = ProductCatalog.objects.filter(id=item_id).first()
     if not item:
         raise not_found("Item")
     _assert_may_change_item(item, organisation_level=organisation_level)
     cleaned = _clean_item_fields(fields)
+    if shared is not None:
+        _assert_item_shareable(item.territory_id, shared)
+    new_shared = item.shared if shared is None else shared
+    new_name = cleaned.get("name", item.name)
+    if new_name.lower() != item.name.lower() or (new_shared and not item.shared):
+        _assert_item_name_free(
+            new_name, territory_id=item.territory_id, shared=new_shared, except_id=item.id
+        )
+    item.shared = new_shared
     if "item_code" in cleaned:
         _assert_item_code_free(cleaned["item_code"], except_id=item.id)
     was_tracked, old_opening_stock = item.track_inventory, item.opening_stock

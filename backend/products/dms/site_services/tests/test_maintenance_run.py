@@ -93,6 +93,7 @@ class TestTheRun:
         self, sm  # noqa: F811
     ):
         part = ProductCatalog.all_territories.create(
+            shared=True,
             name="Filter cartridge", item_type=ItemType.GOODS, base_price=Decimal("450")
         )
         visit = TODAY + 2 * DAY
@@ -180,6 +181,7 @@ class TestNoAppointment:
 
     def test_parts_only_makes_the_work_order_alone(self, sm):  # noqa: F811
         part = ProductCatalog.all_territories.create(
+            shared=True,
             name="Filter cartridge", item_type=ItemType.GOODS, base_price=Decimal("450")
         )
         schedule = _schedule(
@@ -203,6 +205,7 @@ class TestOneVisitNeverStopsTheRest:
             items=[{"product_id": sm["cleaning"].id, "quantity": 1}],
         )
         retired = ProductCatalog.all_territories.create(
+            shared=True,
             name="Old kit", item_type=ItemType.SERVICE, base_price=Decimal("1")
         )
         services.update_maintenance_schedule(

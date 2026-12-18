@@ -185,7 +185,8 @@ function OrderForm({
   const save = useUpdateSalesOrder();
   const create = useCreateSalesOrder();
   const saving = save.isPending || create.isPending;
-  const { data: products } = useProductPresets();
+  // R3: only items that fit the order's territory.
+  const { data: products } = useProductPresets(order?.territory_id);
   const { data: customers, isFetching: customersRefreshing } = useCustomers();
 
   const [orderType, setOrderType] = useState<QuoteType>(order?.type ?? "STANDARD");

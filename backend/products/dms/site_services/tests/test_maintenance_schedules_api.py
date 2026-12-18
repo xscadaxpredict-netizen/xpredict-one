@@ -81,8 +81,11 @@ def world():
     }
 
     def rows():
-        ro = ProductCatalog.all_territories.create(name="RO Plant", item_type=ItemType.GOODS)
+        ro = ProductCatalog.all_territories.create(
+            shared=True, name="RO Plant", item_type=ItemType.GOODS
+        )
         cleaning = ProductCatalog.all_territories.create(
+            shared=True,
             name="Membrane cleaning",
             item_type=ItemType.SERVICE,
             is_sellable=True,

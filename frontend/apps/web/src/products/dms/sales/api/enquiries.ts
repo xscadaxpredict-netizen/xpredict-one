@@ -196,10 +196,16 @@ export async function fetchBanks(
   return request<BankAccount[]>(`/api/v1/orgs/${orgSlug}/dms/sales/banks/`);
 }
 
+/**
+ * The item picker. `territory` (R3): the territory of the record being edited --
+ * only the items that fit it; left out, every item the person may see.
+ */
 export async function fetchProductPresets(
   orgSlug: string,
+  territory?: string | null,
 ): Promise<ProductPreset[]> {
-  return request<ProductPreset[]>(`/api/v1/orgs/${orgSlug}/dms/sales/products/`);
+  const query = territory ? `?territory=${encodeURIComponent(territory)}` : "";
+  return request<ProductPreset[]>(`/api/v1/orgs/${orgSlug}/dms/sales/products/${query}`);
 }
 
 

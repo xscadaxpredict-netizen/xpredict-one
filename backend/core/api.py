@@ -14,11 +14,19 @@ from core.organizations.selectors import (
     placements_for,
     resolve_allowed_territories,
     resolve_visible_people,
+    root_id_of,
     standing,
     territories_running,
+    works_at,
 )
 from core.permissions.models import AppCode
-from shared.base_models import allowed_territories, closed_territories, visible_people
+from shared.base_models import (
+    ItemPlace,
+    allowed_territories,
+    closed_territories,
+    item_place,
+    visible_people,
+)
 from shared.exceptions import AuthorizationError, ConflictError
 
 
@@ -79,6 +87,17 @@ class TenantAPIView(OrgScopedAPIView):
                 Territory.objects.of(self.organization)
                 .filter(status=UnitStatus.DISABLED)
                 .values_list("pk", flat=True)
+            )
+        )
+
+        # WHERE THEY WORK, FOR ITEMS (R3, the owner 2026-12-18): their one
+        # territory -- never widened by ticks -- and the organisation's root;
+        # the owner sees every item.
+        item_place.set(
+            ItemPlace(
+                territory_id=works_at(self.membership),
+                root_id=root_id_of(self.organization),
+                sees_everything=bool(self.membership.is_owner),
             )
         )
 

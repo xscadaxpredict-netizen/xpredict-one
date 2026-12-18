@@ -23,9 +23,11 @@ import pytest
 
 from conftest import TEST_TENANT_ALIAS, a_customer
 from products.dms.sales import selectors, services
+from products.dms.sales.exceptions import ItemNotForThisTerritoryError
 from products.dms.sales.models import (
     Contact,
     Customer,
+    ProductCatalog,
     Quotation,
     QuotationStatus,
     QuoteType,
@@ -52,7 +54,9 @@ from products.dms.sales.tests.test_sales_permissions import (
 )
 from shared.base_models import (
     NOT_SET,
+    ItemPlace,
     PeopleScopeMissingError,
+    item_scope,
     people_scope,
     visible_people,
 )
@@ -349,3 +353,27 @@ class TestOrdersWithNoEnquiry:
         assert not SalesOrder.objects.filter(pk=order.pk).exists()
         fresh(quote)
         assert quote.status == QuotationStatus.SENT
+
+
+class TestItemsFitTheQuote:
+    """R3 (the owner, 2026-12-18): a quote line takes only an item of the quote's territory."""
+
+    def test_another_territorys_item_is_refused_even_for_the_owner(self, delhi):  # noqa: F811
+        customer = a_customer(delhi.pk, name="Sri Water")
+        theirs = ProductCatalog.all_territories.create(
+            territory_id=uuid.uuid4(), name="Elsewhere kit", base_price=1
+        )
+        root = uuid.uuid4()
+        with item_scope(ItemPlace(root, root, sees_everything=True)):
+            with pytest.raises(ItemNotForThisTerritoryError):
+                loose_quote(customer, items=[{**LINE, "product_id": theirs.id}])
+
+    def test_its_own_territorys_item_is_taken(self, delhi):  # noqa: F811
+        customer = a_customer(delhi.pk, name="Sri Water")
+        ours = ProductCatalog.all_territories.create(
+            territory_id=delhi.pk, name="Delhi kit", base_price=1
+        )
+        root = uuid.uuid4()
+        with item_scope(ItemPlace(root, root, sees_everything=True)):
+            quote = loose_quote(customer, items=[{**LINE, "product_id": ours.id}])
+        assert quote.items.get().product_id == ours.id

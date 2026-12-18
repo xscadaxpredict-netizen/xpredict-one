@@ -56,8 +56,14 @@ export const useWorkOrderCustomerChoices = (search: string) =>
   useChoices("customer", search, fetchWorkOrderCustomerChoices);
 export const useWorkOrderContactChoices = (search: string) =>
   useChoices("contact", search, fetchWorkOrderContactChoices);
-export const useWorkOrderItemChoices = (search: string) =>
-  useChoices("item", search, fetchWorkOrderItemChoices);
+/** R3: `territory` -- the work order's, so only items that fit it are offered. */
+export function useWorkOrderItemChoices(search: string, territory?: string | null) {
+  return useOrgQuery({
+    key: [...workOrderKeys.choices("item", search.trim()), territory ?? "all"] as const,
+    queryFn: (orgSlug) => fetchWorkOrderItemChoices(orgSlug, search.trim(), territory ?? null),
+    placeholderData: keepPreviousData,
+  });
+}
 
 export function useCreateWorkOrder() {
   return useOrgMutation({

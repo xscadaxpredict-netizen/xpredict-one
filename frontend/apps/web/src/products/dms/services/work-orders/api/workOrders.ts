@@ -149,8 +149,14 @@ function choices<T>(
   kind: string,
   search: string,
   customerId: string | null = null,
+  territory: string | null = null,
 ): Promise<T[]> {
-  const query = new URLSearchParams({ search, ...(customerId ? { customer_id: customerId } : {}) });
+  const query = new URLSearchParams({
+    search,
+    ...(customerId ? { customer_id: customerId } : {}),
+    // R3: only items that fit the record's territory.
+    ...(territory ? { territory } : {}),
+  });
   return request<T[]>(`${base(orgSlug)}/choices/${kind}/?${query.toString()}`);
 }
 
@@ -164,5 +170,8 @@ export const fetchWorkOrderCustomerChoices = (orgSlug: string, search: string) =
   choices<CustomerChoice>(orgSlug, "customer", search);
 export const fetchWorkOrderContactChoices = (orgSlug: string, search: string) =>
   choices<ContactChoice>(orgSlug, "contact", search);
-export const fetchWorkOrderItemChoices = (orgSlug: string, search: string) =>
-  choices<ProductPreset>(orgSlug, "item", search);
+export const fetchWorkOrderItemChoices = (
+  orgSlug: string,
+  search: string,
+  territory: string | null = null,
+) => choices<ProductPreset>(orgSlug, "item", search, null, territory);

@@ -14,7 +14,7 @@ from core.organizations.identifiers import is_valid_territory_code
 from core.organizations.models import Territory
 from products.dms.owners import OWNER_FIELD, set_owner
 from products.dms.sales.models import Customer, ProductCatalog, SalesOrder, TaxMode
-from products.dms.sales.services import _invoice_fy, _next_in_series
+from products.dms.sales.services import _invoice_fy, _next_in_series, assert_lines_fit
 
 from .exceptions import (
     DuplicateVendorNameError,
@@ -250,9 +250,17 @@ def _compute_tax_and_totals(
 
 
 def _replace_po_items(po: PurchaseOrder, lines: list[dict]) -> None:
-    po.items.all().delete()
     product_ids = [line["product_id"] for line in lines if line.get("product_id")]
-    products = {str(p.pk): p for p in ProductCatalog.objects.filter(pk__in=product_ids)}
+    # R3: an item new to this purchase order fits its territory; lines keep theirs.
+    assert_lines_fit(
+        product_ids,
+        po.territory_id,
+        kept=set(po.items.exclude(product_id=None).values_list("product_id", flat=True)),
+    )
+    po.items.all().delete()
+    products = {
+        str(p.pk): p for p in ProductCatalog.all_territories.filter(pk__in=product_ids)
+    }
     for idx, line in enumerate(lines):
         pid = str(line["product_id"]) if line.get("product_id") else None
         product = products.get(pid) if pid else None

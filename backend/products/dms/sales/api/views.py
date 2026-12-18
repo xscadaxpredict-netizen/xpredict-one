@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from core.api import TenantAPIView
 from core.organizations.models import Territory
+from products.dms.item_places import dms_territory, item_root, picker_fit
 from products.dms.owners import owner_choices, owner_input, territory_of, with_checked_owner
 from shared.exceptions import ConflictError
 
@@ -808,6 +809,10 @@ class ProductPresetListView(TenantAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         products = selectors.list_products()
+        # R3: `?territory=<id>` -- only items that fit a record filed there.
+        fits = picker_fit(self.organization, request)
+        if fits is not None:
+            products = products.filter(fits)
         return Response(
             ProductPresetReadSerializer(products, many=True, context={"request": request}).data
         )
@@ -835,6 +840,7 @@ class _ItemView(TenantAPIView):
             "request": request,
             "territory_names": names,
             "organisation_name": self.organization.name,
+            "organisation_level": self.organisation_level(request),
         }
 
     def respond(self, request: Request, item_id, *, status_code=status.HTTP_200_OK) -> Response:
@@ -865,8 +871,17 @@ class ItemListCreateView(_ItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("remove_image", None)
-        if self.organisation_level(request):
-            territory_id = None  # the organisation's: company-wide, Public: Read
+        chosen = data.pop("territory", None)
+        if chosen is not None and self.membership.is_owner:
+            # THE OWNER CHOOSES (R3): any territory of this organisation that
+            # runs DMS; the root is the organisation's own.
+            place = dms_territory(self.organization, chosen)
+            territory_id = None if place == item_root() else place
+        elif chosen is not None and chosen != request.territory_id:
+            # Anybody else's item goes where they work: another place is not theirs.
+            raise NotFound("Territory not found.")
+        elif self.organisation_level(request):
+            territory_id = None  # the organisation's
         elif request.territory_id is not None:
             territory_id = request.territory_id  # the person's own place: Private
         else:
@@ -892,11 +907,13 @@ class ItemDetailView(_ItemView):
     def patch(self, request: Request, org_slug: str, pk) -> Response:
         payload = ItemWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        data.pop("territory", None)  # fixed once made (R3)
         services.update_item(
             item_id=pk,
             actor_user_id=request.user.id,
             organisation_level=self.organisation_level(request),
-            **payload.validated_data,
+            **data,
         )
         return self.respond(request, pk)
 

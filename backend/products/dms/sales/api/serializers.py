@@ -604,6 +604,8 @@ class ProductPresetReadSerializer(serializers.ModelSerializer):
             "is_purchasable",
             "cost_price",
             "purchase_description",
+            # R3: the organisation shares it with every territory.
+            "shared",
         ]
         read_only_fields = fields
 
@@ -628,6 +630,9 @@ class ItemReadSerializer(ProductPresetReadSerializer):
 
     quote_count = serializers.IntegerField(read_only=True, default=0)
     territory_name = serializers.SerializerMethodField()
+    # R3: whether THE VIEWER may change it -- the organisation's items only at
+    # the organisation (a shared one is read-only from a territory).
+    editable = serializers.SerializerMethodField()
     # Inventory (2026-11-27): the opening stock until movements are decided.
     stock_on_hand = serializers.DecimalField(
         max_digits=12, decimal_places=2, read_only=True, allow_null=True
@@ -642,10 +647,14 @@ class ItemReadSerializer(ProductPresetReadSerializer):
             "stock_on_hand",
             "quote_count",
             "territory_name",
+            "editable",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_editable(self, obj) -> bool:
+        return obj.territory_id is not None or bool(self.context.get("organisation_level"))
 
     def get_territory_name(self, obj) -> str:
         # The view passes the names (control plane); the organisation's own
@@ -685,6 +694,11 @@ class ItemWriteSerializer(serializers.Serializer):
         max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True
     )
     purchase_description = serializers.CharField(required=False, allow_blank=True)
+    # R3 (the owner, 2026-12-18): New Item's territory -- the OWNER's to choose
+    # (null: the organisation; anybody else's goes where they work) -- and
+    # "Shared with territories", on an organisation item only.
+    territory = serializers.UUIDField(required=False, allow_null=True)
+    shared = serializers.BooleanField(required=False)
     # NO STOCK FIGURES (the owner, 2026-12-18): "Track inventory" left DMS --
     # stock is the Inventory app's (Q149). Sent anyway, they are ignored; an
     # item tracked before keeps its figures (the services still guard them).

@@ -20,6 +20,7 @@ from core.organizations.selectors import (
     permissions_for,
     resolve_territories_with_ancestors,
 )
+from products.dms.item_places import picker_fit
 from products.dms.owners import owner_choices, territory_of, with_checked_owner
 from products.dms.sales.api.serializers import ProductPresetReadSerializer
 from shared.base_models import (
@@ -669,6 +670,9 @@ class AssetChoicesView(TenantAPIView):
             if choose is selectors.request_asset_choices
             else {}
         )
+        if kind == "item":
+            # R3: `?territory=<id>` -- only items that fit a record filed there.
+            narrowed["fits"] = picker_fit(self.organization, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -806,6 +810,9 @@ class RequestChoicesView(TenantAPIView):
             if choose is selectors.request_asset_choices
             else {}
         )
+        if kind == "item":
+            # R3: `?territory=<id>` -- only items that fit a record filed there.
+            narrowed["fits"] = picker_fit(self.organization, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -977,6 +984,9 @@ class WorkOrderChoicesView(TenantAPIView):
             if choose is selectors.request_asset_choices
             else {}
         )
+        if kind == "item":
+            # R3: `?territory=<id>` -- only items that fit a record filed there.
+            narrowed["fits"] = picker_fit(self.organization, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -1497,6 +1507,8 @@ class MaintenanceScheduleChoicesView(TenantAPIView):
         narrowed = (
             {narrowed_by: request.query_params.get(narrowed_by) or None} if narrowed_by else {}
         )
+        if kind == "item":
+            narrowed["fits"] = picker_fit(self.organization, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -1784,7 +1796,8 @@ class AppointmentReportItemChoicesView(TenantAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         rows = selectors.work_order_item_choices(
-            search=request.query_params.get("search", "").strip()
+            search=request.query_params.get("search", "").strip(),
+            fits=picker_fit(self.organization, request),
         )
         return Response(ProductPresetReadSerializer(rows, many=True).data)
 

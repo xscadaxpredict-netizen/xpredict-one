@@ -92,7 +92,14 @@ export function ItemPanel({ item, menu, onClose }: ItemPanelProps) {
             <Fact label={`${taxCodeName(item.item_type)} code`}>
               {item.hsn}
             </Fact>
-            <Fact label="Territory">{item.territory_name}</Fact>
+            <Fact label="Territory">
+              {item.territory_name}
+              {/* R3: shared organisation items -- read-only from a territory. */}
+              {item.shared &&
+                (item.editable
+                  ? " · Shared with every territory"
+                  : " · Shared by the organisation: you can use it, not change it")}
+            </Fact>
             <Fact label="Used in">
               {item.quote_count === 1
                 ? "1 quote"

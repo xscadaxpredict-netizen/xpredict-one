@@ -78,12 +78,15 @@ def world():
 
     def rows():
         cleaning = ProductCatalog.all_territories.create(
+            shared=True,
             name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=2000
         )
         filter_service = ProductCatalog.all_territories.create(
+            shared=True,
             name="Filter replacement", item_type=ItemType.SERVICE, base_price=800
         )
         cartridge = ProductCatalog.all_territories.create(
+            shared=True,
             name="Filter cartridge", item_type=ItemType.GOODS, base_price=450
         )
         narang = Customer.all_territories.create(
