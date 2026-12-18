@@ -199,7 +199,8 @@ class TestDmsOwnerIsTheOwnersAlone:
     def test_no_picker_offers_it(self):
         result = found()
 
-        offered = {r.code for r in invitable_roles(result.organization, AppCode.DMS)}
+        owner = Membership.objects.get(organization=result.organization, is_owner=True)
+        offered = {r.code for r in invitable_roles(result.organization, AppCode.DMS, owner)}
         catalogue_codes = {r.code for r in role_catalogue(result.organization.id)}
 
         assert "dms.admin" in offered
@@ -209,7 +210,8 @@ class TestDmsOwnerIsTheOwnersAlone:
     def test_dms_settings_roles_shows_dms_owner_not_the_rule_row(self):
         result = found()
 
-        rows = {row.code: row for row in app_roles(result.organization, AppCode.DMS)}
+        owner = Membership.objects.get(organization=result.organization, is_owner=True)
+        rows = {row.code: row for row in app_roles(result.organization, AppCode.DMS, owner)}
 
         assert "owner" not in rows
         assert rows["dms.owner"].name == "DMS Owner"

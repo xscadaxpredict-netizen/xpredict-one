@@ -19,6 +19,7 @@ export * from "./body";
 export * from "./csrf";
 export * from "./problem";
 export * from "./request";
+export * from "./roles";
 export * from "./orgQuery";
 export * from "./territories/api";
 export * from "./territories/tree";

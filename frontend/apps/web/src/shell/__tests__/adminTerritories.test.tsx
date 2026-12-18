@@ -927,10 +927,14 @@ describe("a territory's People tab", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Remove Ravi Sharma from Delhi Motors?",
     });
-    expect(within(dialog).getByText(/sees no DMS records until they are assigned one/)).toBeInTheDocument();
-    // No Move (2026-12-15): elsewhere is remove, then assign.
+    // R2 (the owner, 2026-12-18): removing takes every app, role and position.
+    expect(dialog).toHaveTextContent("with its role and position");
+    expect(dialog).toHaveTextContent("They stay in the organisation, holding no app.");
+    // No Move (2026-12-15): elsewhere is remove, give again, then assign.
     expect(
-      within(dialog).getByText("To put them at another territory, remove them here, then assign them there."),
+      within(dialog).getByText(
+        "To put them at another territory, remove them here, give them their apps, roles and position again, then assign them there.",
+      ),
     ).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
@@ -962,7 +966,7 @@ describe("a territory's People tab", () => {
     expect(within(dialog).getByText(/where they work in every app they hold/)).toBeInTheDocument();
   });
 
-  it("says removing takes them out in every app they hold", async () => {
+  it("says removing takes every app they hold, with its role and position", async () => {
     mockFetchPeople.mockResolvedValue([
       personAt({
         id: "ravi",
@@ -981,7 +985,7 @@ describe("a territory's People tab", () => {
     });
 
     expect(dialog).toHaveTextContent(
-      "keeps DMS and CRM and their roles, but works at no territory in any of them and sees no DMS records",
+      "loses every app they hold — DMS and CRM (DMS: Manager) — with their roles and positions.",
     );
   });
 

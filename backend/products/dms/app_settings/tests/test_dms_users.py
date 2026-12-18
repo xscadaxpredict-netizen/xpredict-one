@@ -452,7 +452,7 @@ class TestTheRolesItOffers:
         )
         assert "dms.admin" in codes
         assert "dms.owner" not in codes
-        assert set(response.json()[0]) == {"code", "name", "summary"}
+        assert set(response.json()[0]) == {"code", "name", "summary", "territory_id", "shared"}
 
     def test_an_organisation_admin_is_refused(self, client):
         result = found()

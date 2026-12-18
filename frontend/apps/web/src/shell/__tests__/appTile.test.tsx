@@ -273,6 +273,53 @@ describe("Edit", () => {
     expect(offered).toContain("dms.manager");
     expect(offered).toContain("dms.group_operations");
   });
+
+  it("offers only the DMS roles that fit where they work, and keeps the one they hold (R2)", async () => {
+    const custom = (code: string, territory_id: string, shared: boolean) => ({
+      code,
+      name: code,
+      app: "dms",
+      level: "org" as const,
+      summary: "",
+      administers: false,
+      territory_id,
+      shared,
+    });
+    mockFetchRoles.mockResolvedValue([
+      ...roleCatalogue(),
+      custom("dms.custom_shared", "t-root", true),
+      custom("dms.custom_org", "t-root", false),
+      custom("dms.custom_chennai", "t-chennai", false),
+      custom("dms.custom_madurai", "t-madurai", false),
+    ]);
+    mockFetchUsers.mockResolvedValue([
+      {
+        ...DEEPA,
+        territory: { id: "t-chennai", name: "Chennai" },
+        // Holds the organisation's role from before its sharing was switched off.
+        apps: [{ app: "dms", role_code: "dms.custom_org", role_name: "Org desk", status: "active" }],
+      },
+    ]);
+    const panel = await openApplications("deepa", "Deepa Nair");
+
+    fireEvent.click(action(panel, "Edit", "DMS for Deepa Nair"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit DMS" });
+    const picker = await within(dialog).findByLabelText("Role in DMS");
+    const offered = within(picker)
+      .getAllByRole("option")
+      .map((option) => option.getAttribute("value"));
+
+    expect(offered).toEqual(
+      expect.arrayContaining([
+        "dms.manager",
+        "dms.custom_shared",
+        "dms.custom_chennai",
+        "dms.custom_org",
+      ]),
+    );
+    expect(offered).not.toContain("dms.custom_madurai");
+    expect(picker).toHaveValue("dms.custom_org");
+  });
 });
 
 describe("Disable", () => {

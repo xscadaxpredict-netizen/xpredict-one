@@ -377,7 +377,8 @@ class TestPeopleTab:
         assert removed.json()["code"] == "admin_sits_at_the_root"
         assert places_of(person) == ["Acme Water"]
 
-    def test_remove_leaves_them_placed_nowhere_with_their_role(self, client):
+    def test_remove_takes_every_app_role_and_position_they_stay_a_member(self, client):
+        """R2, the owner 2026-12-18: leaving a territory means starting fresh."""
         result = found()
         delhi = box(result, "Delhi Motors", TerritoryKind.DEALER)
         one = member(result, email="one@acme.test", places=[delhi])
@@ -385,8 +386,8 @@ class TestPeopleTab:
 
         assert owner.delete(url(result, delhi, f"{one.pk}/")).status_code == 204
 
-        assert places_of(one) == []
-        assert role_of(one) == "dms.manager"
+        assert not MembershipAppAccess.objects.filter(membership=one).exists()
+        assert Membership.objects.filter(pk=one.pk).exists()
 
     def test_remove_somebody_not_here_is_not_found(self, client):
         result = found()
@@ -699,7 +700,8 @@ class TestThePeopleTabIsPerApp:
         response = as_owner(client, result).delete(url(result, north, f"{person.pk}/", app="crm"))
 
         assert response.status_code == 204
-        assert places_of(person, "crm") == []
+        # R2: and every app goes with the territory -- they start fresh.
+        assert not MembershipAppAccess.objects.filter(membership=person).exists()
 
     def test_candidates_at_the_organisation_are_placed_there_like_anywhere(self, client):
         """The organisation is a place like any other now (2026-12-16)."""

@@ -11,6 +11,11 @@
  *
  * The topbar's box searches it by role name. A custom role is given to people
  * in Users -> Add User / Edit, which offer it with the built-in ones.
+ *
+ * R2 (2026-12-18): A ROLE BELONGS TO A TERRITORY. The owner sees every one, with a
+ * Territory column; anybody else sees the built-ins, their own territory's and
+ * the organisation's shared ones (tagged "Shared"; read-only from a territory,
+ * so no ⋮ there -- `editable` comes from the server).
  */
 
 import { asProblem } from "@xpredict/api-client";
@@ -54,6 +59,8 @@ export function DmsRolesScreen() {
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<RoleFilter>("all");
   const canCreate = access.can("dms.role.create");
+  // The owner sees every territory's roles, so says whose each is (R2).
+  const showTerritory = membership.role === "owner";
 
   const selected = roleCode ? roles?.find((role) => role.code === roleCode) : undefined;
   const needle = query.trim().toLowerCase();
@@ -91,7 +98,13 @@ export function DmsRolesScreen() {
 
       <div className={listStyles.split} data-detail={selected ? "" : undefined}>
         <div className={listStyles.listArea}>
-          {isPending && <TableSkeleton label="roles" columns={[360, 120, 160]} rows={4} />}
+          {isPending && (
+            <TableSkeleton
+              label="roles"
+              columns={showTerritory ? [360, 160, 120, 160] : [360, 120, 160]}
+              rows={4}
+            />
+          )}
 
           {isError && (
             <ErrorState
@@ -108,6 +121,7 @@ export function DmsRolesScreen() {
                 <thead>
                   <tr>
                     <th scope="col">Role Name</th>
+                    {showTerritory && <th scope="col">Territory</th>}
                     <th scope="col" className={listStyles.number}>
                       Users
                     </th>
@@ -123,6 +137,7 @@ export function DmsRolesScreen() {
                       key={role.code}
                       role={role}
                       href={`${basePath}/${role.code}`}
+                      showTerritory={showTerritory}
                       isOpen={role.code === selected?.code}
                       onOpen={() => void navigate(`${basePath}/${role.code}`)}
                     />
@@ -171,12 +186,13 @@ export function DmsRolesScreen() {
 interface RoleRowProps {
   role: DmsRole;
   href: string;
+  showTerritory: boolean;
   isOpen: boolean;
   onOpen: () => void;
 }
 
 /** One role: the whole row opens it; the name is a real link for the keyboard. */
-function RoleRow({ role, href, isOpen, onOpen }: RoleRowProps) {
+function RoleRow({ role, href, showTerritory, isOpen, onOpen }: RoleRowProps) {
   return (
     <tr className={listStyles.row} data-open={isOpen || undefined} onClick={onOpen}>
       <th scope="row">
@@ -195,8 +211,14 @@ function RoleRow({ role, href, isOpen, onOpen }: RoleRowProps) {
             </Link>
             {role.summary && <span className={listStyles.sub}>{role.summary}</span>}
           </div>
+          {role.shared && <span className={listStyles.tag}>Shared</span>}
         </div>
       </th>
+      {showTerritory && (
+        <td>
+          {role.territory_name ?? <span className={listStyles.none}>Built-in</span>}
+        </td>
+      )}
       <td className={listStyles.number}>{role.users}</td>
       <td>{role.modified_by ?? <span className={listStyles.none}>—</span>}</td>
       {/* Stops clicks from the ⋮ menu (a portal) reaching the row. */}

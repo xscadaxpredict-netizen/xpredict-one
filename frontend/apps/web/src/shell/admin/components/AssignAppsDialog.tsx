@@ -89,7 +89,8 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
   const [detailsFor, setDetailsFor] = useState<AppDefinition | null>(null);
   const [error, setError] = useState<{ message: string; traceId?: string } | null>(null);
 
-  const optionsFor = (appKey: string): Role[] => rolesFor(roles, appKey, false);
+  // R2: a DMS role fits where they work -- nowhere yet means DMS Admin or a shared role.
+  const optionsFor = (appKey: string): Role[] => rolesFor(roles, appKey, false, where?.id ?? null);
 
   if (detailsFor) {
     return (

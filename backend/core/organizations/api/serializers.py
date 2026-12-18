@@ -351,6 +351,12 @@ class PanelRoleSerializer(serializers.Serializer):
     # It holds an organisation-only permission (2026-12-16): never given below
     # the organisation. Greys people below it in Assign Admin; the server checks.
     organisation_only = serializers.BooleanField(read_only=True)
+    # R2 (DMS's roles): whose role it is (null: built-in), its name, whether
+    # the organisation shares it, and whether THE VIEWER may edit and delete it.
+    territory_id = serializers.UUIDField(read_only=True, allow_null=True)
+    territory_name = serializers.CharField(read_only=True, allow_null=True)
+    shared = serializers.BooleanField(read_only=True)
+    editable = serializers.BooleanField(read_only=True)
 
 
 class NewPanelRoleSerializer(serializers.Serializer):
@@ -361,6 +367,23 @@ class NewPanelRoleSerializer(serializers.Serializer):
         max_length=500, allow_blank=True, required=False, default=""
     )
     permissions = serializers.ListField(child=serializers.CharField(max_length=80))
+
+
+class NewTerritoryRoleSerializer(NewPanelRoleSerializer):
+    """
+    New Role in an app whose roles belong to a territory (DMS, R2): where it
+    belongs -- the owner's to choose, null for the organisation -- and whether
+    the organisation shares it with territories.
+    """
+
+    territory = serializers.UUIDField(required=False, allow_null=True, default=None)
+    shared = serializers.BooleanField(required=False, default=False)
+
+
+class EditTerritoryRoleSerializer(NewPanelRoleSerializer):
+    """Edit Role there: the territory is fixed once made; `shared` left out stays as it is."""
+
+    shared = serializers.BooleanField(required=False)
 
 
 class _BuilderActionSerializer(serializers.Serializer):

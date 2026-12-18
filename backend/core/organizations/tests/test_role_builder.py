@@ -149,6 +149,11 @@ class TestCreating:
             "grantable": True,
             # It may invite people (admin.user.create): organisation-only (2026-12-16).
             "organisation_only": True,
+            # R2: Admin panel roles belong to no territory and are not shared.
+            "territory_id": None,
+            "territory_name": None,
+            "shared": False,
+            "editable": True,
         }
         role = Role.objects.get(code=response.json()["code"])
         assert role.organization_id == result.organization.id

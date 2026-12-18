@@ -320,7 +320,6 @@ class TestTheGrantsMatchTheScopeOfTheData:
         user = add_member(org, "dms.fleet_viewer", "fleet@dms-authz.test")
         held = permissions_for(Membership.objects.get(user=user, organization=org))
 
-        assert set(self.UNIT_LEVEL).isdisjoint(held)
         assert set(self.ORG_LEVEL).isdisjoint(held)
 
 

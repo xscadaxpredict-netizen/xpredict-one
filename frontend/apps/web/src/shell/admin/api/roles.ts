@@ -34,7 +34,7 @@
  * needs the list.
  */
 
-import { request } from "@xpredict/api-client";
+import { request, roleFitsTerritory, type TerritoryScopedRole } from "@xpredict/api-client";
 
 /**
  * Whether a role scopes its holder to one dealership or to the whole
@@ -46,7 +46,7 @@ import { request } from "@xpredict/api-client";
  */
 export type RoleLevel = "org" | "unit";
 
-export interface Role {
+export interface Role extends TerritoryScopedRole {
   /** Stable, the backend's vocabulary. Never parsed here. */
   code: string;
   /** What a person is shown: "Sales executive". */
@@ -103,11 +103,24 @@ const TERRITORY_APPS = new Set(["dms"]);
  * dealership -- a person scoped to one can hold only `unit` roles, and
  * somebody organisation-wide only `org` ones.
  *
+ * R2 (2026-12-18): give `where` -- the territory the person works at, null
+ * when placed nowhere -- and a territory app's roles narrow to those that fit
+ * there (`roleFitsTerritory`). Left out, nothing is narrowed.
+ *
  * Returns them in the order the server sent, which is the order they are meant
  * to be read in.
  */
-export function rolesFor(roles: Role[], app: string, unitScoped: boolean): Role[] {
-  if (TERRITORY_APPS.has(app)) return roles.filter((role) => role.app === app);
+export function rolesFor(
+  roles: Role[],
+  app: string,
+  unitScoped: boolean,
+  where?: string | null,
+): Role[] {
+  if (TERRITORY_APPS.has(app)) {
+    return roles.filter(
+      (role) => role.app === app && (where === undefined || roleFitsTerritory(role, where)),
+    );
+  }
   return roles.filter((role) => role.app === app && role.level === (unitScoped ? "unit" : "org"));
 }
 

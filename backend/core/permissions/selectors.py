@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import uuid
 
+from django.db.models import Q
+
 from core.permissions.models import OWNER_ROLE_CODES, AppCode, Role, roles_for_organization
 
 
-def role_catalogue(organization_id: uuid.UUID | None = None) -> list[Role]:
+def role_catalogue(organization_id: uuid.UUID | None = None, seen: Q | None = None) -> list[Role]:
     """
     Every built-in role, in the order the frontend should read them.
 
@@ -38,10 +40,13 @@ def role_catalogue(organization_id: uuid.UUID | None = None) -> list[Role]:
     # "Organisation admin" on that page as if it were an app role. Piece 7's
     # role builder is where it appears.
     #
-    # Built-in roles and THIS organisation's own -- never another's.
+    # Built-in roles and THIS organisation's own -- never another's; with
+    # `seen` (R2), only those the asker may see (`roles_seen_q()`).
+    roles = roles_for_organization(organization_id)
+    if seen is not None:
+        roles = roles.filter(seen)
     return list(
-        roles_for_organization(organization_id)
-        .prefetch_related("permissions")
+        roles.prefetch_related("permissions")
         .exclude(app_id=AppCode.ADMIN)
         # An app's Owner role is the owner's alone (2026-12-17): never offered.
         .exclude(code__in=OWNER_ROLE_CODES)

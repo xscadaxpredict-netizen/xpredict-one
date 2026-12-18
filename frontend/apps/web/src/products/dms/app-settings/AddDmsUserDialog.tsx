@@ -5,22 +5,27 @@
  * they are invited FROM DMS, so they get DMS ("since the user is getting
  * created in the app they will get the app in which they are created").
  *
- * EVERY DMS ROLE (`invite-roles/`; the owner, 2026-11-24: only app roles). The
- * person joins with NO territory and sees no DMS records until one is assigned
- * (Territory Management -> People, or Edit) -- the picker offers what the save
- * will take.
+ * THE DMS ROLES THAT FIT WHERE THEY WILL WORK (R2, 2026-12-18): built-in roles,
+ * the organisation's shared ones, and the chosen territory's own; with no
+ * territory chosen, a built-in or a shared role only. Changing the territory
+ * clears a role that no longer fits -- the picker offers what the save will take.
  *
  * THE ADMIN PANEL'S ADD USER, plus a role: the same dialog styles, the same
  * fields, and the same ending -- nothing is emailed, the inviter gets the link
  * to send themselves (`InviteLinkPanel`, C56).
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { asProblem, KIND_LABEL, type TerritoryKind } from "@xpredict/api-client";
+import {
+  asProblem,
+  KIND_LABEL,
+  roleFitsTerritory,
+  type TerritoryKind,
+} from "@xpredict/api-client";
 import { InfoHint, InviteLinkPanel } from "@xpredict/ui";
 
 import { Button } from "../../../shell/components/Button";
@@ -101,6 +106,7 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
     handleSubmit,
     watch,
     setError,
+    setValue,
     formState: { errors },
   } = useForm<InviteFields>({
     resolver: zodResolver(inviteSchema),
@@ -116,7 +122,14 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
     },
   });
 
-  const chosen = roles?.find((role) => role.code === watch("role"));
+  // R2: only the roles that fit the territory chosen (none: placed nowhere).
+  const territory = watch("territory");
+  const offered = roles?.filter((role) => roleFitsTerritory(role, territory || null));
+  const chosen = offered?.find((role) => role.code === watch("role"));
+  const roleStillFits = !watch("role") || chosen !== undefined;
+  useEffect(() => {
+    if (offered && !roleStillFits) setValue("role", "");
+  }, [offered, roleStillFits, setValue]);
 
   async function onSubmit(values: InviteFields) {
     setFormError(null);
@@ -228,7 +241,7 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
                     ? "Could not load roles"
                     : "Select a role…"}
               </option>
-              {roles?.map((role) => (
+              {offered?.map((role) => (
                 <option key={role.code} value={role.code}>
                   {role.name}
                 </option>
@@ -241,7 +254,16 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
             )}
             {/* The chosen role's own summary: the person choosing is usually not
                 the person who will do the job. */}
-            {chosen && <p className={pickerStyles.hint}>{chosen.summary}</p>}
+            {chosen ? (
+              <p className={pickerStyles.hint}>{chosen.summary}</p>
+            ) : (
+              !territory && (
+                <p className={pickerStyles.hint}>
+                  With no territory, only built-in and shared roles fit. Choose a territory
+                  below for its own roles.
+                </p>
+              )
+            )}
           </div>
 
           <PositionSelect

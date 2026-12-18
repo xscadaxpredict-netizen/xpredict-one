@@ -496,7 +496,7 @@ class TestOneTerritoryPerPerson:
         assert "works at North. Remove them there first." in refused.value.message
         assert sees(person) == {"North"}
 
-    def test_removed_then_assigned_is_how_somebody_goes_elsewhere(self, tree):
+    def test_removed_given_dms_again_then_assigned_is_how_somebody_goes_elsewhere(self, tree):
         result, north, _delhi, _jaipur, south, _c = tree
         owner = Membership.objects.get(user=result.user)
         person = member(result, email="a@acme.test", places=[north])
@@ -507,6 +507,14 @@ class TestOneTerritoryPerPerson:
             territory=north,
             person_id=person.pk,
             app=AppCode.DMS,
+        )
+        # R2: removing took DMS too (the owner, 2026-12-18) -- given afresh.
+        assert not person.grants.exists()
+        grant_app_access(
+            membership=person,
+            app=AppCode.DMS,
+            role=Role.objects.get(code="dms.admin"),
+            territories=[],
         )
         assign_to_territory(
             actor=owner,

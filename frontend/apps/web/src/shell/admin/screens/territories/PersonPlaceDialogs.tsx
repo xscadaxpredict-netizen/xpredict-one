@@ -62,16 +62,21 @@ export function RemovePersonDialog({ territory, app, person, open, onOpenChange 
           <Dialog.Title className={confirm.title}>
             Remove {name} from {territory.name}?
           </Dialog.Title>
+          {/* R2 (the owner, 2026-12-18): leaving a territory means starting fresh --
+              every app goes, with its role and position, so nobody keeps a role
+              that belongs to a territory they no longer work at. */}
           <Dialog.Description className={confirm.description}>
-            <strong>{name}</strong> keeps {listed} and {apps.length === 1 ? "their role" : "their roles"},
-            but works at no territory in {apps.length === 1 ? "it" : "any of them"}
-            {apps.includes("DMS") ? " and sees no DMS records" : ""} until they are assigned one
-            again.
+            <strong>{name}</strong> loses {apps.length === 1 ? "the app" : "every app"} they
+            hold — <strong>{listed}</strong>
+            {person.role ? ` (${app.name}: ${person.role.name})` : ""} — with{" "}
+            {apps.length === 1 ? "its role and position" : "their roles and positions"}.
             {ticks > 0 &&
-              ` The ${String(ticks)} ${ticks === 1 ? "territory" : "territories"} ticked under "Can see records of" ${ticks === 1 ? "is" : "are"} cleared too.`}
+              ` The ${String(ticks)} ${ticks === 1 ? "territory" : "territories"} ticked under "Can see records of" ${ticks === 1 ? "is" : "are"} cleared too.`}{" "}
+            They stay in the organisation, holding no app.
           </Dialog.Description>
           <p className={confirm.alternative}>
-            To put them at another territory, remove them here, then assign them there.
+            To put them at another territory, remove them here, give them their apps, roles
+            and position again, then assign them there.
           </p>
 
           {error && <FormBanner>{error}</FormBanner>}

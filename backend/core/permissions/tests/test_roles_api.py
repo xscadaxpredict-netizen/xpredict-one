@@ -105,6 +105,9 @@ class TestTheCatalogue:
             "level",
             "summary",
             "administers",
+            # R2: whose role it is and whether the organisation shares it.
+            "territory_id",
+            "shared",
         }
 
     def test_system_administrator_is_the_only_role_that_administers(self, client):

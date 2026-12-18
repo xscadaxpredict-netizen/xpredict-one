@@ -187,7 +187,53 @@ describe("step 1: choosing applications", () => {
   });
 });
 
+const custom = (code: string, territory_id: string, shared: boolean) => ({
+  code,
+  name: code,
+  app: "dms",
+  level: "org" as const,
+  summary: "",
+  administers: false,
+  territory_id,
+  shared,
+});
+/** R2: the catalogue plus a shared, an organisation-only and a South Region role. */
+const TERRITORY_ROLES = [
+  ...roleCatalogue(),
+  custom("dms.c_shared", "t-root", true),
+  custom("dms.c_org", "t-root", false),
+  custom("dms.c_south", "t-south", false),
+];
+
 describe("step 2: one app's details", () => {
+  it("offers only the DMS roles that fit where they work (R2)", async () => {
+    mockFetchRoles.mockResolvedValue(TERRITORY_ROLES);
+    mockFetchUsers.mockResolvedValue([
+      { ...ASHA, territory: { id: "t-south", name: "South Region" }, territory_apps: ["dms"] },
+    ]);
+    const dialog = await openDialog("asha", "Asha Pillai");
+
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /DMS/ }));
+
+    const picker = await within(dialog).findByLabelText("Role in DMS");
+    const values = within(picker).getAllByRole("option").map((o) => o.getAttribute("value"));
+    expect(values).toEqual(expect.arrayContaining(["dms.manager", "dms.c_shared", "dms.c_south"]));
+    expect(values).not.toContain("dms.c_org");
+  });
+
+  it("offers somebody placed nowhere a built-in or a shared role only (R2)", async () => {
+    mockFetchRoles.mockResolvedValue(TERRITORY_ROLES);
+    const dialog = await openDialog("asha", "Asha Pillai");
+
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /DMS/ }));
+
+    const picker = await within(dialog).findByLabelText("Role in DMS");
+    const values = within(picker).getAllByRole("option").map((o) => o.getAttribute("value"));
+    expect(values).toContain("dms.c_shared");
+    expect(values).not.toContain("dms.c_org");
+    expect(values).not.toContain("dms.c_south");
+  });
+
   it("opens when an app is ticked, offering every DMS role (only app roles)", async () => {
     const dialog = await openDialog("asha", "Asha Pillai");
 

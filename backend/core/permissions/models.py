@@ -52,6 +52,28 @@ class AppCode(models.TextChoices):
 #: today; every app gains one as it gets its two built-ins (Owner, Admin).
 OWNER_ROLE_CODES: frozenset[str] = frozenset({"dms.owner"})
 
+#: THE APPS WHOSE CUSTOM ROLES BELONG TO A TERRITORY (R2, the owner
+#: 2026-12-18): `Role.territory_id` set, shareable from the organisation. The
+#: other apps' custom roles stay the organisation's, as before.
+TERRITORY_ROLE_APPS: frozenset[str] = frozenset({"dms"})
+
+
+def role_fits_territory(role: Role, territory_id, root_id) -> bool:
+    """
+    May somebody placed at `territory_id` (None: placed nowhere) hold `role`?
+    (R2, the owner 2026-12-18.) `root_id` is the organisation's root.
+
+    - a built-in role, or a custom role with no territory: anywhere;
+    - the organisation's SHARED role: anywhere, placed nowhere included;
+    - the organisation's unshared role: at the organisation only;
+    - a territory's role: at that territory only.
+    """
+    if role.territory_id is None:
+        return True
+    if role.territory_id == root_id and role.shared:
+        return True
+    return territory_id is not None and role.territory_id == territory_id
+
 
 class App(BaseModel):
     """
@@ -474,6 +496,20 @@ class Role(BaseModel):
     # app, and a key back would tie the two apps' migrations in a loop.
     organization_id = models.UUIDField(null=True, blank=True, db_index=True)
 
+    # WHOSE ROLE IT IS INSIDE THE ORGANISATION (R2, the owner 2026-12-18): a
+    # custom role of an app in `TERRITORY_ROLE_APPS` belongs to ONE territory --
+    # the organisation's root for the organisation's own, else the territory it
+    # was made for. Seen and edited there (the owner sees every one), and held
+    # only by people placed there (`role_fits_territory()`). NULL for built-ins
+    # and for the other apps' custom roles. A plain UUID for the same reason as
+    # `organization_id`; deleting a territory moves its roles first
+    # (`delete_territory()`).
+    territory_id = models.UUIDField(null=True, blank=True, db_index=True)
+
+    # "Shared with territories": only on an organisation role (at the root).
+    # Every territory may see and GIVE it; only the organisation edits it.
+    shared = models.BooleanField(default=False)
+
     display_order = models.PositiveSmallIntegerField(
         default=0,
         help_text="Order within one app and level. Seeded from the catalogue.",
@@ -513,11 +549,14 @@ class Role(BaseModel):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["app", "code"], name="role_unique_app_code"),
-            # One name per organisation per app. Built-ins have NULL here, and
-            # MySQL treats NULLs as distinct, so this binds custom roles only;
-            # a custom role reusing a built-in's name is refused by the service.
+            # One name per TERRITORY per app (R2, 2026-12-18 -- was per
+            # organisation). MySQL treats NULLs as distinct, so this binds the
+            # territory apps' custom roles only; built-ins, the other apps'
+            # custom roles (no territory) and a clash with a built-in or a
+            # shared role's name are the service's (`_checked_app_role()`).
             models.UniqueConstraint(
-                fields=["organization_id", "app", "name"], name="role_unique_org_app_name"
+                fields=["organization_id", "app", "territory_id", "name"],
+                name="role_unique_territory_app_name",
             ),
         ]
         # `name` stays as the tie-breaker, so two roles sharing a

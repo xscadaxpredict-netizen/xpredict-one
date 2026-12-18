@@ -318,7 +318,8 @@ class TestGivingIt:
         create(client, result)
         create(client, other, {**NEW, "name": "Theirs"})
 
-        names = [r.name for r in invitable_roles(result.organization, AppCode.DMS)]
+        owner = Membership.objects.get(organization=result.organization, is_owner=True)
+        names = [r.name for r in invitable_roles(result.organization, AppCode.DMS, owner)]
 
         assert "Field Sales" in names
         assert "Theirs" not in names
@@ -335,6 +336,8 @@ class TestGivingIt:
                 "email": "ravi@acme.test",
                 "role": code,
                 "position": a_dms_position(result.organization),
+                # R2: the organisation's unshared role -- for somebody working there.
+                "territory": str(Territory.objects.root_for(result.organization).pk),
             },
             format="json",
         )

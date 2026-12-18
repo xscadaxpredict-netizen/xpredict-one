@@ -79,6 +79,9 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
       <RoleStep
         app={app}
         users={chosen}
+        places={candidates
+          .filter((person) => chosen.includes(person.id))
+          .map((person) => person.territory?.id ?? null)}
         onBack={() => setStep("people")}
         onDone={onDone}
       />
@@ -197,16 +200,22 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
 interface RoleStepProps {
   app: Application;
   users: string[];
+  /** Where each chosen person works (null: nowhere) -- the role must fit them all (R2). */
+  places: (string | null)[];
   onBack: () => void;
   onDone: () => void;
 }
 
 /** Step 2: the one role they all get. */
-function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
+function RoleStep({ app, users, places, onBack, onDone }: RoleStepProps) {
   const { data: roles = [] } = useRoles();
   const { mutateAsync: assign, isPending } = useAssignUsersToApp();
   // Organisation-wide, like Assign applications, until per-app territories (C82).
-  const options = rolesFor(roles, app.code, false);
+  // One role for all of them (R2): only a role that fits where EACH of them works.
+  const options = places.reduce(
+    (offered, where) => offered.filter((role) => rolesFor([role], app.code, false, where).length),
+    rolesFor(roles, app.code, false),
+  );
   const [role, setRole] = useState(options.length === 1 ? (options[0]?.code ?? "") : "");
   // One position for all of them, too (step 5): required for every app but the Admin panel.
   const [position, setPosition] = useState("");
