@@ -20,18 +20,22 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { asProblem } from "@xpredict/api-client";
-import { InfoHint } from "@xpredict/ui";
+import { asProblem, KIND_LABEL, type TerritoryKind } from "@xpredict/api-client";
+import { InfoHint, InviteLinkPanel } from "@xpredict/ui";
 
 import { Button } from "../../../shell/components/Button";
 import { FormBanner } from "../../../shell/components/FormBanner";
 import { TextField } from "../../../shell/components/TextField";
-import { InviteLinkPanel } from "../../../shell/admin/components/InviteLinkPanel";
 import dialogStyles from "../../../shell/admin/components/InviteUserDialog.module.css";
 import pickerStyles from "../../../shell/admin/components/RolePicker.module.css";
 import { listPageStyles as listStyles } from "@xpredict/ui";
 import { PositionSelect } from "./PositionSelect";
-import { useDmsInviteRoles, useInviteDmsUser } from "./useDmsUsers";
+import {
+  useDmsInviteLink,
+  useDmsInviteRoles,
+  useDmsInviteTerritories,
+  useInviteDmsUser,
+} from "./useDmsUsers";
 
 const inviteSchema = z.object({
   first_name: z.string().min(1, "Enter a first name."),
@@ -40,6 +44,9 @@ const inviteSchema = z.object({
   role: z.string().min(1, "Choose a role."),
   // Required wherever DMS is given (position chart step 5, 2026-11-27).
   position: z.string().min(1, "Choose a position."),
+  // Where they will work (TC1): required of an inviter narrower than the
+  // organisation -- checked below against what the server says.
+  territory: z.string(),
 });
 
 type InviteFields = z.infer<typeof inviteSchema>;
@@ -84,25 +91,41 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
 
   const { data: roles, isPending: rolesLoading, isError: rolesFailed } = useDmsInviteRoles();
   const { mutateAsync: invite, isPending } = useInviteDmsUser();
+  // The link from DMS's own door: whoever may add DMS users may read it.
+  const { mutateAsync: loadLink } = useDmsInviteLink();
+  const places = useDmsInviteTerritories();
+  const mustPlace = places.data?.required ?? false;
 
   const {
     register,
     handleSubmit,
     watch,
+    setError,
     formState: { errors },
   } = useForm<InviteFields>({
     resolver: zodResolver(inviteSchema),
     mode: "onSubmit",
     reValidateMode: "onChange",
-    defaultValues: { first_name: "", last_name: "", email: "", role: "", position: "" },
+    defaultValues: {
+      first_name: "",
+      last_name: "",
+      email: "",
+      role: "",
+      position: "",
+      territory: "",
+    },
   });
 
   const chosen = roles?.find((role) => role.code === watch("role"));
 
   async function onSubmit(values: InviteFields) {
     setFormError(null);
+    if (mustPlace && values.territory === "") {
+      setError("territory", { message: "Choose the territory where they will work." });
+      return;
+    }
     try {
-      const created = await invite(values);
+      const created = await invite({ ...values, territory: values.territory || null });
       setInvited({ id: created.id, email: created.email });
     } catch (error) {
       const problem = asProblem(error);
@@ -128,7 +151,14 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
         </div>
 
         <div className={dialogStyles.body}>
-          <InviteLinkPanel userId={invited.id} email={invited.email} version={0} isFresh={false} />
+          <InviteLinkPanel
+            userId={invited.id}
+            email={invited.email}
+            version={0}
+            isFresh={false}
+            loadLink={loadLink}
+            describeError={(error) => asProblem(error).detail}
+          />
         </div>
 
         <div className={dialogStyles.actions}>
@@ -219,6 +249,46 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
             registration={register("position")}
             error={errors.position?.message}
           />
+
+          {/* WHERE THEY WILL WORK (TC1): only territories running DMS inside
+              your reach; somebody narrower than the organisation must choose,
+              so nobody they add vanishes from their sight. */}
+          <div className={pickerStyles.field}>
+            <label className={pickerStyles.label} htmlFor="dms-invite-territory">
+              Territory
+            </label>
+            <select
+              id="dms-invite-territory"
+              className={pickerStyles.select}
+              disabled={places.isPending || places.isError}
+              aria-invalid={errors.territory ? true : undefined}
+              aria-describedby={errors.territory ? "dms-invite-territory-error" : undefined}
+              {...register("territory")}
+            >
+              <option value="">
+                {places.isPending
+                  ? "Loading territories…"
+                  : places.isError
+                    ? "Could not load territories"
+                    : mustPlace
+                      ? "Select a territory…"
+                      : "Place them later"}
+              </option>
+              {places.data?.territories.map((place) => (
+                <option key={place.id} value={place.id}>
+                  {`${place.name} (${KIND_LABEL[place.kind as TerritoryKind]})`}
+                </option>
+              ))}
+            </select>
+            {errors.territory && (
+              <p id="dms-invite-territory-error" className={pickerStyles.note} role="alert">
+                {errors.territory.message}
+              </p>
+            )}
+            <p className={pickerStyles.hint}>
+              Where they will work, in every app they hold. They are placed there when they join.
+            </p>
+          </div>
         </div>
 
         <div className={dialogStyles.actions}>

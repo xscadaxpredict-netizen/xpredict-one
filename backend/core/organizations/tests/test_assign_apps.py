@@ -24,7 +24,12 @@ from core.organizations.models import (
     Territory,
     TerritoryKind,
 )
-from core.organizations.services import accept_invitation, grant_app_access, sign_up
+from core.organizations.services import (
+    accept_invitation,
+    grant_app_access,
+    sign_up,
+    switch_on_app,
+)
 from core.permissions.models import AppCode, Permission, Role, RolePermission
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
@@ -72,16 +77,17 @@ def holding(result, role_code, place=None, email="someone@acme.test") -> Members
         membership=membership,
         app=AppCode.DMS,
         role=Role.objects.get(code=role_code),
-        territories=[place or Territory.objects.root_for(result.organization, AppCode.DMS)],
+        territories=[place or Territory.objects.root_for(result.organization)],
     )
     return membership
 
 
 def assign(client, result, person_id, apps, user=None):
-    # Every DMS entry names a position (step 5), unless the test says otherwise.
+    # Every entry but the Admin panel's names a position (step 5; every app
+    # since 2026-12-17), unless the test says otherwise.
     apps = [
         {**a, "position": a_dms_position(result.organization)}
-        if a.get("app") == "dms" and "position" not in a
+        if a.get("app") != "admin" and "position" not in a
         else a
         for a in apps
     ]
@@ -200,18 +206,27 @@ class TestWhatIsRefused:
         assert response.status_code == 409
         assert response.json()["code"] == "administration_not_grantable"
 
-    def test_an_organisation_wide_app_beside_a_dealership_place(self, client):
-        """C27: somebody at a dealership (through DMS) holds no organisation-wide app."""
+    def test_an_app_goes_where_they_work_and_only_if_it_runs_there(self, client):
+        """
+        One territory per person (2026-12-16): somebody at a dealership gets CRM
+        at that dealership -- refused, naming it, until CRM runs there.
+        """
         result = found()
         delhi = Territory.objects.create(
             organization=result.organization, kind=TerritoryKind.DEALER, name="Delhi"
         )
         them = holding(result, "dms.manager", place=delhi)
 
-        response = assign(client, result, them.id, [CRM])
+        refused = assign(client, result, them.id, [CRM])
+        switch_on_app(territory=delhi, app="crm")
+        given = assign(client, result, them.id, [CRM])
 
-        assert response.status_code == 409
-        assert response.json()["code"] == "dealer_scoped_app"
+        assert refused.status_code == 409
+        assert refused.json()["code"] == "app_not_running_here"
+        assert "Delhi" in refused.json()["detail"]
+        assert given.status_code == 200
+        crm = them.grants.get(app_id="crm")
+        assert [p.territory.name for p in crm.territories.all()] == ["Delhi"]
 
     def test_the_owner(self, client):
         result = found()
@@ -238,7 +253,7 @@ class TestWhoMayAssign:
             membership=admin,
             app=AppCode.ADMIN,
             role=Role.objects.get(code="admin.org_admin"),
-            territories=[Territory.objects.root_for(result.organization, AppCode.ADMIN)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
         asha = newcomer(result)
 
@@ -258,7 +273,7 @@ class TestWhoMayAssign:
             membership=them,
             app=AppCode.DMS,
             role=role,
-            territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
         asha = newcomer(result)
 

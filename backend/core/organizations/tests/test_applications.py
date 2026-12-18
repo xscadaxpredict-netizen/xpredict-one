@@ -188,7 +188,7 @@ class TestWhoMayAsk:
             result,
             app=AppCode.ADMIN,
             role_code="admin.org_admin",
-            place=Territory.objects.root_for(result.organization, AppCode.ADMIN),
+            place=Territory.objects.root_for(result.organization),
             email="admin@acme.test",
         )
         client.force_authenticate(user=admin.user)
@@ -270,7 +270,7 @@ class TestAnAppsMembers:
 
     def test_each_person_carries_their_role_and_places(self, client):
         result = found()
-        east, west = dealer(result, "Delhi East"), dealer(result, "Delhi West")
+        east = dealer(result, "Delhi East")
         user = User.objects.create_user(email="ravi@a.test", password="x")
         user.first_name, user.last_name = "Ravi", "Kumar"
         user.save()
@@ -279,7 +279,7 @@ class TestAnAppsMembers:
             membership=membership,
             app=AppCode.DMS,
             role=Role.objects.get(code="dms.manager"),
-            territories=[west, east],
+            territories=[east],
         )
 
         ravi = next(p for p in members_of(client, result) if p["email"] == "ravi@a.test")
@@ -290,7 +290,7 @@ class TestAnAppsMembers:
             "email": "ravi@a.test",
             "is_owner": False,
             "role": "Manager",
-            "places": ["Delhi East", "Delhi West"],
+            "places": ["Delhi East"],
         }
 
     def test_the_owner_placed_at_the_root_shows_the_organisations_name(self, client):
@@ -374,7 +374,7 @@ class TestAnAppsMembers:
             membership=membership,
             app=AppCode.ADMIN,
             role=lister,
-            territories=[Territory.objects.root_for(result.organization, AppCode.ADMIN)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
         client.force_authenticate(user=user)
 

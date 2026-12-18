@@ -52,6 +52,9 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     status: "active",
     apps: [],
     administers: null,
+    territory: null,
+    territory_apps: [],
+    territory_is_root: false,
     ...overrides,
   };
 }
@@ -102,8 +105,8 @@ describe("the detail panel is rebuilt per person", () => {
     await screen.findByText(/New link ready/);
     expect(screen.getByLabelText("Invitation link")).toBeInTheDocument();
 
-    // Priya has not joined yet: pending people are under "Pending users", not
-    // the default "Active users".
+    // Priya has not joined yet: "Pending users" narrows to people like her
+    // (the default is "All users" since 2026-12-16).
     fireEvent.change(screen.getByRole("combobox", { name: "Show" }), {
       target: { value: "pending" },
     });
@@ -137,7 +140,7 @@ describe("the search filters the list, not the open record", () => {
     });
 
     // The list says there are no matches...
-    expect(await screen.findByText("No active users match “zzzzz”.")).toBeInTheDocument();
+    expect(await screen.findByText("No users match “zzzzz”.")).toBeInTheDocument();
 
     // ...and the record somebody is reading is still on screen.
     expect(screen.getByRole("complementary", { name: "Sanjay Desai" })).toBeInTheDocument();
@@ -195,5 +198,33 @@ describe("the columns are name and email, and how many apps", () => {
 
     const row = (await screen.findByRole("link", { name: "Asha Menon" })).closest("tr");
     expect(within(row!).getByText("0")).toBeInTheDocument();
+  });
+});
+
+describe("a territory admin's Users list (TB2)", () => {
+  it("says whose people they manage, not the organisation-admin warning", async () => {
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          {
+            ...ownerMembership(),
+            role: "member",
+            territory_admin: true,
+            territory: { id: "south", name: "South Region" },
+          },
+        ],
+      }),
+    );
+    mockFetchUsers.mockResolvedValue([
+      user({ id: "kumar", first_name: "Kumar", last_name: "R", unit_name: "Dealer-01" }),
+    ]);
+
+    renderRoute({ path: "/acme-motors/admin/users", children: adminRoutes });
+    await screen.findByRole("link", { name: "Kumar R" });
+
+    expect(
+      screen.getByText("You manage South Region and the territories ticked for you."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/You are acting as an organisation admin/)).toBeNull();
   });
 });

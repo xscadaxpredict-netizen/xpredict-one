@@ -8,8 +8,9 @@
  *
  *   1. PEOPLE -- everyone who does not hold this app yet, searchable, with a
  *      checkbox. Pending people too, tagged. Not the owner, who holds every
- *      app by rule. Somebody at a dealership cannot hold an organisation-wide
- *      app (C27), so for anything but DMS they are shown greyed, with why.
+ *      app by rule. ONE TERRITORY PER PERSON (2026-12-16): the app goes where
+ *      each works, so somebody whose territory does not run it is GREYED,
+ *      saying so; somebody placed nowhere (or pending) may be given it.
  *   2. ROLE -- one role for all of them (any DMS role; for other apps an
  *      organisation-level one), then
  *      "Assign N users". One request, all or nothing.
@@ -26,10 +27,9 @@ import { Button } from "../../components/Button";
 import { FormBanner } from "../../components/FormBanner";
 import type { Application } from "../api/applications";
 import { rolesFor } from "../api/roles";
-import type { OrgUser } from "../api/users";
 import { useRoles } from "../hooks/useRoles";
 import { useAssignUsersToApp, useUsers } from "../hooks/useUsers";
-import { hasChart, PositionPicker } from "./PositionPicker";
+import { takesPosition, PositionPicker } from "./PositionPicker";
 import { RolePicker } from "./RolePicker";
 import { displayName } from "./UserActions";
 import { initials } from "./UserTable";
@@ -54,15 +54,6 @@ export function AssignUsersDialog({ app, open, onOpenChange }: AssignUsersDialog
       </Dialog.Portal>
     </Dialog.Root>
   );
-}
-
-/** Why somebody cannot be picked for this app, or null if they can. */
-function whyNot(person: OrgUser, appCode: string): string | null {
-  // C27: a dealership's person holds DMS there and nothing organisation-wide.
-  if (appCode !== "dms" && person.unit_id !== null) {
-    return `Works at ${person.unit_name ?? "a dealership"}`;
-  }
-  return null;
 }
 
 function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) {
@@ -130,8 +121,12 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
 
             <ul className={styles.list} aria-label={`People who can be given ${app.name}`}>
               {shown.map((person) => {
-                const reason = whyNot(person, app.code);
                 const ticked = chosen.includes(person.id);
+                // The app goes where they work, so it must run there (2026-12-16).
+                const blockedAt =
+                  person.territory && !person.territory_apps.includes(app.code)
+                    ? person.territory.name
+                    : null;
                 return (
                   <li
                     key={person.id}
@@ -140,12 +135,12 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
                   >
                     <label
                       className={styles.rowLabel}
-                      aria-disabled={reason ? "true" : undefined}
+                      aria-disabled={blockedAt ? "true" : undefined}
                     >
                       <input
                         type="checkbox"
                         checked={ticked}
-                        disabled={reason !== null}
+                        disabled={Boolean(blockedAt)}
                         onChange={() =>
                           setChosen((current) =>
                             ticked ? current.filter((id) => id !== person.id) : [...current, person.id],
@@ -162,7 +157,11 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
                             <span className={styles.tag}>Pending</span>
                           )}
                         </span>
-                        <span className={styles.rowSub}>{reason ?? person.email}</span>
+                        <span className={styles.rowSub}>
+                          {blockedAt
+                            ? `Works at ${blockedAt}, which doesn't run ${app.name}`
+                            : person.email}
+                        </span>
                       </span>
                     </label>
                   </li>
@@ -174,8 +173,8 @@ function AssignUsers({ app, onDone }: { app: Application; onDone: () => void }) 
             </ul>
 
             <p className={styles.hint}>
-              Only people who do not have {app.name} yet. They all get the same role next; change
-              one person&rsquo;s afterwards from their app tile.
+              Only people who do not have {app.name} yet. It goes where each of them works. They
+              all get the same role next; change one person&rsquo;s afterwards from their app tile.
             </p>
           </>
         )}
@@ -209,7 +208,7 @@ function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
   // Organisation-wide, like Assign applications, until per-app territories (C82).
   const options = rolesFor(roles, app.code, false);
   const [role, setRole] = useState(options.length === 1 ? (options[0]?.code ?? "") : "");
-  // One position for all of them, too (step 5, 2026-11-27): required for DMS.
+  // One position for all of them, too (step 5): required for every app but the Admin panel.
   const [position, setPosition] = useState("");
   const [error, setError] = useState<{ message: string; traceId?: string } | null>(null);
   const definition = findApp(app.code);
@@ -220,7 +219,7 @@ function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
       setError({ message: `Choose a role in ${app.name}.` });
       return;
     }
-    if (hasChart(app.code) && !position) {
+    if (takesPosition(app.code) && !position) {
       setError({ message: `Choose a position in ${app.name}.` });
       return;
     }
@@ -230,7 +229,7 @@ function RoleStep({ app, users, onBack, onDone }: RoleStepProps) {
         app: app.code,
         users,
         role,
-        position: hasChart(app.code) ? position : null,
+        position: takesPosition(app.code) ? position : null,
       });
       onDone();
     } catch (failure) {

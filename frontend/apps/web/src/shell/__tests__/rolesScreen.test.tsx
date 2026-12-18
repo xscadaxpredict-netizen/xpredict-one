@@ -42,6 +42,7 @@ function panelRole(overrides: Partial<rolesApi.PanelRole> & { code: string }): r
     users: 0,
     modified_by: null,
     grantable: true,
+    organisation_only: false,
     ...overrides,
   };
 }

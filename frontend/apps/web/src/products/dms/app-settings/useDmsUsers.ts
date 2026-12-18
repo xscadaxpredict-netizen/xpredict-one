@@ -4,6 +4,9 @@ import { PEOPLE_CHANGED } from "../../../shell/admin/hooks/useUsers";
 import {
   fetchDmsUsers,
   fetchInviteRoles,
+  fetchInviteTerritories,
+  fetchDmsInviteLink,
+  resendDmsInvitation,
   fetchPositionChoices,
   fetchPersonRoles,
   inviteDmsUser,
@@ -18,6 +21,7 @@ import {
 export const dmsSettingsKeys = {
   users: () => ["dms", "settings", "users"] as const,
   inviteRoles: () => ["dms", "settings", "invite-roles"] as const,
+  inviteTerritories: () => ["dms", "settings", "invite-territories"] as const,
   personRoles: (userId: string) => ["dms", "settings", "users", userId, "roles"] as const,
   positionChoices: () => ["dms", "settings", "position-choices"] as const,
 };
@@ -35,6 +39,28 @@ export function useDmsInviteRoles() {
   return useOrgQuery({
     key: dmsSettingsKeys.inviteRoles(),
     queryFn: (orgSlug) => fetchInviteRoles(orgSlug),
+  });
+}
+
+/** A pending person's link from DMS's own door (2026-12-16). A read: the token is left alone. */
+export function useDmsInviteLink() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, userId: string) => fetchDmsInviteLink(orgSlug, userId),
+  });
+}
+
+/** Resend a pending person's link from DMS's own door (2026-12-16): a new token. */
+export function useResendDmsInvitation() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, userId: string) => resendDmsInvitation(orgSlug, userId),
+  });
+}
+
+/** Where Add User may place somebody, and whether they must choose (TC1). */
+export function useDmsInviteTerritories() {
+  return useOrgQuery({
+    key: dmsSettingsKeys.inviteTerritories(),
+    queryFn: (orgSlug) => fetchInviteTerritories(orgSlug),
   });
 }
 

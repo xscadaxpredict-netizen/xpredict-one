@@ -366,6 +366,16 @@ class Permission(BaseModel):
         related_name="permissions",
         help_text="The verb: view, create, export... Empty for DMS until it moves over.",
     )
+    organisation_only = models.BooleanField(
+        default=False,
+        # A DATABASE DEFAULT TOO: the old seed migrations, replayed on today's table
+        # (tests/test_catalogue), insert rows that do not name this column.
+        db_default=False,
+        help_text=(
+            "Only for the whole organisation (the owner, 2026-12-16): a role holding it "
+            "is never given to somebody placed below the organisation."
+        ),
+    )
 
     class Meta:
         ordering = ["app_id", "module", "group", "code"]

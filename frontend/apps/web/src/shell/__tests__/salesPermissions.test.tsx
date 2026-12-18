@@ -144,7 +144,9 @@ describe("pages", () => {
   });
 
   it("answers not-found for a page the role may not see", async () => {
-    renderRoute({ path: `${SALES}/commissions`, children: screens });
+    // Techno-commercial: not in this role's tree. (Commissions moved to Accounts on
+    // 2026-12-17 and now redirects there, so it is no longer the example.)
+    renderRoute({ path: `${SALES}/techno-commercial`, children: screens });
 
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
   });

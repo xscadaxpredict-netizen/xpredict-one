@@ -18,7 +18,7 @@ import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/
 import { useShellContext } from "../../../../shell/context";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { ClausesEditor } from "../../../../shared/components/ClausesEditor";
-import { KIND_LABEL } from "../../../dms/app-settings/territories";
+import { KIND_LABEL } from "@xpredict/api-client";
 import type { AmcTypePlace, AmcTypeRecord } from "./amcTypes";
 import { amcTypesPath, madeAboveNote } from "./amcTypeWords";
 import {

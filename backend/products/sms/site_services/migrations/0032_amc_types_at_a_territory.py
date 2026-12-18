@@ -30,13 +30,34 @@ def file_at_the_root(apps, schema_editor):
     if not unfiled.exists():
         return
     db_name = schema_editor.connection.settings_dict["NAME"]
-    with connections["default"].cursor() as cursor:
-        cursor.execute(
-            "SELECT t.id FROM organizations_territory t "
-            "JOIN organizations_organization o ON o.id = t.organization_id "
-            "WHERE o.db_name = %s AND t.app = %s AND t.is_root = 1",
-            [db_name, "dms"],
-        )
+    control = connections["default"]
+    with control.cursor() as cursor:
+        # THE CONTROL DATABASE IS READ AS IT IS NOW, not as it stood when this
+        # was written: from 2026-11-24 to T2 (`organizations/0034`, 2026-12-12)
+        # every app had its own root and DMS's was asked for by `app`; since
+        # T2 there is one root per organisation and no `app` column. A tenant
+        # built today (a sign-up) runs this against the new shape, one still
+        # catching up may run it against the old -- both are answered.
+        columns = {
+            column.name
+            for column in control.introspection.get_table_description(
+                cursor, "organizations_territory"
+            )
+        }
+        if "app" in columns:
+            cursor.execute(
+                "SELECT t.id FROM organizations_territory t "
+                "JOIN organizations_organization o ON o.id = t.organization_id "
+                "WHERE o.db_name = %s AND t.app = %s AND t.is_root = 1",
+                [db_name, "dms"],
+            )
+        else:
+            cursor.execute(
+                "SELECT t.id FROM organizations_territory t "
+                "JOIN organizations_organization o ON o.id = t.organization_id "
+                "WHERE o.db_name = %s AND t.is_root = 1",
+                [db_name],
+            )
         row = cursor.fetchone()
     if row is None:
         AmcPlan = apps.get_model("sms_services", "AmcPlan")

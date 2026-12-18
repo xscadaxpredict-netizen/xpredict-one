@@ -145,6 +145,10 @@ export function RoleDetailPanel({ role, onClose }: RoleDetailPanelProps) {
           </span>
           <div className={panel.heading}>
             <h2 className={panel.name}>{role.name}</h2>
+            {/* Never given below the organisation (2026-12-16). */}
+            {role.organisation_only && (
+              <p className={styles.orgOnly}>Organisation only — never given to a territory admin</p>
+            )}
             {role.summary ? (
               <p className={panel.description}>{role.summary}</p>
             ) : (

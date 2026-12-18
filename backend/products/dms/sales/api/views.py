@@ -9,7 +9,6 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 from core.organizations.models import Territory
 from core.organizations.selectors import permissions_for
-from core.permissions.models import AppCode
 from products.dms.owners import owner_choices, owner_input, territory_of, with_checked_owner
 from shared.exceptions import ConflictError
 
@@ -738,7 +737,7 @@ class _ItemView(TenantAPIView):
     def organisation_level(self, request: Request) -> bool:
         # Filing at the top of DMS's tree is being organisation-level (the
         # owner, an organisation admin, anyone placed at the root).
-        root = Territory.objects.root_for(self.organization, AppCode.DMS)
+        root = Territory.objects.root_for(self.organization)
         return request.territory_id is not None and str(request.territory_id) == str(root.pk)
 
     def item_context(self, request: Request, items) -> dict:

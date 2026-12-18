@@ -12,6 +12,23 @@ from __future__ import annotations
 
 from django.urls import include, path
 
+from core.organizations.api.position_views import (
+    PositionDetailView,
+    PositionPeopleView,
+    PositionsView,
+)
+from core.organizations.api.territory_views import (
+    PersonCanSeeView,
+    TerritoriesView,
+    TerritoryAppsView,
+    TerritoryAppView,
+    TerritoryCandidatesView,
+    TerritoryDeletePreviewView,
+    TerritoryDetailView,
+    TerritoryPeopleView,
+    TerritoryPersonView,
+    TerritoryStatusView,
+)
 from core.organizations.api.views import (
     AdminDetailView,
     AdminsView,
@@ -93,6 +110,12 @@ urlpatterns = [
     # Assign applications (C83). BEFORE the <str:action> route, for the reason
     # above: "apps" would otherwise reach the status view as a status.
     path("admin/users/<str:user_id>/apps/", UserAppsView.as_view(), name="user-apps"),
+    # "Can see records of" (T4), before the generic `<app>/<action>/`.
+    path(
+        "admin/users/<str:user_id>/apps/<str:app>/can-see/",
+        PersonCanSeeView.as_view(),
+        name="user-app-can-see",
+    ),
     # The app tile (the owner, 2026-11-20): Edit (PUT) and Unassign (DELETE)
     # on one app, and Disable / Enable as their own actions.
     path(
@@ -125,5 +148,61 @@ urlpatterns = [
     # `Invitation`, never a membership -- the person may not have an account at
     # all -- so posting to /users/ would name a row this request does not make.
     path("admin/invitations/", UsersView.as_view(), name="invitations"),
+    # Security & Controls -> Territory Management (T2b, 2026-12-14; moved from
+    # DMS settings): the organisation's one territory tree.
+    path("admin/territories/", TerritoriesView.as_view(), name="territories"),
+    path(
+        "admin/territories/<str:territory_id>/",
+        TerritoryDetailView.as_view(),
+        name="territory",
+    ),
+    # Delete territory's summary, before the generic `<action>/`.
+    path(
+        "admin/territories/<str:territory_id>/delete-preview/",
+        TerritoryDeletePreviewView.as_view(),
+        name="territory-delete-preview",
+    ),
+    # Apps per territory (T3): Switch on / Switch off, before `<action>/`.
+    path(
+        "admin/territories/<str:territory_id>/apps/",
+        TerritoryAppsView.as_view(),
+        name="territory-apps",
+    ),
+    path(
+        "admin/territories/<str:territory_id>/apps/<str:app>/",
+        TerritoryAppView.as_view(),
+        name="territory-app",
+    ),
+    # A territory's People tab, before the generic `<action>/`; candidates
+    # before `<person_id>/`, which would otherwise take the word.
+    path(
+        "admin/territories/<str:territory_id>/people/",
+        TerritoryPeopleView.as_view(),
+        name="territory-people",
+    ),
+    path(
+        "admin/territories/<str:territory_id>/people/candidates/",
+        TerritoryCandidatesView.as_view(),
+        name="territory-candidates",
+    ),
+    path(
+        "admin/territories/<str:territory_id>/people/<str:person_id>/",
+        TerritoryPersonView.as_view(),
+        name="territory-person",
+    ),
+    path(
+        "admin/territories/<str:territory_id>/<str:action>/",
+        TerritoryStatusView.as_view(),
+        name="territory-status",
+    ),
+    # Security & Controls -> Position (the owner, 2026-12-17; moved from DMS
+    # settings): the organisation's one position chart.
+    path("admin/positions/", PositionsView.as_view(), name="positions"),
+    path("admin/positions/<str:position_id>/", PositionDetailView.as_view(), name="position"),
+    path(
+        "admin/positions/<str:position_id>/people/",
+        PositionPeopleView.as_view(),
+        name="position-people",
+    ),
     path("admin/", include("core.permissions.api.urls")),
 ]

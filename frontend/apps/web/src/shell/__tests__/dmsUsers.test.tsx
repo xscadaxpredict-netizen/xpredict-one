@@ -11,9 +11,12 @@ import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import {
   fetchDmsUsers,
+  fetchDmsInviteLink,
   fetchInviteRoles,
+  fetchInviteTerritories,
   fetchPersonRoles,
   inviteDmsUser,
+  resendDmsInvitation,
   removeDmsUser,
   setDmsUserStatus,
   updateDmsUser,
@@ -23,7 +26,7 @@ import DmsSettingsRoutes from "../../products/dms/app-settings/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
 import type * as usersApi from "../admin/api/users";
-import type * as territoriesApi from "../../products/dms/app-settings/territories";
+import type * as territoriesApi from "../../../../../packages/api-client/src/territories/api";
 import { appAccess, me, membership, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
@@ -35,6 +38,23 @@ vi.mock("../api/auth", async (importOriginal) => ({
 vi.mock("../../products/dms/app-settings/api", () => ({
   fetchDmsUsers: vi.fn(),
   fetchInviteRoles: vi.fn(),
+  // A pending person's Resend, from DMS's own door (2026-12-16).
+  resendDmsInvitation: vi.fn().mockResolvedValue(undefined),
+  // The link the dialog ends on, from DMS's own door (2026-12-16).
+  fetchDmsInviteLink: vi.fn().mockResolvedValue({
+    link: "http://localhost:5173/invite/token-for-priya",
+    expires_at: "2026-12-01T00:00:00Z",
+  }),
+  // Where Add User may place somebody (TC1): the owner may leave it for later.
+  fetchInviteTerritories: vi.fn(() =>
+    Promise.resolve({
+      required: false,
+      territories: [
+        { id: "t-org", name: "Acme Motors", kind: "organisation", depth: 0 },
+        { id: "t-south", name: "South Region", kind: "region", depth: 1 },
+      ],
+    }),
+  ),
   inviteDmsUser: vi.fn(),
   fetchPersonRoles: vi.fn(),
   updateDmsUser: vi.fn(),
@@ -49,35 +69,50 @@ vi.mock("../../products/dms/app-settings/api", () => ({
   ),
 }));
 
-// Edit's Territory field reads DMS's tree (2026-11-24); the rules stay real.
-vi.mock("../../products/dms/app-settings/territories", async (importOriginal) => ({
+// Edit's "Can see records of" reads DMS's tree; the rules stay real. Guindy has
+// two branches: Adyar runs DMS, Velachery runs nothing.
+vi.mock("../../../../../packages/api-client/src/territories/api", async (importOriginal) => ({
   ...(await importOriginal<typeof territoriesApi>()),
   fetchTerritories: vi.fn().mockResolvedValue([
     {
       id: "root", kind: "organisation", name: "Acme Motors", parent_id: null, is_root: true,
       status: "active", code: null, gstin: "", pan: "", contact_person: "", email: "",
-      phone: "", city: "", state: "", postal_code: "", people_count: 0,
+      phone: "", city: "", state: "", postal_code: "", people_count: 0, apps: [{ code: "dms", name: "DMS" }],
     },
     {
       id: "t-guindy", kind: "dealer", name: "Chennai — Guindy", parent_id: "root",
       is_root: false, status: "active", code: null, gstin: "", pan: "", contact_person: "",
-      email: "", phone: "", city: "", state: "", postal_code: "", people_count: 1,
+      email: "", phone: "", city: "", state: "", postal_code: "", people_count: 1, apps: [{ code: "dms", name: "DMS" }],
+    },
+    {
+      id: "t-adyar", kind: "branch", name: "Adyar", parent_id: "t-guindy", is_root: false,
+      status: "active", code: null, gstin: "", pan: "", contact_person: "", email: "",
+      phone: "", city: "", state: "", postal_code: "", people_count: 0, apps: [{ code: "dms", name: "DMS" }],
+    },
+    {
+      id: "t-velachery", kind: "branch", name: "Velachery", parent_id: "t-guindy",
+      is_root: false, status: "active", code: null, gstin: "", pan: "", contact_person: "",
+      email: "", phone: "", city: "", state: "", postal_code: "", people_count: 0, apps: [],
     },
     {
       id: "t-delhi", kind: "dealer", name: "Delhi East", parent_id: "root", is_root: false,
       status: "active", code: null, gstin: "", pan: "", contact_person: "", email: "",
-      phone: "", city: "", state: "", postal_code: "", people_count: 1,
+      phone: "", city: "", state: "", postal_code: "", people_count: 1, apps: [{ code: "dms", name: "DMS" }],
+    },
+    // Runs no app (T3): offered greyed, never chosen.
+    {
+      id: "t-kochi", kind: "dealer", name: "Kochi", parent_id: "root", is_root: false,
+      status: "active", code: null, gstin: "", pan: "", contact_person: "", email: "",
+      phone: "", city: "", state: "", postal_code: "", people_count: 0, apps: [],
     },
   ]),
 }));
 
-// The link the dialog ends on comes from the person's record, as in Add User.
+// The Admin panel's door to the link: DMS's Add User must never use it
+// (2026-12-16) -- it needs `admin.user.create`, which a territory admin lacks.
 vi.mock("../admin/api/users", async (importOriginal) => ({
   ...(await importOriginal<typeof usersApi>()),
-  fetchInviteLink: vi.fn().mockResolvedValue({
-    link: "http://localhost:5173/invite/token-for-priya",
-    expires_at: "2026-12-01T00:00:00Z",
-  }),
+  fetchInviteLink: vi.fn().mockRejectedValue(new Error("the Admin panel's door")),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -147,7 +182,7 @@ function person(overrides: Partial<AppUser>): AppUser {
     role: { code: "dms.manager", name: "Manager" },
     territories: [],
     places: [],
-    other_apps: [],
+    can_see: [],
     status: "active",
     access_status: "active",
     position: null,
@@ -297,6 +332,46 @@ describe("Add User", () => {
     return screen.findByRole("dialog", { name: "Add user" });
   }
 
+  it("places them at the territory chosen (TC1)", async () => {
+    mockInviteDmsUser.mockResolvedValue({
+      ...PEOPLE[1]!,
+      id: "inv-priya",
+      email: "priya@acme.test",
+      status: "pending",
+    });
+    const dialog = await openDialog();
+    await within(dialog).findByRole("option", { name: "Fleet viewer" });
+    await within(dialog).findByRole("option", { name: "South Region (Region)" });
+
+    fill(dialog);
+    fireEvent.change(within(dialog).getByLabelText("Territory"), { target: { value: "t-south" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
+
+    await waitFor(() =>
+      expect(mockInviteDmsUser).toHaveBeenCalledWith(
+        "acme-motors",
+        expect.objectContaining({ territory: "t-south" }),
+      ),
+    );
+  });
+
+  it("makes somebody narrower than the organisation choose one (TC1)", async () => {
+    vi.mocked(fetchInviteTerritories).mockResolvedValueOnce({
+      required: true,
+      territories: [{ id: "t-south", name: "South Region", kind: "region", depth: 0 }],
+    });
+    const dialog = await openDialog();
+    await within(dialog).findByRole("option", { name: "Select a territory…" });
+
+    fill(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
+
+    expect(
+      await within(dialog).findByText("Choose the territory where they will work."),
+    ).toBeInTheDocument();
+    expect(mockInviteDmsUser).not.toHaveBeenCalled();
+  });
+
   function fill(dialog: HTMLElement, role = "dms.fleet_viewer", position = "p-mgr") {
     fireEvent.change(within(dialog).getByLabelText("First name"), { target: { value: "Priya" } });
     fireEvent.change(within(dialog).getByLabelText("Last name"), { target: { value: "M" } });
@@ -336,7 +411,7 @@ describe("Add User", () => {
       role: { code: "dms.fleet_viewer", name: "Fleet viewer" },
       territories: [],
       places: [],
-      other_apps: [],
+      can_see: [],
       status: "pending",
       access_status: null,
       position: null,
@@ -355,12 +430,16 @@ describe("Add User", () => {
       email: "priya@acme.test",
       role: "dms.fleet_viewer",
       position: "p-mgr",
+      // Left for later: the owner is organisation-wide (TC1).
+      territory: null,
     });
     await waitFor(() => {
       expect(screen.getByLabelText("Invitation link")).toHaveValue(
         "http://localhost:5173/invite/token-for-priya",
       );
     });
+    // From DMS's own door, never the Admin panel's (2026-12-16).
+    expect(vi.mocked(fetchDmsInviteLink)).toHaveBeenCalledWith("acme-motors", expect.any(String));
   });
 
   it("asks for a position before sending anything", async () => {
@@ -613,32 +692,94 @@ describe("Edit", () => {
         role: "dms.manager",
         // Their position, as saved (step 5): Edit starts on it.
         position: "p-exec",
-        // Where they work goes with the save, unchanged here.
-        territories: ["t-guindy"],
+        // What they can see beside where they work (T4b), unchanged: nothing
+        // ticked. Never where they work: Edit cannot move anybody (2026-12-15).
+        can_see: [],
       }),
     );
   });
 
-  it("changes where they work: a place taken off, another added", async () => {
+  it("shows where they work read only, and says where it is changed (2026-12-15)", async () => {
+    mockFetchPersonRoles.mockResolvedValue(ROLES);
+    const dialog = await openEdit();
+    await within(dialog).findByRole("list", { name: "Can see records of" });
+
+    const territory = within(dialog).getByLabelText("Territory");
+    expect(territory).toHaveValue("Chennai — Guindy");
+    expect(territory).toHaveAttribute("readonly");
+    expect(
+      within(dialog).getByText(
+        "Changed in the Admin panel: Territory Management → the territory's People tab.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Add a place")).not.toBeInTheDocument();
+  });
+
+  it("sends what they can see: only under their own territory, their place locked", async () => {
     mockFetchPersonRoles.mockResolvedValue([
       { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
     ]);
     mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
     const dialog = await openEdit();
-    await within(dialog).findByRole("option", { name: /Delhi East/ });
+    const list = await within(dialog).findByRole("list", { name: "Can see records of" });
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove Chennai — Guindy" }));
-    expect(within(dialog).getByText("No territory yet")).toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText("Add a place"), {
-      target: { value: "t-delhi" },
-    });
+    // Never beside their territory (Delhi East, Kochi) nor above it (Acme Motors).
+    expect(
+      within(list)
+        .getAllByRole("checkbox")
+        .map((box) => box.closest("label")?.textContent),
+    ).toEqual([
+      "Chennai — Guindy (Dealer)Their place",
+      "Adyar (Branch)",
+      "Velachery (Branch)— doesn't run DMS",
+    ]);
+    expect(within(list).getByRole("checkbox", { name: /Chennai — Guindy/ })).toBeDisabled();
+    expect(within(list).getByRole("checkbox", { name: /^Velachery/ })).toBeDisabled();
+    fireEvent.click(within(list).getByRole("checkbox", { name: /^Adyar/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
       expect(mockUpdateDmsUser).toHaveBeenCalledWith(
         "acme-motors",
         "nish",
-        expect.objectContaining({ territories: ["t-delhi"] }),
+        expect.objectContaining({ can_see: ["t-adyar"] }),
+      ),
+    );
+    expect(mockUpdateDmsUser.mock.calls[0]![2]).not.toHaveProperty("territories");
+  });
+
+  it("lets go of a tick from before the rule when saving (beside their territory)", async () => {
+    mockFetchPersonRoles.mockResolvedValue([
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+    ]);
+    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
+    mockFetchDmsUsers.mockResolvedValue(
+      PEOPLE.map((person) =>
+        person.id === "nish"
+          ? {
+              ...person,
+              can_see: [
+                { id: "t-adyar", name: "Adyar" },
+                { id: "t-delhi", name: "Delhi East" },
+              ],
+            }
+          : person,
+      ),
+    );
+    // Not `openEdit()`: its list helper resets the people to PEOPLE.
+    renderRoute({ path: PAGE, children: screens });
+    await screen.findByText("Asha Rao");
+    fireEvent.click(item(await openMenu("Nishanth K"), "Edit"));
+    const dialog = await screen.findByRole("dialog", { name: "Edit user" });
+    await within(dialog).findByRole("list", { name: "Can see records of" });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() =>
+      expect(mockUpdateDmsUser).toHaveBeenCalledWith(
+        "acme-motors",
+        "nish",
+        expect.objectContaining({ can_see: ["t-adyar"] }),
       ),
     );
   });
@@ -649,9 +790,7 @@ describe("Edit", () => {
     const dialog = await openEdit("Priya M");
     await within(dialog).findByRole("option", { name: "Fleet viewer" });
 
-    expect(
-      within(dialog).getByText("They are placed in a territory once they have joined."),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Territory")).toHaveValue("Placed once they have joined");
     fireEvent.change(within(dialog).getByLabelText("Role in DMS"), {
       target: { value: "dms.fleet_viewer" },
     });
@@ -708,6 +847,33 @@ describe("Edit", () => {
     const dialog = await openEdit("Priya M");
 
     expect(within(dialog).getByLabelText(/Email/)).not.toHaveAttribute("readonly");
+  });
+});
+
+describe("a pending person's link (2026-12-16)", () => {
+  it("shows and resends it through DMS's own doors", async () => {
+    await showList();
+    fireEvent.click(screen.getByText("Priya M"));
+    const panel = await screen.findByRole("complementary", { name: "Priya M" });
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Show link" }));
+    expect(await within(panel).findByLabelText("Invitation link")).toHaveValue(
+      "http://localhost:5173/invite/token-for-priya",
+    );
+    expect(vi.mocked(fetchDmsInviteLink)).toHaveBeenCalledWith("acme-motors", "inv");
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Resend" }));
+    await waitFor(() =>
+      expect(vi.mocked(resendDmsInvitation)).toHaveBeenCalledWith("acme-motors", "inv"),
+    );
+  });
+
+  it("is not offered for somebody who has joined", async () => {
+    await showList();
+    fireEvent.click(screen.getByText("Nishanth K"));
+    const panel = await screen.findByRole("complementary", { name: "Nishanth K" });
+
+    expect(within(panel).queryByRole("button", { name: "Show link" })).toBeNull();
   });
 });
 

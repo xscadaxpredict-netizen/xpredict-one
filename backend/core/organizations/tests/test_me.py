@@ -131,11 +131,7 @@ WHOLE_DMS = [
         sub("maintenance_schedule"),
     ),
     module("users_and_roles", sub("user"), sub("role")),
-    module(
-        "security_and_controls",
-        sub("territory"),
-        sub("position_and_sharing", "position", "sharing"),
-    ),
+    # Security & Controls went to the Admin panel (`permissions/0048`, 2026-12-17).
     # AMC Types second (`permissions/0040`, 2026-12-07).
     module("masters", sub("bank_account"), sub("amc_type")),
     module("ecommerce"),
@@ -152,6 +148,9 @@ WHOLE_ADMIN_PANEL = [
         sub("user"),
         sub("admins_and_roles", "admin", "app_admin", "role"),
     ),
+    # Security & Controls -> Territory Management (T2b, `permissions/0045`, 2026-12-14).
+    # Position after it (`permissions/0048`, 2026-12-17).
+    module("security_and_controls", sub("territory"), sub("position")),
 ]
 
 
@@ -241,7 +240,10 @@ class TestTheOwner:
 
         assert admin.subscribed is True
         assert admin.accessible is True
-        assert len(admin.permissions) == 23
+        # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14);
+        # 29 with its Assign people (T3, `permissions/0046`); 33 with
+        # Position's four (`permissions/0048`, 2026-12-17).
+        assert len(admin.permissions) == 33
         # The Admin panel's whole tree (C79): the old `dealers` word is gone
         # with the rest of the flat list -- Dealers is not in the tree (Q64).
         assert tree(admin.modules) == WHOLE_ADMIN_PANEL
@@ -301,7 +303,10 @@ class TestTheOwner:
         # 126: Masters -> AMC Types' four (`permissions/0040`).
         # 131: Services -> Service Reports' five (`permissions/0041`, 2026-12-08).
         # 137: Purchase -> Purchase Orders' six (`permissions/0044`, 2026-12-11).
-        assert len(dms.permissions) == 137
+        # 132: Territory Management's five left for the Admin panel
+        # (T2b, `permissions/0045`, 2026-12-14).
+        # 126: Position's four to the Admin panel, Sharing's two retired (`0048`).
+        assert len(dms.permissions) == 126
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """
@@ -695,7 +700,7 @@ def add_org_admin(organization, email="orgadmin@acme.test"):
         membership=membership,
         app=AppCode.ADMIN,
         role=Role.objects.get(app_id=AppCode.ADMIN, code="admin.org_admin"),
-        territories=[Territory.objects.root_for(organization, AppCode.ADMIN)],
+        territories=[Territory.objects.root_for(organization)],
     )
     return user
 
@@ -721,7 +726,7 @@ def holding_only(organization, *codes, email="someone@acme.test"):
         membership=membership,
         app=AppCode.DMS,
         role=role,
-        territories=[Territory.objects.root_for(organization, AppCode.DMS)],
+        territories=[Territory.objects.root_for(organization)],
     )
     return user
 

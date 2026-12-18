@@ -97,7 +97,7 @@ class TestItLetsAHealthyDatabaseThrough:
         grant = anita.grants.get(app_id="dms")
         MembershipAppTerritory.objects.create(
             app_access=grant,
-            territory=Territory.objects.root_for(result.organization, "dms"),
+            territory=Territory.objects.root_for(result.organization),
         )
 
         run()

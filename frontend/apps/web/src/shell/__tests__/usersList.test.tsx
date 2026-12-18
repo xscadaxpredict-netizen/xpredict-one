@@ -52,6 +52,9 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     status: "active",
     apps: [],
     administers: null,
+    territory: null,
+    territory_apps: [],
+    territory_is_root: false,
     ...overrides,
   };
 }
@@ -108,7 +111,7 @@ beforeEach(() => {
 });
 
 describe("the filter", () => {
-  it("offers the five, starting on Active users", async () => {
+  it("offers the five, starting on All users (2026-12-16)", async () => {
     await openPage();
 
     const filter = screen.getByRole("combobox", { name: "Show" });
@@ -119,9 +122,9 @@ describe("the filter", () => {
       "Pending users",
       "Confirmed users",
     ]);
-    expect(filter).toHaveValue("active");
-    expect(names()).toEqual(["Asha Rao", "Nishanth S"]);
-    expect(screen.getByText("2 users")).toBeInTheDocument();
+    expect(filter).toHaveValue("all");
+    // Somebody just added is pending: they are there to find.
+    expect(names().length).toBeGreaterThan(2);
   });
 
   it("shows each kind, with a tag that says which", async () => {
@@ -177,7 +180,7 @@ describe("the topbar search", () => {
     expect(names()).toEqual([]);
     // Inside the table's card, under its headings, as on Applications and
     // Admins -- not floating below an empty heading strip.
-    const message = screen.getByText("No active users match “zzz”.");
+    const message = screen.getByText("No users match “zzz”.");
     expect(screen.getByRole("table").parentElement).toContainElement(message);
   });
 });
@@ -382,7 +385,8 @@ describe("a person opened beside the list", () => {
     expect(fact(info, "First name")).toBe("Nishanth");
     expect(fact(info, "Last name")).toBe("S");
     expect(fact(info, "Email")).toBe("nish@acme.test");
-    // Not confined to a dealer, so no Dealer row.
+    // Where they work, in every app (2026-12-16): nowhere yet.
+    expect(fact(info, "Territory")).toBe("Not placed yet");
     expect(term(info, "Dealer")).toBeNull();
   });
 
@@ -392,7 +396,24 @@ describe("a person opened beside the list", () => {
     expect(fact(within(panel).getByRole("tabpanel"), "Role")).toBe("Organization Owner");
   });
 
-  it("shows a dash for a missing last name, and the dealer for a dealer admin", async () => {
+  it("names somebody holding no role row's name a Territory admin when they are one (TB1)", async () => {
+    mockFetchUsers.mockResolvedValue([
+      user({
+        id: "ravi",
+        first_name: "Ravi",
+        last_name: "S",
+        role: "member",
+        administers: "territory",
+        territory: { id: "south", name: "South Region" },
+        territory_apps: ["admin", "dms"],
+      }),
+    ]);
+    const panel = await openPanel("ravi", "Ravi S");
+
+    expect(fact(within(panel).getByRole("tabpanel"), "Role")).toBe("Territory admin");
+  });
+
+  it("shows a dash for a missing last name, and the territory they work at", async () => {
     mockFetchUsers.mockResolvedValue([
       user({
         id: "kochi",
@@ -404,6 +425,8 @@ describe("a person opened beside the list", () => {
         administers: "dealer",
         unit_id: "u1",
         unit_name: "Acme Kochi",
+        territory: { id: "u1", name: "Acme Kochi" },
+        territory_apps: ["dms"],
       }),
     ]);
     const panel = await openPanel("kochi", "Kiran");
@@ -411,7 +434,7 @@ describe("a person opened beside the list", () => {
     const info = within(panel).getByRole("tabpanel");
     expect(fact(info, "Last name")).toBe("—");
     expect(fact(info, "Role")).toBe("Dealer admin");
-    expect(fact(info, "Dealer")).toContain("Acme Kochi");
+    expect(fact(info, "Territory")).toBe("Acme Kochi");
   });
 
   it("names a custom Admin panel role's holder by that role, not Organization Admin (C89)", async () => {

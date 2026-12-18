@@ -17,7 +17,7 @@
 
 import { useState, type ReactNode } from "react";
 import { asProblem } from "@xpredict/api-client";
-import { DetailPanel } from "@xpredict/ui";
+import { DetailPanel, InvitationActions } from "@xpredict/ui";
 import {
   ChevronDownIcon,
   CircleCheckIcon,
@@ -32,11 +32,16 @@ import { useAccess } from "../../access";
 import { APP_CATALOG } from "../../navigation";
 import { adminRoleLabel } from "../administers";
 import type { OrgUser, UserAppRole } from "../api/users";
-import { useResendInvitation, useSetAppStatus, useUnassignApp } from "../hooks/useUsers";
+import {
+  useInviteLink,
+  useResendInvitation,
+  useSetAppStatus,
+  useUnassignApp,
+} from "../hooks/useUsers";
 import { AssignAppsDialog } from "./AssignAppsDialog";
 import { ConfirmAppDialog } from "./ConfirmAppDialog";
 import { EditAppDialog } from "./EditAppDialog";
-import { InviteLinkPanel } from "./InviteLinkPanel";
+import { describeProblem } from "./InviteLinkPanel";
 import { recordPanelStyles as panel } from "@xpredict/ui";
 import { UserActions, displayName } from "./UserActions";
 import styles from "./UserDetailPanel.module.css";
@@ -194,14 +199,16 @@ function InfoTab({ user }: { user: OrgUser }) {
               <Value text={user.email} />
             </Fact>
 
-            {/* Only for somebody confined to one dealer: everybody else sees the
-                whole organisation, and a row saying so for everyone is noise. */}
-            {user.unit_name && (
-              <Fact icon={<MapPinIcon size={18} />} label="Dealer">
-                <Value text={user.unit_name} />
-                <span className={styles.note}>Their DMS records are limited to this dealer.</span>
-              </Fact>
-            )}
+            {/* WHERE THEY WORK (2026-12-16): one territory, the same in every
+                app they hold -- changed on the territory's People tab. */}
+            <Fact icon={<MapPinIcon size={18} />} label="Territory">
+              <Value
+                text={
+                  user.territory?.name ??
+                  (user.status === "invited" ? "Placed once they have joined" : "Not placed yet")
+                }
+              />
+            </Fact>
           </dl>
         )}
       </section>
@@ -253,78 +260,31 @@ function Value({ text }: { text: string | null | undefined }) {
  * than sitting in the panel for everybody who clicks a row.
  *
  * EACH ON ITS ENDPOINT'S PERMISSION (the 2026-11-23 audit): Show link is
- * `admin.user.create` -- handing out a way in is part of adding somebody --
- * and Resend `admin.user.resend_invitation`. Greyed without them; they used
- * to be live for anybody who could see a pending person, and 403.
+ * `admin.user.create` OR `admin.user.resend_invitation` (2026-12-16), Resend
+ * `admin.user.resend_invitation`. Greyed without them. The buttons themselves
+ * are `InvitationActions`, shared with DMS's Users page.
  */
 function Invitation({ user }: { user: OrgUser }) {
   const access = useAccess();
-  const canShow = access.can("admin.user.create");
+  // Whoever may add people -- or resend their link, which makes a new one
+  // anyway (2026-12-16; a territory admin never holds `admin.user.create`).
+  const canShow = access.can("admin.user.create") || access.can("admin.user.resend_invitation");
   const canResend = access.can("admin.user.resend_invitation");
   const { mutate: resend, isPending: resendPending, isSuccess: resent } = useResendInvitation();
-  const [showLink, setShowLink] = useState(false);
-  // Bumped by Resend so the link panel refetches, and says "New link ready".
-  const [linkVersion, setLinkVersion] = useState(0);
+  const { mutateAsync: loadLink } = useInviteLink();
 
   return (
-    <section className={styles.invitation} aria-label="Invitation">
-      <p className={styles.note}>They have not joined yet. Send them their link to join.</p>
-
-      <div className={styles.invitationActions}>
-        <button
-          type="button"
-          className={styles.secondaryAction}
-          aria-disabled={canShow ? undefined : "true"}
-          title={canShow ? undefined : "You cannot hand out invitation links"}
-          onClick={() => {
-            if (canShow) setShowLink((shown) => !shown);
-          }}
-          aria-expanded={showLink}
-        >
-          {showLink ? "Hide link" : "Show link"}
-        </button>
-
-        <button
-          type="button"
-          className={styles.secondaryAction}
-          disabled={resendPending}
-          aria-disabled={canResend ? undefined : "true"}
-          title={canResend ? undefined : "You cannot resend invitations"}
-          onClick={() => {
-            if (!canResend) return;
-            /*
-             * Reveal the new link rather than hiding the old one: the token has
-             * changed, so showing the replacement IS the acknowledgement, and
-             * `linkVersion` makes the panel refetch instead of displaying a
-             * link that stopped working the instant this was pressed.
-             */
-            resend(user.id, {
-              onSuccess: () => {
-                setLinkVersion((version) => version + 1);
-                setShowLink(true);
-              },
-            });
-          }}
-        >
-          {resendPending ? "Working…" : "Resend"}
-        </button>
-      </div>
-
-      {showLink && (
-        /*
-          No `key` here: `UsersScreen` keys this whole panel by person, so
-          selecting a different row remounts everything inside it — `showLink`
-          resets and the link is refetched when asked for again. That guard is
-          one level up and has its own test.
-        */
-        <InviteLinkPanel
-          userId={user.id}
-          email={user.email}
-          version={linkVersion}
-          isFresh={resent}
-        />
-      )}
-    </section>
+    <InvitationActions
+      loadLink={loadLink}
+      describeError={describeProblem}
+      userId={user.id}
+      email={user.email}
+      canShow={canShow}
+      canResend={canResend}
+      onResend={(onDone) => resend(user.id, { onSuccess: onDone })}
+      resendPending={resendPending}
+      resent={resent}
+    />
   );
 }
 

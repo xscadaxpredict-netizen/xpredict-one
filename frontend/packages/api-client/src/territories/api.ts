@@ -1,0 +1,331 @@
+/**
+ * The organisation's territory tree (the owner, 2026-11-24; ONE tree per
+ * organisation and managed in the Admin panel -> Security & Controls ->
+ * Territory Management since T2b, 2026-12-14). `/api/v1/orgs/<slug>/admin/territories/`.
+ * Here, in the shared package, because both the Admin panel and DMS's pickers
+ * (Users -> Edit's Territory, AMC Types) read it -- and neither may import the other.
+ *
+ * Also the tree's rules the screens need before a round trip: what each kind
+ * is called, and what it may sit under. THE BACKEND DECIDES (C19); these only
+ * keep the form from offering what the server would refuse.
+ */
+
+import { request } from "../request";
+
+export type TerritoryKind = "organisation" | "region" | "dealer" | "branch" | "warehouse";
+
+/** A kind New Territory may create -- never a second organisation. */
+export type NewTerritoryKind = Exclude<TerritoryKind, "organisation">;
+
+/**
+ * One box of the organisation's tree. Mirrors `TerritorySerializer` in
+ * `backend/core/organizations/api/territory_serializers.py`. The list comes in
+ * TREE ORDER: every box after its parent.
+ */
+export interface Territory {
+  id: string;
+  kind: TerritoryKind;
+  /** The root's is the organisation's name. */
+  name: string;
+  /** Null for the root only. */
+  parent_id: string | null;
+  is_root: boolean;
+  /** `disabled` reads "Closed". */
+  status: "active" | "disabled";
+  code: string | null;
+  gstin: string;
+  pan: string;
+  contact_person: string;
+  email: string;
+  phone: string;
+  city: string;
+  state: string;
+  postal_code: string;
+  /** People placed AT this box (not under it), in any app, once each. */
+  people_count: number;
+  /**
+   * The apps that run here (T3), by name. The organisation's box lists every
+   * app it subscribes to; any other box only what is switched on there.
+   */
+  apps: TerritoryApp[];
+}
+
+/** One app that runs at a territory (T3). */
+export interface TerritoryApp {
+  code: string;
+  name: string;
+}
+
+/** What Edit sends: the details, and optionally a new parent. Never the kind or status. */
+export interface TerritoryDetails {
+  name: string;
+  code: string | null;
+  gstin: string;
+  pan: string;
+  contact_person: string;
+  email: string;
+  phone: string;
+  city: string;
+  state: string;
+  postal_code: string;
+}
+
+/** What New Territory sends: the details, its kind, where it sits and its apps. */
+export interface NewTerritory extends TerritoryDetails {
+  kind: NewTerritoryKind;
+  /** Null = directly under the organisation. */
+  parent_id: string | null;
+  /** The apps it runs from the start (T3), each one its parent runs. */
+  apps: string[];
+}
+
+export const KIND_LABEL: Record<TerritoryKind, string> = {
+  organisation: "Organisation",
+  region: "Region",
+  dealer: "Dealer",
+  branch: "Branch",
+  warehouse: "Warehouse",
+};
+
+/** The kinds New Territory offers, in the order the owner names them. */
+export const NEW_KINDS: NewTerritoryKind[] = ["region", "dealer", "branch", "warehouse"];
+
+/**
+ * WHAT MAY SIT UNDER WHAT -- `_ALLOWED_PARENTS` in
+ * `backend/core/organizations/services.py`, which is the rule. Regions may
+ * nest; a dealer sits under the organisation or a region; a branch only in a
+ * dealer; a warehouse anywhere but under another warehouse.
+ */
+export const ALLOWED_PARENTS: Record<NewTerritoryKind, TerritoryKind[]> = {
+  region: ["organisation", "region"],
+  dealer: ["organisation", "region"],
+  branch: ["dealer"],
+  warehouse: ["organisation", "region", "dealer", "branch"],
+};
+
+/** Said under the "Parent territory" box, so a short list is not a mystery. */
+export const PARENT_HINT: Record<NewTerritoryKind, string> = {
+  region: "A region's parent is the organisation or another region.",
+  dealer: "A dealer's parent is the organisation or a region.",
+  branch: "A branch's parent is a dealer.",
+  warehouse: "A warehouse's parent is the organisation, a region, a dealer or a branch.",
+};
+
+export async function fetchTerritories(orgSlug: string): Promise<Territory[]> {
+  return request<Territory[]>(`/api/v1/orgs/${orgSlug}/admin/territories/`);
+}
+
+/** New Territory; answers with the new box. */
+export async function createTerritory(orgSlug: string, body: NewTerritory): Promise<Territory> {
+  return request<Territory>(`/api/v1/orgs/${orgSlug}/admin/territories/`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+/** Edit a box's details; answers with the box. */
+export async function updateTerritory(
+  orgSlug: string,
+  territoryId: string,
+  /** `parent_id`: a new parent moves it and everything under it (no separate Move). */
+  body: TerritoryDetails & { parent_id?: string | null },
+): Promise<Territory> {
+  return request<Territory>(`/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+/**
+ * The ORGANISATION's code (2026-11-26): its box takes its code and nothing
+ * else. Records filed at the organisation are numbered with it (ENQ/HOF/...).
+ */
+export async function updateRootCode(
+  orgSlug: string,
+  territoryId: string,
+  code: string,
+): Promise<Territory> {
+  return request<Territory>(`/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/`, {
+    method: "PUT",
+    body: JSON.stringify({ code }),
+  });
+}
+
+/** Close or Reopen a box (never the root); answers with the box. */
+export async function setTerritoryStatus(
+  orgSlug: string,
+  territoryId: string,
+  action: "close" | "reopen",
+): Promise<Territory> {
+  return request<Territory>(
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/${action}/`,
+    { method: "POST" },
+  );
+}
+
+/**
+ * APPS PER TERRITORY (T3): Switch on -- `app` runs here from now on, one of its
+ * parent's apps. Answers with the box.
+ */
+export async function switchOnApp(
+  orgSlug: string,
+  territoryId: string,
+  app: string,
+): Promise<Territory> {
+  return request<Territory>(`/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/apps/`, {
+    method: "POST",
+    body: JSON.stringify({ app }),
+  });
+}
+
+/** Switch off: refused, with the names and counts, while anything still needs it here. */
+export async function switchOffApp(
+  orgSlug: string,
+  territoryId: string,
+  app: string,
+): Promise<Territory> {
+  return request<Territory>(
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/apps/${app}/`,
+    { method: "DELETE" },
+  );
+}
+
+/** Does `app` run at this box? The organisation runs every app it subscribes to. */
+export function runsApp(territory: Territory, app: string): boolean {
+  return territory.apps.some((running) => running.code === app);
+}
+
+/** "DMS and CRM" */
+export function namesOf(apps: string[]): string {
+  return apps.length <= 1
+    ? (apps[0] ?? "")
+    : `${apps.slice(0, -1).join(", ")} and ${apps[apps.length - 1] ?? ""}`;
+}
+
+/**
+ * Somebody placed AT a territory in ONE app -- its People tab (2026-11-24; per
+ * app since T3). Mirrors `TerritoryPersonSerializer`. `id` is their membership
+ * id, as in DMS Users.
+ */
+export interface TerritoryPerson {
+  id: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  /** Their role in that app. */
+  role: { code: string; name: string } | null;
+  /** Where else they work in that app, by name. */
+  other_places: string[];
+  access_status: "active" | "disabled";
+  /** The territories ticked for them in that app (T4), beside their places. */
+  can_see: { id: string; name: string }[];
+  /** Every place they work at in that app, with ids: the picker locks them. */
+  places: { id: string; name: string }[];
+  /**
+   * Assign users only: the apps they hold that this territory does not run, by
+   * name -- they cannot be placed here until those go (2026-12-16).
+   */
+  apps_not_run_here: string[];
+  /** Every app they hold, by name: placing and removing move all of them (2026-12-16). */
+  apps: string[];
+}
+
+function peopleUrl(orgSlug: string, territoryId: string, rest = ""): string {
+  return `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/people/${rest}`;
+}
+
+export async function fetchTerritoryPeople(
+  orgSlug: string,
+  territoryId: string,
+  app: string,
+): Promise<TerritoryPerson[]> {
+  return request<TerritoryPerson[]>(`${peopleUrl(orgSlug, territoryId)}?app=${app}`);
+}
+
+/**
+ * Who Assign users may place here in `app`: everybody who has joined and holds
+ * it, not placed here yet. `other_places` is everywhere they work in it now.
+ */
+export async function fetchTerritoryCandidates(
+  orgSlug: string,
+  territoryId: string,
+  app: string,
+): Promise<TerritoryPerson[]> {
+  return request<TerritoryPerson[]>(`${peopleUrl(orgSlug, territoryId, "candidates/")}?app=${app}`);
+}
+
+/**
+ * Assign users: ADD this territory to where each works in `app`, and ADD
+ * `canSee` to what each may see beside it (T4). Answers with the list.
+ */
+export async function assignPeople(
+  orgSlug: string,
+  territoryId: string,
+  app: string,
+  users: string[],
+  canSee: string[] = [],
+): Promise<TerritoryPerson[]> {
+  return request<TerritoryPerson[]>(peopleUrl(orgSlug, territoryId), {
+    method: "POST",
+    body: JSON.stringify({ app, users, can_see: canSee }),
+  });
+}
+
+/**
+ * "Can see records of" (T4): EXACTLY these territories beside their places,
+ * in one app. Each must run the app; their own places are seen by rule.
+ */
+export async function setCanSee(
+  orgSlug: string,
+  personId: string,
+  app: string,
+  territories: string[],
+): Promise<{ can_see: { id: string; name: string }[] }> {
+  return request<{ can_see: { id: string; name: string }[] }>(
+    `/api/v1/orgs/${orgSlug}/admin/users/${personId}/apps/${app}/can-see/`,
+    { method: "PUT", body: JSON.stringify({ territories }) },
+  );
+}
+
+/** Remove: they work nowhere in `app` afterwards, and everything ticked for them goes. */
+export async function removePerson(
+  orgSlug: string,
+  territoryId: string,
+  app: string,
+  personId: string,
+): Promise<void> {
+  await request<void>(`${peopleUrl(orgSlug, territoryId, `${personId}/`)}?app=${app}`, {
+    method: "DELETE",
+  });
+}
+
+/** What Delete would move -- the counts its dialog says (2026-11-24). */
+export interface DeletePreview {
+  records: number;
+  people: number;
+  /** Territories under it: Delete is refused while there are any. */
+  children: number;
+  /** The apps its people and records are in: the target must run every one (T3). */
+  apps: string[];
+}
+
+export async function fetchDeletePreview(
+  orgSlug: string,
+  territoryId: string,
+): Promise<DeletePreview> {
+  return request<DeletePreview>(
+    `/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/delete-preview/`,
+  );
+}
+
+/** Delete: its records and people go to `transferTo`, then it is gone. */
+export async function deleteTerritory(
+  orgSlug: string,
+  territoryId: string,
+  transferTo: string,
+): Promise<void> {
+  await request<void>(`/api/v1/orgs/${orgSlug}/admin/territories/${territoryId}/`, {
+    method: "DELETE",
+    body: JSON.stringify({ transfer_to: transferTo }),
+  });
+}

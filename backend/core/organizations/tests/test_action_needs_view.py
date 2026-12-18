@@ -63,7 +63,7 @@ def holding(result, *codes):
         membership=membership,
         app=AppCode.DMS,
         role=role,
-        territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+        territories=[Territory.objects.root_for(result.organization)],
     )
     return user
 

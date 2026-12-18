@@ -214,20 +214,21 @@
   font-weight: 600;
 }
 
+/*
+ * An app's assignment fields, ONE UNDER ANOTHER (the owner, 2026-12-17): the
+ * role select full width, "Create a new role" a small link under it on the
+ * right, then the position select full width. They sat on one line before,
+ * squeezed, once every app asked for a position. Assign applications, Assign
+ * users and the app tile's Edit all use it.
+ */
 .roleRow {
   display: flex;
-  align-items: flex-end;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.roleRow > :first-child {
-  flex: 1;
-  min-width: 220px;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
 .later {
-  height: var(--control-height);
+  align-self: flex-end;
   padding: 0;
   border: 0;
   background: none;

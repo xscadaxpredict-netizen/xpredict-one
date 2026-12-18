@@ -212,6 +212,14 @@ export interface Membership {
    * lets the shell say which of the two it is.
    */
   unit_closed: boolean;
+
+  /** The one territory they work at, in every app (2026-12-16); null when nowhere. */
+  territory: { id: string; name: string } | null;
+  /**
+   * Their Admin panel role sits below the organisation (TB1): they manage
+   * that territory and what is ticked for them, and their own box is read-only.
+   */
+  territory_admin: boolean;
 }
 
 export interface Me {
@@ -313,6 +321,8 @@ const FAKE_ME: Me = {
       org_slug: "acme-motors",
       is_ready: true,
       unit_closed: false,
+      territory: null,
+      territory_admin: false,
       role: "owner",
       unit_id: null,
       unit_name: null,
@@ -439,6 +449,8 @@ const FAKE_ME: Me = {
       // same entry as the not-ready one: `unit_closed` is checked first, so it
       // would hide the guard the comment above exists to demonstrate.
       unit_closed: false,
+      territory: null,
+      territory_admin: false,
       /*
        * `member`, NOT `admin` (C40). This said `admin` with a dealership
        * attached, which was right under C31 and is now a row the database

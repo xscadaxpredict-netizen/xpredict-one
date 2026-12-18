@@ -1,6 +1,13 @@
 """
 C72 piece 3, step 2: a place covers everything below it.
 
+SUPERSEDED FOR RECORDS BY T4 (2026-12-14): what somebody sees is their places
++ the territories ticked for them, exactly. These tests still describe the
+old reach because the suite TICKS everything below a place (conftest,
+`places_see_below`), as `organizations/0036` did at switch-over; the exact rule
+is pinned in `core/organizations/tests/test_territories_a_person_sees.py`.
+Administration (who manages whom) still covers the subtree.
+
 The tree every test here builds, one organisation:
 
     Apex Motors (root)
@@ -94,7 +101,7 @@ def build_tree(organization) -> SimpleNamespace:
     south = add(TerritoryKind.REGION, "South")
     chennai = add(TerritoryKind.DEALER, "Chennai Cars", south)
     return SimpleNamespace(
-        root=Territory.objects.root_for(organization, AppCode.DMS),
+        root=Territory.objects.root_for(organization),
         north=north,
         delhi=delhi,
         delhi_east=delhi_east,
@@ -151,21 +158,19 @@ class TestAPlaceCoversItsSubtree:
             t.north, t.delhi, t.delhi_east, t.jaipur
         )
 
-    def test_several_places_cover_all_of_their_subtrees(self):
-        result = found()
-        t = build_tree(result.organization)
-        both = person(result.organization, "b@apex.test", [t.north, t.south])
 
-        assert resolve_allowed_territories(both, AppCode.DMS) == ids(
-            t.north, t.delhi, t.delhi_east, t.jaipur, t.south, t.chennai
-        )
-
-    def test_the_root_is_still_everything(self):
+    def test_the_root_is_no_longer_everything_t4(self):
+        """
+        T4: somebody placed at the organisation sees exactly the organisation and
+        their ticks -- a set, never "everything" (None is the owner's alone).
+        This suite ticks every box below a place for them (conftest), as
+        `organizations/0036` did at switch-over, so here that is every box.
+        """
         result = found()
         t = build_tree(result.organization)
         wide = person(result.organization, "w@apex.test", [t.root], role="dms.fleet_viewer")
 
-        assert resolve_allowed_territories(wide, AppCode.DMS) is None
+        assert resolve_allowed_territories(wide, AppCode.DMS) == ids(*vars(t).values())
 
     def test_another_organisations_tree_is_never_included(self):
         apex = found()
@@ -178,11 +183,18 @@ class TestAPlaceCoversItsSubtree:
 
         assert not seen & ids(*vars(theirs).values())
 
-    def test_moving_a_box_moves_who_sees_it_on_the_next_question(self):
-        """Read fresh every time, never stored."""
+    def test_a_box_moved_out_from_under_their_territory_is_no_longer_seen(self):
+        """
+        T4 + the owner, 2026-12-15: what somebody sees is their place and their
+        TICKS, and a tick is only ever under their own territory -- so moving a
+        box out from under it drops the tick (T4 had kept it).
+        """
         result = found()
         t = build_tree(result.organization)
         at_north = person(result.organization, "n@apex.test", [t.north])
+        assert t.jaipur.pk in resolve_allowed_territories(
+            Membership.objects.get(pk=at_north.pk), AppCode.DMS
+        )
 
         move_territory(territory=t.jaipur, parent_id=t.south.pk)
 

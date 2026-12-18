@@ -5,10 +5,12 @@
  * EVERY DMS ROLE IS OFFERED (`users/<id>/roles/`; the owner, 2026-11-24: only
  * app roles -- a role says WHAT, the territory WHERE).
  *
- * TERRITORY (2026-11-24): where a joined person works, as chips; "Add a place"
- * picks from DMS's tree. None is allowed -- they then see no DMS records until
- * assigned. Somebody pending has no place yet (C83): they are placed once they
- * have joined, so the field only says so.
+ * TERRITORY IS SHOWN, NOT CHANGED (the owner, 2026-12-15): a person works at
+ * one territory at most, given and taken only on the territory's People tab in
+ * the Admin panel (Remove, then Assign users) -- so Edit cannot move anybody.
+ * CAN SEE RECORDS OF (T4b): the territories UNDER their own that they also
+ * see -- exactly what is ticked; their place locked. Somebody placed nowhere
+ * has nothing to tick; somebody pending has no place yet (C83).
  *
  * A JOINED PERSON'S EMAIL IS HOW THEY SIGN IN and cannot change (C25); a
  * pending person's still can, as in the Admin panel.
@@ -19,7 +21,9 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, buildTree, sightRows, useTerritories } from "@xpredict/api-client";
+
+import { TerritoryTickList } from "@xpredict/ui";
 
 import { Button } from "../../../shell/components/Button";
 import { FormBanner } from "../../../shell/components/FormBanner";
@@ -27,12 +31,8 @@ import { TextField } from "../../../shell/components/TextField";
 import styles from "../../../shell/admin/components/EditUserDialog.module.css";
 import pickerStyles from "../../../shell/admin/components/RolePicker.module.css";
 import type { AppUser } from "./api";
-import { namesOf } from "./territories";
-import { buildTree, territoryLabel } from "./territoryTree";
 import { PositionSelect } from "./PositionSelect";
 import { useDmsPersonRoles, useUpdateDmsUser } from "./useDmsUsers";
-import { useDmsTerritories } from "./useTerritories";
-import own from "./TerritoryPeople.module.css";
 
 const editSchema = z.object({
   first_name: z.string().trim().min(1, "Enter a first name."),
@@ -74,11 +74,15 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
   const [formError, setFormError] = useState<{ message: string; traceId?: string } | null>(null);
   const { data: roles, isPending: rolesLoading, isError: rolesFailed } = useDmsPersonRoles(user.id);
   const { mutateAsync: update, isPending: saving } = useUpdateDmsUser();
-  const { data: territories } = useDmsTerritories();
-  const [places, setPlaces] = useState(user.places);
+  const { data: territories } = useTerritories();
+  const places = user.places;
+  // "Can see records of" (T4b): the ticks under their place.
+  const [canSee, setCanSee] = useState(() => user.can_see.map((place) => place.id));
   const tree = buildTree(territories ?? []);
-  const addable = [...tree.byId.values()].filter(
-    (node) => !places.some((place) => place.id === node.territory.id),
+  const sight = sightRows(
+    tree,
+    { code: "dms", name: "DMS" },
+    places.map((place) => place.id),
   );
 
   const {
@@ -106,8 +110,19 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
     try {
       await update({
         userId: user.id,
-        // Where they work goes with the save -- for somebody who has joined.
-        body: isPending ? values : { ...values, territories: places.map((place) => place.id) },
+        // What they can see goes with the save -- for somebody who has joined.
+        body: isPending
+          ? values
+          : {
+              ...values,
+              // Only what the list shows, never their place (seen by rule): a
+              // tick from before the rule, beside or above it, lets go here.
+              // Not sent at all until the tree has loaded -- an empty list
+              // then would clear every tick they have.
+              ...(territories && {
+                can_see: canSee.filter((id) => sight.some((row) => row.id === id && !row.locked)),
+              }),
+            },
       });
       onDone();
     } catch (error) {
@@ -124,7 +139,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
       <div className={styles.header}>
         <Dialog.Title className={styles.title}>Edit user</Dialog.Title>
         <Dialog.Description className={styles.description}>
-          Their basic information, their role and position in DMS, and where they work.
+          Their basic information, their role and position in DMS, and what they can see.
         </Dialog.Description>
       </div>
 
@@ -211,71 +226,37 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
             current={user.position?.id}
           />
 
-          <div className={pickerStyles.field}>
-            <span className={pickerStyles.label} id="dms-edit-territory">
-              Territory
-            </span>
-            {isPending ? (
+          <TextField
+            label="Territory"
+            readOnly
+            aria-describedby="dms-territory-note"
+            value={
+              isPending
+                ? "Placed once they have joined"
+                : places.length > 0
+                  ? places.map((place) => place.name).join(", ")
+                  : "Not placed yet"
+            }
+          />
+          <p id="dms-territory-note" className={styles.hint}>
+            Changed in the Admin panel: Territory Management → the territory's People tab.
+          </p>
+
+          {!isPending && territories && (
+            <div className={pickerStyles.field}>
+              <span className={pickerStyles.label}>Can see records of</span>
+              <TerritoryTickList
+                rows={sight}
+                value={canSee}
+                onChange={setCanSee}
+                label="Can see records of"
+              />
               <p className={pickerStyles.hint}>
-                They are placed in a territory once they have joined.
+                Territories under where they work. A tick gives that territory only — not what is
+                under it, and not territories added later.
               </p>
-            ) : (
-              <>
-                <ul className={own.chips} aria-labelledby="dms-edit-territory">
-                  {places.map((place) => (
-                    <li key={place.id} className={own.chip}>
-                      {place.name}
-                      <button
-                        type="button"
-                        aria-label={`Remove ${place.name}`}
-                        onClick={() =>
-                          setPlaces((current) => current.filter((p) => p.id !== place.id))
-                        }
-                      >
-                        ×
-                      </button>
-                    </li>
-                  ))}
-                  {places.length === 0 && <li className={own.none}>No territory yet</li>}
-                </ul>
-                <label className={pickerStyles.label} htmlFor="dms-edit-add-place">
-                  <span className={own.visuallyHidden}>Add a place</span>
-                </label>
-                <select
-                  id="dms-edit-add-place"
-                  className={pickerStyles.select}
-                  value=""
-                  disabled={!territories}
-                  onChange={(event) => {
-                    const node = tree.byId.get(event.target.value);
-                    if (node) {
-                      setPlaces((current) => [
-                        ...current,
-                        { id: node.territory.id, name: node.territory.name },
-                      ]);
-                    }
-                  }}
-                >
-                  <option value="">{territories ? "+ Add a place…" : "Loading territories…"}</option>
-                  {addable.map((node) => (
-                    <option
-                      key={node.territory.id}
-                      value={node.territory.id}
-                      // A territory's people hold DMS only (2026-11-24).
-                      disabled={user.other_apps.length > 0 && !node.territory.is_root}
-                    >
-                      {territoryLabel(node)}
-                    </option>
-                  ))}
-                </select>
-                <p className={pickerStyles.hint}>
-                  {user.other_apps.length > 0
-                    ? `They also hold ${namesOf(user.other_apps)}, so they can be placed only at the organisation. People at a territory hold DMS only — remove the other apps in the Admin panel first.`
-                    : "Where they work in DMS: they see the records there and below. With none, they see no records."}
-                </p>
-              </>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         <div className={styles.actions}>

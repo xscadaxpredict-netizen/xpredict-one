@@ -26,7 +26,7 @@ from core.organizations.models import (
     Territory,
     TerritoryKind,
 )
-from core.organizations.services import grant_app_access, sign_up
+from core.organizations.services import grant_app_access, sign_up, switch_on_app
 from core.permissions.models import AppCode, Permission, Role, RolePermission
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
@@ -83,8 +83,9 @@ def assign(client, result, app, users, role, user=None):
         {
             "users": [str(u) for u in users],
             "role": role,
-            # Every flow that gives DMS names a position (step 5).
-            **({"position": a_dms_position(result.organization)} if app == "dms" else {}),
+            # Every flow that gives an app names a position (step 5), the
+            # Admin panel apart (2026-12-17).
+            **({"position": a_dms_position(result.organization)} if app != "admin" else {}),
         },
         format="json",
     )
@@ -133,7 +134,7 @@ class TestAllOrNothing:
         already = holding_dms(
             result,
             "dms.fleet_viewer",
-            Territory.objects.root_for(result.organization, AppCode.DMS),
+            Territory.objects.root_for(result.organization),
             "already@acme.test",
         )
 
@@ -143,7 +144,11 @@ class TestAllOrNothing:
         assert response.json()["code"] == "app_already_held"
         assert not holds(asha, "dms")
 
-    def test_somebody_at_a_dealership_cannot_be_given_crm_c27(self, client):
+    def test_somebody_at_a_dealership_gets_crm_there_once_it_runs_there(self, client):
+        """
+        One territory per person (2026-12-16): CRM goes where they work -- all or
+        nothing, so while it does not run at Delhi nobody is given it.
+        """
         result = found()
         delhi = Territory.objects.create(
             organization=result.organization, kind=TerritoryKind.DEALER, name="Delhi"
@@ -151,11 +156,16 @@ class TestAllOrNothing:
         asha = newcomer(result, "asha@acme.test")
         dealer_person = holding_dms(result, "dms.sales_representative", delhi, "d@acme.test")
 
+        refused = assign(client, result, "crm", [asha.id, dealer_person.id], "crm.member")
+        assert refused.status_code == 409
+        assert not holds(asha, "crm")
+
+        switch_on_app(territory=delhi, app="crm")
         response = assign(client, result, "crm", [asha.id, dealer_person.id], "crm.member")
 
-        assert response.status_code == 409
-        assert response.json()["code"] == "dealer_scoped_app"
-        assert not holds(asha, "crm")
+        assert response.status_code == 204
+        assert holds(asha, "crm")
+        assert holds(dealer_person, "crm")
 
 
 class TestWhatIsRefused:
@@ -220,7 +230,7 @@ class TestPermissions:
         return holding_dms(
             result,
             "dms.test_assigner",
-            Territory.objects.root_for(result.organization, AppCode.DMS),
+            Territory.objects.root_for(result.organization),
             "actor@acme.test",
         )
 

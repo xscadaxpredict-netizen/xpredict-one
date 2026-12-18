@@ -5,7 +5,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
@@ -114,7 +114,7 @@ describe("the gear in the topbar", () => {
     ["an organisation admin", orgAdminMembership],
     ["a dealer admin", dealerAdminMembership],
     ["a salesperson", salespersonMembership],
-  ])("is not drawn for %s -- the owner's alone for now", async (_who, makeMembership) => {
+  ])("is not drawn for %s, whose DMS role opens no settings page", async (_who, makeMembership) => {
     mockFetchMe.mockResolvedValue(me({ memberships: [makeMembership()] }));
 
     renderRoute({ path: "/acme-motors/dms", children: screens });
@@ -209,32 +209,35 @@ describe("DMS settings", () => {
     expect(screen.queryByRole("navigation", { name: "DMS navigation" })).not.toBeInTheDocument();
   });
 
-  it("opens Security & Controls on its pages", async () => {
+  it("has no Position and Sharing any more (the owner, 2026-12-17)", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
 
-    // Position and Sharing (2026-11-25, was Position Hierarchy): its Sharing
-    // tab. (Territory Management is built -- `dmsTerritories.test.tsx`.)
-    renderRoute({ path: "/acme-motors/dms/settings/position-sharing/sharing", children: screens });
+    // Position moved to the Admin panel and Sharing was retired: the old
+    // address is not found, and Security & Controls keeps only its pointer
+    // to Territory Management.
+    renderRoute({ path: "/acme-motors/dms/settings/position-sharing", children: screens });
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Position and Sharing" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Sharing" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Position" })).toHaveAttribute(
-      "href",
-      "/acme-motors/dms/settings/position-sharing",
-    );
+    expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument();
     const sidebar = settingsSidebar();
-    // The sub-module stays "here" on its second tab.
-    expect(within(sidebar).getByRole("link", { name: "Position and Sharing" })).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    expect(within(sidebar).getByRole("button", { name: "Security & Controls" })).toHaveAttribute(
-      "aria-expanded",
-      "true",
-    );
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Security & Controls" }));
+    expect(within(sidebar).queryByRole("link", { name: "Position and Sharing" })).toBeNull();
     expect(within(sidebar).getByRole("link", { name: "Territory Management" })).toHaveAttribute(
       "href",
       "/acme-motors/dms/settings/territories",
+    );
+  });
+
+  it("points Territory Management to the Admin panel (T2b)", async () => {
+    mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
+
+    renderRoute({ path: "/acme-motors/dms/settings/territories", children: screens });
+
+    expect(
+      await screen.findByRole("heading", { name: "Territories are managed in the Admin panel" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Territory Management" })).toHaveAttribute(
+      "href",
+      "/acme-motors/admin/territories",
     );
   });
 
@@ -276,13 +279,57 @@ describe("DMS settings", () => {
     expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument();
   });
 
-  it("is not found for anybody but the owner, even by its address", async () => {
+  it("is not found for somebody whose DMS role opens no settings page, even by its address", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [orgAdminMembership()] }));
 
     renderRoute({ path: "/acme-motors/dms/settings/users", children: screens });
 
     expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument();
     expect(screen.queryByText("This page is being built.")).not.toBeInTheDocument();
+  });
+
+  it("opens for somebody whose DMS role may see its users -- that page only (TC2)", async () => {
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          membership({
+            role: "member",
+            apps: [
+              appAccess("dms", {
+                modules: modulesOf("sales"),
+                permissions: ["dms.user.view", "dms.user.create"],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+
+    renderRoute({ path: "/acme-motors/dms", children: screens });
+    await screen.findByText("DMS home");
+    expect(gear()).toBeInTheDocument();
+  });
+
+  it("shows them only the pages their role opens, and the rest are not found (TC2)", async () => {
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          membership({
+            role: "member",
+            apps: [appAccess("dms", { modules: modulesOf("sales"), permissions: ["dms.user.view"] })],
+          }),
+        ],
+      }),
+    );
+
+    const { router } = renderRoute({ path: "/acme-motors/dms/settings/users", children: screens });
+
+    const sidebar = await waitFor(() => settingsSidebar());
+    expect(await within(sidebar).findByRole("link", { name: "Users" })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole("link", { name: "Roles" })).toBeNull();
+
+    await act(() => router.navigate("/acme-motors/dms/settings/roles"));
+    expect(await screen.findByRole("heading", { name: /not found/i })).toBeInTheDocument();
   });
 
   it("is not found at an address it does not have", async () => {

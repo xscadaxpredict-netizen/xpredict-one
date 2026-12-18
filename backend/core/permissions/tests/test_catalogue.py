@@ -58,7 +58,11 @@ class TestPermissions:
         # 150: Masters -> AMC Types' four (`0040`).
         # 155: Services -> Service Reports' five (`0041`, 2026-12-08).
         # 161: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
-        assert Permission.objects.count() == 161
+        # 162: Territory Management's Assign people (T3, `0046`, 2026-12-14).
+        # 160: the position chart moves to the Admin panel (`0048`, 2026-12-17):
+        # four `admin.position.*` in, four `dms.position.*` and two
+        # `dms.sharing.*` out.
+        assert Permission.objects.count() == 160
 
     def test_split_by_app_as_decided(self):
         """
@@ -77,7 +81,10 @@ class TestPermissions:
         Invoices' three (`0032`). Each app
         is asserted separately so a change to one cannot quietly reach another.
         """
-        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 23
+        # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14).
+        # 29: its Assign people (T3, `permissions/0046`).
+        # 33: Security & Controls -> Position's four (`permissions/0048`).
+        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 33
         # 98: Services -> Assets' four (`0032`, 2026-12-01).
         # 103: Services -> Requests' five (`0033`, 2026-12-01).
         # 99: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
@@ -89,7 +96,11 @@ class TestPermissions:
         # 126: Masters -> AMC Types' four (`0040`).
         # 131: Services -> Service Reports' five (`0041`, 2026-12-08).
         # 137: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 137
+        # 132: Territory Management's five left for the Admin panel
+        # (T2b, `permissions/0045`, 2026-12-14).
+        # 126: the position chart's four went to the Admin panel and Sharing's
+        # two were retired (`permissions/0048`, 2026-12-17).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 126
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
@@ -338,7 +349,9 @@ class TestModulesAreDerived:
         # Masters -> Bank Accounts too (`0029`), like the rest of the gear.
         # Services -> Assets too (`0032`, 2026-12-01): the owner alone at first.
         # Purchase too (`0044`, 2026-12-11): its own permissions, owner only.
-        by_owner_alone = {"territories", "positions", "items", "masters", "services", "purchase"}
+        # `territories` went to the Admin panel (T2b): held by Organisation admin there.
+        # `positions` went to the Admin panel too (`0048`, 2026-12-17).
+        by_owner_alone = {"items", "masters", "services", "purchase"}
 
         assert all_modules == by_role | by_standing | by_owner_alone
 

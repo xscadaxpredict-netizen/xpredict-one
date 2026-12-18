@@ -35,10 +35,8 @@ from shared.base_models import (
     NOT_SET,
     closed_territories,
     people_scope,
-    shared_rank,
     territory_scope,
     visible_people,
-    whole_deal,
 )
 from shared.exceptions import (
     AuthorizationError,
@@ -714,8 +712,8 @@ _OPEN_APPOINTMENT = (AppointmentStatus.SCHEDULED, AppointmentStatus.IN_PROGRESS)
 def _appointment_named(appointment: ServiceAppointment) -> str:
     """
     'appointment SA/...' -- or 'another appointment' when the caller may not
-    see it (who-sees-what step 2): somebody working on a work order shared down
-    to them must not learn the numbers of visits kept from them.
+    see it: somebody working on a work order must not learn the numbers of
+    visits kept from them (by the territory wall or the people test).
     """
     if ServiceAppointment.objects.filter(pk=appointment.pk).exists():
         return f"appointment {appointment.sa_no}"
@@ -818,11 +816,8 @@ def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None
                 message=f"{line.item_name} is on {_appointment_named(holder)}. Take it off "
                 "that appointment before removing it.",
             )
-        # Only cancelled appointments name it now; they let it go -- A
-        # CONSEQUENCE of the work order's edit (2b-2c), past the sharing lock:
-        # a cancelled visit seen read only, or not at all, lets go too.
-        with whole_deal():
-            ServiceAppointmentLine.all_territories.filter(work_order_item=line).delete()
+        # Only cancelled appointments name it now; they let it go.
+        ServiceAppointmentLine.all_territories.filter(work_order_item=line).delete()
         line.delete()
 
 
@@ -845,11 +840,7 @@ def _move_request(service_request: ServiceRequest, to: str, *, actor_user_id, re
         _history_entry(actor_user_id=actor_user_id, to=to, from_=current, reason=reason),
     ]
     service_request.updated_by_user_id = actor_user_id
-    # A CONSEQUENCE (who-sees-what step 2, 2b-2c): the request follows its work
-    # order whoever moved the work order -- a technician below a request shared
-    # read only, or not shared at all, still moves it. Past the sharing lock.
-    with whole_deal():
-        service_request.save()
+    service_request.save()
 
 
 @tenant_atomic
@@ -1516,8 +1507,6 @@ def set_appointment_status(
     COMPLETED only by its report being signed (`by_report`), and a completed
     one with a signed report is taken back only by REOPENING that report --
     never by hand, which would leave a signed report on an unfinished visit.
-    (Reopening a report shared down moves its visit as a consequence: the
-    caller wraps this in `whole_deal()`, 2b-2c.)
     """
     appointment = _get_appointment(appointment_id)
     current = appointment.status
@@ -1599,39 +1588,37 @@ def _work_order_follows(
     actor_user_id,
 ) -> None:
     """
-    THE WORK ORDER FOLLOWS ITS VISITS -- A CONSEQUENCE (who-sees-what step 2,
-    2b-2c). A job spans territories: the visit is filed at its technician's
-    place, the work order where the job lives, often above. A technician
-    starting or finishing their own visit moves the work order (and its
-    request) even when the work order is shared down to them read only, or not
-    at all: saved past the sharing lock, as a Sales enquiry follows its quotes.
+    THE WORK ORDER FOLLOWS ITS VISITS (its request with it). A job spans
+    territories -- the visit is filed at its technician's place, the work order
+    where the job lives, often above -- so the work order is read and moved
+    past the walls (`_lock_work_order`, `all_territories`): a branch technician
+    starting their own visit moves a dealer's work order they cannot see.
     """
-    with whole_deal():
-        if status == AppointmentStatus.IN_PROGRESS and work_order.status == WorkOrderStatus.NEW:
-            _apply_work_order_move(
-                work_order,
-                WorkOrderStatus.IN_PROGRESS,
-                actor_user_id=actor_user_id,
-                reason=f"Appointment {appointment.sa_no} started.",
-            )
-        elif (
-            status == AppointmentStatus.COMPLETED
-            and work_order.status == WorkOrderStatus.IN_PROGRESS
-            and _all_services_done(work_order)
-        ):
-            _apply_work_order_move(
-                work_order,
-                WorkOrderStatus.COMPLETED,
-                actor_user_id=actor_user_id,
-                reason=f"All services done; appointment {appointment.sa_no} completed.",
-            )
-        elif reopening_the_job:
-            _apply_work_order_move(
-                work_order,
-                WorkOrderStatus.IN_PROGRESS,
-                actor_user_id=actor_user_id,
-                reason=f"Appointment {appointment.sa_no} reopened.",
-            )
+    if status == AppointmentStatus.IN_PROGRESS and work_order.status == WorkOrderStatus.NEW:
+        _apply_work_order_move(
+            work_order,
+            WorkOrderStatus.IN_PROGRESS,
+            actor_user_id=actor_user_id,
+            reason=f"Appointment {appointment.sa_no} started.",
+        )
+    elif (
+        status == AppointmentStatus.COMPLETED
+        and work_order.status == WorkOrderStatus.IN_PROGRESS
+        and _all_services_done(work_order)
+    ):
+        _apply_work_order_move(
+            work_order,
+            WorkOrderStatus.COMPLETED,
+            actor_user_id=actor_user_id,
+            reason=f"All services done; appointment {appointment.sa_no} completed.",
+        )
+    elif reopening_the_job:
+        _apply_work_order_move(
+            work_order,
+            WorkOrderStatus.IN_PROGRESS,
+            actor_user_id=actor_user_id,
+            reason=f"Appointment {appointment.sa_no} reopened.",
+        )
 
 
 @tenant_atomic
@@ -1692,17 +1679,9 @@ def _checked_image(file, *, what: str, max_bytes: int, kinds: tuple[str, ...]):
 
 
 def _get_report(report_id: uuid.UUID | str) -> AppointmentReport:
-    """
-    A report the person may see: through their own area it is seen like its
-    appointment; SHARED DOWN TO THEM it stands alone (who-sees-what step 2,
-    2b-2c) -- sharing Service Reports does not need Appointments shared too.
-    """
+    """A report the person may see: it is seen like its appointment."""
     report = AppointmentReport.objects.filter(id=report_id).first()
-    if report is None:
-        raise not_found("Service report")
-    if shared_rank(report) is None and not (
-        ServiceAppointment.objects.own().filter(id=report.appointment_id).exists()
-    ):
+    if report is None or not ServiceAppointment.objects.filter(id=report.appointment_id).exists():
         raise not_found("Service report")
     return report
 
@@ -2059,8 +2038,8 @@ def _customer_signs(
     )
     report.save()
     # The visit follows its signed report. Only the visit's own technician (or
-    # the public link) gets here, so the visit is theirs, never shared down;
-    # the WORK ORDER moving with it is the consequence (`_work_order_follows`).
+    # the public link) gets here, so the visit is theirs; the WORK ORDER
+    # moving with it is the consequence (`_work_order_follows`).
     _drop_unreported_services(report, actor_user_id=actor_user_id)
     set_appointment_status(
         appointment_id=report.appointment_id,
@@ -2249,16 +2228,13 @@ def reopen_appointment_report(
     report.updated_by_user_id = actor_user_id
     report.save()
     if report.appointment.status == AppointmentStatus.COMPLETED:
-        # A CONSEQUENCE (2b-2c): the visit is reopened with its report, whoever
-        # may see the visit -- past the sharing lock.
-        with whole_deal():
-            set_appointment_status(
-                appointment_id=report.appointment_id,
-                actor_user_id=actor_user_id,
-                status=AppointmentStatus.IN_PROGRESS,
-                reason=f"Service report {report.sr_no} reopened: {reason}",
-                by_report=True,
-            )
+        set_appointment_status(
+            appointment_id=report.appointment_id,
+            actor_user_id=actor_user_id,
+            status=AppointmentStatus.IN_PROGRESS,
+            reason=f"Service report {report.sr_no} reopened: {reason}",
+            by_report=True,
+        )
     return report
 
 # ============================================================================
@@ -3495,10 +3471,9 @@ def closed_territory_ids(organization) -> frozenset:
     the daily run, and the public sign link.
     """
     from core.organizations.models import Territory, UnitStatus
-    from core.permissions.models import AppCode
 
     return frozenset(
-        Territory.objects.of(organization, AppCode.DMS)
+        Territory.objects.of(organization)
         .filter(status=UnitStatus.DISABLED)
         .values_list("pk", flat=True)
     )

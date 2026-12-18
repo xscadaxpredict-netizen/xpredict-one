@@ -17,6 +17,7 @@ import { FormBanner } from "../../components/FormBanner";
 import type { Admin } from "../api/admins";
 import { useChangeAdminRole } from "../hooks/useAdmins";
 import { usePanelRoles } from "../hooks/useRoles";
+import { useUsers } from "../hooks/useUsers";
 import page from "../screens/NewRoleScreen.module.css";
 import styles from "./EditUserDialog.module.css";
 import { displayName } from "./UserActions";
@@ -43,6 +44,9 @@ export function ManageRolesDialog({ admin, open, onOpenChange }: ManageRolesDial
 
 function ManageRoles({ admin, onDone }: { admin: Admin; onDone: () => void }) {
   const roles = usePanelRoles();
+  // Where they work (TB2): below the organisation, organisation-only roles do not fit.
+  const person = useUsers().data?.find((row) => row.id === admin.id);
+  const belowOrganisation = Boolean(person?.territory && !person.territory_is_root);
   const { mutateAsync: change, isPending } = useChangeAdminRole();
   const [role, setRole] = useState(admin.admin_role.code);
   const [problem, setProblem] = useState<string | null>(null);
@@ -88,11 +92,18 @@ function ManageRoles({ admin, onDone }: { admin: Admin; onDone: () => void }) {
                 key={r.code}
                 value={r.code}
                 // Their current role stays choosable, so the select shows it.
-                disabled={!r.grantable && r.code !== admin.admin_role.code}
+                disabled={
+                  r.code !== admin.admin_role.code &&
+                  (!r.grantable || (belowOrganisation && r.organisation_only))
+                }
               >
-                {r.grantable || r.code === admin.admin_role.code
+                {r.code === admin.admin_role.code
                   ? r.name
-                  : `${r.name} — more than you hold`}
+                  : !r.grantable
+                    ? `${r.name} — more than you hold`
+                    : belowOrganisation && r.organisation_only
+                      ? `${r.name} — only for the whole organisation`
+                      : r.name}
               </option>
             ))}
           </select>

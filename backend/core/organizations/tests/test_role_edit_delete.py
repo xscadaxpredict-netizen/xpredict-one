@@ -101,7 +101,7 @@ def holder_of(result, permissions, email="actor@acme.test", code="dms.test_holde
         membership=membership,
         app=AppCode.DMS,
         role=role,
-        territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+        territories=[Territory.objects.root_for(result.organization)],
     )
     return membership
 
@@ -114,7 +114,7 @@ def give_to_member(result, code, email="priya@acme.test") -> Membership:
         membership=membership,
         app=AppCode.ADMIN,
         role=Role.objects.get(code=code),
-        territories=[Territory.objects.root_for(result.organization, AppCode.ADMIN)],
+        territories=[Territory.objects.root_for(result.organization)],
     )
     return membership
 
@@ -165,6 +165,8 @@ class TestEditing:
             "modified_by": "owner@acme.test",
             # The owner may give any role (C89).
             "grantable": True,
+            # Nothing organisation-only in it (2026-12-16, TB2).
+            "organisation_only": False,
         }
         assert held(code) == {"admin.user.view", "admin.user.update"}
 

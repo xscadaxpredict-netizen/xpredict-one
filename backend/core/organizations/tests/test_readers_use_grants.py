@@ -77,7 +77,7 @@ class TestTheNewTablesAloneOpenTheApp:
             membership=member,
             app=AppCode.DMS,
             role=Role.objects.get(code="dms.fleet_viewer"),
-            territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
 
         assert dms(me(member.user)).accessible is True
@@ -90,7 +90,7 @@ class TestTheNewTablesAloneOpenTheApp:
             membership=member,
             app=AppCode.DMS,
             role=Role.objects.get(code="dms.fleet_viewer"),
-            territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
 
         row = next(
@@ -118,21 +118,6 @@ class TestWhichDealershipsADmsRequestSees:
 
         assert resolve_allowed_territories(member, AppCode.DMS) == frozenset({delhi.pk})
 
-    def test_several_dealerships_see_exactly_those(self):
-        """Q10, answered: something `Membership.unit` could never hold."""
-        result = found()
-        delhi = add_dealer(organization=result.organization, name="Delhi Motors")
-        jaipur = add_dealer(organization=result.organization, name="Jaipur Auto")
-        add_dealer(organization=result.organization, name="Pune Wheels")
-        member = bare_member(result.organization)
-        grant_app_access(
-            membership=member,
-            app=AppCode.DMS,
-            role=Role.objects.get(code="dms.manager"),
-            territories=[delhi, jaipur],
-        )
-
-        assert resolve_allowed_territories(member, AppCode.DMS) == frozenset({delhi.pk, jaipur.pk})
 
     def test_no_grant_sees_nothing_never_everything(self):
         """Fail closed: a missing grant is an empty set, not None."""
@@ -143,7 +128,7 @@ class TestWhichDealershipsADmsRequestSees:
 
 
 class TestWhichDealershipARequestWritesTo:
-    def test_several_dealerships_pick_with_the_header_but_only_among_their_own(self):
+    def test_the_header_is_honoured_only_for_their_own_place(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
         jaipur = add_dealer(organization=result.organization, name="Jaipur Auto")
@@ -153,7 +138,7 @@ class TestWhichDealershipARequestWritesTo:
             membership=member,
             app=AppCode.DMS,
             role=Role.objects.get(code="dms.manager"),
-            territories=[delhi, jaipur],
+            territories=[jaipur],
         )
 
         def pick(header):
@@ -168,4 +153,5 @@ class TestWhichDealershipARequestWritesTo:
         assert pick(jaipur.pk) == jaipur.pk
         # A dealership they are not placed at is ignored, never honoured:
         # filing a record there would put it somewhere they cannot see.
-        assert pick(pune.pk) in {delhi.pk, jaipur.pk}
+        assert pick(pune.pk) == jaipur.pk
+        assert pick(delhi.pk) == jaipur.pk

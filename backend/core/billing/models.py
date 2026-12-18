@@ -77,3 +77,40 @@ class AppSubscription(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.organization_id}: {self.app_id} ({self.status})"
+
+    def save(self, *args, **kwargs) -> None:
+        """
+        UNSUBSCRIBING IS REFUSED WHILE ANY TERRITORY RUNS THE APP (T3, the
+        owner 2026-12-12): the organisation runs every app it subscribes to,
+        and each territory runs only its parent's apps -- an app gone from the
+        top while a branch still runs it would leave the branch running
+        something nobody above it does. No screen cancels a subscription yet,
+        so the rule lives on the row: every path that ends one goes through
+        here (a queryset `.update()` does not -- do not use one for this).
+        """
+        if self.status != SubscriptionStatus.ACTIVE:
+            _refuse_while_running(self.organization_id, self.app_id)
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        _refuse_while_running(self.organization_id, self.app_id)
+        return super().delete(*args, **kwargs)
+
+
+def _refuse_while_running(organization_id, app: str) -> None:
+    # Imported here: billing sits below organisations, which read subscriptions.
+    from core.organizations.exceptions import AppRunsAtTerritoriesError
+    from core.organizations.models import TerritoryApp
+
+    running = sorted(
+        TerritoryApp.objects.filter(
+            territory__organization_id=organization_id, app_id=app
+        ).values_list("territory__name", flat=True)
+    )
+    if running:
+        raise AppRunsAtTerritoriesError(
+            f"{', '.join(running)} still {'runs' if len(running) == 1 else 'run'} this app. "
+            "Remove it from them first.",
+            organization_id=str(organization_id),
+            app=app,
+        )

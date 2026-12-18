@@ -20,6 +20,10 @@
  * territory until assigned one in Territory Management). Other apps are
  * organisation-wide, so their organisation-level roles. A pending person gets
  * the apps on their invitation.
+ *
+ * ONE TERRITORY PER PERSON (2026-12-16): a new app goes where they work, so
+ * an app their territory does not run is shown GREYED, saying so. Somebody
+ * placed nowhere may be given any app. The server applies the rule again.
  */
 
 import { useState } from "react";
@@ -34,13 +38,13 @@ import { rolesFor, type Role } from "../api/roles";
 import type { OrgUser } from "../api/users";
 import { useRoles } from "../hooks/useRoles";
 import { useAssignApps } from "../hooks/useUsers";
-import { hasChart, PositionPicker } from "./PositionPicker";
+import { takesPosition, PositionPicker } from "./PositionPicker";
 import { RolePicker } from "./RolePicker";
 import { displayName } from "./UserActions";
 import dialog from "./InviteUserDialog.module.css";
 import styles from "./AssignAppsDialog.module.css";
 
-/** What one app needs to be assigned: its role, and for DMS its position (step 5). */
+/** What one app needs to be assigned: its role, and its position (step 5; every app but the Admin panel). */
 interface AppDetails {
   role: string;
   position: string;
@@ -75,6 +79,9 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
   /* The apps that can be given: bought, and not already held. */
   const held = new Set(user.apps.map((grant) => grant.app));
   const assignable = grantableApps(membership).filter((app) => !held.has(app.key));
+  /** Where they work: a new app goes there, so it must run there (2026-12-16). */
+  const where = user.territory;
+  const runsWhereTheyWork = (appKey: string) => !where || user.territory_apps.includes(appKey);
 
   const [query, setQuery] = useState("");
   const [chosen, setChosen] = useState<Record<string, AppDetails>>({});
@@ -112,7 +119,7 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
         apps: Object.entries(chosen).map(([app, details]) => ({
           app,
           role: details.role,
-          position: hasChart(app) ? details.position : null,
+          position: takesPosition(app) ? details.position : null,
         })),
       });
       onDone();
@@ -172,6 +179,14 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
               </p>
             )}
 
+            {user.status !== "invited" && (
+              <p className={styles.hint}>
+                {where
+                  ? `Works at ${where.name}. A new app goes there, so only the apps ${where.name} runs can be given.`
+                  : "Not placed yet — their apps go wherever they are placed."}
+              </p>
+            )}
+
             <label className={styles.search}>
               <SearchIcon />
               <span className={styles.visuallyHidden}>Search applications</span>
@@ -187,12 +202,17 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
               {shown.map((app) => {
                 const details = chosen[app.key];
                 const roleName = optionsFor(app.key).find((r) => r.code === details?.role)?.name;
+                const offered = runsWhereTheyWork(app.key);
                 return (
                   <li key={app.key} className={styles.row} data-chosen={details ? "" : undefined}>
-                    <label className={styles.rowLabel}>
+                    <label
+                      className={styles.rowLabel}
+                      aria-disabled={offered ? undefined : "true"}
+                    >
                       <input
                         type="checkbox"
                         checked={Boolean(details)}
+                        disabled={!offered}
                         onChange={() => {
                           if (details) {
                             setChosen(({ [app.key]: _removed, ...rest }) => rest);
@@ -208,7 +228,11 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
                       <span className={styles.rowText}>
                         <span className={styles.rowName}>{app.name}</span>
                         <span className={styles.rowSub}>
-                          {details ? `Role: ${roleName ?? details.role}` : app.description}
+                          {!offered && where
+                            ? `Doesn't run at ${where.name}`
+                            : details
+                              ? `Role: ${roleName ?? details.role}`
+                              : app.description}
                         </span>
                       </span>
                     </label>
@@ -216,6 +240,7 @@ function AssignApps({ user, onDone }: { user: OrgUser; onDone: () => void }) {
                       type="button"
                       className={styles.iconButton}
                       aria-label={`${app.name} details`}
+                      disabled={!offered}
                       onClick={() => setDetailsFor(app)}
                     >
                       <ChevronIcon />
@@ -318,7 +343,7 @@ function AppDetailsStep({ app, personName, options, initial, onBack, onDone }: A
               setProblem(`Choose a role for ${app.name}.`);
               return;
             }
-            if (hasChart(app.key) && !details.position) {
+            if (takesPosition(app.key) && !details.position) {
               setProblem(`Choose a position for ${app.name}.`);
               return;
             }

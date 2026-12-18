@@ -43,6 +43,19 @@ FINAL = {
     "admin.role.create": ("role", "create"),
     "admin.role.update": ("role", "update"),
     "admin.role.delete": ("role", "delete"),
+    # Territory Management (T2b, `permissions/0045`, 2026-12-14): moved from DMS settings.
+    "admin.territory.view": ("territory", "view"),
+    "admin.territory.create": ("territory", "create"),
+    "admin.territory.update": ("territory", "update"),
+    "admin.territory.set_status": ("territory", "set_status"),
+    "admin.territory.delete": ("territory", "delete"),
+    # Its People tab places people in any app (T3, `permissions/0046`, 2026-12-14).
+    "admin.territory.assign_people": ("territory", "assign_people"),
+    # Security & Controls -> Position (`permissions/0048`, 2026-12-17).
+    "admin.position.view": ("position", "view"),
+    "admin.position.create": ("position", "create"),
+    "admin.position.update": ("position", "update"),
+    "admin.position.delete": ("position", "delete"),
 }
 
 
@@ -97,6 +110,8 @@ class TestTheActions:
             # Services -> Service Reports (`permissions/0041`, 2026-12-08).
             ("sign", ActionKind.SPECIAL),
             ("reopen", ActionKind.SPECIAL),
+            # Territory Management's People tab (`permissions/0046`, T3, 2026-12-14).
+            ("assign_people", ActionKind.SPECIAL),
         ]
 
 
@@ -114,6 +129,11 @@ class TestTheAdminPanelsSections:
             ("tab", "admin", "Admins", "admins_and_roles"),
             ("tab", "app_admin", "App Admins", "admins_and_roles"),
             ("tab", "role", "Roles", "admins_and_roles"),
+            # Security & Controls -> Territory Management (T2b, `permissions/0045`, 2026-12-14).
+            ("module", "security_and_controls", "Security & Controls", None),
+            ("sub_module", "territory", "Territory Management", "security_and_controls"),
+            # Security & Controls -> Position (`permissions/0048`, 2026-12-17).
+            ("sub_module", "position", "Position", "security_and_controls"),
         ]
 
 

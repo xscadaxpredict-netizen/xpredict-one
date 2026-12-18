@@ -1,13 +1,10 @@
 import uuid
 
-from rest_framework.permissions import SAFE_METHODS
-
 from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.models import (
     Membership,
     MembershipRole,
     Organization,
-    SharingLevel,
     Territory,
     TerritoryKind,
     UnitStatus,
@@ -17,28 +14,12 @@ from core.organizations.selectors import (
     placements_for,
     resolve_allowed_territories,
     resolve_visible_people,
-    shared_down_to,
     standing,
+    territories_running,
 )
 from core.permissions.models import AppCode
-from shared.base_models import (
-    SHARE_DELETE,
-    SHARE_READ,
-    SHARE_WRITE,
-    allowed_territories,
-    closed_territories,
-    shared_territories,
-    sharing_need,
-    visible_people,
-)
+from shared.base_models import allowed_territories, closed_territories, visible_people
 from shared.exceptions import AuthorizationError, ConflictError
-
-#: A sharing level as the rank `shared.base_models` compares (it knows no names).
-_SHARE_RANK = {
-    SharingLevel.READ: SHARE_READ,
-    SharingLevel.READ_WRITE: SHARE_WRITE,
-    SharingLevel.READ_WRITE_DELETE: SHARE_DELETE,
-}
 
 
 class TenantAPIView(OrgScopedAPIView):
@@ -90,31 +71,12 @@ class TenantAPIView(OrgScopedAPIView):
         # position shares. AND-ed with the territory wall by the manager.
         visible_people.set(resolve_visible_people(self.membership, self.app_code))
 
-        # SHARED DOWN TO THEM (who-sees-what step 2, piece 2b-1): what the
-        # territories above this person share, per sub-module and level -- one
-        # query -- and the level THIS request needs, from its method: reading
-        # needs Read only, saving Read / Write, deleting Read / Write / Delete.
-        # The managers read both, so a write never finds a record shared read only.
-        shared_territories.set(
-            {
-                section: {place: _SHARE_RANK[level] for place, level in levels.items()}
-                for section, levels in shared_down_to(self.membership, self.app_code).items()
-            }
-        )
-        sharing_need.set(
-            SHARE_READ
-            if request.method in SAFE_METHODS
-            else SHARE_DELETE
-            if request.method == "DELETE"
-            else SHARE_WRITE
-        )
-
         # A CLOSED TERRITORY'S RECORDS ARE READ-ONLY (C63): its records are
         # read as before and refused on every change (`TerritoryClosedError`,
         # 409) -- the owner's too, until it is reopened. One query.
         closed_territories.set(
             frozenset(
-                Territory.objects.of(self.organization, self.app_code)
+                Territory.objects.of(self.organization)
                 .filter(status=UnitStatus.DISABLED)
                 .values_list("pk", flat=True)
             )
@@ -215,6 +177,12 @@ def home_for(
     4. Nowhere: a 409. It used to be `None`, which the database refused with a
        500 on the insert.
 
+    ONLY WHERE THE APP RUNS (T3, the owner 2026-12-12): every place above is
+    one where `app` is switched on (the organisation runs every app). People
+    are placed only where their app runs, so this mostly agrees already; it is
+    what keeps `X-Unit-Id` from naming a region below one's place that does
+    not run the app.
+
     THIS USED TO FILE AN ORGANISATION-LEVEL PERSON'S WORK AT THE FIRST
     DEALERSHIP CREATED -- in that dealer's books, and nowhere at all in an
     organisation with no dealership yet. `main` fixed it with a "head office"
@@ -229,8 +197,8 @@ def home_for(
     kinds = model.home_kinds
 
     allowed = resolve_allowed_territories(membership, app)
-    # `app`'s own tree (every app has its own, 2026-11-24).
-    places = Territory.objects.of(organization, app).filter(kind__in=kinds)
+    running = set(territories_running(organization, app).values_list("pk", flat=True))
+    places = Territory.objects.of(organization).filter(kind__in=kinds, id__in=running)
     if allowed is not None:
         places = places.filter(id__in=allowed)
 
@@ -242,12 +210,12 @@ def home_for(
     # The owner holds every app by rule with no grant (C72 2c): their place is
     # the root.
     own = (
-        [Territory.objects.root_for(organization, app)]
+        [Territory.objects.root_for(organization)]
         if membership.is_owner
         else placements_for(membership, app)
     )
     fitting = sorted(
-        (place for place in own if place.kind in kinds),
+        (place for place in own if place.kind in kinds and place.pk in running),
         key=lambda place: (place.depth, place.created_at),
     )
     if fitting:

@@ -393,7 +393,14 @@ class InviteLinkView(OrgScopedAPIView):
     """
 
     # The page's view, then the act (C79 rule 5).
-    required_permissions: ClassVar[list[str]] = ["admin.user.view", "admin.user.create"]
+    # Whoever may add people, or resend their link (2026-12-16): resending
+    # makes a new link, so seeing the current one is no more. A territory
+    # admin never holds `admin.user.create` (organisation-only).
+    required_permissions: ClassVar[list[str]] = ["admin.user.view"]
+    required_any_permission: ClassVar[list[str]] = [
+        "admin.user.create",
+        "admin.user.resend_invitation",
+    ]
 
     def get(self, request: Request, org_slug: str, user_id: str) -> Response:
         invitation = invitation_for_link(
@@ -462,7 +469,7 @@ class AdminsView(OrgScopedAPIView):
     }
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(AdminSerializer(admins_for(self.organization), many=True).data)
+        return Response(_admins_tab(self))
 
     def post(self, request: Request, org_slug: str) -> Response:
         """
@@ -477,7 +484,12 @@ class AdminsView(OrgScopedAPIView):
             person_ids=payload.validated_data["users"],
             role_code=payload.validated_data["role"],
         )
-        return Response(AdminSerializer(admins_for(self.organization), many=True).data)
+        return Response(_admins_tab(self))
+
+
+def _admins_tab(view) -> list:
+    """The Admins tab as this viewer may see it (TB1: a territory admin, their reach)."""
+    return AdminSerializer(admins_for(view.organization, view.membership), many=True).data
 
 
 class AdminDetailView(OrgScopedAPIView):
@@ -507,14 +519,14 @@ class AdminDetailView(OrgScopedAPIView):
             person_id=person_id,
             role_code=payload.validated_data["role"],
         )
-        return Response(AdminSerializer(admins_for(self.organization), many=True).data)
+        return Response(_admins_tab(self))
 
     def delete(self, request: Request, org_slug: str, person_id: str) -> Response:
         """Unassign: they keep every other app. Answers with the Admins tab."""
         unassign_admin_role(
             actor=self.membership, organization=self.organization, person_id=person_id
         )
-        return Response(AdminSerializer(admins_for(self.organization), many=True).data)
+        return Response(_admins_tab(self))
 
 
 class PanelRolesView(OrgScopedAPIView):
@@ -632,7 +644,7 @@ class ApplicationMembersView(OrgScopedAPIView):
     }
 
     def get(self, request: Request, org_slug: str, app_code: str) -> Response:
-        people = application_members(self.organization, app_code)
+        people = application_members(self.organization, app_code, self.membership)
         return Response(ApplicationMemberSerializer(people, many=True).data)
 
     def post(self, request: Request, org_slug: str, app_code: str) -> Response:
@@ -659,7 +671,8 @@ class ApplicationPositionsView(OrgScopedAPIView):
     role. Never the Owner position. Empty for an app with no chart.
 
     WHOEVER MAY GIVE OR CHANGE AN APP MAY READ THEM: the Users list's view and
-    either act -- not `dms.position.view`, which is the chart's own screen.
+    either act -- not `admin.position.view`, which is the chart's own screen
+    (organisation-only, so a territory admin giving an app could not read it).
     """
 
     required_permissions: ClassVar[list[str]] = ["admin.user.view"]

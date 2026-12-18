@@ -21,6 +21,11 @@ export type { InfoHintProps } from "./InfoHint";
 export { ConfirmDialog } from "./ConfirmDialog";
 export type { ConfirmDialogProps } from "./ConfirmDialog";
 
+// A pending person's invitation link and its Show / Resend (C56): the Admin
+// panel's and an app's own Users page's (DMS), each through its own door.
+export { InviteLinkPanel } from "./InviteLinkPanel";
+export { InvitationActions } from "./InvitationActions";
+
 // THE LIST-PAGE FORMAT (C78): every list page and side panel looks the same.
 // Born in the Admin panel; moved here when DMS settings became its second
 // user (2026-11-25), so a product can use it without crossing the shell's
@@ -41,3 +46,9 @@ export { default as formPageStyles } from "./FormPage.module.css";
 export { RolePermissionGrid, rolePermissionCount } from "./RolePermissionGrid";
 export type { RoleGridAction, RoleGridModule, RoleGridRow } from "./RolePermissionGrid";
 export { RolePermissionsList } from "./RolePermissionsList";
+// "CAN SEE RECORDS OF" (T4b): the territories somebody sees beside their
+// places. Two callers on arrival -- the Admin panel's People tab and DMS
+// settings -> Users -> Edit.
+export { TerritoryTickList } from "./TerritoryTickList";
+export type { TerritoryTickListProps, TerritoryTickRow } from "./TerritoryTickList";
+

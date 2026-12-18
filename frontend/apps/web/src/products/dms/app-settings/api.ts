@@ -25,11 +25,8 @@ export interface AppUser {
   territories: string[];
   /** The same places with their ids, for Edit's Territory field (2026-11-24). */
   places: { id: string; name: string }[];
-  /**
-   * Apps they hold that ignore territories ("the Admin panel", "CRM"). While
-   * they hold any, they can be placed only at the organisation (2026-11-24).
-   */
-  other_apps: string[];
+  /** The territories ticked for them (T4): what they see in DMS beside their places. */
+  can_see: { id: string; name: string }[];
   status: AppUserStatus;
   /**
    * Their DMS access itself, which Deactivate / Activate switch: `disabled`
@@ -68,6 +65,35 @@ export async function fetchInviteRoles(orgSlug: string): Promise<InvitableRole[]
   return request<InvitableRole[]>(`/api/v1/orgs/${orgSlug}/dms/settings/invite-roles/`);
 }
 
+/** A pending person's link, from DMS's own door (2026-12-16): `dms.user.create`, your reach. */
+export async function fetchDmsInviteLink(
+  orgSlug: string,
+  userId: string,
+): Promise<{ link: string; expires_at: string }> {
+  return request<{ link: string; expires_at: string }>(
+    `/api/v1/orgs/${orgSlug}/dms/settings/users/${userId}/invite-link/`,
+  );
+}
+
+/** A new link for a pending person, killing the old one (C56), from DMS's own door. */
+export async function resendDmsInvitation(orgSlug: string, userId: string): Promise<void> {
+  await request<void>(
+    `/api/v1/orgs/${orgSlug}/dms/settings/users/${userId}/resend-invitation/`,
+    { method: "POST" },
+  );
+}
+
+/** Where Add User may place somebody (TC1): inside the inviter's reach, where DMS runs. */
+export interface InviteTerritories {
+  /** The inviter is narrower than the organisation: they must choose one. */
+  required: boolean;
+  territories: { id: string; name: string; kind: string; depth: number }[];
+}
+
+export async function fetchInviteTerritories(orgSlug: string): Promise<InviteTerritories> {
+  return request<InviteTerritories>(`/api/v1/orgs/${orgSlug}/dms/settings/invite-territories/`);
+}
+
 /** What Add User sends. DMS is implied: they are added from it. */
 export interface NewDmsInvitation {
   first_name: string;
@@ -76,6 +102,8 @@ export interface NewDmsInvitation {
   role: string;
   /** Required (step 5, 2026-11-27). */
   position: string;
+  /** Where they will work (TC1); null leaves it for later (organisation-wide inviters). */
+  territory: string | null;
 }
 
 /** Invite somebody into DMS; answers with their new (pending) row. */
@@ -96,6 +124,8 @@ export interface DmsUserEdit {
   position: string;
   /** Exactly these territories (none allowed). Left out: their places stay. */
   territories?: string[];
+  /** "Can see records of" (T4): exactly these, beside their places. Left out: kept. */
+  can_see?: string[];
 }
 
 /** Edit: details and DMS role. Answers with their row. */

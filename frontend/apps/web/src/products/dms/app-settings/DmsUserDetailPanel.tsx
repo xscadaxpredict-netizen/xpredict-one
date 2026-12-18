@@ -9,7 +9,8 @@
  */
 
 import { useState, type ReactNode } from "react";
-import { DetailPanel } from "@xpredict/ui";
+import { DetailPanel, InvitationActions } from "@xpredict/ui";
+import { asProblem } from "@xpredict/api-client";
 import {
   ChevronDownIcon,
   CircleCheckIcon,
@@ -21,7 +22,9 @@ import {
 
 import { recordPanelStyles as panel } from "@xpredict/ui";
 import styles from "../../../shell/admin/components/UserDetailPanel.module.css";
+import { useAccess } from "../../../shell/access";
 import type { AppUser } from "./api";
+import { useDmsInviteLink, useResendDmsInvitation } from "./useDmsUsers";
 import { DmsUserActions, displayName } from "./DmsUserActions";
 
 interface DmsUserDetailPanelProps {
@@ -84,9 +87,36 @@ export function DmsUserDetailPanel({ user, onClose }: DmsUserDetailPanelProps) {
             </p>
           )}
           <BasicInfo user={user} />
+          {user.status === "pending" && <PendingInvitation user={user} />}
         </div>
       </div>
     </DetailPanel>
+  );
+}
+
+/**
+ * A pending person's Show link and Resend (the owner, 2026-12-16), from DMS's
+ * own doors: whoever may add DMS users may hand out their link, within their
+ * reach -- the Admin panel's need `admin.user.create`, which a territory admin
+ * never holds.
+ */
+function PendingInvitation({ user }: { user: AppUser }) {
+  const may = useAccess().can("dms.user.create");
+  const { mutateAsync: loadLink } = useDmsInviteLink();
+  const { mutate: resend, isPending, isSuccess } = useResendDmsInvitation();
+
+  return (
+    <InvitationActions
+      userId={user.id}
+      email={user.email}
+      canShow={may}
+      canResend={may}
+      onResend={(onDone) => resend(user.id, { onSuccess: onDone })}
+      resendPending={isPending}
+      resent={isSuccess}
+      loadLink={loadLink}
+      describeError={(error) => asProblem(error).detail}
+    />
   );
 }
 

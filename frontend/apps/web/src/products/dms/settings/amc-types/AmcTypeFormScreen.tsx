@@ -19,7 +19,7 @@ import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { ClausesEditor } from "../../../../shared/components/ClausesEditor";
-import { KIND_LABEL } from "../../app-settings/territories";
+import { KIND_LABEL } from "@xpredict/api-client";
 import type { AmcTypePlace, AmcTypeRecord } from "./amcTypes";
 import { amcTypesPath, madeAboveNote } from "./amcTypeWords";
 import {

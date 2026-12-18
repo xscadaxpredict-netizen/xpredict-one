@@ -52,6 +52,13 @@ class AdminRoleSerializer(serializers.Serializer):
     name = serializers.CharField(read_only=True)
 
 
+class PlaceSerializer(serializers.Serializer):
+    """A territory as the users list shows it: id and name."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
 class OrgUserSerializer(serializers.Serializer):
     """
     One row of the Administration users list.
@@ -85,6 +92,13 @@ class OrgUserSerializer(serializers.Serializer):
     # there is no Role row for Administration and those strings are copy
     # describing a derived state.
     administers = serializers.CharField(read_only=True, allow_null=True)
+
+    # The one territory they work at, in every app (2026-12-16), or null; and
+    # the apps that run there, by code -- what Assign applications may give.
+    territory = PlaceSerializer(read_only=True, allow_null=True)
+    territory_apps = serializers.ListField(child=serializers.CharField(), read_only=True)
+    # They work at the organisation itself (TB2): organisation-only roles fit only there.
+    territory_is_root = serializers.BooleanField(read_only=True)
 
 
 class PositionChoiceSerializer(serializers.Serializer):
@@ -334,6 +348,9 @@ class PanelRoleSerializer(serializers.Serializer):
     # Whether the person ASKING may give it in Assign Admin (C89): it grants
     # nothing they do not hold. Greys the picker; the server checks again.
     grantable = serializers.BooleanField(read_only=True)
+    # It holds an organisation-only permission (2026-12-16): never given below
+    # the organisation. Greys people below it in Assign Admin; the server checks.
+    organisation_only = serializers.BooleanField(read_only=True)
 
 
 class NewPanelRoleSerializer(serializers.Serializer):
@@ -353,6 +370,8 @@ class _BuilderActionSerializer(serializers.Serializer):
     # (More Permissions).
     kind = serializers.CharField(read_only=True)
     permission = serializers.CharField(read_only=True)
+    # Only for the whole organisation (2026-12-16): the grid tags it.
+    organisation_only = serializers.BooleanField(read_only=True)
 
 
 class _BuilderRowSerializer(serializers.Serializer):

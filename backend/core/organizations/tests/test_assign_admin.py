@@ -93,7 +93,7 @@ def member(result, email="meena@acme.test", place=None) -> Membership:
         membership=membership,
         app=AppCode.DMS,
         role=Role.objects.get(code="dms.sales_representative" if place else "dms.group_operations"),
-        territories=[place or Territory.objects.root_for(result.organization, AppCode.DMS)],
+        territories=[place or Territory.objects.root_for(result.organization)],
     )
     return membership
 
@@ -126,7 +126,7 @@ def giver_holding(result, permissions, email="giver@acme.test") -> Membership:
         membership=membership,
         app=AppCode.ADMIN,
         role=role,
-        territories=[Territory.objects.root_for(result.organization, AppCode.ADMIN)],
+        territories=[Territory.objects.root_for(result.organization)],
     )
     return membership
 
@@ -220,8 +220,11 @@ class TestWhoCannotBeGivenOne:
         assert response.status_code == 409
         assert response.json()["code"] == "owner_holds_every_app"
 
-    def test_somebody_at_a_dealership(self, client, acme):
-        """An Admin panel role reaches the whole organisation; theirs is one dealership."""
+    def test_somebody_at_a_dealership_that_does_not_run_the_admin_panel(self, client, acme):
+        """
+        TB1 (2026-12-16): an Admin panel role sits where its holder works, so
+        their territory must run the Admin panel -- here it does not.
+        """
         delhi = Territory.objects.create(
             organization=acme.organization, kind=TerritoryKind.DEALER, name="Delhi"
         )
@@ -230,7 +233,7 @@ class TestWhoCannotBeGivenOne:
         response = assign(client, acme, [kiran], custom_role(acme).code)
 
         assert response.status_code == 409
-        assert response.json()["code"] == "admin_at_dealership"
+        assert response.json()["code"] == "app_not_running_here"
         assert admin_role_of(fresh(kiran)) is None
 
     def test_nobody_at_all(self, client, acme):

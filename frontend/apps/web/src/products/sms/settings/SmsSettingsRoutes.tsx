@@ -1,5 +1,6 @@
 import { Route, Routes } from "react-router-dom";
 
+import { useAccess } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { canOpenAppSettings } from "../../../shell/navigation";
 import { NotFoundScreen } from "../../../shell/screens/NotFoundScreen";
@@ -15,8 +16,9 @@ import { AmcTypesPage } from "./amc-types/AmcTypesPage";
  */
 export default function SmsSettingsRoutes() {
   const { membership, app } = useShellContext();
+  const access = useAccess();
 
-  if (!app?.settings || !canOpenAppSettings(membership, app)) {
+  if (!app?.settings || !canOpenAppSettings(membership, app, access)) {
     return <NotFoundScreen />;
   }
 

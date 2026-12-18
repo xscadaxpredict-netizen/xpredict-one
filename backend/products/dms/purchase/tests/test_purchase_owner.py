@@ -19,10 +19,10 @@ import pytest
 from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_GSTIN, TEST_TENANT_ALIAS
 from core.accounts.models import User
-from core.organizations.models import Membership
-from core.organizations.services import add_position, grant_app_access
+from core.organizations.models import Membership, TerritoryKind
+from core.organizations.services import add_position, add_territory, grant_app_access
 from core.permissions.models import AppCode, Permission, Role, RolePermission
 from products.dms.purchase import services
 from products.dms.purchase.models import PurchaseOrder
@@ -187,3 +187,49 @@ class TestTheMigration:
         with territory_scope(None), people_scope(None):
             migration.maker_is_owner(django_apps, editor)
         assert PurchaseOrder.all_territories.get(pk=ravis.pk).owner_user_id == w.ravi.user_id
+
+
+class TestItKeepsWhatItNames:
+    """
+    An editor of a purchase order may not see its vendor -- filed at another
+    territory (2026-12-11). An unchanged vendor is kept, not looked up again;
+    a NEW vendor must be one the editor can see.
+    """
+
+    def _elsewhere(self, w):
+        mumbai = add_territory(
+            organization=w.org,
+            kind=TerritoryKind.DEALER,
+            name="Mumbai Motors",
+            code="MUM",
+            gstin=TEST_GSTIN,
+        )
+        with territory_scope(None), people_scope(None):
+            return [
+                services.create_vendor(
+                    territory_id=mumbai.pk, actor_user_id=w.meera.user_id, data={"name": name}
+                )
+                for name in ("Far Pumps", "Far Valves")
+            ]
+
+    def test_an_unchanged_vendor_the_editor_cannot_see_is_kept(self, w):
+        far, _other = self._elsewhere(w)
+        order = made_by(w, w.ravi)
+        PurchaseOrder.all_territories.filter(pk=order.pk).update(vendor=far)
+        response = w.ravi.patch(
+            f"{w.base}/purchase-orders/{order.pk}/",
+            {"vendor_id": str(far.pk), "notes": "Deliver Monday"},
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+        kept = PurchaseOrder.all_territories.get(pk=order.pk)
+        assert (kept.vendor_id, kept.notes) == (far.pk, "Deliver Monday")
+
+    def test_a_new_vendor_must_be_one_they_can_see(self, w):
+        far, other = self._elsewhere(w)
+        order = made_by(w, w.ravi)
+        PurchaseOrder.all_territories.filter(pk=order.pk).update(vendor=far)
+        response = w.ravi.patch(
+            f"{w.base}/purchase-orders/{order.pk}/", {"vendor_id": str(other.pk)}, format="json"
+        )
+        assert response.status_code == 404, response.content

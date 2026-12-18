@@ -1,11 +1,11 @@
 /**
  * The app tile's Edit (the owner, 2026-11-20, Zoho's 'Assign "Name"'): the
- * role a person holds in ONE app -- and, for DMS, their POSITION (step 5,
+ * role a person holds in ONE app -- and their POSITION (every app but the Admin panel; step 5,
  * 2026-11-27; required).
  *
- * ONLY ROLES THAT FIT WHERE THEY SIT: an organisation-wide person is offered
- * organisation-level roles, somebody at a dealership the dealership roles
- * (C27). Their place does not change here. The server checks the same rule.
+ * THE ROLES OFFERED: every role of a territory app (DMS -- a role says what,
+ * the territory where); for other apps the organisation-level ones. Their
+ * place does not change here. The server checks the same rule.
  *
  * Laid out like Assign applications' second step, so the two read as one
  * thing: the app's badge and name, the role, and "Create a new role" greyed.
@@ -22,7 +22,7 @@ import { rolesFor } from "../api/roles";
 import type { OrgUser, UserAppRole } from "../api/users";
 import { useRoles } from "../hooks/useRoles";
 import { useChangeAppRole } from "../hooks/useUsers";
-import { hasChart, PositionPicker } from "./PositionPicker";
+import { takesPosition, PositionPicker } from "./PositionPicker";
 import { RolePicker } from "./RolePicker";
 import { displayName } from "./UserActions";
 import dialog from "./InviteUserDialog.module.css";
@@ -62,12 +62,12 @@ function EditApp({
   const { mutateAsync: change, isPending } = useChangeAppRole();
   const [role, setRole] = useState(grant.role_code);
   const [position, setPosition] = useState(grant.position_id ?? "");
-  const needsPosition = hasChart(grant.app);
+  const needsPosition = takesPosition(grant.app);
   const [error, setError] = useState<{ message: string; traceId?: string } | null>(null);
 
   const app = findApp(grant.app);
   const appName = app?.name ?? grant.app;
-  // At a dealership only inside DMS, the one app with dealerships (C27).
+  // Only the hint's wording: where they work in DMS (roles are not filtered by it).
   const atDealership = grant.app === "dms" && user.unit_id !== null;
   const options = rolesFor(roles, grant.app, atDealership);
 
@@ -120,13 +120,13 @@ function EditApp({
           <button type="button" className={styles.later} aria-disabled="true" title="Coming later">
             Create a new role
           </button>
+          <PositionPicker
+            appName={appName}
+            appKey={grant.app}
+            value={position}
+            onChange={setPosition}
+          />
         </div>
-        <PositionPicker
-          appName={appName}
-          appKey={grant.app}
-          value={position}
-          onChange={setPosition}
-        />
 
         <p className={styles.notice}>
           {atDealership

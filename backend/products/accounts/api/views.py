@@ -76,7 +76,7 @@ class AccountsBaseView(TenantAPIView):
         try:
             return super().home_for(model)
         except ConflictError:
-            return Territory.objects.root_for(self.organization, AppCode.DMS).id
+            return Territory.objects.root_for(self.organization).id
 
     def territory_context(self, records) -> dict:
         ids = {r.territory_id for r in records if r and getattr(r, "territory_id", None)}
@@ -147,7 +147,7 @@ class _AccountsItemView(AccountsBaseView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
 
     def organisation_level(self, request: Request) -> bool:
-        root = Territory.objects.root_for(self.organization, AppCode.DMS)
+        root = Territory.objects.root_for(self.organization)
         return request.territory_id is not None and str(request.territory_id) == str(root.pk)
 
     def item_context(self, request: Request, items) -> dict:

@@ -62,7 +62,7 @@ def person(result, *, app, role_code, place=None, email, status=MembershipStatus
         membership=membership,
         app=app,
         role=Role.objects.get(code=role_code),
-        territories=[place or Territory.objects.root_for(result.organization, app)],
+        territories=[place or Territory.objects.root_for(result.organization)],
     )
     return membership
 
@@ -112,6 +112,8 @@ class TestTheList:
             "users",
             "modified_by",
             "grantable",
+            # Never given below the organisation (2026-12-16, TB2).
+            "organisation_only",
         }
 
     def test_both_are_built_in_and_nobody_has_modified_them(self, client):
@@ -169,7 +171,7 @@ class TestUsers:
             membership=owner,
             app=AppCode.ADMIN,
             role=Role.objects.get(code="admin.org_admin"),
-            territories=[Territory.objects.root_for(result.organization, AppCode.ADMIN)],
+            territories=[Territory.objects.root_for(result.organization)],
         )
 
         assert users_of(client, result) == {"Organization Owner": 1, "Organization Admin": 0}

@@ -54,9 +54,74 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "People",
         "Send an invitation again",
     ),
-    # `admin.dealer.*` and `admin.territory.*` WENT with the Dealers screen
-    # (`permissions/0026`, 2026-11-25): dealers are territories, managed in DMS
-    # settings -> Territory Management.
+    # `admin.dealer.*` WENT with the Dealers screen (`permissions/0026`,
+    # 2026-11-25): dealers are territories. `admin.territory.*` CAME BACK with
+    # the one tree per organisation (T2b, `permissions/0045`, 2026-12-14):
+    # Security & Controls -> Territory Management, held by Organisation admin.
+    (
+        "admin.territory.view",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "See the organisation's territory tree",
+    ),
+    (
+        "admin.territory.create",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Add a territory",
+    ),
+    (
+        "admin.territory.update",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Edit a territory's details, or move it",
+    ),
+    (
+        "admin.territory.set_status",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Close a territory, or reopen it",
+    ),
+    (
+        "admin.territory.delete",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Delete a territory, moving its records and people",
+    ),
+    # The People tab places people in any app that runs at a territory (T3,
+    # `permissions/0046`, 2026-12-14): an Admin panel act, not DMS's.
+    (
+        "admin.territory.assign_people",
+        "admin",
+        "security_and_controls",
+        "Territory Management",
+        "Place people at a territory, in an app that runs there",
+    ),
+    # Security & Controls -> Position (`permissions/0048`, the owner 2026-12-17):
+    # ONE position chart per organisation, every app's people placed on it --
+    # it was DMS's own (`dms.position.*`). ORGANISATION-ONLY (below): never
+    # given to somebody placed at a territory.
+    (
+        "admin.position.view",
+        "admin",
+        "security_and_controls",
+        "Position",
+        "See the organisation's position chart",
+    ),
+    ("admin.position.create", "admin", "security_and_controls", "Position", "Add a position"),
+    (
+        "admin.position.update",
+        "admin",
+        "security_and_controls",
+        "Position",
+        "Edit a position, or change whom it reports to",
+    ),
+    ("admin.position.delete", "admin", "security_and_controls", "Position", "Delete a position"),
     ("admin.role.view", "admin", "roles", "Roles", "Read what each role grants"),
     # The Admin panel's Organization -> Profile page (C78, `permissions/0012`).
     (
@@ -456,33 +521,12 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.user.update", "dms", "users", "Users", "Edit somebody's details and DMS role"),
     ("dms.user.deactivate", "dms", "users", "Users", "Switch somebody's DMS off or back on"),
     ("dms.user.delete", "dms", "users", "Users", "Take DMS away from somebody"),
-    # Security & Controls -> Territory Management (`permissions/0024`,
-    # 2026-11-24): DMS's territory tree. Owner only too.
-    ("dms.territory.view", "dms", "territories", "Territories", "See DMS's territory tree"),
-    ("dms.territory.create", "dms", "territories", "Territories", "Add a territory to DMS's tree"),
-    ("dms.territory.update", "dms", "territories", "Territories", "Edit a territory's details"),
-    (
-        "dms.territory.set_status",
-        "dms",
-        "territories",
-        "Territories",
-        "Close a territory, or reopen it",
-    ),
-    # Delete territory (`permissions/0025`, 2026-11-24): records and people move first.
-    (
-        "dms.territory.delete",
-        "dms",
-        "territories",
-        "Territories",
-        "Delete a territory, moving its records and people",
-    ),
-    # Security & Controls -> Position and Sharing -> Position (`permissions/0027`,
-    # 2026-11-25): DMS's reporting chart. Owner only too. Placing people at a
-    # position is `dms.user.update`.
-    ("dms.position.view", "dms", "positions", "Positions", "See DMS's position chart"),
-    ("dms.position.create", "dms", "positions", "Positions", "Add a position to DMS's chart"),
-    ("dms.position.update", "dms", "positions", "Positions", "Edit or move a position"),
-    ("dms.position.delete", "dms", "positions", "Positions", "Delete a position"),
+    # `dms.territory.*` (`permissions/0024`-`0025`) WENT to the Admin panel as
+    # `admin.territory.*` (T2b, `permissions/0045`): one tree per organisation.
+    # `dms.position.*` (`permissions/0027`) and `dms.sharing.*` (`0029`) WENT
+    # too (`permissions/0048`, 2026-12-17): one position chart per organisation,
+    # `admin.position.*`; data sharing was retired (T1). Placing a DMS person at
+    # a position is still `dms.user.update`.
     # DMS -> Items (`permissions/0028`, 2026-11-27): the master list of what DMS
     # sells, grown from the Product Catalog. Owner only until DMS roles are
     # re-mapped (C73 hold); the quote form reads items on dms.enquiry.view.
@@ -491,13 +535,11 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.item.update", "dms", "items", "Items", "Edit an item"),
     ("dms.item.deactivate", "dms", "items", "Items", "Mark an item inactive, or active again"),
     # The gear's new pages (`permissions/0029`, 2026-11-28). Owner only, like the
-    # rest of the gear: DMS settings -> Roles, Sharing, Masters -> Bank Accounts.
+    # rest of the gear: DMS settings -> Roles, Masters -> Bank Accounts.
     ("dms.role.view", "dms", "users", "Roles", "See DMS's roles"),
     ("dms.role.create", "dms", "users", "Roles", "Build a DMS role"),
     ("dms.role.update", "dms", "users", "Roles", "Edit a DMS role"),
     ("dms.role.delete", "dms", "users", "Roles", "Delete a DMS role"),
-    ("dms.sharing.view", "dms", "positions", "Sharing", "See how records are shared"),
-    ("dms.sharing.update", "dms", "positions", "Sharing", "Change how records are shared"),
     ("dms.bank_account.view", "dms", "masters", "Bank Accounts", "See the bank accounts"),
     ("dms.bank_account.create", "dms", "masters", "Bank Accounts", "Add a bank account"),
     ("dms.bank_account.update", "dms", "masters", "Bank Accounts", "Edit a bank account"),
@@ -525,6 +567,24 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
 # ---------------------------------------------------------------------------
 # Convenience groups, so the role map below reads as jobs rather than strings.
 # ---------------------------------------------------------------------------
+
+# ORGANISATION ONLY (the owner, 2026-12-16; `permissions/0047` sets the flag):
+# what only makes sense for the whole organisation. A role holding any of these
+# is never given to somebody placed below the organisation -- so a territory
+# admin cannot build roles, turn apps on, or add people from the Admin panel.
+ORGANISATION_ONLY = [
+    "admin.application.create",
+    "admin.role.create",
+    "admin.role.update",
+    "admin.role.delete",
+    "admin.user.create",
+    # The position chart (`permissions/0048`, the owner 2026-12-17): built and
+    # changed at the organisation only, never by a territory.
+    "admin.position.view",
+    "admin.position.create",
+    "admin.position.update",
+    "admin.position.delete",
+]
 
 _SALES = [code for code, _app, module, *_ in PERMISSIONS if module == "sales"]
 _SERVICE = [code for code, _app, module, *_ in PERMISSIONS if module == "service"]
@@ -555,15 +615,6 @@ _OWNER_ONLY = [
     "dms.user.update",
     "dms.user.deactivate",
     "dms.user.delete",
-    "dms.territory.view",
-    "dms.territory.create",
-    "dms.territory.update",
-    "dms.territory.set_status",
-    "dms.territory.delete",
-    "dms.position.view",
-    "dms.position.create",
-    "dms.position.update",
-    "dms.position.delete",
     "dms.item.view",
     "dms.item.create",
     "dms.item.update",
@@ -572,8 +623,6 @@ _OWNER_ONLY = [
     "dms.role.create",
     "dms.role.update",
     "dms.role.delete",
-    "dms.sharing.view",
-    "dms.sharing.update",
     "dms.bank_account.view",
     "dms.bank_account.create",
     "dms.bank_account.update",

@@ -53,10 +53,12 @@ export const adminKeys = {
  */
 export const PEOPLE_CHANGED = [adminKeys.users(), adminKeys.admins(), roleKeys.panel()];
 
-export function useUsers() {
+export function useUsers({ enabled = true }: { enabled?: boolean } = {}) {
   return useOrgQuery({
     key: adminKeys.users(),
     queryFn: (orgSlug) => fetchUsers(orgSlug),
+    // False where the list is needed only for a rule that does not apply here.
+    enabled,
   });
 }
 

@@ -114,21 +114,6 @@ class TerritoryNameTakenError(ConflictError):
     message = "Another territory already uses that name."
 
 
-class TerritoryOfAnotherAppError(ConflictError):
-    """
-    A place in another app's territory tree (the owner, 2026-11-24: every app
-    has its own tree). A person's places in an app are always in THAT app's
-    tree -- a DMS grant cannot sit at the Admin panel's root, nor a CRM grant
-    at a DMS dealership.
-
-    409, the state answer, like `TerritoryPlacementError`: the request names a
-    real territory of this organisation; it is in the wrong tree.
-    """
-
-    code = "territory_of_another_app"
-    message = "That place is in another app's territory tree."
-
-
 class TerritoryPlacementError(ConflictError):
     """
     That kind of territory cannot sit there (C72).
@@ -156,18 +141,6 @@ class RoleNotInAppError(ConflictError):
 
     code = "role_not_in_app"
     message = "That role does not belong to that app."
-
-
-class GrantNeedsTerritoryError(ConflictError):
-    """
-    Every grant places its holder somewhere -- at least one territory (C72;
-    the owner's root decision, 2026-11-06). An organisation-wide person is
-    placed AT the organisation's root; "no territory" is never read as
-    "everywhere", so a missing placement fails closed.
-    """
-
-    code = "grant_needs_territory"
-    message = "Choose at least one place in the organisation for this person."
 
 
 class TerritoryIsTheOrganisationError(ConflictError):
@@ -261,17 +234,59 @@ class PendingPersonCannotBePlacedError(ConflictError):
     message = "They have not joined yet. Assign them to a territory once they have."
 
 
-class OtherAppsHeldError(ConflictError):
-    """
-    A TERRITORY'S PEOPLE HOLD DMS ONLY (the owner, 2026-11-24): somebody who
-    also holds another app (the Admin panel, CRM) cannot be assigned or moved
-    into any territory but the organisation. REFUSED AND SAID WHY -- the owner
-    chose it over offering to remove the apps -- naming them, so the admin
-    knows what to remove before placing the person.
-    """
+# ---------------------------------------------------------------------------
+# APPS PER TERRITORY (T3, the owner 2026-12-12). Each refusal NAMES what is in
+# the way -- the territories, the app, the counts -- so the admin knows what to
+# change first (as Delete territory's refusals do). These replace the old
+# "a territory's people hold DMS only" rule (`OtherAppsHeldError`).
+# ---------------------------------------------------------------------------
 
-    code = "other_apps_held"
-    message = "People placed at a territory hold DMS only. Remove their other apps first."
+
+class AppNotRunningHereError(ConflictError):
+    """Somebody placed, or a record filed, at a territory where that app is not switched on."""
+
+    code = "app_not_running_here"
+    message = "That app does not run at this territory. Assign it there first."
+
+
+class AppAlreadyRunsHereError(ConflictError):
+    code = "app_already_runs_here"
+    message = "That app already runs at this territory."
+
+
+class AppNotRunByParentError(ConflictError):
+    """A territory's apps are always among its parent's: a branch runs only what its dealer runs."""
+
+    code = "app_not_run_by_parent"
+    message = "A territory can only run apps its parent territory runs."
+
+
+class AppRunsBelowError(ConflictError):
+    """Switching an app off at a parent while a territory below still runs it."""
+
+    code = "app_runs_below"
+    message = "A territory below this one still runs that app. Remove it from there first."
+
+
+class AppInUseHereError(ConflictError):
+    """Switching an app off while people are placed there in it, or its records are filed there."""
+
+    code = "app_in_use_here"
+    message = "People or records are still here in that app. Move them first."
+
+
+class MoveLosesAppError(ConflictError):
+    """A move under a parent that does not run one of the territory's apps."""
+
+    code = "parent_lacks_app"
+    message = "The new parent territory does not run every app this territory runs."
+
+
+class AppRunsAtTerritoriesError(ConflictError):
+    """Unsubscribing from an app while any territory still runs it."""
+
+    code = "app_runs_at_territories"
+    message = "Territories still run this app. Remove it from them first."
 
 
 class TerritoryHasChildrenError(ConflictError):
@@ -293,10 +308,123 @@ class TransferToItselfError(ConflictError):
 
 
 class AlreadyInTerritoryError(ConflictError):
-    """They already work at this territory -- assigning only adds a place."""
+    """They already work at this territory."""
 
     code = "already_in_territory"
     message = "They already work at that territory."
+
+
+# ---------------------------------------------------------------------------
+# ONE TERRITORY PER PERSON, NO MOVING (the owner, 2026-12-15). A person sits at
+# one territory at most in each app; to go elsewhere they are removed (which
+# drops every tick) and assigned again. "Can see records of" ticks only what is
+# under their own territory -- never beside it or above it.
+# ---------------------------------------------------------------------------
+
+
+class OneTerritoryOnlyError(ConflictError):
+    """A grant written with more than one place: a person sits at one territory at most."""
+
+    code = "one_territory_only"
+    message = "A person works at one territory only."
+
+
+class AlreadyPlacedError(ConflictError):
+    """Assign users for somebody already placed elsewhere in this app -- remove them there first."""
+
+    code = "already_placed"
+    message = "They already work at another territory. Remove them there first."
+
+
+class NotUnderTheirTerritoryError(ConflictError):
+    """A "Can see records of" tick beside or above the person's own territory, or with none."""
+
+    code = "not_under_their_territory"
+    message = "They can only see territories under their own."
+
+
+class PlacedElsewhereError(ConflictError):
+    """
+    One app of a person written at a territory their other apps are not at
+    (the owner, 2026-12-16): a person sits at ONE territory, the same in every
+    app they hold, or at none. Placing a person moves every app at once.
+    """
+
+    code = "placed_elsewhere"
+    message = "Every app a person holds is at the same territory."
+
+
+class HoldsAppNotRunHereError(ConflictError):
+    """
+    Placing somebody at a territory that does not run one of the apps they
+    hold (the owner, 2026-12-16): they hold only apps their territory runs.
+    """
+
+    code = "holds_app_not_run_here"
+    message = "They hold an app that does not run at that territory."
+
+
+class InvitationTerritoryGoneError(ConflictError):
+    """
+    Accepting an invitation whose territory has closed, or stopped running one
+    of its apps, since it was sent (TC1). Says which; nothing is created.
+    """
+
+    code = "invitation_territory_gone"
+    message = "The territory you were invited to can no longer take you."
+
+
+class PeerAdminError(AuthorizationError):
+    """
+    A territory admin acting on another admin at their OWN territory (the
+    owner, 2026-12-16, Q140): peers may not edit, deactivate, delete, unassign
+    or re-role each other -- only somebody above them may. 403: they can see
+    the person, and the answer is still no.
+    """
+
+    code = "peer_admin"
+    message = "Only somebody above you can change another admin at your territory."
+
+
+class OwnTicksFromAboveError(AuthorizationError):
+    """A territory admin choosing their own "Can see records of" (2026-12-16): set from above."""
+
+    code = "own_ticks_from_above"
+    message = "What you can see is chosen by somebody above you."
+
+
+class OwnTerritoryReadOnlyError(AuthorizationError):
+    """
+    A territory admin changing the territory they work at (TB1, the owner
+    2026-12-16): it defines what they may do, so only somebody above changes it.
+    """
+
+    code = "own_territory_read_only"
+    message = "Your own territory is changed by somebody above you."
+
+
+class OrganisationOnlyRoleError(ConflictError):
+    """
+    An Admin panel role holding an organisation-only permission (turning apps
+    on, building roles, Add User -- `Permission.organisation_only`) given, or
+    kept, below the organisation (the owner, 2026-12-16). Names them.
+    """
+
+    code = "organisation_only_role"
+    message = "That role has permissions only for the whole organisation."
+
+
+class AdminSitsAtTheRootError(ConflictError):
+    """
+    Taking somebody whose Admin panel role is for the whole organisation (it
+    holds an organisation-only permission -- Organisation admin always does)
+    away from the organisation: the role sits there and nowhere else. Unassign
+    it first. (A territory admin may be removed: their role then reaches
+    nobody, TB1.)
+    """
+
+    code = "admin_sits_at_the_root"
+    message = "They hold an Admin panel role for the whole organisation. Unassign it first."
 
 
 class UnitClosedError(AuthorizationError):
@@ -668,8 +796,9 @@ class OwnAdminRoleError(ConflictError):
 
 
 # ---------------------------------------------------------------------------
-# The position chart (C72's WHOSE; step 2, 2026-11-27): DMS settings ->
-# Position and Sharing -> Position. Shaped like the territory errors above.
+# The position chart (C72's WHOSE; step 2, 2026-11-27), managed in
+# the Admin panel -> Security & Controls -> Position (one chart per organisation
+# since 2026-12-17). Shaped like the territory errors above.
 # ---------------------------------------------------------------------------
 
 
@@ -737,30 +866,12 @@ class PositionHeldError(ConflictError):
         self.invitations = invitations
 
 
-class PositionOfAnotherAppError(ConflictError):
+class AppTakesNoPositionError(ConflictError):
     """
-    A grant's position must be on THAT app's chart in THIS organisation (every
-    app has its own chart). A position given for an app with no chart is this
-    too.
-    """
-
-    code = "position_of_another_app"
-    message = "That position is on another app's chart."
-
-
-class SharingSectionUnknownError(InvalidInputError):
-    """
-    Data sharing (who-sees-what step 2): that sub-module cannot be shared from
-    that territory -- it is not one of its app's shareable sub-modules
-    (`SHAREABLE_SECTIONS`), or belongs to another app than the territory's tree.
+    A position given for the Admin panel: it has no records for a reporting
+    chart to filter, so it takes none (the owner, 2026-12-17). Every other app
+    takes one from the organisation's chart.
     """
 
-    code = "sharing_section_unknown"
-    message = "That cannot be shared from this territory."
-
-
-class SharingLevelUnknownError(InvalidInputError):
-    """Data sharing: the level is not Private, Read only, Read / Write or Read / Write / Delete."""
-
-    code = "sharing_level_unknown"
-    message = "Choose Private, Read only, Read / Write or Read / Write / Delete."
+    code = "app_takes_no_position"
+    message = "The Admin panel takes no position."

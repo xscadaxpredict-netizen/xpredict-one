@@ -19,7 +19,7 @@
  * typeable.
  */
 
-import type { Gate } from "./access";
+import { allows, type Access, type Gate } from "./access";
 import type { AppAccess, AppKey, Membership } from "./api/auth";
 import type { NavIconName } from "./components/NavIcon";
 
@@ -306,19 +306,18 @@ export const APP_CATALOG: AppDefinition[] = [
        */
     ],
     /*
-     * DMS SETTINGS, behind the gear (C78, C82; the owner 2026-11-23). The two
-     * modules C82 gives DMS, DRAWN ONLY: every page says it is being built.
-     * The gear and these pages are the OWNER'S alone until the app-admin role
-     * is designed (Q63) -- `canOpenAppSettings()` -- so the items carry
-     * `module: null` deliberately: the whole area is gated, not each link.
+     * DMS SETTINGS, behind the gear (C78, C82; the owner 2026-11-23). EACH
+     * PAGE IS GATED BY ITS OWN PERMISSION (TC2, the owner 2026-12-16): the gear
+     * opens for the owner and for anybody whose DMS role holds one of them --
+     * `canOpenAppSettings()` -- and the sidebar shows only those pages.
      */
     settings: [
       {
         label: "Users & Roles",
         icon: "users",
         items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+          { label: "Users", path: "users", icon: "users", permission: "dms.user.view", search: "users" },
+          { label: "Roles", path: "roles", icon: "key", permission: "dms.role.view", search: "roles" },
         ],
       },
       {
@@ -326,23 +325,14 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "shield-check",
         items: [
           {
+            // A pointer to the Admin panel since T2b (2026-12-14): nothing to search here.
             label: "Territory Management",
             path: "territories",
             icon: "compass",
-            module: null,
-            search: "territories",
+            permission: "dms.user.view",
           },
-          // C72's reporting chart (WHOSE) and sharing, one sub-module with two tabs:
-          // Position (`position-sharing`) and Sharing (`position-sharing/sharing`).
-          // The owner, 2026-11-25; was "Position Hierarchy".
-          {
-            label: "Position and Sharing",
-            path: "position-sharing",
-            icon: "user",
-            module: null,
-            // The Position tab searches the chart (2026-11-27); Sharing has nothing to search yet.
-            search: (rest) => (rest.startsWith("sharing") ? "" : "positions"),
-          },
+          // Position and Sharing went to the Admin panel (Position) and was
+          // retired (Sharing) -- the owner, 2026-12-17.
         ],
       },
       {
@@ -351,11 +341,10 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Masters",
         icon: "database",
         items: [
-          { label: "Bank Accounts", path: "bank-accounts", icon: "card", module: null, search: "bank accounts" },
-          // The organisation's own AMC types (2026-12-07). In SMS settings too
-          // (2026-12-17): each app has its own views and permissions, one table.
-          { label: "AMC Types", path: "amc-types", icon: "shield-check", module: null, search: "AMC types" },
-          { label: "Calculator Constants", path: "calculator-constants", icon: "calculator", module: null },
+          { label: "Bank Accounts", path: "bank-accounts", icon: "card", permission: "dms.bank_account.view", search: "bank accounts" },
+          // The organisation's own AMC types, with clauses and documents (2026-12-07).
+          { label: "AMC Types", path: "amc-types", icon: "shield-check", permission: "dms.amc_type.view", search: "AMC types" },
+          { label: "Calculator Constants", path: "calculator-constants", icon: "calculator", permission: "dms.calculator.manage" },
         ],
       },
     ],
@@ -679,7 +668,8 @@ export const APP_CATALOG: AppDefinition[] = [
      * WHOLE organisation.
      *
      * NO DEALERS HERE: its screen went on 2026-11-25 (Q79). Dealers are
-     * territories, managed in DMS settings -> Territory Management.
+     * territories, managed in Security & Controls -> Territory Management
+     * (here since T2b, 2026-12-14).
      */
     nav: [
       { label: "Dashboard", icon: "gauge", comingSoon: true, items: [] },
@@ -719,6 +709,31 @@ export const APP_CATALOG: AppDefinition[] = [
               { label: "App Admins", path: "app-admins", section: "app_admin", comingSoon: true },
               { label: "Roles", path: "roles", section: "role" },
             ],
+          },
+        ],
+      },
+      {
+        // T2b (the owner, 2026-12-14): the organisation's one territory tree,
+        // managed here by the owner and Organisation admins -- moved from DMS
+        // settings, where Territory Management now points here.
+        label: "Security & Controls",
+        icon: "shield-check",
+        items: [
+          {
+            label: "Territory Management",
+            path: "territories",
+            icon: "compass",
+            section: "territory",
+            search: "territories",
+          },
+          // The organisation's one position chart (the owner, 2026-12-17; it
+          // was DMS settings' Position and Sharing). Organisation-only.
+          {
+            label: "Position",
+            path: "positions",
+            icon: "user",
+            section: "position",
+            search: "positions",
           },
         ],
       },
@@ -879,12 +894,14 @@ export function canOpenAdminPanel(membership: Membership): boolean {
 export function canOpenAppSettings(
   membership: Membership,
   app: AppDefinition | undefined,
+  access: Access,
 ): boolean {
+  if (app === undefined || app.kind !== "product" || app.settings === undefined) return false;
+  // The owner holds everything by rule; anybody else gets in when their role
+  // in this app opens at least one settings page (TC2, the owner 2026-12-16).
   return (
-    app !== undefined &&
-    app.kind === "product" &&
-    app.settings !== undefined &&
-    membership.role === "owner"
+    membership.role === "owner" ||
+    app.settings.some((group) => group.items.some((item) => allows(access, item)))
   );
 }
 

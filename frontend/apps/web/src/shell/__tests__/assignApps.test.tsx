@@ -62,6 +62,9 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     status: "active",
     apps: [],
     administers: null,
+    territory: null,
+    territory_apps: [],
+    territory_is_root: false,
     ...overrides,
   };
 }
@@ -133,6 +136,31 @@ describe("step 1: choosing applications", () => {
     expect(rows[0]).toMatch(/CRM/);
     // Not E-commerce (not bought), not DMS (held), never the Admin panel.
     expect(dialog).not.toHaveTextContent(/E-commerce/);
+  });
+
+  it("greys an app their territory does not run, saying where they work", async () => {
+    // One territory per person (2026-12-16): a new app goes where they work.
+    mockFetchUsers.mockResolvedValue([
+      {
+        ...RAVI,
+        territory: { id: "south", name: "South Region" },
+        territory_apps: ["dms"],
+      },
+    ]);
+    const dialog = await openDialog("ravi", "Ravi Kumar");
+
+    expect(dialog).toHaveTextContent(/Works at South Region\. A new app goes there/);
+    const crm = within(dialog).getByRole("checkbox", { name: /CRM/ });
+    expect(crm).toBeDisabled();
+    expect(crm.closest("label")).toHaveTextContent("Doesn't run at South Region");
+    expect(within(dialog).getByRole("button", { name: "CRM details" })).toBeDisabled();
+  });
+
+  it("offers every app to somebody placed nowhere, saying so", async () => {
+    const dialog = await openDialog("ravi", "Ravi Kumar");
+
+    expect(dialog).toHaveTextContent(/Not placed yet — their apps go wherever they are placed/);
+    expect(within(dialog).getByRole("checkbox", { name: /CRM/ })).toBeEnabled();
   });
 
   it("searches the apps by name", async () => {
@@ -237,6 +265,10 @@ describe("assigning", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /CRM/ }));
     await within(dialog).findByLabelText("Role in CRM");
+    // Every app but the Admin panel takes a position (2026-12-17), from the one chart.
+    fireEvent.change(await within(dialog).findByLabelText("Position in CRM"), {
+      target: { value: "p-mgr" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign 2 apps" }));
 
@@ -245,9 +277,18 @@ describe("assigning", () => {
     });
     expect(mockAssignApps).toHaveBeenCalledWith("acme-motors", "asha", [
       { app: "dms", role: "dms.fleet_viewer", position: "p-mgr" },
-      // CRM has no chart: no position (and no Position field for it).
-      { app: "crm", role: "crm.member", position: null },
+      { app: "crm", role: "crm.member", position: "p-mgr" },
     ]);
+  });
+
+  it("needs a position for CRM too before Done", async () => {
+    const dialog = await openDialog("asha", "Asha Pillai");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /CRM/ }));
+    await within(dialog).findByLabelText("Position in CRM");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    expect(await within(dialog).findByText("Choose a position for CRM.")).toBeInTheDocument();
   });
 
   it("needs a position for DMS before Done", async () => {
@@ -268,6 +309,9 @@ describe("assigning", () => {
     const dialog = await openDialog("asha", "Asha Pillai");
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /CRM/ }));
     await within(dialog).findByLabelText("Role in CRM");
+    fireEvent.change(await within(dialog).findByLabelText("Position in CRM"), {
+      target: { value: "p-mgr" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
 
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /CRM/ }));

@@ -30,6 +30,9 @@ export function administersLabel(administers: OrgUser["administers"]): string | 
   // The Admin panel role's own name, as the Admins and Roles tabs show it.
   if (administers === "organisation") return "Organization Admin";
   if (administers === "dealer") return "Dealer admin";
+  // An Admin panel role below the organisation (TB1): their territory and what
+  // is ticked for them. Named by the role they hold where that is known.
+  if (administers === "territory") return "Territory admin";
   return null;
 }
 

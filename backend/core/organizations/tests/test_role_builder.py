@@ -73,7 +73,7 @@ def holder_of(result, permissions, email="actor@acme.test", code="dms.test_holde
         membership=membership,
         app=AppCode.DMS,
         role=role,
-        territories=[Territory.objects.root_for(result.organization, AppCode.DMS)],
+        territories=[Territory.objects.root_for(result.organization)],
     )
     return membership
 
@@ -89,6 +89,7 @@ class TestTheGrid:
             "Organization",
             "App Management",
             "User Management",
+            "Security & Controls",
         ]
         rows = {r["name"]: r for m in body["modules"] for r in m["rows"]}
         assert list(rows) == [
@@ -98,6 +99,8 @@ class TestTheGrid:
             "Admins",
             "App Admins",
             "Roles",
+            "Territory Management",
+            "Position",
         ]
         users = {a["code"]: a for a in rows["Users"]["actions"]}
         assert users["view"] == {
@@ -105,6 +108,7 @@ class TestTheGrid:
             "name": "View",
             "kind": "basic",
             "permission": "admin.user.view",
+            "organisation_only": False,
         }
         assert users["edit_app"]["kind"] == "special"
         assert [a["code"] for a in rows["Organization Info"]["actions"]] == ["view"]
@@ -143,6 +147,8 @@ class TestCreating:
             "modified_by": "owner@acme.test",
             # The owner may give any role (C89).
             "grantable": True,
+            # It may invite people (admin.user.create): organisation-only (2026-12-16).
+            "organisation_only": True,
         }
         role = Role.objects.get(code=response.json()["code"])
         assert role.organization_id == result.organization.id

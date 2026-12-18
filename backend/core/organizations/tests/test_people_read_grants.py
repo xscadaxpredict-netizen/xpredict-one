@@ -182,21 +182,13 @@ class TestThePersonSitsWhereTheirGrantsSay:
         assert rows[ravi.id].unit_id == delhi.pk
         assert rows[ravi.id].unit_name == "Delhi Motors"
 
-    def test_somebody_at_two_dealerships_needs_an_admin_covering_both(self):
-        result = found()
-        delhi = add_dealer(organization=result.organization, name="Delhi Motors")
-        jaipur = add_dealer(organization=result.organization, name="Jaipur Auto")
-        both = dms_at(person(result, "both@apex.test"), [delhi, jaipur])
-
-        assert can_manage_person(dealer_admin(result, delhi), both) is False
-        assert can_manage_person(result.membership, both) is True
 
     def test_head_office_people_are_not_a_dealer_admins(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
         wide = dms_at(
             person(result, "wide@apex.test"),
-            [Territory.objects.root_for(result.organization, AppCode.DMS)],
+            [Territory.objects.root_for(result.organization)],
             "dms.fleet_viewer",
         )
 

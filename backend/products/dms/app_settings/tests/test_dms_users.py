@@ -58,7 +58,7 @@ def dealer(result, name="Delhi East"):
 
 
 def root(result, app=AppCode.DMS):
-    return Territory.objects.root_for(result.organization, app)
+    return Territory.objects.root_for(result.organization)
 
 
 def member(
@@ -124,11 +124,12 @@ class TestTheList:
             "role",
             "territories",
             "places",
-            "other_apps",
             "status",
             "access_status",
             # Their DMS position (step 5, 2026-11-27).
             "position",
+            # What they see beside their places (T4).
+            "can_see",
         }
 
     def test_the_owner_first_then_people_in_the_order_they_arrived(self, client):

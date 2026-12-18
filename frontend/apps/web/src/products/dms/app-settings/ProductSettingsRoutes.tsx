@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router-dom";
 
+import { useAccess } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { canOpenAppSettings } from "../../../shell/navigation";
 import { NotFoundScreen } from "../../../shell/screens/NotFoundScreen";
@@ -13,8 +14,9 @@ import { DmsUsersScreen } from "./DmsUsersScreen";
  */
 export default function ProductSettingsRoutes() {
   const { membership, app } = useShellContext();
+  const access = useAccess();
 
-  if (!app?.settings || !canOpenAppSettings(membership, app)) {
+  if (!app?.settings || !canOpenAppSettings(membership, app, access)) {
     return <NotFoundScreen />;
   }
 

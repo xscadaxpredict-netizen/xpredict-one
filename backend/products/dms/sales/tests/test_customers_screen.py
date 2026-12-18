@@ -79,7 +79,7 @@ def _person(org, territory, email, role_code, position=None):
 def _chart_of(org):
     from core.organizations.models import Position
 
-    chart = Position.objects.of(org, AppCode.DMS)
+    chart = Position.objects.of(org)
     return {
         "manager": chart.get(name="Sales Manager"),
         "executive": chart.get(name="Sales Executive"),
@@ -612,7 +612,7 @@ class TestTheEnquiryPicker:
     def _manager_at_the_top(self, world):
         from core.organizations.models import Territory
 
-        root = Territory.objects.root_for(world["org"], AppCode.DMS)
+        root = Territory.objects.root_for(world["org"])
         return _person(
             world["org"],
             root,

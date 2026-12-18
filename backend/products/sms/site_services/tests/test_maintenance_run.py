@@ -238,7 +238,7 @@ class TestTheResponsiblePerson:
     ):
         org = sm["org"]
         at_dealer = _person(org, "dealer@example.com", sm["here"])
-        at_root = _person(org, "head@example.com", Territory.objects.root_for(org, AppCode.DMS))
+        at_root = _person(org, "head@example.com", Territory.objects.root_for(org))
         at_sibling = _person(org, "hosur@example.com", sm["elsewhere"])
         branch = add_territory(
             organization=org, kind="branch", name="Peenya Branch",

@@ -24,7 +24,6 @@ from products.dms.sales.models import (
     SalesOrderItem,
     SalesStatusChange,
 )
-from products.dms.sharing import SharedMarkerMixin
 
 
 def validated_gstin(value: str) -> str:
@@ -140,7 +139,7 @@ class SalesOrderItemReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class SalesOrderReadSerializer(SharedMarkerMixin, serializers.ModelSerializer):
+class SalesOrderReadSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     items = SalesOrderItemReadSerializer(many=True)
     amount = serializers.SerializerMethodField()

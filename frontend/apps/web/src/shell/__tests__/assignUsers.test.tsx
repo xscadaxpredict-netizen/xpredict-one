@@ -89,6 +89,9 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     status: "active",
     apps: [],
     administers: null,
+    territory: null,
+    territory_apps: [],
+    territory_is_root: false,
     ...overrides,
   };
 }
@@ -111,6 +114,8 @@ const PEOPLE = [
     last_name: "Nair",
     unit_id: "unit-1",
     unit_name: "Chennai — Guindy",
+    territory: { id: "unit-1", name: "Chennai — Guindy" },
+    territory_apps: ["dms"],
     apps: [{ ...DMS_HELD, role_code: "dms.manager", role_name: "Manager" }],
   }),
 ];
@@ -167,12 +172,28 @@ describe("choosing people", () => {
     expect(kiran).toHaveTextContent("Pending");
   });
 
-  it("greys out somebody at a dealership for an organisation-wide app, saying why (C27)", async () => {
+  it("greys somebody whose territory does not run the app, saying so (2026-12-16)", async () => {
     const dialog = await openFromRow("CRM");
 
     const deepa = (await within(dialog).findByText("Deepa Nair")).closest("label");
-    expect(deepa).toHaveTextContent("Works at Chennai — Guindy");
+    expect(deepa).toHaveTextContent("Works at Chennai — Guindy, which doesn't run CRM");
     expect(within(deepa as HTMLElement).getByRole("checkbox")).toBeDisabled();
+    // Placed nowhere: offered, the app goes wherever they are placed.
+    const meena = (await within(dialog).findByText("Meena Iyer")).closest("label");
+    expect(within(meena as HTMLElement).getByRole("checkbox")).toBeEnabled();
+  });
+
+  it("offers somebody whose territory runs the app", async () => {
+    mockFetchUsers.mockResolvedValue(
+      PEOPLE.map((person) =>
+        person.id === "deepa" ? { ...person, territory_apps: ["dms", "crm"] } : person,
+      ),
+    );
+    const dialog = await openFromRow("CRM");
+
+    const deepa = (await within(dialog).findByText("Deepa Nair")).closest("label");
+    expect(deepa).not.toHaveTextContent("Works at");
+    expect(within(deepa as HTMLElement).getByRole("checkbox")).toBeEnabled();
   });
 
   it("needs somebody chosen before Next", async () => {
@@ -208,6 +229,24 @@ describe("assigning", () => {
     });
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
+  it("asks a position for CRM too, from the one chart (2026-12-17)", async () => {
+    const dialog = await openFromRow("CRM");
+
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Meena Iyer/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next (1)" }));
+    fireEvent.change(await within(dialog).findByLabelText("Role in CRM"), {
+      target: { value: "crm.member" },
+    });
+    fireEvent.change(await within(dialog).findByLabelText("Position in CRM"), {
+      target: { value: "p-exec" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign 1 user" }));
+
+    await waitFor(() => {
+      expect(mockAssign).toHaveBeenCalledWith("acme-motors", "crm", ["meena"], "crm.member", "p-exec");
     });
   });
 

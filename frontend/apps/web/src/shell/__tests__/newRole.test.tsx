@@ -85,7 +85,7 @@ const BUILDER: rolesApi.RoleBuilder = {
           name: "Users",
           actions: [
             { code: "view", name: "View", kind: "basic", permission: "admin.user.view" },
-            { code: "create", name: "Create", kind: "basic", permission: "admin.user.create" },
+            { code: "create", name: "Create", kind: "basic", permission: "admin.user.create", organisation_only: true },
             { code: "update", name: "Edit", kind: "basic", permission: "admin.user.update" },
             { code: "delete", name: "Delete", kind: "basic", permission: "admin.user.delete" },
             { code: "assign_app", name: "Assign app", kind: "special", permission: "admin.user.assign_app" },
@@ -113,6 +113,7 @@ const ROLE_ROWS: rolesApi.PanelRole[] = [
     users: 1,
     modified_by: null,
     grantable: false,
+    organisation_only: false,
   },
 ];
 
@@ -131,6 +132,7 @@ beforeEach(() => {
     users: 0,
     modified_by: "Anita Fernandes",
     grantable: true,
+    organisation_only: false,
   });
 });
 
@@ -153,6 +155,13 @@ describe("the grid", () => {
     expect(screen.queryByRole("checkbox", { name: "Create Organization Info" })).toBeNull();
     const orgCard = screen.getByRole("region", { name: "Organization" });
     expect(within(orgCard).getAllByText("Not available").length).toBeGreaterThan(0);
+  });
+
+  it("tags what is only for the whole organisation (TB2)", async () => {
+    await openNewRole();
+
+    expect(screen.getByText("Organisation only: Create")).toBeInTheDocument();
+    expect(screen.getByText(/given only to people at the organisation/)).toBeInTheDocument();
   });
 
   it("ticks View when anything else on the page is ticked (rule 5)", async () => {

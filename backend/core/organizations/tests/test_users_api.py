@@ -97,7 +97,7 @@ def add_person(
             membership=membership,
             app=AppCode.DMS,
             role=dms_role(role_code),
-            territories=[unit or Territory.objects.root_for(organization, AppCode.DMS)],
+            territories=[unit or Territory.objects.root_for(organization)],
         )
     return membership
 
@@ -190,6 +190,10 @@ class TestTheList:
             "status",
             "apps",
             "administers",
+            # Where they work, and what runs there (2026-12-16, TA2).
+            "territory",
+            "territory_apps",
+            "territory_is_root",
         }
 
     def test_a_grant_carries_the_role_code_and_its_name(self, client):

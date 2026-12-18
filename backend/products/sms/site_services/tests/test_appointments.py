@@ -38,6 +38,7 @@ from products.sms.site_services.models import (
     AppointmentReport,
     AppointmentStatus,
     ServiceAppointment,
+    WorkOrder,
     WorkOrderStatus,
 )
 from products.sms.site_services.tests.test_requests import (  # noqa: F401 -- fixtures
@@ -63,7 +64,7 @@ def job(world):  # noqa: F811
     work order with two services and a part.
     """
     org = Organization.objects.get(slug="requests-org")
-    head_office = Territory.objects.root_for(org, AppCode.DMS)
+    head_office = Territory.objects.root_for(org)
     branch = add_territory(
         organization=org,
         kind="branch",
@@ -366,6 +367,34 @@ class TestItsServices:
             services.update_work_order(
                 work_order_id=job["work_order"].id, actor_user_id=ME, items=swapped
             )
+
+    def test_a_refusal_names_a_visit_only_to_who_may_see_it(self, job):
+        # 2026-12-11: somebody who may edit the work order but not see the visit
+        # holding its line (the people test) learns that there is one, not its number.
+        appointment = _book(job, lines=("cleaning",))
+        WorkOrder.all_territories.filter(pk=job["work_order"].pk).update(
+            owner_user_id=job["tech_hosur"].id
+        )
+        _cleaning, filter_service, cartridge = job["items"]
+        without_cleaning = [
+            {"id": job["filter"].id, "product_id": filter_service.id, "quantity": 1},
+            {"id": job["cartridge"].id, "product_id": cartridge.id, "quantity": 2},
+        ]
+
+        def refusal(people):
+            with territory_scope(None), people_scope(people):
+                with pytest.raises(ConflictError) as refused:
+                    services.update_work_order(
+                        work_order_id=job["work_order"].id,
+                        actor_user_id=ME,
+                        items=without_cleaning,
+                    )
+            return refused.value.message
+
+        hidden = refusal(frozenset({job["tech_hosur"].id}))
+        assert appointment.sa_no not in hidden
+        assert "another appointment" in hidden
+        assert appointment.sa_no in refusal(None)
 
     def test_a_service_only_a_cancelled_appointment_named_can_be_removed(self, job):
         appointment = _book(job, lines=("cleaning",))
