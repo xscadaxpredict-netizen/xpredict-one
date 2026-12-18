@@ -128,14 +128,13 @@ class TestSignupCreatesTheOrganization:
 
 
 class TestWhatTheOwnerIsGiven:
-    def test_dms_is_subscribed_and_granted_at_group_operations(self):
+    def test_dms_is_subscribed_and_granted_as_dms_owner(self):
         """
-        C41: the owner holds apps through a grant like anyone else, seeded at
-        the top organization-level role, which for DMS is Group operations.
-        Not Fleet viewer -- that one reads and changes nothing. (Since C72 the
-        owner holds every permission by rule anyway; the grant keeps their
-        data shaped like everybody else's.)
-
+        C41: the owner holds apps through a grant like anyone else -- for DMS,
+        DMS Owner since 2026-12-17 (Group operations before), the built-in
+        nobody else is ever given. (Since C72 the owner holds every permission
+        by rule anyway; the grant keeps their data shaped like everybody
+        else's.)
         """
         make_code()
 
@@ -143,7 +142,7 @@ class TestWhatTheOwnerIsGiven:
 
         grant = MembershipAppAccess.objects.get(membership=membership, app_id=AppCode.DMS)
         held = grant.roles.get().role
-        assert held.code == "dms.group_operations"
+        assert held.code == "dms.owner"
         assert held.level == "org"
 
     def test_subscription_and_grant_are_two_separate_rows(self):

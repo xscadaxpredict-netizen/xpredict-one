@@ -199,7 +199,6 @@ describe("the Items list", () => {
       "Unit",
       "Selling price",
       "Cost price",
-      "Stock on hand",
       "Status",
       "Actions",
     ]);
@@ -251,34 +250,24 @@ describe("the Items list", () => {
     ]);
   });
 
-  it("shows stock on hand for a tracked item, low at its reorder point, and filters by it", async () => {
+  it("shows no stock: no column, no stock filters (stock left DMS, 2026-12-18)", async () => {
     renderRoute({ path: BASE, children: screens });
     const table = await screen.findByRole("table");
 
-    const membrane = within(table)
-      .getByRole("rowheader", { name: /RO Membrane/ })
-      .closest("tr")!;
-    expect(within(membrane).getByText("3")).toBeInTheDocument();
-    expect(within(membrane).getByText("Low stock")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Show"), {
-      target: { value: "tracked" },
-    });
-    expect(rows()).toEqual([expect.stringContaining("RO Membrane")]);
-    fireEvent.change(screen.getByLabelText("Show"), {
-      target: { value: "low" },
-    });
-    expect(rows()).toEqual([expect.stringContaining("RO Membrane")]);
+    expect(within(table).queryByRole("columnheader", { name: /Stock/ })).not.toBeInTheDocument();
+    expect(within(table).queryByText("Low stock")).not.toBeInTheDocument();
+    const show = screen.getByLabelText("Show");
+    expect(within(show).queryByRole("option", { name: "Stock tracked" })).not.toBeInTheDocument();
+    expect(within(show).queryByRole("option", { name: "Low stock" })).not.toBeInTheDocument();
   });
 
-  it("shows the inventory in the panel, or that stock is not tracked", async () => {
+  it("has no Inventory section in the panel, even for an item tracked before", async () => {
     renderRoute({ path: `${BASE}/i1`, children: screens });
 
     const panel = await screen.findByRole("complementary", {
       name: "RO Membrane 4040",
     });
-    const inventory = within(panel).getByRole("region", { name: "Inventory" });
-    expect(within(inventory).getByText("Low stock")).toBeInTheDocument();
-    expect(within(inventory).getByText("5 nos")).toBeInTheDocument();
+    expect(within(panel).queryByRole("region", { name: "Inventory" })).not.toBeInTheDocument();
   });
 
   it("opens an item beside the list with sales and purchase information", async () => {
@@ -311,9 +300,6 @@ describe("the Items list", () => {
     });
     expect(
       within(panel).getByText("Not sold: never offered on quotes."),
-    ).toBeInTheDocument();
-    expect(
-      within(panel).getByText("Stock is not tracked."),
     ).toBeInTheDocument();
   });
 
@@ -467,64 +453,27 @@ describe("New Item, on its own page", () => {
     });
   });
 
-  it("tracks inventory with an opening stock and a reorder point; not for a service", async () => {
+  it("asks nothing about stock and sends no stock figures (stock left DMS)", async () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Item" });
 
-    const track = screen.getByRole("checkbox", {
-      name: "Track inventory for this item",
-    });
-    expect(track).not.toBeChecked();
+    expect(
+      screen.queryByRole("checkbox", { name: "Track inventory for this item" }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Opening stock/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: "Service" }));
-    expect(track).toBeDisabled();
-    fireEvent.click(screen.getByRole("radio", { name: "Goods" }));
-
-    fireEvent.click(track);
     fireEvent.change(screen.getByLabelText(/^Name/), {
       target: { value: "Filter cartridge" },
     });
     fireEvent.change(screen.getByLabelText(/Selling price/), {
       target: { value: "450" },
     });
-    fireEvent.change(screen.getByLabelText(/Opening stock/), {
-      target: { value: "40" },
-    });
-    fireEvent.change(screen.getByLabelText(/Reorder point/), {
-      target: { value: "10" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "Save Item" }));
 
     await waitFor(() => expect(createItem).toHaveBeenCalled());
-    expect(vi.mocked(createItem).mock.calls[0]![1]).toMatchObject({
-      track_inventory: true,
-      opening_stock: "40",
-      reorder_point: "10",
-    });
-  });
-
-  it("refuses a negative opening stock before sending", async () => {
-    renderRoute({ path: `${BASE}/new`, children: screens });
-    await screen.findByRole("heading", { level: 1, name: "New Item" });
-
-    fireEvent.change(screen.getByLabelText(/^Name/), {
-      target: { value: "Cartridge" },
-    });
-    fireEvent.change(screen.getByLabelText(/Selling price/), {
-      target: { value: "450" },
-    });
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "Track inventory for this item" }),
-    );
-    fireEvent.change(screen.getByLabelText(/Opening stock/), {
-      target: { value: "-2" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save Item" }));
-
-    expect(
-      await screen.findByText("Give the opening stock, 0 or more."),
-    ).toBeInTheDocument();
-    expect(createItem).not.toHaveBeenCalled();
+    const sent = vi.mocked(createItem).mock.calls[0]![1];
+    expect(sent).not.toHaveProperty("track_inventory");
+    expect(sent).not.toHaveProperty("opening_stock");
+    expect(sent).not.toHaveProperty("reorder_point");
   });
 
   it("shows a taken code on the code field", async () => {
@@ -569,24 +518,19 @@ describe("New Item, on its own page", () => {
     expect(screen.getByLabelText(/Cost price/)).toHaveValue("6100");
   });
 
-  it("keeps a tracked item tracked and its opening stock fixed on Edit", async () => {
+  it("keeps an item tracked before as goods, and sends no stock on Edit", async () => {
     const { updateItem } = await import("../../products/dms/items/api/items");
     renderRoute({ path: `${BASE}/i1/edit`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "Edit Item" });
 
-    expect(
-      screen.getByRole("checkbox", { name: "Track inventory for this item" }),
-    ).toBeDisabled();
-    expect(screen.getByLabelText(/Opening stock/)).toHaveAttribute("readonly");
+    expect(screen.queryByLabelText(/Reorder point/)).not.toBeInTheDocument();
     expect(screen.getByRole("radio", { name: "Service" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText(/Reorder point/), {
-      target: { value: "2" },
-    });
     fireEvent.click(screen.getByRole("button", { name: "Save Item" }));
 
     await waitFor(() => expect(updateItem).toHaveBeenCalled());
     const sent = vi.mocked(updateItem).mock.calls[0]![2];
-    expect(sent).toMatchObject({ reorder_point: "2" });
-    expect(sent.opening_stock).toBeUndefined();
+    expect(sent).not.toHaveProperty("track_inventory");
+    expect(sent).not.toHaveProperty("opening_stock");
+    expect(sent).not.toHaveProperty("reorder_point");
   });
 });

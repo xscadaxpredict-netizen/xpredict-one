@@ -444,6 +444,8 @@ export function roleCatalogue(): Role[] {
       level: "unit",
       summary: "Everything at this dealer except its user accounts.",
       administers: false,
+      territory_id: null,
+      shared: false,
     },
     {
       code: "dms.system_admin",
@@ -454,6 +456,8 @@ export function roleCatalogue(): Role[] {
       // The only role that administers, and derived on the server from
       // whether it grants any `admin.*` permission (C40, C44).
       administers: true,
+      territory_id: null,
+      shared: false,
     },
     {
       code: "dms.sales_representative",
@@ -462,6 +466,8 @@ export function roleCatalogue(): Role[] {
       level: "unit",
       summary: "Enquiries, quotations, orders and follow-ups.",
       administers: false,
+      territory_id: null,
+      shared: false,
     },
     {
       code: "dms.service_advisor",
@@ -470,6 +476,8 @@ export function roleCatalogue(): Role[] {
       level: "unit",
       summary: "Books appointments and raises job cards.",
       administers: false,
+      territory_id: null,
+      shared: false,
     },
     {
       code: "dms.technician",
@@ -478,6 +486,8 @@ export function roleCatalogue(): Role[] {
       level: "unit",
       summary: "Carries out the work recorded on job cards.",
       administers: false,
+      territory_id: null,
+      shared: false,
     },
     {
       code: "dms.tech_support",
@@ -486,6 +496,8 @@ export function roleCatalogue(): Role[] {
       level: "unit",
       summary: "Support tickets.",
       administers: false,
+      territory_id: null,
+      shared: false,
     },
     {
       code: "dms.fleet_viewer",
@@ -494,6 +506,8 @@ export function roleCatalogue(): Role[] {
       level: "org",
       summary: "Reads every dealership. Changes nothing.",
       administers: false,
+      territory_id: null,
+      shared: false,
     },
     {
       code: "dms.group_operations",
@@ -502,6 +516,8 @@ export function roleCatalogue(): Role[] {
       level: "org",
       summary: "Works across every dealership, not just one.",
       administers: false,
+      territory_id: null,
+      shared: false,
     },
     {
       code: "crm.member",
@@ -510,6 +526,8 @@ export function roleCatalogue(): Role[] {
       level: "org",
       summary: "The whole organisation's contacts and deals.",
       administers: false,
+      territory_id: null,
+      shared: false,
     },
   ];
 }

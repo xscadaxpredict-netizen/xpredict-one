@@ -685,15 +685,9 @@ class ItemWriteSerializer(serializers.Serializer):
         max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True
     )
     purchase_description = serializers.CharField(required=False, allow_blank=True)
-    # Inventory (no accounts): goods only, opening stock fixed once saved --
-    # the services rules.
-    track_inventory = serializers.BooleanField(required=False)
-    opening_stock = serializers.DecimalField(
-        max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True
-    )
-    reorder_point = serializers.DecimalField(
-        max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True
-    )
+    # NO STOCK FIGURES (the owner, 2026-12-18): "Track inventory" left DMS --
+    # stock is the Inventory app's (Q149). Sent anyway, they are ignored; an
+    # item tracked before keeps its figures (the services still guard them).
     image = serializers.FileField(required=False, allow_null=True)
     remove_image = serializers.BooleanField(required=False, default=False)
 

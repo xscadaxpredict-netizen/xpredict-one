@@ -58,9 +58,6 @@ export interface ItemInput {
   is_purchasable: boolean;
   cost_price: string;
   purchase_description: string;
-  track_inventory: boolean;
-  opening_stock: string;
-  reorder_point: string;
 }
 
 const base = (orgSlug: string) => {

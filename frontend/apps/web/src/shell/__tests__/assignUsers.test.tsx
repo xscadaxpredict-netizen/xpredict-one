@@ -203,6 +203,62 @@ describe("choosing people", () => {
   });
 });
 
+const custom = (code: string, territory_id: string, shared: boolean) => ({
+  code,
+  name: code,
+  app: "dms",
+  level: "org" as const,
+  summary: "",
+  administers: false,
+  territory_id,
+  shared,
+});
+/** R2: the catalogue plus a shared, an organisation-only and a South Region role. */
+const TERRITORY_ROLES = [
+  ...roleCatalogue(),
+  custom("dms.c_shared", "t-root", true),
+  custom("dms.c_org", "t-root", false),
+  custom("dms.c_south", "t-south", false),
+];
+
+describe("the one role (R2)", () => {
+  const SURESH = user({
+    id: "suresh",
+    first_name: "Suresh",
+    last_name: "Babu",
+    territory: { id: "t-south", name: "South Region" },
+    territory_apps: ["dms"],
+  });
+
+  async function roleChoices(names: RegExp[]) {
+    mockFetchRoles.mockResolvedValue(TERRITORY_ROLES);
+    mockFetchUsers.mockResolvedValue([...PEOPLE, SURESH]);
+    const dialog = await openFromRow("DMS");
+    for (const name of names) {
+      fireEvent.click(await within(dialog).findByRole("checkbox", { name }));
+    }
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Next/ }));
+    const picker = await within(dialog).findByLabelText("Role in DMS");
+    return within(picker).getAllByRole("option").map((o) => o.getAttribute("value"));
+  }
+
+  it("offers their territory's roles when they all work there", async () => {
+    const values = await roleChoices([/Suresh Babu/]);
+    expect(values).toEqual(expect.arrayContaining(["dms.c_shared", "dms.c_south"]));
+    expect(values).not.toContain("dms.c_org");
+  });
+
+  it("offers only what fits every one of them, and says so", async () => {
+    const values = await roleChoices([/Suresh Babu/, /Meena Iyer/]);
+    expect(
+      screen.getByText(/only roles that fit where every one of them works are offered/),
+    ).toBeInTheDocument();
+    expect(values).toContain("dms.c_shared");
+    expect(values).not.toContain("dms.c_south");
+    expect(values).not.toContain("dms.c_org");
+  });
+});
+
 describe("assigning", () => {
   it("sends everybody chosen with the one role", async () => {
     const dialog = await openFromRow("DMS");

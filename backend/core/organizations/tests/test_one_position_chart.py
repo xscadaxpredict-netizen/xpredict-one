@@ -55,6 +55,10 @@ def give(membership, app, position=None):
     role = (
         Role.objects.get(code="admin.org_admin")
         if app == AppCode.ADMIN
+        # DMS Admin for DMS: going forward replays `organizations/0042`, which
+        # stops for anybody holding an old DMS role (2026-12-17).
+        else Role.objects.get(code="dms.admin")
+        if app == AppCode.DMS
         else Role.objects.filter(app_id=app, organization_id__isnull=True).first()
     )
     return grant_app_access(
@@ -114,7 +118,7 @@ class TestTheSwitchOver:
         give(admin, AppCode.ADMIN)
 
         kiran = invite(org, "kiran@acme.test")
-        dms_role = Role.objects.get(code="dms.manager")
+        dms_role = Role.objects.get(code="dms.admin")
         crm_role = Role.objects.filter(app_id=AppCode.CRM, organization_id__isnull=True).first()
         kiran.app_grants.create(app_id=AppCode.DMS, role=dms_role, position=manager)
         kiran.app_grants.create(app_id=AppCode.CRM, role=crm_role)

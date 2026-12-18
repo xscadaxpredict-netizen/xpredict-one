@@ -28,7 +28,7 @@ import { usePageSearch } from "../../../stores/pageSearchStore";
 import type { Item } from "./api/items";
 import { useItems, useSetItemActive } from "./hooks/useItems";
 import { ItemPanel } from "./ItemPanel";
-import { ITEM_TYPE_LABEL, isLowStock, quantity, rupees } from "./itemWords";
+import { ITEM_TYPE_LABEL, rupees } from "./itemWords";
 import { itemFormPath } from "./itemFormPath";
 import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import styles from "./Items.module.css";
@@ -39,8 +39,6 @@ type Filter =
   | "inactive"
   | "sellable"
   | "purchasable"
-  | "tracked"
-  | "low"
   | "GOODS"
   | "SERVICE";
 
@@ -50,8 +48,6 @@ const FILTERS = [
   { value: "inactive", label: "Inactive" },
   { value: "sellable", label: "Sellable" },
   { value: "purchasable", label: "Purchasable" },
-  { value: "tracked", label: "Stock tracked" },
-  { value: "low", label: "Low stock" },
   { value: "GOODS", label: "Goods" },
   { value: "SERVICE", label: "Services" },
 ] as const;
@@ -62,8 +58,6 @@ const FILTER_WORD: Record<Filter, string> = {
   inactive: "inactive items",
   sellable: "sellable items",
   purchasable: "purchasable items",
-  tracked: "items with stock tracked",
-  low: "items low on stock",
   GOODS: "goods",
   SERVICE: "services",
 };
@@ -73,8 +67,6 @@ function keeps(item: Item, filter: Filter): boolean {
   if (filter === "inactive") return !item.is_active;
   if (filter === "sellable") return Boolean(item.is_sellable);
   if (filter === "purchasable") return Boolean(item.is_purchasable);
-  if (filter === "tracked") return item.track_inventory;
-  if (filter === "low") return isLowStock(item);
   if (filter === "GOODS" || filter === "SERVICE")
     return item.item_type === filter;
   return true;
@@ -233,9 +225,6 @@ export function ItemsScreen({
                     <th scope="col" className={styles.numeric}>
                       Cost price
                     </th>
-                    <th scope="col" className={styles.numeric}>
-                      Stock on hand
-                    </th>
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -357,19 +346,6 @@ function ItemRow({
         item.cost_price !== undefined
           ? rupees(item.cost_price)
           : "—"}
-      </td>
-      {/* Stock only for a tracked item; "Low stock" at or below its reorder point. */}
-      <td className={styles.numeric}>
-        {item.track_inventory && item.stock_on_hand !== null ? (
-          <div className={listStyles.stack}>
-            <span>{quantity(item.stock_on_hand)}</span>
-            {isLowStock(item) && (
-              <span className={styles.lowStock}>Low stock</span>
-            )}
-          </div>
-        ) : (
-          "—"
-        )}
       </td>
       <td>
         <span className={styles.status} data-active={String(item.is_active)}>

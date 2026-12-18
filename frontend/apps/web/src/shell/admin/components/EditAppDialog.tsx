@@ -69,7 +69,11 @@ function EditApp({
   const appName = app?.name ?? grant.app;
   // Only the hint's wording: where they work in DMS (roles are not filtered by it).
   const atDealership = grant.app === "dms" && user.unit_id !== null;
-  const options = rolesFor(roles, grant.app, atDealership);
+  // R2: the roles that fit where they work, and always the one they hold now
+  // (kept when the organisation stops sharing it).
+  const fitting = rolesFor(roles, grant.app, atDealership, user.territory?.id ?? null);
+  const held = roles.find((r) => r.code === grant.role_code && r.app === grant.app);
+  const options = held && !fitting.includes(held) ? [held, ...fitting] : fitting;
 
   async function save() {
     setError(null);

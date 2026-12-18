@@ -45,6 +45,8 @@ from core.organizations.models import (
     UnitStatus,
 )
 from core.permissions.models import (
+    OWNER_ROLE_CODES,
+    TERRITORY_ROLE_APPS,
     VIEW_ACTION,
     App,
     AppCode,
@@ -2462,14 +2464,112 @@ def invite_territories(
     )
 
 
+# --- R2: DMS ROLES BELONG TO A TERRITORY (the owner, 2026-12-18) -------------
+#
+# A custom role of a territory app (`TERRITORY_ROLE_APPS`) belongs to one
+# territory -- the root for the organisation's own. WHO SEES WHICH: the owner
+# every one; anybody else the built-ins, their own territory's roles and the
+# organisation's SHARED roles -- never the roles of a territory below them,
+# whatever is ticked for them. WHO MAY HOLD WHICH: `role_fits_territory()`.
+
+
+def root_id_of(organization: Organization) -> uuid.UUID | None:
+    """The organisation's root territory's id -- read only, never created here."""
+    return (
+        Territory.objects.filter(organization=organization, is_root=True)
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
+def works_at(membership: Membership) -> uuid.UUID | None:
+    """The one territory this person works at, in every app they hold -- or None."""
+    return (
+        MembershipAppTerritory.objects.filter(app_access__membership=membership)
+        .values_list("territory_id", flat=True)
+        .first()
+    )
+
+
+def roles_seen_q(viewer: Membership, organization: Organization) -> Q:
+    """
+    The roles `viewer` may see, as a filter on top of `roles_for_organization()`
+    (R2): the owner every one; anybody else every role without a territory
+    (built-ins, the other apps' custom roles), the organisation's shared roles
+    and their own territory's -- at the organisation that is all of the
+    organisation's own. Placed nowhere: no territory's roles at all.
+    """
+    if viewer.is_owner:
+        return Q()
+    seen = Q(territory_id__isnull=True) | Q(territory_id=root_id_of(organization), shared=True)
+    where = works_at(viewer)
+    if where is not None:
+        seen |= Q(territory_id=where)
+    return seen
+
+
+def roles_fit_q(territory_id: uuid.UUID | None, root_id: uuid.UUID | None) -> Q:
+    """`role_fits_territory()` as a filter: the roles somebody placed at `territory_id` may hold."""
+    fits = Q(territory_id__isnull=True) | Q(territory_id=root_id, shared=True)
+    if territory_id is not None:
+        fits |= Q(territory_id=territory_id)
+    return fits
+
+
+def may_edit_role(viewer: Membership, role: Role) -> bool:
+    """
+    Edit / Delete Role on one of the organisation's own (R2): the owner any; in
+    a territory app only the roles of the territory the viewer works at -- the
+    organisation's shared roles are the organisation's to edit; elsewhere any.
+    """
+    if role.is_built_in:
+        return False
+    if viewer.is_owner or role.app_id not in TERRITORY_ROLE_APPS:
+        return True
+    where = works_at(viewer)
+    return where is not None and role.territory_id == where
+
+
+def _territory_names(organization: Organization, roles) -> dict[uuid.UUID, str]:
+    """The names of the territories these roles belong to -- one query."""
+    ids = {role.territory_id for role in roles} - {None}
+    if not ids:
+        return {}
+    return {
+        t.pk: t.display_name
+        for t in Territory.objects.of(organization)
+        .filter(pk__in=ids)
+        .select_related("organization")
+    }
+
+
 @dataclass(frozen=True)
 class InvitableRoleData:
     code: str
     name: str
     summary: str
+    # R2: whose role it is (None: built-in) and whether the organisation shares
+    # it, so a form can narrow the list to the territory it is placing at.
+    territory_id: uuid.UUID | None = None
+    shared: bool = False
 
 
-def invitable_roles(organization: Organization, app_code: str) -> list[InvitableRoleData]:
+def _invitable(role: Role) -> InvitableRoleData:
+    return InvitableRoleData(
+        code=role.code,
+        name=role.name,
+        summary=role.summary,
+        territory_id=role.territory_id,
+        shared=role.shared,
+    )
+
+
+def invitable_roles(
+    organization: Organization,
+    app_code: str,
+    viewer: Membership,
+    territory_id: uuid.UUID | object | None = ...,
+) -> list[InvitableRoleData]:
     """
     The roles an app's own Add User may give: that app's roles, built-in or
     this organisation's own (`roles_for_organization`), never another's. DMS
@@ -2477,18 +2577,28 @@ def invitable_roles(organization: Organization, app_code: str) -> list[Invitable
     assigned later, says where); an app without territories offers its
     organisation-level ones. The same rule `invite_to_app()` enforces, so the
     picker never offers a role the save would refuse.
+
+    R2: only the roles `viewer` may see; given `territory_id` (None: placed
+    nowhere), only those somebody placed there may hold.
     """
-    roles = roles_for_organization(organization.id).filter(app_id=app_code)
+    roles = (
+        roles_for_organization(organization.id)
+        .filter(app_id=app_code)
+        .filter(roles_seen_q(viewer, organization))
+        .exclude(code__in=OWNER_ROLE_CODES)  # the owner's alone (2026-12-17)
+    )
+    if territory_id is not ...:
+        roles = roles.filter(roles_fit_q(territory_id, root_id_of(organization)))
     # ONLY APP ROLES (the owner, 2026-11-24): an app that uses territories
     # offers every role -- the territory, assigned later, says where.
     if not App.objects.filter(code=app_code, unit_aware=True).exists():
         roles = roles.filter(level=RoleLevel.ORG)
     roles = roles.order_by("display_order", "name")
-    return [InvitableRoleData(code=r.code, name=r.name, summary=r.summary) for r in roles]
+    return [_invitable(r) for r in roles]
 
 
 def roles_for_app_person(
-    organization: Organization, app_code: str, person_id
+    organization: Organization, app_code: str, person_id, viewer: Membership
 ) -> list[InvitableRoleData]:
     """
     The roles an app's own Edit may give THIS person (2026-11-24): the app's
@@ -2497,10 +2607,16 @@ def roles_for_app_person(
     dealership. The same rule `change_app_role()` enforces, so the picker never
     offers a role the save would refuse.
 
+    R2: only roles `viewer` may see that fit where the person works (pending:
+    the territory they are invited to) -- plus the role they hold now, which
+    they keep (`change_app_role()` lets it stand).
+
     404, like every person lookup, for an id that is not somebody in this
     organisation holding the app -- the owner included, who is not edited here.
     """
     level = None
+    where = None
+    current = None
     membership = (
         Membership.objects.filter(organization=organization, is_owner__isnull=True)
         .filter(pk=_as_uuid(person_id))
@@ -2514,22 +2630,40 @@ def roles_for_app_person(
             at_the_root = grant.territories.filter(territory__is_root=True).exists()
             unplaced = not grant.territories.exists()
             level = RoleLevel.ORG if at_the_root or unplaced else RoleLevel.UNIT
-    elif _as_uuid(person_id) and InvitationAppGrant.objects.filter(
-        invitation__organization=organization,
-        invitation__pk=_as_uuid(person_id),
-        invitation__accepted_at__isnull=True,
-        app_id=app_code,
-    ).exists():
-        level = RoleLevel.ORG
+            where = works_at(membership)
+            current = grant.roles.values_list("role_id", flat=True).first()
+    elif _as_uuid(person_id):
+        pending = (
+            InvitationAppGrant.objects.filter(
+                invitation__organization=organization,
+                invitation__pk=_as_uuid(person_id),
+                invitation__accepted_at__isnull=True,
+                app_id=app_code,
+            )
+            .select_related("invitation")
+            .first()
+        )
+        if pending is not None:
+            level = RoleLevel.ORG
+            where = pending.invitation.territory_id
+            current = pending.role_id
     if level is None:
         raise not_found("User")
 
-    roles = roles_for_organization(organization.id).filter(app_id=app_code)
+    offered = roles_seen_q(viewer, organization) & roles_fit_q(where, root_id_of(organization))
+    if current is not None:
+        offered |= Q(pk=current)
+    roles = (
+        roles_for_organization(organization.id)
+        .filter(app_id=app_code)
+        .filter(offered)
+        .exclude(code__in=OWNER_ROLE_CODES)  # the owner's alone (2026-12-17)
+    )
     # Every role in an app that uses territories (2026-11-24); else the level.
     if not App.objects.filter(code=app_code, unit_aware=True).exists():
         roles = roles.filter(level=level)
     roles = roles.order_by("display_order", "name")
-    return [InvitableRoleData(code=r.code, name=r.name, summary=r.summary) for r in roles]
+    return [_invitable(r) for r in roles]
 
 
 def _as_uuid(value) -> uuid.UUID | None:
@@ -2590,6 +2724,13 @@ class PanelRoleData:
     # It holds an organisation-only permission (2026-12-16): never given below
     # the organisation. The owner's row and Organization Admin always do.
     organisation_only: bool = False
+    # R2 (territory apps' roles): whose role it is -- None for a built-in --
+    # and its name; whether the organisation shares it; whether THE VIEWER may
+    # edit and delete it (`may_edit_role()`).
+    territory_id: uuid.UUID | None = None
+    territory_name: str | None = None
+    shared: bool = False
+    editable: bool = False
 
 
 def admin_panel_roles(
@@ -2697,12 +2838,13 @@ def _custom_panel_roles(organization: Organization, may_give) -> list[PanelRoleD
             modified_by=editors.get(role.updated_by_user_id or role.created_by_user_id),
             grantable=may_give(role),
             organisation_only=any(p.organisation_only for p in role.permissions.all()),
+            editable=True,
         )
         for role in roles
     ]
 
 
-def app_roles(organization: Organization, app: str) -> list[PanelRoleData]:
+def app_roles(organization: Organization, app: str, viewer: Membership) -> list[PanelRoleData]:
     """
     An app's roles as its own settings' Roles list shows them (DMS settings ->
     Roles, 2026-11-28, "like the Admin panel"): the OWNER (a rule, not a role
@@ -2713,12 +2855,17 @@ def app_roles(organization: Organization, app: str) -> list[PanelRoleData]:
     USERS COUNTS THIS ORGANISATION'S PEOPLE ONLY -- a built-in role is shared,
     its holders are not: members holding it (any status) and pending
     invitations giving it. Three queries, however many roles.
+
+    R2: only the roles `viewer` may see (`roles_seen_q()`), each with its
+    territory, whether it is shared and whether the viewer may edit it.
     """
     roles = list(
         roles_for_organization(organization.id)
         .filter(app_id=app)
+        .filter(roles_seen_q(viewer, organization))
         .order_by("organization_id", "display_order", "created_at", "name")
     )
+    places = _territory_names(organization, roles)
     members = dict(
         MembershipAppRole.objects.filter(
             role__in=roles, app_access__membership__organization=organization
@@ -2742,15 +2889,25 @@ def app_roles(organization: Organization, app: str) -> list[PanelRoleData]:
     } - {None}
     editors = {user.id: _owner_data(user).name for user in User.objects.filter(id__in=editor_ids)}
 
+    # THE OWNER: the app's real Owner role when it has one (DMS Owner,
+    # 2026-12-17, listed with the built-ins below); otherwise the rule, shown
+    # as a row of its own.
+    by_rule = (
+        []
+        if any(role.code in OWNER_ROLE_CODES for role in roles)
+        else [
+            PanelRoleData(
+                code="owner",
+                name="Owner",
+                summary="Every permission, by rule.",
+                built_in=True,
+                users=1,
+                modified_by=None,
+            )
+        ]
+    )
     return [
-        PanelRoleData(
-            code="owner",
-            name="Owner",
-            summary="Every permission, by rule.",
-            built_in=True,
-            users=1,
-            modified_by=None,
-        ),
+        *by_rule,
         *(
             PanelRoleData(
                 code=role.code,
@@ -2761,6 +2918,10 @@ def app_roles(organization: Organization, app: str) -> list[PanelRoleData]:
                 modified_by=None
                 if role.is_built_in
                 else editors.get(role.updated_by_user_id or role.created_by_user_id),
+                territory_id=role.territory_id,
+                territory_name=places.get(role.territory_id),
+                shared=role.shared,
+                editable=may_edit_role(viewer, role),
             )
             for role in roles
         ),
@@ -2807,7 +2968,9 @@ class RoleBuilderData:
     templates: list[BuilderTemplateData]
 
 
-def role_builder(organization: Organization, app: str = AppCode.ADMIN) -> RoleBuilderData:
+def role_builder(
+    organization: Organization, app: str = AppCode.ADMIN, viewer: Membership | None = None
+) -> RoleBuilderData:
     """
     What the New Role grid draws (the owner, 2026-11-20, as Zoho's): `app`'s
     section tree -- the Admin panel's, or DMS's for DMS settings -> Roles
@@ -2818,7 +2981,8 @@ def role_builder(organization: Organization, app: str = AppCode.ADMIN) -> RoleBu
 
     `templates` are what "Copy permissions from" offers: the built-in
     Organization Admin and the organisation's own Admin panel roles -- never
-    another organisation's.
+    another organisation's. With `viewer` (R2, a territory app), only the roles
+    they may see.
 
     Three queries.
     """
@@ -2866,16 +3030,18 @@ def role_builder(organization: Organization, app: str = AppCode.ADMIN) -> RoleBu
         )
 
     on_tree = {permission.code for permission in linked}
+    copyable = roles_for_organization(organization.id).filter(app_id=app)
+    if viewer is not None:
+        copyable = copyable.filter(roles_seen_q(viewer, organization))
     templates = [
         BuilderTemplateData(
             code=role.code,
             name=ORGANISATION_ADMIN_NAME if role.code == ORGANISATION_ADMIN_ROLE else role.name,
             permissions=sorted(p.code for p in role.permissions.all() if p.code in on_tree),
         )
-        for role in roles_for_organization(organization.id)
-        .filter(app_id=app)
-        .prefetch_related("permissions")
-        .order_by("organization_id", "display_order", "created_at")
+        for role in copyable.prefetch_related("permissions").order_by(
+            "organization_id", "display_order", "created_at"
+        )
     ]
     return RoleBuilderData(modules=list(modules.values()), templates=templates)
 

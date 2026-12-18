@@ -14,8 +14,6 @@ import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 import type { Item } from "./api/items";
 import {
   ITEM_TYPE_LABEL,
-  isLowStock,
-  quantity,
   rupees,
   taxCodeName,
 } from "./itemWords";
@@ -145,36 +143,6 @@ export function ItemPanel({ item, menu, onClose }: ItemPanelProps) {
             )}
           </section>
 
-          <section
-            aria-labelledby="item-inventory-heading"
-            className={styles.panelSection}
-          >
-            <h3 id="item-inventory-heading" className={styles.panelHeading}>
-              Inventory
-            </h3>
-            {item.track_inventory && item.stock_on_hand !== null ? (
-              <dl className={styles.details}>
-                <Fact label="Stock on hand">
-                  {quantity(item.stock_on_hand)} {item.unit}
-                  {isLowStock(item) && (
-                    <span className={styles.lowStock}> Low stock</span>
-                  )}
-                </Fact>
-                <Fact label="Opening stock">
-                  {item.opening_stock === null
-                    ? null
-                    : `${quantity(item.opening_stock)} ${item.unit}`}
-                </Fact>
-                <Fact label="Reorder point">
-                  {item.reorder_point === null
-                    ? null
-                    : `${quantity(item.reorder_point)} ${item.unit}`}
-                </Fact>
-              </dl>
-            ) : (
-              <p className={styles.off}>Stock is not tracked.</p>
-            )}
-          </section>
         </div>
       </div>
     </DetailPanel>

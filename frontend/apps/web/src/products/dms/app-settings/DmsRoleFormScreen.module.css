@@ -1,0 +1,19 @@
+/* R2: the "Shared with every territory" switch on New / Edit Role. */
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.check input {
+  margin-top: 3px;
+}
+
+.readOnly {
+  padding: var(--space-2) 0;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}

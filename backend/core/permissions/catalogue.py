@@ -180,16 +180,13 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.enquiry.update", "dms", "sales", "Enquiries", "Edit an enquiry"),
     ("dms.enquiry.assign", "dms", "sales", "Enquiries", "Assign an enquiry to somebody"),
     ("dms.enquiry.close", "dms", "sales", "Enquiries", "Close an enquiry"),
-    ("dms.enquiry.export", "dms", "sales", "Enquiries", "Download enquiries as a file"),
     ("dms.quotation.view", "dms", "sales", "Quotations", "See quotations"),
     ("dms.quotation.create", "dms", "sales", "Quotations", "Raise a quotation"),
     ("dms.quotation.update", "dms", "sales", "Quotations", "Edit a quotation"),
     ("dms.quotation.approve", "dms", "sales", "Quotations", "Approve a quotation"),
-    ("dms.quotation.export", "dms", "sales", "Quotations", "Download quotations as a file"),
     ("dms.order.view", "dms", "sales", "Orders", "See orders"),
     ("dms.order.create", "dms", "sales", "Orders", "Raise an order"),
     ("dms.order.confirm", "dms", "sales", "Orders", "Confirm an order"),
-    ("dms.order.export", "dms", "sales", "Orders", "Download orders as a file"),
     ("dms.customer.view", "dms", "sales", "Customers", "See customers"),
     ("dms.customer.create", "dms", "sales", "Customers", "Add a customer"),
     ("dms.customer.update", "dms", "sales", "Customers", "Edit a customer"),
@@ -446,25 +443,16 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ),
     ("dms.commission.record_payout", "dms", "sales", "Commissions", "Record an agent payout"),
     # --- DMS: Service -------------------------------------------------------
-    ("dms.appointment.view", "dms", "service", "Appointments", "See appointments"),
-    ("dms.appointment.create", "dms", "service", "Appointments", "Book an appointment"),
-    ("dms.appointment.update", "dms", "service", "Appointments", "Change an appointment"),
-    ("dms.appointment.cancel", "dms", "service", "Appointments", "Cancel an appointment"),
-    ("dms.jobcard.view", "dms", "service", "Job cards", "See job cards"),
-    ("dms.jobcard.create", "dms", "service", "Job cards", "Open a job card"),
-    ("dms.jobcard.update", "dms", "service", "Job cards", "Edit a job card"),
-    ("dms.jobcard.close", "dms", "service", "Job cards", "Close a job card"),
-    ("dms.jobcard.export", "dms", "service", "Job cards", "Download job cards as a file"),
-    ("dms.vehicle.view", "dms", "service", "Vehicles", "See vehicles"),
-    ("dms.vehicle.create", "dms", "service", "Vehicles", "Add a vehicle"),
-    ("dms.vehicle.update", "dms", "service", "Vehicles", "Edit a vehicle"),
+    #
+    # The car-dealer service set -- appointments, job cards, vehicles -- WENT
+    # with the old template (`permissions/0050`, the owner 2026-12-17):
+    # Services -> Service Appointments replaced it.
     # --- DMS: Tech support --------------------------------------------------
     ("dms.ticket.view", "dms", "tech-support", "Tickets", "See support tickets"),
     ("dms.ticket.create", "dms", "tech-support", "Tickets", "Raise a ticket"),
     ("dms.ticket.update", "dms", "tech-support", "Tickets", "Edit a ticket"),
     ("dms.ticket.assign", "dms", "tech-support", "Tickets", "Assign a ticket to somebody"),
     ("dms.ticket.close", "dms", "tech-support", "Tickets", "Close a ticket"),
-    ("dms.ticket.export", "dms", "tech-support", "Tickets", "Download tickets as a file"),
     # --- DMS: the reference library -----------------------------------------
     #
     # WHY `manage` RATHER THAN `create` AND `delete`, which is the convention
@@ -497,24 +485,16 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ),
     # --- DMS: E-commerce ----------------------------------------------------
     #
-    # THIS IS THE `ecommerce` MODULE INSIDE DMS, not the deferred E-commerce
-    # suite app (C64). The store a dealership buys from, not a storefront sold
-    # to a customer.
-    ("dms.store_order.create", "dms", "ecommerce", "Store orders", "Place a store order"),
-    (
-        "dms.store_order.manage",
-        "dms",
-        "ecommerce",
-        "Store orders",
-        "Cancel a store order, or move it along",
-    ),
+    # `dms.store_order.*` WENT (`permissions/0050`, 2026-12-17): DMS's own
+    # E-commerce module was retired (session 43).
+    #
     # --- DMS: settings (behind the gear, C78 amended) ------------------------
     #
-    # DMS's own Users page (`permissions/0021`, 2026-11-23). OWNER ONLY: no
-    # role holds it (see `_OWNER_ONLY` below) until the app-admin role is
-    # designed (Q63). Module `users`, not `settings` -- that is Load Master Data.
+    # DMS's own Users page (`permissions/0021`, 2026-11-23). Held by DMS's two
+    # built-ins, DMS Owner and DMS Admin (2026-12-17); owner only before.
+    # Module `users`, not `settings` -- that is Load Master Data.
     ("dms.user.view", "dms", "users", "Users", "See DMS's users"),
-    # Invite User on that page (`permissions/0022`, 2026-11-24). Owner only too.
+    # Invite User on that page (`permissions/0022`, 2026-11-24).
     ("dms.user.create", "dms", "users", "Users", "Invite somebody into DMS"),
     # A row's Edit, Deactivate and Delete (`permissions/0023`, 2026-11-24) -- on
     # the person's DMS, not their account. Owner only too.
@@ -586,142 +566,10 @@ ORGANISATION_ONLY = [
     "admin.position.delete",
 ]
 
-_SALES = [code for code, _app, module, *_ in PERMISSIONS if module == "sales"]
-_SERVICE = [code for code, _app, module, *_ in PERMISSIONS if module == "service"]
-# THE TICKET CODES, NOT THE WHOLE `tech-support` MODULE. This read
-# `module == "tech-support"` until 2026-11-05, and the module also holds the
-# organisation library (`dms.manual.manage`, `dms.video.manage`, above) -- so
-# Tech support, a dealership role, was quietly handed the cross-dealership
-# edits C67 forbids. A module is a screen, not a job.
-_TICKETS = [code for code, *_rest in PERMISSIONS if code.startswith("dms.ticket.")]
-# Written out, not "everything in the users module": the owner's final list
-# (C79, `permissions/0018`) added assign_app / unassign_app / disable_app to
-# Users, and the DMS System administrator keeps exactly what it had.
-_ADMIN_PEOPLE = [
-    "admin.user.view",
-    "admin.user.create",
-    "admin.user.update",
-    "admin.user.delete",
-    "admin.user.deactivate",
-    "admin.user.resend_invitation",
-]
-
-# HELD BY NO ROLE: the owner has them by rule, and nobody else yet. Kept out of
-# the "every DMS read" group below, which would otherwise hand DMS's settings to
-# the Fleet viewer just because the code ends in `.view`.
-_OWNER_ONLY = [
-    "dms.user.view",
-    "dms.user.create",
-    "dms.user.update",
-    "dms.user.deactivate",
-    "dms.user.delete",
-    "dms.item.view",
-    "dms.item.create",
-    "dms.item.update",
-    "dms.item.deactivate",
-    "dms.role.view",
-    "dms.role.create",
-    "dms.role.update",
-    "dms.role.delete",
-    "dms.bank_account.view",
-    "dms.bank_account.create",
-    "dms.bank_account.update",
-    "dms.bank_account.delete",
-    "dms.amc_type.view",
-    "dms.amc_type.create",
-    "dms.amc_type.update",
-    "dms.amc_type.delete",
-    "dms.asset.view",
-    "dms.asset.create",
-    "dms.asset.update",
-    "dms.asset.delete",
-    "dms.request.view",
-    "dms.request.create",
-    "dms.request.update",
-    "dms.request.delete",
-    "dms.request.cancel",
-    "dms.work_order.view",
-    "dms.work_order.create",
-    "dms.work_order.update",
-    "dms.work_order.delete",
-    "dms.work_order.cancel",
-    "dms.service_appointment.view",
-    "dms.service_appointment.create",
-    "dms.service_appointment.update",
-    "dms.service_appointment.delete",
-    "dms.service_appointment.cancel",
-    "dms.amc_plan.view",
-    "dms.amc_plan.create",
-    "dms.amc_plan.update",
-    "dms.amc_plan.delete",
-    "dms.amc_plan.cancel",
-    "dms.maintenance_schedule.view",
-    "dms.maintenance_schedule.create",
-    "dms.maintenance_schedule.update",
-    "dms.maintenance_schedule.delete",
-    "dms.maintenance_schedule.cancel",
-    "dms.service_report.view",
-    "dms.service_report.create",
-    "dms.service_report.update",
-    "dms.service_report.sign",
-    "dms.service_report.reopen",
-    "dms.purchase_order.view",
-    "dms.purchase_order.create",
-    "dms.purchase_order.update",
-    "dms.purchase_order.delete",
-    "dms.purchase_order.send",
-    "dms.purchase_order.cancel",
-]
-
-_DMS_READS = [
-    code
-    for code, app, *_rest in PERMISSIONS
-    if app == "dms" and code.endswith(".view") and code not in _OWNER_ONLY
-]
-_DMS_EXPORTS = [
-    code for code, app, *_rest in PERMISSIONS if app == "dms" and code.endswith(".export")
-]
-
-# Manager runs the BUSINESS at one dealership; System administrator runs the
-# SOFTWARE there (C36). So Manager gets everything operational and none of the
-# user management, and tech support is handled rather than staffed.
-_MANAGER = [
-    "dms.dashboard.view",
-    *_SALES,
-    *_SERVICE,
-    "dms.ticket.view",
-    "dms.ticket.assign",
-    "dms.ticket.close",
-    # The two UNIT-SCOPED tools. A store order and a saved calculation both
-    # belong to one dealership, so a dealership's manager is the right person
-    # and `allowed_territories` keeps them to their own either way.
-    "dms.store_order.create",
-    "dms.store_order.manage",
-]
-
-# WHAT THE WHOLE ORGANISATION SHARES, and why it is not in `_MANAGER`.
-#
-# `UserManual`, `MachineVideo`, `MarketingAsset` and `CalculatorSettings` all
-# inherit `BaseModel`, not `TerritoryScopedModel` -- they have no `unit_id`. So
-# `allowed_territories` does not filter them and cannot: there is one copy per
-# organisation and every dealership reads it.
-#
-# That makes a unit-level grant the wrong shape rather than merely generous.
-# A Manager at one dealership holding these would reach every other
-# dealership's screens through a row they are allowed to edit, which is the
-# exact reach C5 and C40 exist to prevent -- and the calculator constants
-# decide how every quotation in the organisation is sized.
-#
-# So they are granted at ORGANISATION level only, where the audience matches
-# the data. If that proves too tight in practice -- the likeliest complaint is
-# a dealer admin who cannot upload a manual -- the answer is another migration
-# granting them to `dms.system_admin` too, not moving them here.
-_ORG_LIBRARY = [
-    "dms.manual.manage",
-    "dms.video.manage",
-    "dms.marketing_asset.manage",
-    "dms.calculator.manage",
-]
+# EVERY DMS PERMISSION: what DMS's two built-ins hold (the owner, 2026-12-17;
+# `permissions/0049`). A NEW DMS PERMISSION'S MIGRATION ADDS IT TO BOTH, as an
+# `admin.*` one is added to Organisation admin.
+_ALL_DMS = [code for code, app, *_rest in PERMISSIONS if app == "dms"]
 
 
 # ---------------------------------------------------------------------------
@@ -732,155 +580,25 @@ _ORG_LIBRARY = [
 # ---------------------------------------------------------------------------
 
 ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
-    "dms.manager": (
-        "Manager",
-        "dms",
-        "unit",
-        "Everything at this dealer except its user accounts.",
-        _MANAGER,
-    ),
-    "dms.system_admin": (
-        "System administrator",
-        "dms",
-        "unit",
-        "Creates user profiles and assigns roles at this dealer.",
-        # THE ONLY ROLE THAT GRANTS admin.* -- which is what makes somebody a
-        # dealer admin (C40), narrowed to their own dealership by
-        # Membership.unit_id. It is also why `Role.administers` can be derived
-        # rather than stored.
-        #
-        # The three reads are not decoration: this role is granted THROUGH DMS,
-        # so without them the app it arrives with would show an empty sidebar.
-        # Supporting software you cannot see is not a job.
-        [
-            *_ADMIN_PEOPLE,
-            "dms.dashboard.view",
-            "dms.enquiry.view",
-            # What `dms.enquiry.view` opened before `permissions/0029`.
-            "dms.order.view",
-            "dms.techno_commercial.view",
-            "dms.techno_commercial.download",
-            "dms.jobcard.view",
-            "dms.ticket.view",
-        ],
-    ),
-    "dms.sales_representative": (
-        "Sales representative",
-        "dms",
-        "unit",
-        "Enquiries, quotations, orders and follow-ups.",
-        [
-            "dms.enquiry.view",
-            "dms.enquiry.create",
-            "dms.enquiry.update",
-            "dms.enquiry.export",
-            "dms.quotation.view",
-            "dms.quotation.create",
-            "dms.quotation.update",
-            "dms.quotation.export",
-            # Raises an order; confirming one is the Manager's call.
-            "dms.order.view",
-            "dms.order.create",
-            "dms.customer.view",
-            "dms.customer.create",
-            "dms.customer.update",
-            # What their checks opened before `permissions/0029` (2026-11-28).
-            "dms.dashboard.view",
-            "dms.enquiry.add_followup",
-            "dms.enquiry.edit_followup",
-            "dms.enquiry.delete_followup",
-            "dms.quotation.send",
-            "dms.quotation.download",
-            "dms.quotation.print",
-            "dms.techno_commercial.view",
-            "dms.techno_commercial.create",
-            "dms.techno_commercial.update",
-            "dms.techno_commercial.download",
-            "dms.commission.view",
-            # The sales order flow (`permissions/0030`): a draft's Edit and Delete.
-            "dms.order.update",
-            "dms.order.delete",
-            "dms.quotation.reject",
-        ],
-    ),
-    "dms.service_advisor": (
-        "Service advisor",
-        "dms",
-        "unit",
-        "Books appointments and raises job cards.",
-        # Front of house: books the work and opens the card. Closing it belongs
-        # to whoever did the work.
-        [
-            "dms.appointment.view",
-            "dms.appointment.create",
-            "dms.appointment.update",
-            "dms.appointment.cancel",
-            "dms.jobcard.view",
-            "dms.jobcard.create",
-            "dms.jobcard.update",
-            "dms.jobcard.export",
-            "dms.vehicle.view",
-            "dms.vehicle.create",
-            "dms.vehicle.update",
-            "dms.customer.view",
-            "dms.dashboard.view",
-        ],
-    ),
-    "dms.technician": (
-        "Technician",
-        "dms",
-        "unit",
-        "Carries out the work recorded on job cards.",
-        [
-            "dms.jobcard.view",
-            "dms.jobcard.update",
-            "dms.jobcard.close",
-            "dms.vehicle.view",
-            "dms.dashboard.view",
-        ],
-    ),
-    "dms.tech_support": (
-        "Tech support",
-        "dms",
-        "unit",
-        "Support tickets.",
-        [*_TICKETS, "dms.customer.view", "dms.dashboard.view"],
-    ),
-    "dms.fleet_viewer": (
-        "Fleet viewer",
+    # DMS SHIPS TWO BUILT-IN ROLES (the owner, 2026-12-17; `permissions/0049`
+    # and `0050`): the eight from the car-dealership template went. Everything
+    # else is the organisation's own roles, built in DMS settings -> Roles.
+    "dms.owner": (
+        "DMS Owner",
         "dms",
         "org",
-        "Reads every dealership. Changes nothing.",
-        # Read-only is the only safe shape for somebody with no dealership:
-        # resolve_allowed_territories() returns unrestricted, so they see everything.
-        # Exports are included because reporting across the group is the whole
-        # point of the role -- "changes nothing" is about writes.
-        [
-            *_DMS_READS,
-            *_DMS_EXPORTS,
-            # Reads that are not `.view` (`permissions/0029`).
-            "dms.quotation.download",
-            "dms.quotation.print",
-            "dms.techno_commercial.download",
-        ],
+        "The organisation's owner: everything in DMS. Held by the owner alone.",
+        # Sign-up gives it to the founding owner (`OWNER_SEED_ROLE`); the
+        # services never give it to anybody else.
+        _ALL_DMS,
     ),
-    "dms.group_operations": (
-        "Group operations",
+    "dms.admin": (
+        "DMS Admin",
         "dms",
         "org",
-        "Works across every dealership, not just one.",
-        # MANAGER'S SET PLUS THE FOUR ORGANISATION-LEVEL ONES.
-        #
-        # It used to be Manager's set EXACTLY, and that was the clearest proof
-        # the two axes are separate: identical permissions, different unit_id,
-        # completely different reach. That demonstration is worth less than
-        # putting org-wide data in the hands of the org-level role, so it is
-        # recorded here rather than preserved -- `_MANAGER` is still the whole
-        # of what a dealership can do, and the difference is exactly the four
-        # resources that have no dealership.
-        #
-        # This remains the only WRITING role at organisation level.
-        [*_MANAGER, *_ORG_LIBRARY],
+        "Runs DMS: every module, its users, roles and settings.",
+        # May be given at any territory (the owner, 2026-12-17).
+        _ALL_DMS,
     ),
     "crm.member": (
         "CRM user",

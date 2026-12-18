@@ -544,6 +544,17 @@ class NotAnInvitationError(ConflictError):
     message = "That person has already accepted their invitation."
 
 
+class OwnerRoleNotGivenError(ConflictError):
+    """
+    An app's Owner role (DMS Owner, 2026-12-17) belongs to the organisation's
+    owner alone, given at sign-up. Nobody else is given it -- they get the
+    app's Admin role, or one of the organisation's own.
+    """
+
+    code = "owner_role_not_given"
+    message = "That role is the owner's alone. Give DMS Admin or one of your own roles instead."
+
+
 class AdministrationNotGrantableError(ConflictError):
     """
     A payload asked for Administration as if it were a product.
@@ -875,3 +886,50 @@ class AppTakesNoPositionError(ConflictError):
 
     code = "app_takes_no_position"
     message = "The Admin panel takes no position."
+
+
+# --- R2: DMS roles belong to a territory (the owner, 2026-12-18) -------------
+
+
+class RoleNotForThisTerritoryError(ConflictError):
+    """
+    A territory app's role given to somebody it does not fit
+    (`role_fits_territory()`): a territory's role to somebody working
+    elsewhere, the organisation's unshared role below the organisation, or
+    anything but a built-in or shared role to somebody placed nowhere.
+    """
+
+    code = "role_not_for_this_territory"
+    message = "That role belongs to another territory."
+
+
+class SharedRoleReadOnlyError(AuthorizationError):
+    """
+    Edit / Delete Role on a role the viewer may see but not change: the
+    organisation's shared role seen from a territory. Only the organisation
+    edits it (R2).
+    """
+
+    code = "shared_role_read_only"
+    message = "Only the organisation can change a shared role."
+
+
+class RoleHasNoTerritoryError(ConflictError):
+    """
+    New Role from somebody placed nowhere: a role belongs to the territory its
+    builder works at, and they work at none (R2).
+    """
+
+    code = "role_has_no_territory"
+    message = "You work at no territory yet, so a role you build would belong nowhere."
+
+
+class RoleNameClashAtTargetError(ConflictError):
+    """
+    Delete territory: its roles move to the transfer territory (R2, the owner
+    2026-12-18), and one of their names is already used there. Refused before
+    anything moves.
+    """
+
+    code = "role_name_clash_at_target"
+    message = "A role of that name already exists at the territory chosen."

@@ -26,6 +26,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.text import slugify
 from treebeard.exceptions import InvalidMoveToDescendant
@@ -70,6 +71,7 @@ from core.organizations.exceptions import (
     OwnAdminRoleError,
     OwnerHoldsEveryAppError,
     OwnerProtectedError,
+    OwnerRoleNotGivenError,
     OwnTerritoryReadOnlyError,
     OwnTicksFromAboveError,
     PeerAdminError,
@@ -82,10 +84,14 @@ from core.organizations.exceptions import (
     PositionMoveIntoItselfError,
     PositionNameTakenError,
     RoleBeyondOwnAccessError,
+    RoleHasNoTerritoryError,
     RoleInUseError,
+    RoleNameClashAtTargetError,
     RoleNameTakenError,
+    RoleNotForThisTerritoryError,
     RoleNotInAppError,
     RoleScopeMismatchError,
+    SharedRoleReadOnlyError,
     SignInAddressLockedError,
     TerritoryAlreadyClosedError,
     TerritoryAlreadyOpenError,
@@ -128,14 +134,20 @@ from core.organizations.selectors import (
     can_manage,
     can_manage_person,
     is_territory_admin,
+    may_edit_role,
     permissions_for,
     reach,
+    roles_seen_q,
+    root_id_of,
     runs_at,
     territories_seen_by,
+    works_at,
 )
 from core.organizations.tasks import schedule_provisioning
 from core.organizations.territory_records import count_territory_records, record_apps
 from core.permissions.models import (
+    OWNER_ROLE_CODES,
+    TERRITORY_ROLE_APPS,
     VIEW_ACTION,
     App,
     AppCode,
@@ -143,6 +155,7 @@ from core.permissions.models import (
     Role,
     RoleLevel,
     RolePermission,
+    role_fits_territory,
     roles_for_organization,
 )
 from shared.exceptions import (
@@ -172,7 +185,8 @@ DEFAULT_SUBSCRIBED_APPS: tuple[str, ...] = (AppCode.DMS,)
 # Subscribing an app with no entry here raises rather than creating a
 # membership that cannot open the app it was just sold.
 OWNER_SEED_ROLE: dict[str, str] = {
-    AppCode.DMS: "dms.group_operations",
+    # DMS Owner since 2026-12-17 (Group operations went with the old roles).
+    AppCode.DMS: "dms.owner",
     AppCode.CRM: "crm.member",
 }
 
@@ -1108,6 +1122,7 @@ def check_territory_deletion(
         raise TransferToItselfError
     # A territory admin transfers only to a territory they see (TB1).
     assert_sees_territory(actor, target)
+    _assert_roles_can_move(territory, target)
 
     # APPS PER TERRITORY (T3), before anything moves: its people go to the
     # target in their apps, and its records in theirs -- each app must run
@@ -1124,6 +1139,37 @@ def check_territory_deletion(
             target_id=str(target.pk),
         )
     return target
+
+
+def _assert_roles_can_move(territory: Territory, target: Territory) -> None:
+    """
+    Delete territory moves its roles to the target (R2, the owner
+    2026-12-18): refused, naming the role, before anything moves, when the
+    target already has a role of that name in that app -- its own, or (below
+    the organisation) one of the organisation's shared roles.
+    """
+    moving = list(
+        Role.objects.filter(organization_id=territory.organization_id, territory_id=territory.pk)
+    )
+    if not moving:
+        return
+    there = Q(territory_id=target.pk)
+    if _is_below_the_organisation(target):
+        there |= Q(territory_id=root_id_of(territory.organization), shared=True)
+    taken = {
+        (app, name.lower())
+        for app, name in Role.objects.filter(organization_id=territory.organization_id)
+        .filter(there)
+        .values_list("app_id", "name")
+    }
+    for role in moving:
+        if (role.app_id, role.name.lower()) in taken:
+            raise RoleNameClashAtTargetError(
+                f"{target.display_name} already has a role named {role.name}. Rename one of "
+                "them first, or choose another territory.",
+                role=role.code,
+                target_id=str(target.pk),
+            )
 
 
 def apps_in_use_at(territory: Territory) -> set[str]:
@@ -1159,6 +1205,11 @@ def delete_territory(
         territory=territory, transfer_to_id=transfer_to_id, actor=actor
     )
     people = {grant.membership_id: grant.membership for grant in _people_at(territory)}
+    # ITS ROLES GO WITH ITS PEOPLE (R2, 2026-12-18) -- first, so the people
+    # arrive holding roles of the territory they now work at.
+    Role.objects.filter(
+        organization_id=territory.organization_id, territory_id=territory.pk
+    ).update(territory_id=target.pk)
     for person in people.values():
         _place_person(person, target, actor.user_id)
     # People invited to it will work at the target instead (TC1).
@@ -1460,6 +1511,9 @@ def grant_app_access(
     """
     if role.app_id != app:
         raise RoleNotInAppError
+    # An app's Owner role only ever on the owner's own grant (sign-up).
+    if role.code in OWNER_ROLE_CODES and not membership.is_owner:
+        raise OwnerRoleNotGivenError
     territories = list({t.pk: t for t in territories}.values())
     if len(territories) > 1:
         raise OneTerritoryOnlyError
@@ -1481,6 +1535,7 @@ def grant_app_access(
     if app == AppCode.ADMIN:
         for territory in territories:
             _assert_admin_role_fits(role, territory)
+    _assert_territory_role_here(role, territories[0] if territories else None)
 
     if position is not _POSITION_UNCHANGED:
         position = _checked_position(membership, app, position)
@@ -1503,6 +1558,78 @@ def grant_app_access(
     )
     _write_grant_places(grant, territories, actor_id)
     return grant
+
+
+def _assert_territory_role_here(role: Role, territory: Territory | None) -> None:
+    """
+    THE BACKSTOP (R2, 2026-12-18): a TERRITORY's role is held only by somebody
+    working at that territory -- whoever writes the grant, and whenever the
+    person moves (`_place_person()`). The organisation's roles are not refused
+    here: somebody keeps an organisation role when its sharing is switched off
+    (the owner), and who may be GIVEN one is the giver's check,
+    `_assert_role_offered()`. No screen reaches this: Remove from territory
+    takes every role (the owner) and Delete territory moves its roles with its
+    people.
+    """
+    if role.app_id not in TERRITORY_ROLE_APPS or role.territory_id is None:
+        return
+    if territory is not None and role.territory_id == territory.pk:
+        return
+    organization_id = (
+        territory.organization_id
+        if territory is not None
+        else Role.objects.filter(pk=role.pk).values_list("organization_id", flat=True).first()
+    )
+    root = (
+        Territory.objects.filter(organization_id=organization_id, is_root=True)
+        .values_list("pk", flat=True)
+        .first()
+    )
+    if role.territory_id != root:
+        raise RoleNotForThisTerritoryError(
+            f"{role.name} belongs to another territory.", role=role.code
+        )
+
+
+def _assert_role_offered(
+    actor: Membership,
+    organization: Organization,
+    role: Role,
+    territory_id: uuid.UUID | None,
+    *,
+    held_role_id: uuid.UUID | None = None,
+) -> None:
+    """
+    GIVING A TERRITORY APP'S ROLE (R2, the owner 2026-12-18), at every door --
+    Assign applications, Assign users, the app tile's Edit, an app's own Add
+    User and Edit:
+
+    - only a role the giver may SEE (`roles_seen_q()`) -- any other is the
+      same "no such role" as a made-up code (409, `RoleScopeMismatchError`);
+    - only one that FITS where the person works (`territory_id`; pending: the
+      territory they are invited to; None: placed nowhere) --
+      `role_fits_territory()`: placed nowhere takes a built-in or a shared role
+      only, the owner kept that rule (2026-12-18).
+
+    The role they hold now (`held_role_id`) is kept as it is -- Edit may change
+    only their position.
+    """
+    if role.app_id not in TERRITORY_ROLE_APPS or role.pk == held_role_id:
+        return
+    if not Role.objects.filter(pk=role.pk).filter(roles_seen_q(actor, organization)).exists():
+        raise RoleScopeMismatchError
+    if role_fits_territory(role, territory_id, root_id_of(organization)):
+        return
+    if territory_id is None:
+        detail = (
+            f"{role.name} cannot be given to somebody who works at no territory yet. "
+            "Give DMS Admin or a shared role; a territory's own roles once they are placed."
+        )
+    else:
+        place = Territory.objects.of(organization).filter(pk=territory_id).first()
+        where = place.display_name if place else "their territory"
+        detail = f"{role.name} is not one of {where}'s roles, so it cannot be given there."
+    raise RoleNotForThisTerritoryError(detail, role=role.code)
 
 
 def _person_name(membership: Membership) -> str:
@@ -1644,6 +1771,9 @@ def _place_person(
                 territory_id=str(territory.pk),
                 apps=missing,
             )
+    for grant in grants:
+        for held in grant.roles.select_related("role"):
+            _assert_territory_role_here(held.role, territory)
     target = [territory] if territory else []
     for grant in grants:
         _write_grant_places(grant, target, actor_id)
@@ -1871,9 +2001,12 @@ def _resolve_grants(organization: Organization, apps: list[dict]) -> list[tuple[
             # builder): a custom role's code is not a secret, so a request
             # naming another organisation's must find nothing.
             role = roles_for_organization(organization.id).get(code=entry["role"], app=app)
-            grants.append((app, role))
         except Role.DoesNotExist:
             raise RoleScopeMismatchError from None
+        # THE OWNER ROLE IS THE OWNER'S ALONE (2026-12-17): no form gives it.
+        if role.code in OWNER_ROLE_CODES:
+            raise OwnerRoleNotGivenError
+        grants.append((app, role))
     return grants
 
 
@@ -2292,6 +2425,11 @@ def assign_apps(
     # A NEW APP GOES WHERE THE PERSON WORKS (2026-12-16) -- refused, naming
     # it, if it does not run there -- or nowhere while they are placed nowhere.
     where = person_territory(person) if is_member else None
+    # R2: a role the giver sees, fitting where they work (pending: where they
+    # are invited to). Checked whole before anything is written.
+    where_id = where.pk if is_member and where else (None if is_member else person.territory_id)
+    for _app, role in grants:
+        _assert_role_offered(actor, organization, role, where_id)
     for app, role in grants:
         if is_member:
             grant_app_access(
@@ -2416,6 +2554,9 @@ def change_app_role(
             raise not_found("App") from None
         new_position = _resolve_position(organization, app, position)
         _assert_grants_are_legal(organization, None, [(app, new_role)])
+        _assert_role_offered(
+            actor, organization, new_role, person.territory_id, held_role_id=pending.role_id
+        )
         pending.role = new_role
         pending.position = new_position
         pending.save(update_fields=["role", "position", "updated_at"])
@@ -2429,6 +2570,13 @@ def change_app_role(
     # organisation-wide -- DMS takes any of its roles; the others have only
     # organisation-level roles.
     _assert_grants_are_legal(organization, None, [(app, new_role)])
+    _assert_role_offered(
+        actor,
+        organization,
+        new_role,
+        places[0].pk if places else None,
+        held_role_id=grant.roles.values_list("role_id", flat=True).first(),
+    )
     grant_app_access(
         membership=person,
         app=app,
@@ -2609,18 +2757,26 @@ def remove_from_territory(
     app: str,
 ) -> None:
     """
-    Take this territory away from where somebody works: they are then placed
-    nowhere, IN EVERY APP THEY HOLD (the owner, 2026-12-16), and see no records
-    until assigned again. Their apps and roles stay; everything ticked for them
-    goes (the owner, 2026-12-15). 404 if they do not work here; refused for
-    somebody holding an Admin panel role (`AdminSitsAtTheRootError`).
+    Take this territory away from where somebody works -- AND EVERYTHING THEY
+    HOLD (the owner, 2026-12-18, R2; reverses 2026-12-16's "their apps and
+    roles stay"): every app with its role and position, an Admin panel role
+    included, and every tick. They stay a member holding no app, to be given
+    apps, roles and a position afresh and placed again -- so nobody is ever
+    left holding a territory's role somewhere else. 404 if they do not work
+    here; refused for somebody holding an Admin panel role for the whole
+    organisation (`AdminSitsAtTheRootError`) -- unassign it first.
     """
     assert_sees_territory(actor, territory)
     person, _grant = _places_grant(actor, organization, person_id, app)
     current = person_territory(person)
     if current is None or current.pk != territory.pk:
         raise not_found("User")
-    _place_person(person, None, actor.user_id)
+    admin = person.grants.filter(app_id=AppCode.ADMIN).first()
+    admin_role = admin.roles.select_related("role").first().role if admin else None
+    if admin_role is not None and organisation_only_in(admin_role):
+        raise AdminSitsAtTheRootError(person_id=str(person.pk))
+    # Every grant, and with it (cascade) its role, places, ticks and position.
+    person.grants.all().delete()
 
 
 # ---------------------------------------------------------------------------
@@ -3242,6 +3398,8 @@ def create_app_role(
     name: str,
     description: str,
     permissions: list[str],
+    territory: uuid.UUID | None = None,
+    shared: bool = False,
 ) -> Role:
     """
     Make one of this organisation's own roles for `app` (the Admin panel's
@@ -3250,9 +3408,20 @@ def create_app_role(
     Every rule is `_checked_app_role()`'s, shared with Edit Role. The role
     belongs to this organisation only (`organization_id`); its code is
     generated (`<app>.custom_<hex>`), so it can never collide with a built-in.
+
+    R2 (a territory app): it belongs to a territory (`_role_home()`) -- the
+    owner chooses (default the organisation), anybody else's goes to their
+    own -- and may be `shared` only at the organisation.
     """
+    home = _role_home(actor, organization, app, territory)
     name, chosen = _checked_app_role(
-        actor=actor, organization=organization, app=app, name=name, permissions=permissions
+        actor=actor,
+        organization=organization,
+        app=app,
+        name=name,
+        permissions=permissions,
+        territory_id=home,
+        shared=shared,
     )
 
     role = Role.objects.create(
@@ -3262,6 +3431,8 @@ def create_app_role(
         level=_CUSTOM_ROLE_LEVEL[app],
         summary=description.strip(),
         organization_id=organization.id,
+        territory_id=home,
+        shared=shared,
         display_order=100,
         created_by_user_id=actor.user_id,
         updated_by_user_id=actor.user_id,
@@ -3285,6 +3456,7 @@ def update_app_role(
     name: str,
     description: str,
     permissions: list[str],
+    shared: bool | None = None,
 ) -> Role:
     """
     Edit Role: one of this organisation's own roles for `app` gets a new name,
@@ -3300,8 +3472,13 @@ def update_app_role(
 
     Whoever holds the role gets the new permissions on their next request --
     permissions are read from the role, never copied onto the person.
+
+    R2: its territory is fixed once made; `shared` (None: unchanged) may change
+    on the organisation's own. Switching it off stops new giving -- whoever
+    holds it keeps it (the owner, 2026-12-17).
     """
-    role = _own_app_role(organization, app, code)
+    role = _own_app_role(organization, app, code, actor)
+    shared = role.shared if shared is None else shared
     name, chosen = _checked_app_role(
         actor=actor,
         organization=organization,
@@ -3309,14 +3486,17 @@ def update_app_role(
         name=name,
         permissions=permissions,
         keeping=role,
+        territory_id=role.territory_id,
+        shared=shared,
     )
     if app == AppCode.ADMIN:
         _assert_role_stays_where_held(role, chosen)
 
     role.name = name
     role.summary = description.strip()
+    role.shared = shared
     role.updated_by_user_id = actor.user_id
-    role.save(update_fields=["name", "summary", "updated_by_user_id", "updated_at"])
+    role.save(update_fields=["name", "summary", "shared", "updated_by_user_id", "updated_at"])
 
     # Only what changed: a permission kept keeps its row (and who added it).
     wanted = {permission.id: permission for permission in chosen}
@@ -3358,7 +3538,9 @@ def _assert_role_stays_where_held(role: Role, chosen: list[Permission]) -> None:
 
 
 @transaction.atomic
-def delete_app_role(*, organization: Organization, app: str, code: str) -> None:
+def delete_app_role(
+    *, organization: Organization, app: str, code: str, actor: Membership | None = None
+) -> None:
     """
     Delete Role: one of this organisation's own roles for `app`, REFUSED
     WHILE ANYBODY HOLDS IT (409, `RoleInUseError`).
@@ -3382,8 +3564,10 @@ def delete_app_role(*, organization: Organization, app: str, code: str) -> None:
     THE ROLE ROW IS LOCKED FIRST. A grant being written at the same moment
     checks its foreign key against that row and waits, so nobody can be given
     the role between the count and the delete.
+
+    R2: a territory app's role only by somebody who may edit it (`actor`).
     """
-    role = _own_app_role(organization, app, code)
+    role = _own_app_role(organization, app, code, actor)
 
     members = (
         MembershipAppRole.objects.filter(role=role)
@@ -3409,7 +3593,9 @@ def delete_app_role(*, organization: Organization, app: str, code: str) -> None:
     role.delete()  # its RolePermission rows cascade
 
 
-def _own_app_role(organization: Organization, app: str, code: str) -> Role:
+def _own_app_role(
+    organization: Organization, app: str, code: str, actor: Membership | None = None
+) -> Role:
     """
     The role Edit / Delete Role named, LOCKED for the rest of the transaction.
 
@@ -3418,20 +3604,66 @@ def _own_app_role(organization: Organization, app: str, code: str) -> Role:
     found -- everybody sees it on the Roles list -- and refused for what it is
     (409). The owner is not a role row at all ("owner" is the list's code for
     the rule), so it is refused the same way.
+
+    R2 (a territory app, `actor` required): a role the actor may not see is
+    not found (404); one they see but may not change -- the organisation's
+    shared role, seen from a territory -- is 403 (`SharedRoleReadOnlyError`).
     """
     if code == "owner":
         raise BuiltInRoleUnchangeableError
-    role = (
-        roles_for_organization(organization.id)
-        .select_for_update()
-        .filter(app_id=app, code=code)
-        .first()
+    roles = roles_for_organization(organization.id).select_for_update().filter(
+        app_id=app, code=code
     )
+    if app in TERRITORY_ROLE_APPS:
+        if actor is None:
+            raise ValueError(f"Changing a {app} role needs the actor (R2).")
+        roles = roles.filter(roles_seen_q(actor, organization))
+    role = roles.first()
     if role is None:
         raise not_found("Role")
     if role.is_built_in:
         raise BuiltInRoleUnchangeableError
+    if app in TERRITORY_ROLE_APPS and not may_edit_role(actor, role):
+        raise SharedRoleReadOnlyError
     return role
+
+
+def _role_home(
+    actor: Membership, organization: Organization, app: str, territory_id: uuid.UUID | None
+) -> uuid.UUID | None:
+    """
+    WHERE A NEW ROLE BELONGS (R2, the owner 2026-12-18): None for an app whose
+    roles have no territory (a territory named there is refused). In a
+    territory app: the owner's goes to the territory they choose -- of this
+    organisation (404) and running the app -- or the organisation by default;
+    anybody else's goes to the territory they work at (naming another is
+    404), and somebody placed nowhere builds none.
+    """
+    if app not in TERRITORY_ROLE_APPS:
+        if territory_id is not None:
+            raise InvalidInputError(
+                field_errors=[
+                    FieldError(
+                        field="territory",
+                        code="invalid",
+                        detail="This app's roles do not belong to a territory.",
+                    )
+                ]
+            )
+        return None
+    root = Territory.objects.root_for(organization)
+    if actor.is_owner:
+        if territory_id is None:
+            return root.pk
+        [place] = _territories_of(organization, [territory_id])
+        _assert_app_runs_at(app, [place])
+        return place.pk
+    where = works_at(actor)
+    if where is None:
+        raise RoleHasNoTerritoryError
+    if territory_id is not None and territory_id != where:
+        raise not_found("Territory")
+    return where
 
 
 def _checked_admin_role(
@@ -3461,6 +3693,8 @@ def _checked_app_role(
     name: str,
     permissions: list[str],
     keeping: Role | None = None,
+    territory_id: uuid.UUID | None = None,
+    shared: bool = False,
 ) -> tuple[str, list[Permission]]:
     """
     EVERY RULE A SAVED ROLE OBEYS -- New Role's and Edit Role's, in every app,
@@ -3477,6 +3711,11 @@ def _checked_app_role(
     - a name not already used by this organisation's roles for the app (its
       own or the built-in ones), nor the owner's row. `keeping` is the role
       being edited, which may keep its own name.
+    - R2, a territory app (`territory_id` is where the role belongs): the name
+      is unique PER TERRITORY, never a built-in's, and never a SHARED
+      organisation role's when the role belongs below the organisation;
+      `shared` only at the organisation, and a role is not shared under a name
+      any territory already uses.
 
     Returns the cleaned name and the permission rows. Saves nothing.
     """
@@ -3526,6 +3765,37 @@ def _checked_app_role(
     others = roles_for_organization(organization.id).filter(app_id=app, name__iexact=name)
     if keeping is not None:
         others = others.exclude(pk=keeping.pk)
+    if app in TERRITORY_ROLE_APPS:
+        root = root_id_of(organization)
+        if shared and territory_id != root:
+            raise InvalidInputError(
+                field_errors=[
+                    FieldError(
+                        field="shared",
+                        code="invalid",
+                        detail="Only an organisation role can be shared with territories.",
+                    )
+                ]
+            )
+        clash = Q(organization_id__isnull=True) | Q(territory_id=territory_id)
+        if territory_id != root:
+            clash |= Q(territory_id=root, shared=True)
+        if shared and others.filter(territory_id__isnull=False).exclude(territory_id=root).exists():
+            raise RoleNameTakenError(
+                f"A territory already has a role named {name}, so it cannot be shared under "
+                "that name."
+            )
+        others = others.filter(clash)
+    elif shared:
+        raise InvalidInputError(
+            field_errors=[
+                FieldError(
+                    field="shared",
+                    code="invalid",
+                    detail="This app's roles are not shared with territories.",
+                )
+            ]
+        )
     taken = {n.lower() for n in _EXTRA_BUILT_IN_NAMES.get(app, set())}
     if name.lower() in taken or others.exists():
         raise RoleNameTakenError

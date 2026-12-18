@@ -21,7 +21,7 @@ import {
   type DmsRoleBuilder,
 } from "../../products/dms/app-settings/roles";
 import type * as rolesApi from "../../products/dms/app-settings/roles";
-import { fetchDmsUsers } from "../../products/dms/app-settings/api";
+import { fetchDmsUsers, fetchInviteTerritories } from "../../products/dms/app-settings/api";
 import type * as settingsApi from "../../products/dms/app-settings/api";
 import DmsSettingsRoutes from "../../products/dms/app-settings/routes";
 import { useUiStore } from "../../stores/uiStore";
@@ -46,6 +46,7 @@ vi.mock("../../products/dms/app-settings/roles", async (importOriginal) => ({
 vi.mock("../../products/dms/app-settings/api", async (importOriginal) => ({
   ...(await importOriginal<typeof settingsApi>()),
   fetchDmsUsers: vi.fn(),
+  fetchInviteTerritories: vi.fn(),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -59,7 +60,19 @@ vi.mock("../hooks/useNotifications", () => ({
 }));
 
 function role(overrides: Partial<DmsRole>): DmsRole {
-  return { code: "x", name: "", summary: "", built_in: true, users: 0, modified_by: null, ...overrides };
+  return {
+    code: "x",
+    name: "",
+    summary: "",
+    built_in: true,
+    users: 0,
+    modified_by: null,
+    territory_id: null,
+    territory_name: null,
+    shared: false,
+    editable: true,
+    ...overrides,
+  };
 }
 
 const FIELD_SALES = role({
@@ -128,6 +141,14 @@ beforeEach(() => {
   vi.mocked(fetchDmsRoles).mockResolvedValue(ROLES);
   vi.mocked(fetchDmsRoleBuilder).mockResolvedValue(BUILDER);
   vi.mocked(fetchDmsUsers).mockResolvedValue([]);
+  // DMS's territories: the root (kind "organisation") and one region (R2).
+  vi.mocked(fetchInviteTerritories).mockResolvedValue({
+    required: false,
+    territories: [
+      { id: "t-org", name: "Acme Motors", kind: "organisation", depth: 0 },
+      { id: "t-north", name: "North", kind: "region", depth: 1 },
+    ],
+  });
 });
 
 async function menuOf(name: string) {
@@ -220,6 +241,8 @@ describe("New Role and Edit Role", () => {
         name: "Field Sales 2",
         description: "",
         permissions: ["dms.enquiry.create", "dms.enquiry.view"],
+        // The owner's role goes to the organisation, unshared unless ticked (R2).
+        shared: false,
       }),
     );
     await waitFor(() => expect(router.state.location.pathname).toBe(PAGE));
@@ -269,5 +292,120 @@ describe("New Role and Edit Role", () => {
 
     expect(await screen.findByText("Enter a role name.")).toBeInTheDocument();
     expect(createDmsRole).not.toHaveBeenCalled();
+  });
+});
+
+describe("roles belong to a territory (R2)", () => {
+  const ORG_SHARED = role({
+    code: "dms.custom_shared",
+    name: "Desk",
+    built_in: false,
+    territory_id: "t-org",
+    territory_name: "Acme Motors",
+    shared: true,
+  });
+  const NORTH_ROLE = role({
+    code: "dms.custom_north",
+    name: "North Lead",
+    built_in: false,
+    territory_id: "t-north",
+    territory_name: "North",
+  });
+
+  it("shows the owner whose each role is, and which are shared", async () => {
+    vi.mocked(fetchDmsRoles).mockResolvedValue([...ROLES, ORG_SHARED, NORTH_ROLE]);
+    renderRoute({ path: PAGE, children: screens });
+
+    const table = await screen.findByRole("table");
+    expect(within(table).getByRole("columnheader", { name: "Territory" })).toBeInTheDocument();
+    const north = within(table).getByRole("row", { name: /North Lead/ });
+    expect(within(north).getByText("North")).toBeInTheDocument();
+    const desk = within(table).getByRole("row", { name: /Desk/ });
+    expect(within(desk).getByText("Shared")).toBeInTheDocument();
+    expect(within(desk).getByText("Acme Motors")).toBeInTheDocument();
+  });
+
+  it("gives a shared role seen from a territory no ⋮, and says it can be given, not changed", async () => {
+    vi.mocked(fetchDmsRoles).mockResolvedValue([...ROLES, { ...ORG_SHARED, editable: false }]);
+    renderRoute({ path: `${PAGE}/dms.custom_shared`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "Desk" }).catch(() =>
+      screen.findByLabelText("Desk"),
+    );
+    expect(screen.queryByRole("button", { name: "More actions for Desk" })).not.toBeInTheDocument();
+    expect(panel).toHaveTextContent("Shared by the organisation: you can give it, not change it");
+  });
+
+  it("lets the owner build a role for a territory -- never shared there", async () => {
+    vi.mocked(createDmsRole).mockResolvedValue(NORTH_ROLE);
+    renderRoute({ path: `${PAGE}/new`, children: screens });
+    await screen.findByRole("option", { name: "North (Region)" });
+
+    fireEvent.change(screen.getByLabelText(/Role name/), { target: { value: "North Lead" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "View Enquiries" }));
+    expect(screen.getByRole("checkbox", { name: /Shared with every territory/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Territory"), { target: { value: "t-north" } });
+    expect(
+      screen.queryByRole("checkbox", { name: /Shared with every territory/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(createDmsRole).toHaveBeenCalledWith("acme-motors", {
+        name: "North Lead",
+        description: "",
+        permissions: ["dms.enquiry.view"],
+        territory: "t-north",
+      }),
+    );
+  });
+
+  it("shares an organisation role with every territory when ticked", async () => {
+    vi.mocked(createDmsRole).mockResolvedValue(ORG_SHARED);
+    renderRoute({ path: `${PAGE}/new`, children: screens });
+    await screen.findByRole("option", { name: "North (Region)" });
+
+    fireEvent.change(screen.getByLabelText(/Role name/), { target: { value: "Desk" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "View Enquiries" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Shared with every territory/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(createDmsRole).toHaveBeenCalledWith("acme-motors", {
+        name: "Desk",
+        description: "",
+        permissions: ["dms.enquiry.view"],
+        shared: true,
+      }),
+    );
+  });
+
+  it("shows a role's territory read only on Edit, and sends no territory", async () => {
+    vi.mocked(fetchDmsRoles).mockResolvedValue([...ROLES, NORTH_ROLE]);
+    vi.mocked(fetchDmsRoleBuilder).mockResolvedValue({
+      ...BUILDER,
+      templates: [
+        ...BUILDER.templates,
+        { code: "dms.custom_north", name: "North Lead", permissions: ["dms.enquiry.view"] },
+      ],
+    });
+    vi.mocked(updateDmsRole).mockResolvedValue(NORTH_ROLE);
+    renderRoute({ path: `${PAGE}/dms.custom_north/edit`, children: screens });
+    await screen.findByDisplayValue("North Lead");
+
+    expect(screen.queryByRole("combobox", { name: "Territory" })).not.toBeInTheDocument();
+    expect(screen.getByText("North")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("checkbox", { name: /Shared with every territory/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(updateDmsRole).toHaveBeenCalledWith("acme-motors", "dms.custom_north", {
+        name: "North Lead",
+        description: "",
+        permissions: ["dms.enquiry.view"],
+      }),
+    );
   });
 });

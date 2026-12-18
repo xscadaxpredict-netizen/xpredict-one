@@ -68,7 +68,9 @@ class TestTheMigration:
         # production's Tech support has always held -- and the Dashboard, every
         # DMS role's since `permissions/0029` (2026-11-28). (dms.contact.view,
         # from `0031`, went with Sales -> Contacts in `0034`, 2026-12-01.)
-        assert len(_codes("dms.tech_support")) == 8
+        # Seven since `dms.ticket.export` went (`0050`, 2026-12-17); the role
+        # itself is a test-only row now (`conftest.legacy_dms_roles`).
+        assert len(_codes("dms.tech_support")) == 7
         # The organisation-level role keeps the library. Withdrawing by
         # permission alone, without the role, would have taken it from here too.
         assert _codes("dms.group_operations") == group_ops_before
@@ -93,19 +95,11 @@ class TestTheCatalogueAgrees:
     the library would have been copied straight into the next migration.
     """
 
-    def test_tech_support_is_tickets_and_customer_lookup(self):
-        _name, _app, _level, _summary, granted = catalogue.ROLES["dms.tech_support"]
-
-        assert set(granted) == {
-            "dms.ticket.view",
-            "dms.ticket.create",
-            "dms.ticket.update",
-            "dms.ticket.assign",
-            "dms.ticket.close",
-            "dms.ticket.export",
-            "dms.customer.view",
-            "dms.dashboard.view",
-        }
+    def test_the_tech_support_role_is_gone_from_the_catalogue(self):
+        """It went with the car-dealer template (`permissions/0050`, 2026-12-17):
+        DMS ships DMS Owner and DMS Admin, which hold the library like
+        everything else."""
+        assert "dms.tech_support" not in catalogue.ROLES
 
     def test_no_dealer_role_in_the_catalogue_lists_the_library(self):
         for code, (_name, _app, level, _summary, granted) in catalogue.ROLES.items():

@@ -241,7 +241,7 @@ class TestPlacingMovesThePerson:
                 app=AppCode.DMS,
             )
 
-    def test_removing_takes_every_app_away_and_their_ticks(self, acme):
+    def test_removing_takes_every_app_and_their_ticks(self, acme):
         result, north, _south = acme
         delhi = box(result, "Delhi", north, TerritoryKind.DEALER, apps=("dms", "crm"))
         person = member(result, email="a@acme.test", places=[north])
@@ -262,7 +262,8 @@ class TestPlacingMovesThePerson:
             app=AppCode.DMS,
         )
 
-        assert where(person) == {"dms": [], "crm": []}
+        # R2 (the owner, 2026-12-18): the apps themselves go, not only their place.
+        assert where(person) == {}
         assert not MembershipAppViewTerritory.objects.filter(
             app_access__membership=person
         ).exists()

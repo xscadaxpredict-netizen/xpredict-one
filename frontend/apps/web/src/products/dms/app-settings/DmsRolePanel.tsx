@@ -9,7 +9,8 @@
  *
  * THE ⋮ IS A CUSTOM ROLE'S ONLY: Edit Role (its page, filled in,
  * `dms.role.update`) and Delete Role (`dms.role.delete`; the server refuses
- * while anybody holds it, and says so). Built-in roles cannot be changed.
+ * while anybody holds it, and says so). Built-in roles cannot be changed --
+ * nor the organisation's shared roles from a territory (R2, `editable`).
  */
 
 import { asProblem } from "@xpredict/api-client";
@@ -40,7 +41,7 @@ export function DmsRoleActions({ role }: { role: DmsRole }) {
   const [confirming, setConfirming] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
 
-  if (role.built_in) return null;
+  if (role.built_in || !role.editable) return null;
 
   return (
     <>
@@ -92,6 +93,22 @@ export function DmsRoleActions({ role }: { role: DmsRole }) {
   );
 }
 
+/**
+ * Whose role it is (R2): a built-in says nothing; otherwise its territory and
+ * whether the organisation shares it -- and, seen from a territory, that a
+ * shared role can be given but not changed.
+ */
+function RoleOwnership({ role }: { role: DmsRole }) {
+  if (role.built_in || !role.territory_name) return null;
+  let words = `Belongs to ${role.territory_name}`;
+  if (role.shared) {
+    words += role.editable
+      ? " · Shared with every territory"
+      : " · Shared by the organisation: you can give it, not change it";
+  }
+  return <p className={panel.description}>{words}</p>;
+}
+
 type Tab = "permissions" | "users";
 
 export function DmsRolePanel({ role, onClose }: { role: DmsRole; onClose: () => void }) {
@@ -109,6 +126,7 @@ export function DmsRolePanel({ role, onClose }: { role: DmsRole; onClose: () => 
           <div className={panel.heading}>
             <h2 className={panel.name}>{role.name}</h2>
             {role.summary && <p className={panel.description}>{role.summary}</p>}
+            <RoleOwnership role={role} />
           </div>
           <DmsRoleActions role={role} />
         </>

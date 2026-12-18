@@ -32,18 +32,6 @@ from core.permissions.selectors import role_catalogue
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
-BUILT_IN = [
-    "Manager",
-    "System administrator",
-    "Sales representative",
-    "Service advisor",
-    "Technician",
-    "Tech support",
-    "Fleet viewer",
-    "Group operations",
-]
-
-
 @pytest.fixture
 def client() -> APIClient:
     return APIClient()
@@ -106,15 +94,21 @@ def create(client, result, body=None):
 
 
 class TestTheList:
-    def test_owner_then_the_built_ins_then_the_organisations_own(self, client):
+    def test_the_built_ins_then_the_organisations_own(self, client):
+        """DMS Owner is a real built-in role (2026-12-17), not the "Owner by
+        rule" row it replaces. (The test database also keeps the eight old
+        roles as test-only rows -- `conftest.legacy_dms_roles`.)"""
         result = found()
         create(client, result)
 
         rows = as_owner(client, result).get(url(result, "roles/")).json()
+        names = [r["name"] for r in rows]
 
-        assert [r["name"] for r in rows] == ["Owner", *BUILT_IN, "Field Sales"]
-        assert [r["built_in"] for r in rows] == [True] * 9 + [False]
-        assert rows[0]["users"] == 1
+        assert "Owner" not in names
+        assert {"DMS Owner", "DMS Admin"} <= set(names[:-1])
+        assert names[-1] == "Field Sales"
+        assert [r["built_in"] for r in rows] == [True] * (len(rows) - 1) + [False]
+        assert next(r for r in rows if r["name"] == "DMS Owner")["users"] == 1
         assert rows[-1]["modified_by"]
 
     def test_users_counts_this_organisations_people_only(self, client):
@@ -169,7 +163,10 @@ class TestTheBuilder:
 
         templates = as_owner(client, result).get(url(result, "role-builder/")).json()["templates"]
 
-        assert [t["name"] for t in templates] == [*BUILT_IN, "Field Sales"]
+        names = [t["name"] for t in templates]
+        assert "DMS Admin" in names
+        assert names[-1] == "Field Sales"
+        assert "Theirs" not in names
         manager = next(t for t in templates if t["name"] == "Manager")
         # Only what is on DMS's tree: Manager's car-dealer codes are not offered,
         # nor the System administrator's Admin panel ones.
@@ -321,7 +318,8 @@ class TestGivingIt:
         create(client, result)
         create(client, other, {**NEW, "name": "Theirs"})
 
-        names = [r.name for r in invitable_roles(result.organization, AppCode.DMS)]
+        owner = Membership.objects.get(organization=result.organization, is_owner=True)
+        names = [r.name for r in invitable_roles(result.organization, AppCode.DMS, owner)]
 
         assert "Field Sales" in names
         assert "Theirs" not in names
@@ -338,6 +336,8 @@ class TestGivingIt:
                 "email": "ravi@acme.test",
                 "role": code,
                 "position": a_dms_position(result.organization),
+                # R2: the organisation's unshared role -- for somebody working there.
+                "territory": str(Territory.objects.root_for(result.organization).pk),
             },
             format="json",
         )

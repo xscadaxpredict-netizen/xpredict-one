@@ -22,6 +22,13 @@ export interface DmsRole {
   users: number;
   /** Who last changed it -- null for a built-in role. */
   modified_by: string | null;
+  /** R2: the territory it belongs to (null: built-in) and that territory's name. */
+  territory_id: string | null;
+  territory_name: string | null;
+  /** The organisation shares it with every territory: they may give it, not change it. */
+  shared: boolean;
+  /** Whether YOU may edit and delete it: the owner any; others their own territory's. */
+  editable: boolean;
 }
 
 /** A role "Copy permissions from" offers, and every role's held codes. */
@@ -42,6 +49,13 @@ export interface DmsRoleInput {
   name: string;
   description: string;
   permissions: string[];
+  /** Shared with every territory -- only an organisation role. Left out on Edit: unchanged. */
+  shared?: boolean;
+  /**
+   * New Role only, the owner's to choose: the territory it belongs to, null for
+   * the organisation. Anybody else's role goes to their own territory.
+   */
+  territory?: string | null;
 }
 
 const BASE = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/settings`;

@@ -160,12 +160,16 @@ function realOwner() {
   };
 }
 
+/** Built-in roles (no territory, R2): they fit anywhere, so every picker offers them. */
+const BUILT_IN = { territory_id: null, shared: false };
+
 const ROLES = [
-  { code: "dms.group_operations", name: "Group operations", summary: "Runs every dealership." },
+  { code: "dms.group_operations", name: "Group operations", summary: "Runs every dealership.", ...BUILT_IN },
   {
     code: "dms.fleet_viewer",
     name: "Fleet viewer",
     summary: "Reads every dealership. Changes nothing.",
+    ...BUILT_IN,
   },
 ];
 
@@ -401,6 +405,39 @@ describe("Add User", () => {
     ).toBeInTheDocument();
   });
 
+  it("narrows the roles to the territory chosen, and clears one that no longer fits (R2)", async () => {
+    mockFetchInviteRoles.mockResolvedValue([
+      ...ROLES,
+      { code: "dms.c_shared", name: "Field Sales", summary: "Shared.", territory_id: "t-org", shared: true },
+      { code: "dms.c_org", name: "Head Office Desk", summary: "Org.", territory_id: "t-org", shared: false },
+      { code: "dms.c_south", name: "South Lead", summary: "South.", territory_id: "t-south", shared: false },
+    ]);
+    const dialog = await openDialog();
+    const picker = within(dialog).getByLabelText("Role in DMS");
+    await within(dialog).findByRole("option", { name: "Field Sales" });
+    await within(dialog).findByRole("option", { name: "South Region (Region)" });
+    const offered = () =>
+      within(picker)
+        .getAllByRole("option")
+        .map((option) => option.textContent);
+
+    // No territory yet: a built-in or a shared role only.
+    expect(offered()).toEqual(["Select a role…", "Group operations", "Fleet viewer", "Field Sales"]);
+
+    fireEvent.change(within(dialog).getByLabelText("Territory"), { target: { value: "t-south" } });
+    expect(offered()).toContain("South Lead");
+    expect(offered()).not.toContain("Head Office Desk");
+    fill(dialog, "dms.c_south");
+
+    fireEvent.change(within(dialog).getByLabelText("Territory"), { target: { value: "t-org" } });
+    expect(offered()).toContain("Head Office Desk");
+    expect(offered()).not.toContain("South Lead");
+    // The South role is CLEARED, not just hidden: saving now asks for a role.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
+    expect(await within(dialog).findByText("Choose a role.")).toBeInTheDocument();
+    expect(mockInviteDmsUser).not.toHaveBeenCalled();
+  });
+
   it("sends the person and the role, never the app, then shows the link", async () => {
     mockInviteDmsUser.mockResolvedValue({
       id: "inv-priya",
@@ -513,8 +550,8 @@ describe("Add User", () => {
 /* ---- A row's ⋮ and the person's panel (2026-11-24) ---------------------------- */
 
 const DEALER_ROLES = [
-  { code: "dms.manager", name: "Manager", summary: "Runs one dealership." },
-  { code: "dms.technician", name: "Technician", summary: "Does the service work." },
+  { code: "dms.manager", name: "Manager", summary: "Runs one dealership.", ...BUILT_IN },
+  { code: "dms.technician", name: "Technician", summary: "Does the service work.", ...BUILT_IN },
 ];
 
 /** The ⋮ menu's items for one person, as Radix draws them once it opens. */
@@ -658,7 +695,7 @@ describe("Edit", () => {
     // first option and showed a role they do not hold (found in the browser).
     mockFetchPersonRoles.mockResolvedValue([
       ...DEALER_ROLES,
-      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
     ]);
     const dialog = await openEdit();
 
@@ -671,7 +708,7 @@ describe("Edit", () => {
 
   it("sends their details and the new role", async () => {
     mockFetchPersonRoles.mockResolvedValue([
-      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
       ...DEALER_ROLES,
     ]);
     mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
@@ -717,7 +754,7 @@ describe("Edit", () => {
 
   it("sends what they can see: only under their own territory, their place locked", async () => {
     mockFetchPersonRoles.mockResolvedValue([
-      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
     ]);
     mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
     const dialog = await openEdit();
@@ -750,7 +787,7 @@ describe("Edit", () => {
 
   it("lets go of a tick from before the rule when saving (beside their territory)", async () => {
     mockFetchPersonRoles.mockResolvedValue([
-      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
     ]);
     mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
     mockFetchDmsUsers.mockResolvedValue(
@@ -802,7 +839,7 @@ describe("Edit", () => {
 
   it("changes their position (the owner, 2026-11-27: in Edit)", async () => {
     mockFetchPersonRoles.mockResolvedValue([
-      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
     ]);
     mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
     const dialog = await openEdit();
@@ -824,7 +861,7 @@ describe("Edit", () => {
   it("saves their current role when only their name changes", async () => {
     mockFetchPersonRoles.mockResolvedValue([
       ...DEALER_ROLES,
-      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells." },
+      { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
     ]);
     mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
     const dialog = await openEdit();

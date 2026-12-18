@@ -5,6 +5,7 @@ selector -> serialise; nothing else (CLAUDE.md, "Where code goes").
 
 from __future__ import annotations
 
+import uuid
 from typing import ClassVar
 
 from rest_framework import status
@@ -13,7 +14,8 @@ from rest_framework.response import Response
 
 from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.api.serializers import (
-    NewPanelRoleSerializer,
+    EditTerritoryRoleSerializer,
+    NewTerritoryRoleSerializer,
     PanelRoleSerializer,
     PositionChoiceSerializer,
     RoleBuilderSerializer,
@@ -170,15 +172,33 @@ class DmsInviteTerritoriesView(OrgScopedAPIView):
 class DmsInviteRolesView(OrgScopedAPIView):
     """
     `GET .../dms/settings/invite-roles/` -- the roles Add User may give:
-    DMS's organisation-level roles, built-in or this organisation's own
-    (`invitable_roles()`). Whoever may invite may read them.
+    DMS's roles the inviter may see (`invitable_roles()`, R2). With
+    `?territory=<id>` only those somebody working there may hold;
+    `?territory=none`, somebody placed nowhere. Whoever may invite may read
+    them.
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.user.create"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        roles = invitable_roles(self.organization, AppCode.DMS)
+        asked = request.query_params.get("territory")
+        if asked is None:
+            roles = invitable_roles(self.organization, AppCode.DMS, self.membership)
+        else:
+            roles = invitable_roles(
+                self.organization, AppCode.DMS, self.membership, _territory_param(asked)
+            )
         return Response(InvitableRoleSerializer(roles, many=True).data)
+
+
+def _territory_param(asked: str) -> uuid.UUID | None:
+    """`?territory=`: `none` is placed nowhere; anything not an id finds nothing (404)."""
+    if asked == "none":
+        return None
+    try:
+        return uuid.UUID(asked)
+    except ValueError:
+        raise not_found("Territory") from None
 
 
 def _row(organization, person_id) -> dict:
@@ -272,7 +292,7 @@ class DmsUserRolesView(OrgScopedAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.user.view", "dms.user.update"]
 
     def get(self, request: Request, org_slug: str, user_id: str) -> Response:
-        roles = roles_for_app_person(self.organization, AppCode.DMS, user_id)
+        roles = roles_for_app_person(self.organization, AppCode.DMS, user_id, self.membership)
         return Response(InvitableRoleSerializer(roles, many=True).data)
 
 
@@ -304,12 +324,16 @@ class DmsPositionChoicesView(OrgScopedAPIView):
 # ---------------------------------------------------------------------------
 
 
-def _role_row(organization, code: str):
-    return next(row for row in app_roles(organization, AppCode.DMS) if row.code == code)
+def _role_row(organization, code: str, viewer):
+    return next(row for row in app_roles(organization, AppCode.DMS, viewer) if row.code == code)
 
 
 class DmsRolesView(OrgScopedAPIView):
-    """The Roles list; POST is New Role: `{"name", "description", "permissions"}`."""
+    """
+    The Roles list -- the roles the viewer may see (R2); POST is New Role:
+    `{"name", "description", "permissions", "territory"?, "shared"?}` (the
+    territory is the owner's to choose; anybody else's role goes to their own).
+    """
 
     required_permissions: ClassVar[list[str]] = ["dms.role.view"]
     # A VIEW THAT READS AND WRITES NAMES EVERY WRITE (C81).
@@ -317,11 +341,13 @@ class DmsRolesView(OrgScopedAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         return Response(
-            PanelRoleSerializer(app_roles(self.organization, AppCode.DMS), many=True).data
+            PanelRoleSerializer(
+                app_roles(self.organization, AppCode.DMS, self.membership), many=True
+            ).data
         )
 
     def post(self, request: Request, org_slug: str) -> Response:
-        payload = NewPanelRoleSerializer(data=request.data)
+        payload = NewTerritoryRoleSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         role = create_app_role(
             actor=self.membership,
@@ -330,7 +356,7 @@ class DmsRolesView(OrgScopedAPIView):
             **payload.validated_data,
         )
         return Response(
-            PanelRoleSerializer(_role_row(self.organization, role.code)).data,
+            PanelRoleSerializer(_role_row(self.organization, role.code, self.membership)).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -349,7 +375,7 @@ class DmsRoleDetailView(OrgScopedAPIView):
     }
 
     def put(self, request: Request, org_slug: str, role_code: str) -> Response:
-        payload = NewPanelRoleSerializer(data=request.data)
+        payload = EditTerritoryRoleSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         role = update_app_role(
             actor=self.membership,
@@ -358,10 +384,17 @@ class DmsRoleDetailView(OrgScopedAPIView):
             code=role_code,
             **payload.validated_data,
         )
-        return Response(PanelRoleSerializer(_role_row(self.organization, role.code)).data)
+        return Response(
+            PanelRoleSerializer(_role_row(self.organization, role.code, self.membership)).data
+        )
 
     def delete(self, request: Request, org_slug: str, role_code: str) -> Response:
-        delete_app_role(organization=self.organization, app=AppCode.DMS, code=role_code)
+        delete_app_role(
+            organization=self.organization,
+            app=AppCode.DMS,
+            code=role_code,
+            actor=self.membership,
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -376,4 +409,8 @@ class DmsRoleBuilderView(OrgScopedAPIView):
     required_any_permission: ClassVar[list[str]] = ["dms.role.create", "dms.role.update"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(RoleBuilderSerializer(role_builder(self.organization, AppCode.DMS)).data)
+        return Response(
+            RoleBuilderSerializer(
+                role_builder(self.organization, AppCode.DMS, viewer=self.membership)
+            ).data
+        )

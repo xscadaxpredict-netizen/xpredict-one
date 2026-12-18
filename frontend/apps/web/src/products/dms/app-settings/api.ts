@@ -59,6 +59,10 @@ export interface InvitableRole {
   name: string;
   /** One line on what the role does, shown under the picker. */
   summary: string;
+  /** R2: whose role it is (null: built-in) -- a form narrows to what fits. */
+  territory_id: string | null;
+  /** The organisation shares it with every territory. */
+  shared: boolean;
 }
 
 export async function fetchInviteRoles(orgSlug: string): Promise<InvitableRole[]> {

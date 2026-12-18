@@ -167,6 +167,11 @@ class TestEditing:
             "grantable": True,
             # Nothing organisation-only in it (2026-12-16, TB2).
             "organisation_only": False,
+            # R2: Admin panel roles belong to no territory and are not shared.
+            "territory_id": None,
+            "territory_name": None,
+            "shared": False,
+            "editable": True,
         }
         assert held(code) == {"admin.user.view", "admin.user.update"}
 

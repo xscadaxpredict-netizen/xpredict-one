@@ -62,7 +62,8 @@ class TestPermissions:
         # 160: the position chart moves to the Admin panel (`0048`, 2026-12-17):
         # four `admin.position.*` in, four `dms.position.*` and two
         # `dms.sharing.*` out.
-        assert Permission.objects.count() == 160
+        # 142: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
+        assert Permission.objects.count() == 142
 
     def test_split_by_app_as_decided(self):
         """
@@ -100,7 +101,8 @@ class TestPermissions:
         # (T2b, `permissions/0045`, 2026-12-14).
         # 126: the position chart's four went to the Admin panel and Sharing's
         # two were retired (`permissions/0048`, 2026-12-17).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 126
+        # 108: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 108
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
@@ -128,13 +130,10 @@ class TestPermissions:
             Permission.objects.filter(code__endswith=".export").values_list("code", flat=True)
         )
 
-        assert exports == {
-            "dms.enquiry.export",
-            "dms.quotation.export",
-            "dms.order.export",
-            "dms.jobcard.export",
-            "dms.ticket.export",
-        }
+        # ALL FIVE WENT with the car-dealer template (`permissions/0050`,
+        # 2026-12-17): no screen offered a download. A download added later
+        # comes back as its own action again.
+        assert exports == set()
 
     def test_scope_is_not_in_any_name(self):
         """
@@ -158,10 +157,24 @@ class TestPermissions:
 
 
 class TestRoles:
-    def test_there_are_ten(self):
-        """Nine app roles, plus Administration's "Organisation admin" (Q60, `0010`)."""
-        assert Role.objects.count() == 10
-        assert Role.objects.filter(app_id=AppCode.ADMIN).count() == 1
+    def test_four_built_ins_ship(self):
+        """
+        DMS Owner and DMS Admin (2026-12-17; the eight old DMS roles went),
+        CRM user, and the Admin panel's Organisation admin (Q60, `0010`). The
+        test database also keeps the eight old DMS roles as TEST-ONLY rows
+        (`conftest.legacy_dms_roles`), so they are left out of the count.
+        """
+        from tests.legacy_dms_roles import LEGACY_DMS_ROLES
+
+        shipped = Role.objects.filter(organization_id__isnull=True).exclude(
+            code__in=LEGACY_DMS_ROLES
+        )
+        assert sorted(shipped.values_list("code", flat=True)) == [
+            "admin.org_admin",
+            "crm.member",
+            "dms.admin",
+            "dms.owner",
+        ]
 
     def test_the_six_dealer_roles_are_the_real_jobs(self):
         """C35/C36: the roles are the jobs people actually hold at a dealership."""
@@ -314,7 +327,8 @@ class TestModulesAreDerived:
             Role.objects.get(code="dms.system_admin").permissions.values_list("module", flat=True)
         )
 
-        assert modules == {"users", "home", "sales", "service", "tech-support"}
+        # Its job-card read is Service Reports' now (`legacy_dms_roles.RETARGETED`).
+        assert modules == {"users", "home", "sales", "services", "tech-support"}
 
     def test_every_module_is_reachable_by_somebody(self):
         """
@@ -428,6 +442,25 @@ class TestTheSeedCanBeRunAgain:
             "admin.dealer.create",
             "admin.dealer.update",
             "admin.dealer.set_status",
+            # And the car-dealer ones `0002` seeded and `0050` removed (2026-12-17).
+            "dms.appointment.view",
+            "dms.appointment.create",
+            "dms.appointment.update",
+            "dms.appointment.cancel",
+            "dms.jobcard.view",
+            "dms.jobcard.create",
+            "dms.jobcard.update",
+            "dms.jobcard.close",
+            "dms.jobcard.export",
+            "dms.vehicle.view",
+            "dms.vehicle.create",
+            "dms.vehicle.update",
+            "dms.enquiry.export",
+            "dms.quotation.export",
+            "dms.order.export",
+            "dms.ticket.export",
+            "dms.store_order.create",
+            "dms.store_order.manage",
         }
         assert before <= after
         assert Role.objects.count() == roles

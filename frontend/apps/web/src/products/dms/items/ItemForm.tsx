@@ -5,8 +5,10 @@
  *   the item              name, code (optional), goods/service, unit, HSN/SAC, image
  *   ☑ Sales information   selling price, tax, sales description
  *   ☐ Purchase information cost price, purchase description
- *   ☐ Track inventory      opening stock (fixed once saved), reorder point --
- *                          goods only, no accounts; once on it stays on
+ *
+ * NO STOCK HERE (the owner, 2026-12-18): "Track inventory" left DMS -- stock is
+ * the Inventory app's (Q149). An item already tracked keeps its figures and
+ * stays goods; the form neither shows nor sends them.
  *
  * ONE FORM, TWO FRAMES (the owner, 2026-12-02): `variant="page"` is DMS ->
  * Items' own page (`ItemFormScreen`); `variant="dialog"` is the same form in
@@ -39,8 +41,6 @@ type Errors = Partial<
     | "unit"
     | "base_price"
     | "cost_price"
-    | "opening_stock"
-    | "reorder_point"
     | "sections"
     | "form",
     string
@@ -61,9 +61,6 @@ const EMPTY: ItemInput = {
   is_purchasable: false,
   cost_price: "",
   purchase_description: "",
-  track_inventory: false,
-  opening_stock: "",
-  reorder_point: "",
 };
 
 function inputOf(item: Item): ItemInput {
@@ -84,17 +81,7 @@ function inputOf(item: Item): ItemInput {
         ? ""
         : String(Number(item.cost_price)),
     purchase_description: item.purchase_description ?? "",
-    track_inventory: item.track_inventory,
-    opening_stock:
-      item.opening_stock === null ? "" : String(Number(item.opening_stock)),
-    reorder_point:
-      item.reorder_point === null ? "" : String(Number(item.reorder_point)),
   };
-}
-
-/** Empty, or a number of 0 or more. */
-function isQuantity(value: string): boolean {
-  return value.trim() === "" || isPrice(value);
 }
 
 /** A number of 0 or more (not empty). */
@@ -134,7 +121,7 @@ export function ItemForm({
   const update = useUpdateItem();
   const saving = create.isPending || update.isPending;
   const taxCode = taxCodeName(values.item_type);
-  // Tracking stays on once saved, and its opening stock is fixed (the owner).
+  // An item whose stock was tracked before stock left DMS stays goods.
   const trackedAlready = Boolean(existing?.track_inventory);
   const isService = values.item_type === "SERVICE";
 
@@ -160,16 +147,6 @@ export function ItemForm({
       found.base_price = "Give the selling price, 0 or more.";
     if (values.is_purchasable && !isPrice(values.cost_price))
       found.cost_price = "Give the cost price, 0 or more.";
-    if (
-      values.track_inventory &&
-      !trackedAlready &&
-      !isQuantity(values.opening_stock)
-    ) {
-      found.opening_stock = "Give the opening stock, 0 or more.";
-    }
-    if (values.track_inventory && !isQuantity(values.reorder_point)) {
-      found.reorder_point = "Give the reorder point, 0 or more.";
-    }
     if (Object.keys(found).length > 0) {
       setErrors(found);
       return;
@@ -179,14 +156,6 @@ export function ItemForm({
       ...values,
       base_price: values.base_price.trim() || undefined,
       cost_price: values.cost_price.trim() || undefined,
-      // Stock figures only for a tracked item; a fixed opening stock is never resent.
-      opening_stock:
-        values.track_inventory && !trackedAlready
-          ? values.opening_stock.trim() || undefined
-          : undefined,
-      reorder_point: values.track_inventory
-        ? values.reorder_point.trim()
-        : undefined,
       remove_image: removeImage && !values.image ? true : undefined,
     };
     const onError = (err: unknown) => {
@@ -299,11 +268,12 @@ export function ItemForm({
                     name="item-type"
                     checked={values.item_type === type}
                     disabled={type === "SERVICE" && trackedAlready}
-                    onChange={() => {
-                      set("item_type", type);
-                      // A service is never stocked.
-                      if (type === "SERVICE") set("track_inventory", false);
-                    }}
+                    title={
+                      type === "SERVICE" && trackedAlready
+                        ? "Its stock is tracked, so it stays goods."
+                        : undefined
+                    }
+                    onChange={() => set("item_type", type)}
                   />
                   {type === "GOODS" ? "Goods" : "Service"}
                 </label>
@@ -513,80 +483,6 @@ export function ItemForm({
                   set("purchase_description", event.target.value)
                 }
               />
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* ---- Inventory (no accounts) ---- */}
-      <section className={page.card} aria-labelledby="item-card-inventory">
-        <label className={styles.sectionToggle} id="item-card-inventory">
-          <input
-            type="checkbox"
-            checked={values.track_inventory}
-            disabled={isService || trackedAlready}
-            onChange={(event) => set("track_inventory", event.target.checked)}
-          />
-          Track inventory for this item
-        </label>
-        <p className={page.hint}>
-          {isService
-            ? "Services are not stocked."
-            : trackedAlready
-              ? "Stock is tracked for this item; tracking stays on."
-              : "Goods only. Once switched on, tracking stays on."}
-        </p>
-        {values.track_inventory && (
-          <div className={page.pair}>
-            <div className={page.field}>
-              <label className={page.label} htmlFor="item-opening-stock">
-                Opening stock ({values.unit})
-              </label>
-              <input
-                id="item-opening-stock"
-                className={page.input}
-                inputMode="decimal"
-                readOnly={trackedAlready}
-                value={values.opening_stock}
-                placeholder="0"
-                aria-invalid={errors.opening_stock ? true : undefined}
-                aria-describedby={
-                  errors.opening_stock
-                    ? "item-opening_stock-error"
-                    : "item-opening-hint"
-                }
-                onChange={(event) => set("opening_stock", event.target.value)}
-              />
-              {fieldError("opening_stock") ?? (
-                <p id="item-opening-hint" className={page.hint}>
-                  {trackedAlready
-                    ? "Fixed once the item is saved."
-                    : "What you hold today. It cannot be changed after saving."}
-                </p>
-              )}
-            </div>
-            <div className={page.field}>
-              <label className={page.label} htmlFor="item-reorder-point">
-                Reorder point ({values.unit})
-              </label>
-              <input
-                id="item-reorder-point"
-                className={page.input}
-                inputMode="decimal"
-                value={values.reorder_point}
-                aria-invalid={errors.reorder_point ? true : undefined}
-                aria-describedby={
-                  errors.reorder_point
-                    ? "item-reorder_point-error"
-                    : "item-reorder-hint"
-                }
-                onChange={(event) => set("reorder_point", event.target.value)}
-              />
-              {fieldError("reorder_point") ?? (
-                <p id="item-reorder-hint" className={page.hint}>
-                  Optional. The item is marked low on stock at or below it.
-                </p>
-              )}
             </div>
           </div>
         )}

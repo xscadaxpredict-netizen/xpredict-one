@@ -16,6 +16,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.organizations.api.base import OrgScopedAPIView
+from core.organizations.selectors import roles_seen_q
 from core.permissions.api.serializers import RoleSerializer
 from core.permissions.selectors import role_catalogue
 
@@ -65,4 +66,8 @@ class RolesView(OrgScopedAPIView):
     required_permissions: ClassVar[list[str]] = []
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(RoleSerializer(role_catalogue(self.organization.id), many=True).data)
+        # R2: only the roles the asker may see -- never another territory's.
+        seen = roles_seen_q(self.membership, self.organization)
+        return Response(
+            RoleSerializer(role_catalogue(self.organization.id, seen), many=True).data
+        )

@@ -33,3 +33,8 @@ class RoleSerializer(serializers.Serializer):
     level = serializers.CharField(read_only=True)
     summary = serializers.CharField(read_only=True)
     administers = serializers.BooleanField(read_only=True)
+    # R2 (DMS's custom roles): whose role it is (null: built-in or an app whose
+    # roles have no territory) and whether the organisation shares it -- the
+    # Admin panel's pickers narrow to what fits where the person works.
+    territory_id = serializers.UUIDField(read_only=True, allow_null=True)
+    shared = serializers.BooleanField(read_only=True)

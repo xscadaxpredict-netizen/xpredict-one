@@ -261,7 +261,10 @@ class TestEditing:
 class TestPermissions:
 
     def test_no_built_in_role_holds_them(self, world):
-        for role in Role.objects.filter(app_id=AppCode.DMS, organization_id__isnull=True):
+        for role in Role.objects.filter(
+            app_id=AppCode.DMS, organization_id__isnull=True
+        ).exclude(code__in=["dms.owner", "dms.admin"]):
+            # DMS Owner / DMS Admin hold every DMS permission (2026-12-17).
             held = set(role.permissions.values_list("code", flat=True))
             assert not held & set(SM_PERMISSIONS), role.code
 

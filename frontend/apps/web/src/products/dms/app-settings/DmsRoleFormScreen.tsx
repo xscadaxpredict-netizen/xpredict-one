@@ -10,9 +10,18 @@
  *
  * The server checks every rule again, and that nobody builds a role with more
  * than they hold. Save and Cancel go back to the list (New) or the role (Edit).
+ *
+ * R2 (2026-12-18): A ROLE BELONGS TO A TERRITORY.
+ *   Territory  the OWNER's New Role only: where it belongs, the organisation by
+ *              default (any territory running DMS). Anybody else's goes to their
+ *              own territory, so they are not asked. Fixed once made: Edit shows
+ *              it, read-only.
+ *   Shared     only on an organisation role: every territory may then give it
+ *              (not change it). Switching it off stops new giving; whoever holds
+ *              it keeps it.
  */
 
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, KIND_LABEL, type TerritoryKind } from "@xpredict/api-client";
 import {
   ErrorState,
   RolePermissionGrid,
@@ -26,19 +35,24 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { useSettingsAccess } from "./settingsAccess";
 import { useShellContext } from "../../../shell/context";
-import type { DmsRoleBuilder } from "./roles";
+import styles from "./DmsRoleFormScreen.module.css";
+import type { DmsRoleBuilder, DmsRoleInput } from "./roles";
 import {
   useCreateDmsRole,
   useDmsRoleBuilder,
   useDmsRoles,
   useUpdateDmsRole,
 } from "./useDmsRoles";
+import { useDmsInviteTerritories } from "./useDmsUsers";
 
 interface EditedRole {
   code: string;
   name: string;
   summary: string;
   permissions: string[];
+  territoryId: string | null;
+  territoryName: string | null;
+  shared: boolean;
 }
 
 export function DmsRoleFormScreen({ mode }: { mode: "new" | "edit" }) {
@@ -85,6 +99,9 @@ export function DmsRoleFormScreen({ mode }: { mode: "new" | "edit" }) {
             name: role.name,
             summary: role.summary,
             permissions: template.permissions,
+            territoryId: role.territory_id,
+            territoryName: role.territory_name,
+            shared: role.shared,
           }}
         />
       );
@@ -117,6 +134,19 @@ interface RoleFormProps {
 
 function RoleForm({ builder, backPath, editing }: RoleFormProps) {
   const access = useSettingsAccess();
+  const { membership } = useShellContext();
+  const isOwner = membership.role === "owner";
+  // DMS's territories (the root is the one of kind "organisation"): the owner's
+  // Territory choices, and how anybody tells whether a role is the organisation's.
+  const places = useDmsInviteTerritories();
+  const rootId = places.data?.territories.find((t) => t.kind === "organisation")?.id ?? null;
+  const [territory, setTerritory] = useState("");
+  const [shared, setShared] = useState(editing?.shared ?? false);
+  const atOrganisation = editing
+    ? editing.territoryId !== null && editing.territoryId === rootId
+    : isOwner
+      ? territory === "" || territory === rootId
+      : rootId !== null && membership.territory?.id === rootId;
   const navigate = useNavigate();
   const create = useCreateDmsRole();
   const update = useUpdateDmsRole();
@@ -143,7 +173,14 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
       setProblem("Tick at least one permission.");
       return;
     }
-    const body = { name: name.trim(), description: description.trim(), permissions: [...held] };
+    const body: DmsRoleInput = {
+      name: name.trim(),
+      description: description.trim(),
+      permissions: [...held],
+    };
+    // Shared only on an organisation role; left out otherwise (Edit: unchanged).
+    if (atOrganisation) body.shared = shared;
+    if (!editing && isOwner && territory && territory !== rootId) body.territory = territory;
     const done = { onSuccess: () => void navigate(backPath) };
     const failed = (failure: unknown) => {
       const found = asProblem(failure);
@@ -221,6 +258,62 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
                     </option>
                   ))}
                 </select>
+              </div>
+            )}
+            {isOwner && !editing && (
+              <div className={page.field}>
+                <label className={page.label} htmlFor="dms-role-territory">
+                  Territory
+                </label>
+                <select
+                  id="dms-role-territory"
+                  className={page.select}
+                  value={territory}
+                  disabled={places.isPending || places.isError}
+                  onChange={(event) => {
+                    setTerritory(event.target.value);
+                    if (event.target.value && event.target.value !== rootId) setShared(false);
+                  }}
+                >
+                  <option value="">
+                    {places.isPending ? "Loading territories…" : "The organisation"}
+                  </option>
+                  {places.data?.territories
+                    .filter((place) => place.kind !== "organisation")
+                    .map((place) => (
+                      <option key={place.id} value={place.id}>
+                        {`${place.name} (${KIND_LABEL[place.kind as TerritoryKind]})`}
+                      </option>
+                    ))}
+                </select>
+                <p className={page.hint}>
+                  Only people working there can hold it; its own admins see and manage it.
+                </p>
+              </div>
+            )}
+            {editing?.territoryName && (
+              <div className={page.field}>
+                <span className={page.label}>Territory</span>
+                <p className={styles.readOnly}>{editing.territoryName}</p>
+              </div>
+            )}
+            {atOrganisation && (
+              <div className={`${page.field} ${page.fieldWide}`}>
+                <label className={styles.check}>
+                  <input
+                    type="checkbox"
+                    checked={shared}
+                    onChange={(event) => setShared(event.target.checked)}
+                  />
+                  <span>
+                    Shared with every territory
+                    <span className={page.hint}>
+                      {" "}
+                      — every territory&rsquo;s admins may give it, but only the organisation
+                      changes it. Switching it off stops new giving; whoever holds it keeps it.
+                    </span>
+                  </span>
+                </label>
               </div>
             )}
             <div className={`${page.field} ${page.fieldWide}`}>

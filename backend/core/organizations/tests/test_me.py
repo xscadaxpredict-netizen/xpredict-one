@@ -134,8 +134,8 @@ WHOLE_DMS = [
     # Security & Controls went to the Admin panel (`permissions/0048`, 2026-12-17).
     # AMC Types second (`permissions/0040`, 2026-12-07).
     module("masters", sub("bank_account"), sub("amc_type")),
-    module("ecommerce"),
-    module("service"),
+    # "ecommerce" and "service" went with their last codes (store orders, job
+    # cards, appointments: `permissions/0050`, 2026-12-17).
     module("tech-support"),
     module("tools"),
 ]
@@ -306,7 +306,8 @@ class TestTheOwner:
         # 132: Territory Management's five left for the Admin panel
         # (T2b, `permissions/0045`, 2026-12-14).
         # 126: Position's four to the Admin panel, Sharing's two retired (`0048`).
-        assert len(dms.permissions) == 126
+        # 108: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
+        assert len(dms.permissions) == 108
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """
@@ -462,15 +463,17 @@ class TestTheDealerAdmin:
         assert tree(dms.modules) == [
             module("home", sub("dashboard")),
             module("sales", sub("enquiry"), sub("order"), sub("techno_commercial")),
-            module("service"),
+            # Its old job-card read moved to Service Reports with the old Site
+            # Services gates (2026-12-17; `legacy_dms_roles.RETARGETED`).
+            module("services", sub("service_report")),
             module("tech-support"),
         ]
         # The Dashboard and what `dms.enquiry.view` opened before `permissions/0029`.
         assert sorted(dms.permissions) == [
             "dms.dashboard.view",
             "dms.enquiry.view",
-            "dms.jobcard.view",
             "dms.order.view",
+            "dms.service_report.view",
             "dms.techno_commercial.download",
             "dms.techno_commercial.view",
             "dms.ticket.view",
