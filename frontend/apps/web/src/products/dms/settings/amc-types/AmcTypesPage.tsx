@@ -80,7 +80,7 @@ export function AmcTypesPage() {
     );
 
   const menu = (type: AmcTypeRecord) => {
-    const inUse = type.plan_count > 0;
+    const inUse = type.plan_count + type.sales_count > 0;
     // A shared type is a territory's to use, not to change.
     const mayUpdate = canUpdate && type.editable;
     const mayDelete = canDelete && type.editable;
@@ -98,7 +98,7 @@ export function AmcTypesPage() {
             : { label: "Make active", disabled: !mayUpdate, onSelect: () => setActive(type, true) },
           {
             label: "Delete",
-            // A type a plan is on is made inactive, never deleted.
+            // A type in use is made inactive, never deleted.
             disabled: !mayDelete || inUse,
             onSelect: () => setDeleting(type),
           },
@@ -109,7 +109,7 @@ export function AmcTypesPage() {
             : !type.editable
               ? SHARED_NOTE
               : inUse
-                ? "AMC plans are on it, so it cannot be deleted; make it inactive instead."
+                ? "AMC plans, quotes or sales orders are on it, so it cannot be deleted; make it inactive instead."
                 : undefined
         }
       />

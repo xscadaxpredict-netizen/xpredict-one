@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from core.api import TenantAPIView
 from core.organizations.models import Territory
+from products.dms.amc_types import offered_amc_types
 from products.dms.item_places import (
     at_the_organisation,
     filing_place,
@@ -811,6 +812,32 @@ class BankAccountDetailView(_BankAccountView):
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:
         services.delete_bank_account(bank_id=pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AmcTypeChoicesView(TenantAPIView):
+    """
+    The AMC types an AMC quotation or sales order may name (Q123, the owner
+    2026-12-19): `?territory=<id>`, the territory the record is filed at -- its
+    own active types and the organisation's shared ones. No territory (no
+    customer picked yet): none.
+
+    Read by whoever may open the quote or order form, so not on
+    `dms.amc_type.view`, which is Masters -> AMC Types.
+    """
+
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.enquiry.view",
+        "dms.quotation.view",
+        "dms.order.view",
+    ]
+    required_permissions: ClassVar[list[str]] = []
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        asked = request.query_params.get("territory")
+        if not asked:
+            return Response([])
+        types = offered_amc_types(record_territory(self.organization, asked))
+        return Response([{"id": str(t.id), "name": t.name} for t in types])
 
 
 class ProductPresetListView(TenantAPIView):

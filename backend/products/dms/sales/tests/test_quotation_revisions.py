@@ -293,4 +293,5 @@ def test_amc_quotes_are_revised_too(delhi):
     quote = save_quote(enquiry, QuoteType.AMC)
     revision = revise(quote)
     assert revision.quote_type == QuoteType.AMC
-    assert revision.amc_type == quote.amc_type
+    assert quote.amc_type == "Comprehensive"
+    assert (revision.amc_type, revision.amc_type_id) == (quote.amc_type, quote.amc_type_id)

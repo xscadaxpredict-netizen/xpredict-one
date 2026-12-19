@@ -22,6 +22,7 @@ from core.organizations.selectors import (
     dms_people_seeing_territory,
     dms_place_within,
 )
+from products.dms.amc_types import amc_type_for_record, root_above
 from products.dms.numbering import next_number
 from products.dms.owners import OWNER_FIELD, set_owner
 from products.dms.sales.models import (
@@ -33,7 +34,7 @@ from products.dms.sales.models import (
     quote_today,
 )
 from products.dms.sales.selectors import confirmed_amc_quotes
-from products.dms.sales.services import assert_item_fits, assert_lines_fit
+from products.dms.sales.services import amc_type_use, assert_item_fits, assert_lines_fit
 from shared.base_models import (
     NOT_SET,
     ItemPlace,
@@ -99,7 +100,6 @@ from .models import (
     WorkOrderLineType,
     WorkOrderStatus,
 )
-from .selectors import amc_types_at, root_above
 
 logger = logging.getLogger(__name__)
 
@@ -2443,16 +2443,7 @@ def _set_amc_type(plan: AmcPlan, plan_type_id) -> bool:
         raise InvalidInputError(message="Choose the AMC type.")
     if plan.plan_type_id and str(plan.plan_type_id) == str(plan_type_id):
         return False
-    plan_type = (
-        AmcPlanType.all_territories.filter(id=plan_type_id)
-        .filter(amc_types_at(plan.territory_id))
-        .first()
-    )
-    if plan_type is None:
-        raise InvalidInputError(message="That AMC type no longer exists. Pick it again.")
-    if not plan_type.is_active:
-        raise InvalidInputError(message=f"The AMC type {plan_type.name} is inactive.")
-    plan.plan_type = plan_type
+    plan.plan_type = amc_type_for_record(plan_type_id, plan.territory_id)
     return True
 
 
@@ -2760,15 +2751,23 @@ def update_amc_type(
 @tenant_atomic
 def delete_amc_type(*, type_id: uuid.UUID | str) -> None:
     """
-    Delete a type made by mistake -- refused while ANY plan is on it (every
-    territory's, seen or not): make it inactive instead.
+    Delete a type made by mistake -- refused while ANY plan, quotation or sales
+    order is on it (every territory's, seen or not): make it inactive instead.
     """
     plan_type = _get_amc_type(type_id)
-    in_use = AmcPlan.all_territories.filter(plan_type=plan_type).count()
-    if in_use:
+    quotes, orders = amc_type_use().get(plan_type.id, (0, 0))
+    used = [
+        (AmcPlan.all_territories.filter(plan_type=plan_type).count(), "AMC plan"),
+        (quotes, "quotation"),
+        (orders, "sales order"),
+    ]
+    parts = [f"{count} {what}{'s' if count != 1 else ''}" for count, what in used if count]
+    if parts:
+        listed = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+        verb = "is" if sum(count for count, _ in used) == 1 else "are"
         raise ConflictError(
             code="amc_type_in_use",
-            message=f"{in_use} AMC plan{'s are' if in_use != 1 else ' is'} on {plan_type.name}, "
+            message=f"{listed} {verb} on {plan_type.name}, "
             "so it cannot be deleted. Make it inactive instead.",
         )
     for document in plan_type.documents.all():

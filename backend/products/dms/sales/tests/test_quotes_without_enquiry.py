@@ -40,6 +40,7 @@ from products.dms.sales.tests.test_sales_order_flow import (
     ACTOR,
     FY,
     LINE,
+    an_amc_type,
     delhi,  # noqa: F401 -- a fixture
     fresh,
     new_enquiry,
@@ -298,7 +299,8 @@ class TestTheApi:
 
 class TestOrdersWithNoEnquiry:
     def _order(self, customer, quote_type=QuoteType.STANDARD, **extra):
-        extra.setdefault("amc_type", "COMPREHENSIVE" if quote_type == QuoteType.AMC else "")
+        if quote_type == QuoteType.AMC:
+            extra.setdefault("amc_type_id", an_amc_type(customer.territory_id).id)
         extra.setdefault("service_interval", "3 Months" if quote_type == QuoteType.AMC else "")
         quote = loose_quote(customer, type=quote_type, **extra)
         order = services.create_sales_order(enquiry_id=None, quote_id=quote.id, actor_user_id=ACTOR)

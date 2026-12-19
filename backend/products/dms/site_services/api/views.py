@@ -22,6 +22,7 @@ from core.organizations.selectors import (
 from products.dms.item_places import filing_place, item_root, picker_fit
 from products.dms.owners import owner_choices, territory_of, with_checked_owner
 from products.dms.sales.api.serializers import ProductPresetReadSerializer
+from products.dms.sales.services import amc_type_use
 from shared.base_models import (
     closed_territories,
     people_scope,
@@ -999,7 +1000,8 @@ def _plan_out(request: Request, record):
 
 
 def _type_out(request: Request, record, many: bool = False):
-    return AmcTypeRecordSerializer(record, many=many, context={"request": request}).data
+    context = {"request": request, "amc_type_use": amc_type_use()}
+    return AmcTypeRecordSerializer(record, many=many, context=context).data
 
 
 class AmcPlanListView(TenantAPIView):
@@ -1207,7 +1209,7 @@ class AmcTypeListView(_AmcTypeView):
 class AmcTypeDetailView(_AmcTypeView):
     """
     One type: GET; PATCH (name, description, covers parts, active, clauses --
-    what is sent); DELETE (refused while a plan is on it).
+    what is sent); DELETE (refused while a plan, quotation or sales order is on it).
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.amc_type.view"]

@@ -12,7 +12,6 @@ import type {
   Customer,
   QuotationItem,
   QuoteType,
-  AmcType,
   QuoteValidityDays,
 } from "../api/types";
 import {
@@ -24,6 +23,7 @@ import {
   useQuotations,
   useSaveQuotation,
 } from "../hooks/useEnquiries";
+import { AmcTypeSelect } from "./AmcTypeSelect";
 import { CustomerPicker } from "./CustomerPicker";
 import { CustomerFormDialog } from "./CustomerFormDialog";
 import { SearchPicker } from "./SearchPicker";
@@ -97,9 +97,9 @@ export function QuoteForm({
   // R4: and only that territory's bank accounts -- with no enquiry, the
   // customer's territory is where the quote goes.
   const [customer, setCustomer] = useState<Customer | null>(null);
-  const { data: banks, isLoading: banksLoading } = useBanks(
-    existingQuote?.territory_id ?? currentEnquiry?.territory_id ?? customer?.territory_id,
-  );
+  const homeTerritory =
+    existingQuote?.territory_id ?? currentEnquiry?.territory_id ?? customer?.territory_id;
+  const { data: banks, isLoading: banksLoading } = useBanks(homeTerritory);
   // R3: only items that fit the territory the quote is (or will be) filed at.
   const { data: products } = useProductPresets(
     existingQuote?.territory_id ?? currentEnquiry?.territory_id,
@@ -137,7 +137,11 @@ export function QuoteForm({
     existingQuote && !allowedTypes.includes(existingQuote.type)
       ? [existingQuote.type, ...allowedTypes]
       : allowedTypes;
-  const [amcType, setAmcType] = useState<AmcType>("COMPREHENSIVE");
+  const [amcTypeId, setAmcTypeId] = useState("");
+  /** What the saved quote says: it may keep a type that is no longer offered. */
+  const keptAmcType = existingQuote?.amc_type
+    ? { id: existingQuote.amc_type_id ?? null, name: existingQuote.amc_type }
+    : undefined;
   const [serviceInterval, setServiceInterval] = useState("3 Months");
   
   const [title, setTitle] = useState("");
@@ -317,7 +321,7 @@ export function QuoteForm({
     if (existingQuoteId) {
       if (!existingQuote) return; // still loading
         setQuoteType(existingQuote.type);
-      if (existingQuote.amc_type) setAmcType(existingQuote.amc_type);
+      setAmcTypeId(existingQuote.amc_type_id ?? "");
       if (existingQuote.service_interval) setServiceInterval(existingQuote.service_interval);
       
       setTitle(existingQuote.title);
@@ -410,6 +414,7 @@ export function QuoteForm({
     enquiryId: selectedEnquiryId || "",
     customerId: withoutEnquiry ? customer?.id ?? "" : "",
     title, quoteNo, isAmc: quoteType === "AMC", serviceInterval: serviceInterval || "",
+    hasAmcType: Boolean(amcTypeId || keptAmcType),
     fromName, fromAddress, fromPhone, fromEmail,
     toName, toAddress, toPhone, toEmail,
     bankId: bankId || "", bankCount: banks?.length ?? 0,
@@ -450,7 +455,7 @@ export function QuoteForm({
           quote_no: quoteNo,
           validity_days: validityDays,
           type: quoteType,
-          amc_type: quoteType === "AMC" ? amcType : undefined,
+          amc_type_id: quoteType === "AMC" ? amcTypeId || null : null,
           service_interval: quoteType === "AMC" ? serviceInterval : "",
           // "Save as Draft" or "Save and Send"; a sent quote stays sent (the server's rule).
           status: submitStatusRef.current,
@@ -666,16 +671,19 @@ export function QuoteForm({
             {quoteType === "AMC" && (
               <>
                 <div className={styles.field}>
-                  <label className={styles.label} htmlFor="quote-amc-type">AMC Type</label>
-                  <select
+                  <label className={styles.label} htmlFor="quote-amc-type">
+                    AMC Type <span style={{ color: "red" }}>*</span>
+                  </label>
+                  <AmcTypeSelect
+                    {...inv("amc_type_id")}
                     id="quote-amc-type"
                     className={styles.select}
-                    value={amcType}
-                    onChange={(e) => setAmcType(e.target.value as AmcType)}
-                  >
-                    <option value="COMPREHENSIVE">Comprehensive</option>
-                    <option value="NON_COMPREHENSIVE">Non-Comprehensive</option>
-                  </select>
+                    territory={homeTerritory}
+                    value={amcTypeId}
+                    onChange={setAmcTypeId}
+                    kept={keptAmcType}
+                  />
+                  {msg("amc_type_id")}
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label} htmlFor="quote-service-interval">

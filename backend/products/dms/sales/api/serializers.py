@@ -141,6 +141,9 @@ class CustomerSerializer(serializers.ModelSerializer):
             "shipping_address",
             "contacts",
             "created_at",
+            # Where a direct quote or order for them will be filed: the form asks
+            # for that territory's bank accounts (R4) and AMC types (Q123).
+            "territory_id",
         ]
         read_only_fields = fields
 
@@ -176,7 +179,6 @@ class CustomerRecordSerializer(CustomerSerializer):
             "order_count",
             "territory_name",
             "owner",
-            "territory_id",
         ]
 
     def get_territory_name(self, obj: Customer) -> str:
@@ -365,6 +367,7 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "quote_no",
             "type",
             "amc_type",
+            "amc_type_id",
             "service_interval",
             "status",
             # REVISIONS (2026-11-30): the version this one replaced, which
@@ -821,12 +824,8 @@ class QuotationCreateSerializer(serializers.Serializer):
     # Assigned by the server (QT/26-27/0001); whatever a client sends is ignored.
     quote_no = serializers.CharField(max_length=50, required=False, allow_blank=True)
     type = serializers.CharField(max_length=10)
-    amc_type = serializers.CharField(
-        max_length=20,
-        required=False,
-        allow_null=True,
-        allow_blank=True,
-    )
+    # Which of the organisation's AMC types (Q123); its name is the server's.
+    amc_type_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     service_interval = serializers.CharField(
         max_length=50,
         required=False,
@@ -1022,6 +1021,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "shipping_pincode",
             "payment_terms",
             "amc_type",
+            "amc_type_id",
             "service_interval",
             "amc_start",
             "amc_end",
@@ -1103,9 +1103,7 @@ class SalesOrderWriteSerializer(serializers.Serializer):
     billing_address = serializers.CharField(required=False, allow_blank=True)
     shipping_address = serializers.CharField(required=False, allow_blank=True)
     shipping_pincode = serializers.CharField(max_length=10, required=False, allow_blank=True)
-    amc_type = serializers.ChoiceField(
-        choices=["", "COMPREHENSIVE", "NON_COMPREHENSIVE"], required=False
-    )
+    amc_type_id = serializers.UUIDField(required=False, allow_null=True)
     service_interval = serializers.CharField(max_length=50, required=False, allow_blank=True)
     amc_start = serializers.DateField(required=False, allow_null=True)
     amc_end = serializers.DateField(required=False, allow_null=True)

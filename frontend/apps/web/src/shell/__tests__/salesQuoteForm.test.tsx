@@ -37,6 +37,7 @@ vi.mock("../api/auth", async (importOriginal) => ({
 
 const ENQUIRY: Enquiry = {
   id: "e1",
+  territory_id: "root",
   enquiry_no: "ENQ/HO/26-27/0007",
   customer_id: "c1",
   customer_name: "Acme Foods",
@@ -70,6 +71,7 @@ vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   // Every quote of those enquiries, as `quotations/` sends them (2026-12-09).
   fetchQuotations: vi.fn(() => Promise.resolve(quotesOf([ENQUIRY]))),
   fetchBanks: vi.fn(() => Promise.resolve([])),
+  fetchAmcTypesAt: vi.fn(() => Promise.resolve([])),
   fetchProductPresets: vi.fn(() => Promise.resolve([])),
   fetchDealerProfile: vi.fn(() => Promise.resolve(null)),
   // The customer picker of a quote with no enquiry (2026-12-02).
@@ -179,7 +181,7 @@ describe("the quote form, opened from an enquiry", () => {
       target: { value: "AMC" },
     });
     expect(within(details).getByLabelText("Reference")).toHaveValue("ENQ/HO/26-27/0007");
-    expect(await within(details).findByText("AMC Type")).toBeInTheDocument();
+    expect(await within(details).findByLabelText(/^AMC Type/)).toBeInTheDocument();
   });
 
   it("says To (Customer), and plain GSTIN / PAN on both sides (2026-12-02)", async () => {
@@ -256,20 +258,20 @@ describe("Standard or AMC; an enquiry's quote is made on the enquiry (the owner,
     await waitFor(() => expect(within(details).getByRole("combobox", { name: "Quote Type" })).toBeEnabled());
 
     // A Standard quote has no AMC fields at all (2026-12-02; they were greyed).
-    expect(within(details).queryByLabelText("AMC Type")).not.toBeInTheDocument();
+    expect(within(details).queryByLabelText(/^AMC Type/)).not.toBeInTheDocument();
     expect(within(details).queryByLabelText(/Service Interval/)).not.toBeInTheDocument();
 
     fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
       target: { value: "AMC" },
     });
-    expect(within(details).getByLabelText("AMC Type")).toBeEnabled();
+    expect(within(details).getByLabelText(/^AMC Type/)).toBeEnabled();
     expect(within(details).getByLabelText(/Service Interval/)).toBeEnabled();
 
     // And gone again when switched back.
     fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
       target: { value: "STANDARD" },
     });
-    expect(within(details).queryByLabelText("AMC Type")).not.toBeInTheDocument();
+    expect(within(details).queryByLabelText(/^AMC Type/)).not.toBeInTheDocument();
     fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
       target: { value: "AMC" },
     });

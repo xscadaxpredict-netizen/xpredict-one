@@ -15,7 +15,7 @@ import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
@@ -26,6 +26,7 @@ from core.organizations.identifiers import (
     is_valid_pan,
     is_valid_territory_code,
 )
+from products.dms.amc_types import amc_type_for_record
 from products.dms.numbering import (
     FY_ZONE,
     financial_year_label,
@@ -761,6 +762,44 @@ def _line_unit(item: dict) -> str:
     return ""
 
 
+_NO_AMC_TYPE = {"amc_type": "", "amc_type_id": None}
+
+
+def _amc_type_fields(type_id, territory_id, *, current=None) -> dict:
+    """
+    AN AMC QUOTE'S OR ORDER'S TYPE (Q123, the owner 2026-12-19): one that fits
+    the record's territory (`amc_type_for_record()`), its name copied as of this
+    save. `current`: the record being edited, which may keep the type it has --
+    and, named before the types were the organisation's own, keeps that wording
+    when none is picked.
+    """
+    if not type_id and current is not None and current.amc_type:
+        return {"amc_type": current.amc_type, "amc_type_id": current.amc_type_id}
+    plan_type = amc_type_for_record(
+        type_id, territory_id, kept_id=current.amc_type_id if current is not None else None
+    )
+    return {"amc_type": plan_type.name, "amc_type_id": plan_type.id}
+
+
+def amc_type_use() -> dict[uuid.UUID, tuple[int, int]]:
+    """
+    How many quotations and sales orders name each AMC type, every territory's
+    (counts, not the records): a type in use is not deleted, and Masters -> AMC
+    Types says so. A type nothing names is not in it.
+    """
+    with whole_deal():
+        quotes, orders = (
+            dict(
+                model.objects.exclude(amc_type_id=None)
+                .order_by()
+                .values_list("amc_type_id")
+                .annotate(Count("id"))
+            )
+            for model in (Quotation, SalesOrder)
+        )
+    return {key: (quotes.get(key, 0), orders.get(key, 0)) for key in {*quotes, *orders}}
+
+
 @tenant_atomic
 def save_quotation(
     *,
@@ -814,8 +853,10 @@ def save_quotation(
     if quote_type not in QuoteType.values:
         raise InvalidInputError(message="Unknown quote type.", quote_type=quote_type)
     # AMC details belong to an AMC quote only.
-    for key in ("amc_type", "service_interval"):
-        quote_data[key] = (quote_data.get(key) or "") if quote_type == QuoteType.AMC else ""
+    amc_type_id = quote_data.pop("amc_type_id", None)
+    quote_data["service_interval"] = (
+        (quote_data.get("service_interval") or "") if quote_type == QuoteType.AMC else ""
+    )
 
     from_details = quote_data.pop("from_details")
     to_details = quote_data.pop("to_details")
@@ -899,6 +940,12 @@ def save_quotation(
         home_territory_id,
         field="selected_bank_id",
         kept_id=existing.bank_account_id if existing is not None else None,
+    )
+
+    quote_data.update(
+        _amc_type_fields(amc_type_id, home_territory_id, current=existing)
+        if quote_type == QuoteType.AMC
+        else _NO_AMC_TYPE
     )
 
     # THE QUOTE NUMBER IS THE SERVER'S. A saved quote keeps its number; a new one
@@ -1705,7 +1752,6 @@ ORDER_EDITABLE = (
     "billing_address",
     "shipping_address",
     "shipping_pincode",
-    "amc_type",
     "service_interval",
     "payment_terms",
     "amc_start",
@@ -1850,7 +1896,9 @@ def create_sales_order(
         shipping_pincode=(
             (customer.shipping_zip_code or customer.billing_zip_code)[:10] if customer else ""
         ),
+        # The quote's type, as the customer was quoted it.
         amc_type=quote.amc_type if quote.quote_type == QuoteType.AMC else "",
+        amc_type_id=quote.amc_type_id if quote.quote_type == QuoteType.AMC else None,
         service_interval=quote.service_interval if quote.quote_type == QuoteType.AMC else "",
         terms=quote.terms,
         created_by_user_id=actor_user_id,
@@ -1951,8 +1999,10 @@ def create_direct_sales_order(
     for key, value in list(values.items()):
         if value is None:
             values[key] = _ORDER_FIELD_EMPTY.get(key)
-    if order_type != QuoteType.AMC:
-        values.update(amc_type="", service_interval="", amc_start=None, amc_end=None)
+    if order_type == QuoteType.AMC:
+        values.update(_amc_type_fields(fields.get("amc_type_id"), customer.territory_id))
+    else:
+        values.update(service_interval="", amc_start=None, amc_end=None)
     if values.get("order_date") is None:
         values.pop("order_date", None)  # the model's default: today
     order = SalesOrder.objects.create(
@@ -1994,8 +2044,12 @@ def update_sales_order(
     for key, value in fields.items():
         if key in ORDER_EDITABLE:
             setattr(order, key, value if value is not None else _ORDER_FIELD_EMPTY.get(key))
-    if order.order_type != QuoteType.AMC:
-        order.amc_type, order.service_interval = "", ""
+    if order.order_type == QuoteType.AMC:
+        if "amc_type_id" in fields:
+            chosen = _amc_type_fields(fields["amc_type_id"], order.territory_id, current=order)
+            order.amc_type, order.amc_type_id = chosen["amc_type"], chosen["amc_type_id"]
+    else:
+        order.amc_type, order.amc_type_id, order.service_interval = "", None, ""
         order.amc_start = order.amc_end = None
     order.updated_by_user_id = actor_user_id
     order.save()

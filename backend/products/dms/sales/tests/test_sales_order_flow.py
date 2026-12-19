@@ -75,6 +75,16 @@ def new_enquiry(territory, customer=None) -> Enquiry:
     )
 
 
+def an_amc_type(territory_id, name="Comprehensive", **fields):
+    """An AMC type filed at this territory (Masters -> AMC Types), made if missing."""
+    from django.apps import apps
+
+    made, _ = apps.get_model("dms_site_services", "AmcPlanType").all_territories.get_or_create(
+        territory_id=territory_id, name=name, defaults=fields
+    )
+    return made
+
+
 def save_quote(enquiry, quote_type=QuoteType.STANDARD, status="SENT", quote=None, **extra):
     services.save_quotation(
         enquiry_id=enquiry.id,
@@ -89,7 +99,9 @@ def save_quote(enquiry, quote_type=QuoteType.STANDARD, status="SENT", quote=None
             "to_details": {},
             "items": [dict(LINE)],
             "selected_bank_id": None,
-            "amc_type": "COMPREHENSIVE" if quote_type == QuoteType.AMC else "",
+            "amc_type_id": (
+                an_amc_type(enquiry.territory_id).id if quote_type == QuoteType.AMC else None
+            ),
             "service_interval": "3 Months" if quote_type == QuoteType.AMC else "",
             **extra,
         },
@@ -204,8 +216,10 @@ class TestTheQuote:
         assert quote.reference_no == enquiry.enquiry_no == f"ENQ/DLM/{FY}/0001"
 
     def test_a_standard_quote_keeps_no_amc_details(self, delhi):
-        quote = save_quote(new_enquiry(delhi), amc_type="COMPREHENSIVE", service_interval="Monthly")
-        assert (quote.amc_type, quote.service_interval) == ("", "")
+        quote = save_quote(
+            new_enquiry(delhi), amc_type_id=an_amc_type(delhi.pk).id, service_interval="Monthly"
+        )
+        assert (quote.amc_type, quote.amc_type_id, quote.service_interval) == ("", None, "")
 
     def test_a_draft_cannot_be_rejected(self, delhi):
         enquiry = new_enquiry(delhi)

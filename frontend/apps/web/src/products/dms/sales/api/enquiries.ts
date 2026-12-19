@@ -204,6 +204,19 @@ export async function fetchBanks(
 }
 
 /**
+ * The AMC types an AMC quote or sales order filed at `territory` may name: its
+ * own active ones and the organisation's shared ones (2026-12-19).
+ */
+export async function fetchAmcTypesAt(
+  orgSlug: string,
+  territory: string,
+): Promise<{ id: string; name: string }[]> {
+  return request<{ id: string; name: string }[]>(
+    `/api/v1/orgs/${orgSlug}/dms/sales/amc-types/?territory=${encodeURIComponent(territory)}`,
+  );
+}
+
+/**
  * The item picker. `territory` (R3): the territory of the record being edited --
  * only the items that fit it; left out, every item the person may see.
  */

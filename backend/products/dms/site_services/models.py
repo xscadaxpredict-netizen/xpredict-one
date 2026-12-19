@@ -833,21 +833,6 @@ class AppointmentReportPhoto(TerritoryScopedModel):
 # ============================================================================
 
 
-def amc_types_fitting_q(territory_id, root_id) -> models.Q:
-    """
-    THE AMC TYPES THAT FIT ONE TERRITORY (R4, the owner 2026-12-19), the items'
-    rule (`items_fitting_q()`): at the organisation (the root), its own; at a
-    territory, its own and the organisation's SHARED ones; nowhere, the shared
-    ones. A region's types no longer reach the dealers under it.
-    """
-    shared = models.Q(territory_id=root_id, shared=True)
-    if territory_id is None:
-        return shared
-    if territory_id == root_id:
-        return models.Q(territory_id=root_id)
-    return models.Q(territory_id=territory_id) | shared
-
-
 class AmcPlanType(TerritoryScopedModel):
     """
     AN AMC TYPE -- THE ORGANISATION'S OWN (the owner, 2026-12-07: "what if users

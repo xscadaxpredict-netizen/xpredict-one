@@ -21,9 +21,9 @@ export const coversPartsWord = (covers: boolean) =>
  */
 export const SHARED_NOTE = "Shared by the organisation: you can use it, not change it.";
 
-/** Where a type is offered on AMC plans. */
+/** Where a type is offered: on AMC plans, quotes and sales orders alike. */
 export function offeredAt(type: { shared: boolean; territory_name: string }): string {
   return type.shared
-    ? "AMC plans at every territory"
-    : `AMC plans at ${type.territory_name} only`;
+    ? "AMC quotes, sales orders and plans at every territory"
+    : `AMC quotes, sales orders and plans at ${type.territory_name} only`;
 }

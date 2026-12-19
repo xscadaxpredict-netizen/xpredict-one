@@ -30,6 +30,7 @@ from products.dms.sales.tests.test_sales_order_flow import (
     ACTOR,
     FY,
     LINE,
+    an_amc_type,
     delhi,  # noqa: F401 -- a fixture
     fresh,
     new_enquiry,
@@ -132,7 +133,7 @@ class TestItsLife:
         order = direct(
             a_customer(delhi.pk),
             order_type=QuoteType.AMC,
-            amc_type="COMPREHENSIVE",
+            amc_type_id=an_amc_type(delhi.pk).id,
             service_interval="3 Months",
             amc_start=datetime.date(2027, 1, 1),
             amc_end=datetime.date(2027, 12, 31),

@@ -228,7 +228,7 @@ export function QuotationPreviewDialog({
               {quotation?.title && <p><strong>Subject:</strong> {quotation.title}</p>}
               {quotation?.type === "AMC" && (
                 <>
-                  <p><strong>AMC Type:</strong> {quotation?.amc_type?.replace("_", " ") || "-"}</p>
+                  <p><strong>AMC Type:</strong> {quotation.amc_type || "-"}</p>
                   <p><strong>Service Interval:</strong> {quotation?.service_interval || "-"}</p>
                 </>
               )}

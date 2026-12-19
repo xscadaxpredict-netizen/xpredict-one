@@ -20,6 +20,7 @@ import type * as typesApi from "../../products/dms/settings/amc-types/amcTypes";
 import {
   createAmcType,
   fetchAmcTypePlaces,
+  fetchAmcTypes,
   updateAmcType,
   uploadAmcTypeDocument,
   type AmcTypeRecord,
@@ -54,6 +55,7 @@ function amcType(overrides: Partial<AmcTypeRecord>): AmcTypeRecord {
       { id: "d1", title: "Terms", url: "/media/terms.pdf", created_at: "2026-12-07T10:00:00Z" },
     ],
     plan_count: 1,
+    sales_count: 0,
     created_at: "2026-12-07T10:00:00Z",
     updated_at: "2026-12-07T10:00:00Z",
     ...overrides,
@@ -183,6 +185,19 @@ describe("the AMC Types list", () => {
     );
   });
 
+  it("greys Delete while only a quote or sales order is on the type (2026-12-19)", async () => {
+    vi.mocked(fetchAmcTypes).mockResolvedValueOnce([
+      amcType({ name: "Sliver", plan_count: 0, sales_count: 2 }),
+    ]);
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+    const menu = await openMenu("Sliver");
+    expect(within(menu).getByRole("menuitem", { name: "Delete" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
   it("greys a shared type seen from a territory, and says why (R4)", async () => {
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
@@ -203,7 +218,7 @@ describe("the AMC Types list", () => {
   it("keeps the documents of a shared type read only", async () => {
     renderRoute({ path: `${BASE}/t4`, children: screens });
     const panel = await screen.findByRole("complementary", { name: "Shared gold" });
-    expect(within(panel).getByText("AMC plans at every territory")).toBeInTheDocument();
+    expect(within(panel).getByText("AMC quotes, sales orders and plans at every territory")).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("tab", { name: "Documents (1)" }));
     expect(within(panel).getByRole("button", { name: "+ Add document" })).toBeDisabled();
     expect(within(panel).getByRole("button", { name: "Remove Terms" })).toBeDisabled();

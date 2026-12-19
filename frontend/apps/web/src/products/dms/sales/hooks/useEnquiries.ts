@@ -15,6 +15,7 @@ import {
   deleteQuotation,
   fetchQuotations,
   getQuotationDependencies,
+  fetchAmcTypesAt,
   fetchBanks,
   fetchDealerProfile,
   fetchEnquiries,
@@ -70,6 +71,15 @@ export function useBanks(territory?: string | null) {
   return useOrgQuery({
     key: [...salesKeys.banks(), territory ?? "all"] as const,
     queryFn: (orgSlug) => fetchBanks(orgSlug, territory),
+  });
+}
+
+/** The AMC types a quote or order filed at `territory` may name; none asked for without one. */
+export function useAmcTypesAt(territory: string | undefined) {
+  return useOrgQuery({
+    key: [...salesKeys.amcTypes(), territory ?? ""] as const,
+    queryFn: (orgSlug) => fetchAmcTypesAt(orgSlug, territory!),
+    enabled: Boolean(territory),
   });
 }
 

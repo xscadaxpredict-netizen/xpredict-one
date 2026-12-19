@@ -54,6 +54,8 @@ export interface AmcTypeRecord {
   documents: AmcTypeDocument[];
   /** How many AMC plans are on it (every territory's): in use = not deleted. */
   plan_count: number;
+  /** How many quotations and sales orders name it: in use too. */
+  sales_count: number;
   created_at: string;
   updated_at: string;
 }

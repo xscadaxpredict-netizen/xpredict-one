@@ -5,7 +5,7 @@
  * already made keep their own. Documents are added on the type's panel.
  *
  * ITS TERRITORY (R4, 2026-12-19): the owner's to choose on New, anybody else's
- * is where they work; used on AMC plans there only. An ORGANISATION type has
+ * is where they work; used on records filed there only. An ORGANISATION type has
  * "Shared with every territory", ticked by default as on New Item. Shown, not
  * changed, on Edit. A shared type is not a territory's to edit.
  */
@@ -199,7 +199,7 @@ function AmcTypeForm({
                   ? "Fixed once made."
                   : atOrganisation
                     ? "Fixed once made."
-                    : "Used only on AMC plans filed here. Fixed once made."}
+                    : "Used only on AMC quotes, sales orders and plans filed here. Fixed once made."}
               </p>
             </div>
             <div className={page.field}>
@@ -239,8 +239,9 @@ function AmcTypeForm({
                   Shared with every territory
                 </label>
                 <p className={page.hint}>
-                  Every territory may use it on its AMC plans, but only the organisation changes it.
-                  Switching it off stops new use; plans already on it keep it.
+                  Every territory may use it on its AMC quotes, sales orders and plans, but only the
+                  organisation changes it. Switching it off stops new use; whatever is already on it
+                  keeps it.
                 </p>
               </div>
             )}

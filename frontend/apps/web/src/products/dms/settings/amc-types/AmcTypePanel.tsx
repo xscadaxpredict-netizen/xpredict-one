@@ -67,6 +67,7 @@ export function AmcTypePanel({ type, menu, canUpdate, onClose }: AmcTypePanelPro
               <Fact label="Territory">{type.territory_name}</Fact>
               <Fact label="Covers">{coversPartsWord(type.covers_parts)}</Fact>
               <Fact label="AMC plans on it">{String(type.plan_count)}</Fact>
+              <Fact label="Quotes and orders on it">{String(type.sales_count)}</Fact>
               <Fact label="Last changed">{formatDateTime(type.updated_at)}</Fact>
               <Fact label="Offered on" wide>
                 {offeredAt(type)}

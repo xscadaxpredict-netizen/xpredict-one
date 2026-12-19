@@ -733,11 +733,6 @@ class QuoteType(models.TextChoices):
     AMC = "AMC", "AMC"
 
 
-class AmcType(models.TextChoices):
-    COMPREHENSIVE = "COMPREHENSIVE", "Comprehensive"
-    NON_COMPREHENSIVE = "NON_COMPREHENSIVE", "Non-Comprehensive"
-
-
 class QuotationStatus(models.TextChoices):
     """
     Draft -> Sent -> Confirmed / Rejected (the owner, 2026-11-28), moved only by
@@ -846,12 +841,14 @@ class Quotation(TerritoryScopedModel, OwnedRecord):
         choices=QuoteType.choices,
         default=QuoteType.STANDARD,
     )
-    amc_type = models.CharField(
-        max_length=20,
-        choices=AmcType.choices,
-        blank=True,
-        default="",
-    )
+    # AN AMC QUOTE'S TYPE (Q123, the owner 2026-12-19): one of the
+    # organisation's own (Masters -> AMC Types; was a fixed Comprehensive /
+    # Non-Comprehensive). `amc_type` is its NAME AS THE QUOTE WAS SAVED, so
+    # renaming the type never changes a quote the customer holds. The id is a
+    # plain UUID: the types are another module's (`products.dms.amc_types`).
+    # NULL beside a name: written before, and no type has that name now.
+    amc_type = models.CharField(max_length=100, blank=True, default="")
+    amc_type_id = models.UUIDField(null=True, blank=True, db_index=True)
     service_interval = models.CharField(max_length=50, blank=True, default="")
 
     status = models.CharField(
@@ -1265,7 +1262,9 @@ class SalesOrder(TerritoryScopedModel, OwnedRecord):
     shipping_pincode = models.CharField(max_length=10, blank=True, default="")
 
     # AMC orders only.
-    amc_type = models.CharField(max_length=20, choices=AmcType.choices, blank=True, default="")
+    # The type's name as written, and which one it is -- as on `Quotation`.
+    amc_type = models.CharField(max_length=100, blank=True, default="")
+    amc_type_id = models.UUIDField(null=True, blank=True, db_index=True)
     service_interval = models.CharField(max_length=50, blank=True, default="")
     amc_start = models.DateField(null=True, blank=True)
     amc_end = models.DateField(null=True, blank=True)

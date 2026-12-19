@@ -606,6 +606,8 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
     clauses = serializers.SerializerMethodField()
     documents = serializers.SerializerMethodField()
     plan_count = serializers.IntegerField(read_only=True, default=0)
+    # Quotations and sales orders that name it (Q123): in use, like a plan.
+    sales_count = serializers.SerializerMethodField()
 
     class Meta:
         model = AmcPlanType
@@ -622,6 +624,7 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
             "clauses",
             "documents",
             "plan_count",
+            "sales_count",
             "created_at",
             "updated_at",
         ]
@@ -629,6 +632,9 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
 
     def get_territory_name(self, obj: AmcPlanType) -> str:
         return territory_name(self, obj.territory_id)
+
+    def get_sales_count(self, obj: AmcPlanType) -> int:
+        return sum(self.context.get("amc_type_use", {}).get(obj.id, (0, 0)))
 
     def get_editable(self, obj: AmcPlanType) -> bool:
         place = item_place.get()

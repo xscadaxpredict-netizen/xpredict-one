@@ -16,6 +16,7 @@ import uuid
 
 from django.db.models import Max, Prefetch, Q, QuerySet
 
+from products.dms.amc_types import amc_types_at, amc_types_fitting_q
 from products.dms.sales.models import (
     ConfirmedSite,
     Contact,
@@ -58,7 +59,6 @@ from .models import (
     WorkOrderItem,
     WorkOrderLineType,
     WorkOrderStatus,
-    amc_types_fitting_q,
 )
 
 # ---------------------------------------------------------------------------
@@ -248,20 +248,6 @@ def visible_amc_types_q() -> Q | None:
 
 def get_amc_type(*, type_id: uuid.UUID | str) -> AmcPlanType | None:
     return list_amc_types(fits=visible_amc_types_q()).filter(id=type_id).first()
-
-
-def root_above(territory_id) -> uuid.UUID | None:
-    """The root of the organisation this territory is in."""
-    from core.organizations.models import Territory
-    from core.organizations.selectors import root_id_of
-
-    place = Territory.objects.select_related("organization").filter(id=territory_id).first()
-    return root_id_of(place.organization) if place else None
-
-
-def amc_types_at(territory_id: uuid.UUID) -> Q:
-    """The types an AMC plan filed at this territory may be on."""
-    return amc_types_fitting_q(territory_id, root_above(territory_id))
 
 
 def amc_type_choices(*, territory_id: uuid.UUID | None) -> QuerySet[AmcPlanType]:
