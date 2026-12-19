@@ -196,6 +196,31 @@ describe("the quote form, opened from an enquiry", () => {
     expect(screen.queryByText(/Our GSTIN|Our PAN|Customer GSTIN|Customer PAN/)).not.toBeInTheDocument();
   });
 
+  it("offers the bank accounts of the enquiry's territory, its default chosen (R4)", async () => {
+    vi.mocked(fetchEnquiries).mockResolvedValue([{ ...ENQUIRY, territory_id: "t-north" }]);
+    vi.mocked(fetchBanks).mockImplementation((_org, territory) =>
+      Promise.resolve(
+        territory === "t-north"
+          ? [
+              { id: "n1", bank_name: "North One", account_no: "1", ifsc_code: "I" },
+              { id: "n2", bank_name: "North Two", account_no: "2", ifsc_code: "I", is_default: true },
+            ]
+          : [{ id: "ho", bank_name: "Head Office", account_no: "9", ifsc_code: "I", is_default: true }],
+      ),
+    );
+    renderRoute({
+      path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
+      children: screens,
+    });
+
+    const option = await screen.findByRole("option", { name: /North Two/ });
+    const picker = option.closest("select")!;
+    await waitFor(() => expect(picker).toHaveValue("n2"));
+    expect(screen.queryByRole("option", { name: /Head Office/ })).not.toBeInTheDocument();
+    vi.mocked(fetchEnquiries).mockImplementation(() => Promise.resolve([ENQUIRY]));
+    vi.mocked(fetchBanks).mockImplementation(() => Promise.resolve([]));
+  });
+
   it("goes back to the enquiry on Cancel", async () => {
     const { router } = renderRoute({
       path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,

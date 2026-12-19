@@ -9,7 +9,13 @@ from rest_framework.response import Response
 
 from core.api import TenantAPIView
 from core.organizations.models import Territory
-from products.dms.item_places import dms_territory, item_root, picker_fit
+from products.dms.item_places import (
+    at_the_organisation,
+    filing_place,
+    item_root,
+    picker_fit,
+    record_territory,
+)
 from products.dms.owners import owner_choices, owner_input, territory_of, with_checked_owner
 from shared.exceptions import ConflictError
 
@@ -735,36 +741,59 @@ class SalesOrderSiteChoicesView(TenantAPIView):
         return Response(SiteChoiceSerializer(sites, many=True).data)
 
 
-class BankAccountListView(TenantAPIView):
+class _BankAccountView(TenantAPIView):
+    """Masters -> Bank Accounts: each territory's own (R4, the owner 2026-12-19)."""
+
+    def out(self, banks, *, many: bool = False):
+        rows = list(banks) if many else [banks]
+        names = dict(
+            Territory.objects.of(self.organization)
+            .filter(pk__in={b.territory_id for b in rows if b.territory_id})
+            .values_list("pk", "name")
+        )
+        context = {"territory_names": names, "organisation_name": self.organization.name}
+        data = BankAccountReadSerializer(rows, many=True, context=context).data
+        return data if many else data[0]
+
+
+class BankAccountListView(_BankAccountView):
+    """
+    GET: the accounts of the territory the person works at (the owner: every
+    one). `?territory=<id>`: those of the territory a record is filed at, for
+    the quote, invoice and payment forms. POST: a new one; `territory` is the
+    owner's to choose.
+    """
+
     # Read by the quote form's bank picker as well as Masters -> Bank Accounts,
     # so reading stays on the enquiry's view (like the item picker).
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.bank_account.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        is_org_admin = bool(
-            self.is_org_admin
-        )
-        unit_id_param = request.query_params.get("territory_id")
-        banks = selectors.list_banks(is_org_admin=is_org_admin, territory_id=unit_id_param)
-        return Response(BankAccountReadSerializer(banks, many=True).data)
+        asked = request.query_params.get("territory")
+        if asked:
+            banks = selectors.list_banks_at(
+                territory_id=record_territory(self.organization, asked), root_id=item_root()
+            )
+        else:
+            banks = selectors.list_banks()
+        return Response(self.out(banks, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = BankAccountWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        is_org_admin = bool(
-            self.is_org_admin
-        )
-        territory_id = None if is_org_admin else request.territory_id
+        data = dict(payload.validated_data)
         bank = services.create_bank_account(
-            territory_id=territory_id,
+            territory_id=filing_place(
+                self, request, data.pop("territory", None), what="a bank account"
+            ),
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **data,
         )
-        return Response(BankAccountReadSerializer(bank).data, status=status.HTTP_201_CREATED)
+        return Response(self.out(bank), status=status.HTTP_201_CREATED)
 
 
-class BankAccountDetailView(TenantAPIView):
+class BankAccountDetailView(_BankAccountView):
     required_permissions: ClassVar[list[str]] = ["dms.bank_account.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
         "PATCH": ["dms.bank_account.update"],
@@ -774,27 +803,13 @@ class BankAccountDetailView(TenantAPIView):
     def patch(self, request: Request, org_slug: str, pk: str) -> Response:
         payload = BankAccountWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
-        is_org_admin = bool(
-            self.is_org_admin
-        )
-        bank = services.update_bank_account(
-            bank_id=pk,
-            actor_user_id=request.user.id,
-            request_unit_id=request.territory_id,
-            is_org_admin=is_org_admin,
-            **payload.validated_data,
-        )
-        return Response(BankAccountReadSerializer(bank).data)
+        data = dict(payload.validated_data)
+        data.pop("territory", None)  # fixed once made
+        bank = services.update_bank_account(bank_id=pk, actor_user_id=request.user.id, **data)
+        return Response(self.out(bank))
 
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:
-        is_org_admin = bool(
-            self.is_org_admin
-        )
-        services.delete_bank_account(
-            bank_id=pk,
-            request_unit_id=request.territory_id,
-            is_org_admin=is_org_admin,
-        )
+        services.delete_bank_account(bank_id=pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -826,8 +841,7 @@ class _ItemView(TenantAPIView):
     def organisation_level(self, request: Request) -> bool:
         # Filing at the top of DMS's tree is being organisation-level (the
         # owner, an organisation admin, anyone placed at the root).
-        root = Territory.objects.root_for(self.organization)
-        return request.territory_id is not None and str(request.territory_id) == str(root.pk)
+        return at_the_organisation(request)
 
     def item_context(self, request: Request, items) -> dict:
         ids = {item.territory_id for item in items if item.territory_id}
@@ -871,26 +885,10 @@ class ItemListCreateView(_ItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("remove_image", None)
-        chosen = data.pop("territory", None)
-        if chosen is not None and self.membership.is_owner:
-            # THE OWNER CHOOSES (R3): any territory of this organisation that
-            # runs DMS; the root is the organisation's own.
-            place = dms_territory(self.organization, chosen)
-            territory_id = None if place == item_root() else place
-        elif chosen is not None and chosen != request.territory_id:
-            # Anybody else's item goes where they work: another place is not theirs.
-            raise NotFound("Territory not found.")
-        elif self.organisation_level(request):
-            territory_id = None  # the organisation's
-        elif request.territory_id is not None:
-            territory_id = request.territory_id  # the person's own place: Private
-        else:
-            raise ConflictError(
-                code="no_home",
-                message="You have no territory in DMS yet, so there is nowhere to file an item.",
-            )
         item = services.create_item(
-            territory_id=territory_id, actor_user_id=request.user.id, **data
+            territory_id=filing_place(self, request, data.pop("territory", None), what="an item"),
+            actor_user_id=request.user.id,
+            **data,
         )
         return self.respond(request, item.id, status_code=status.HTTP_201_CREATED)
 

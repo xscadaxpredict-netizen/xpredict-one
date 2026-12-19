@@ -191,6 +191,13 @@ class ItemNameTakenError(ConflictError):
     message = "Another item already has that name."
 
 
+class ItemNameClashAtTargetError(ConflictError):
+    """Delete territory: an item going to the target has the name of one already there (R4)."""
+
+    code = "item_name_clash_at_target"
+    message = "The chosen territory already has an item of the same name."
+
+
 class ItemNotForThisTerritoryError(ConflictError):
     """
     A line picks an item that does not fit the record's territory: another

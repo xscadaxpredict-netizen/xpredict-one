@@ -137,7 +137,6 @@ export function InvoiceFormScreen({
   const { data: customers } = useCustomers();
   const { data: allContacts } = useContactPicker();
   const { data: products } = useProductPresets();
-  const { data: banks } = useBanks();
   const create = useCreateInvoice();
 
   const companyId = customer?.id ?? "";
@@ -195,6 +194,12 @@ export function InvoiceFormScreen({
   const ready = true;
   const preview = useInvoicePreview(choices, ready);
   const shown: InvoicePreview | undefined = preview.data;
+  // R4: the accounts of the territory the invoice is filed at.
+  const { data: banks } = useBanks(shown?.territory_id);
+  const keptBank =
+    shown?.bank && shown.bank_account_id && !banks?.some((b) => b.id === shown.bank_account_id)
+      ? { id: shown.bank_account_id, ...shown.bank }
+      : null;
   useEffect(() => {
     if (shown && shown.billing_address !== shownBilling) setShownBilling(shown.billing_address);
   }, [shown, shownBilling]);
@@ -832,6 +837,11 @@ export function InvoiceFormScreen({
                 onChange={(e) => setBankId(e.target.value || null)}
               >
                 <option value="">None</option>
+                {keptBank && (
+                  <option value={keptBank.id}>
+                    {keptBank.bank_name} - {keptBank.account_no}
+                  </option>
+                )}
                 {(banks ?? [])
                   .filter((b) => b.is_active !== false)
                   .map((b) => (

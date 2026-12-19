@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import type { Quotation, QuoteEnquiry } from "../api/types";
-import { useBanks } from "../hooks/useEnquiries";
 import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { amountInWords } from "../../shared/format/amountInWords";
@@ -25,7 +24,6 @@ export function QuotationPreviewDialog({
   onEdit,
 }: QuotationPreviewDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const { data: banks } = useBanks();
   const { membership } = useShellContext();
   // Edit, Download and Print are each their own permission (`permissions/0029`).
   const access = useAccess();
@@ -40,7 +38,8 @@ export function QuotationPreviewDialog({
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
-  const bank = banks?.find((b) => b.id === quotation?.selected_bank_id);
+  // The quote carries its own (R4): its reader may work at another territory.
+  const bank = quotation?.bank;
   const items = quotation?.items || [];
 
   const taxableTotal = items.reduce((sum, item) => {

@@ -75,7 +75,6 @@ export function QuoteForm({
   // Always open: it is a page now. Kept as a name so the effects below read as before.
   const open = true;
   const { data: enquiries } = useEnquiries();
-  const { data: banks, isLoading: banksLoading } = useBanks();
   const { data: dealerProfile, isLoading: profileLoading } = useDealerProfile();
   const saveQuote = useSaveQuotation();
   const { DialogComponent } = useDialog();
@@ -95,6 +94,12 @@ export function QuoteForm({
   /** No enquiry: the customer, its contact person and the reference are picked here. */
   const withoutEnquiry = !selectedEnquiryId;
   const owner = useOwnerPick("sales", existingQuote?.owner, existingQuote?.territory_id ?? currentEnquiry?.territory_id);
+  // R4: and only that territory's bank accounts -- with no enquiry, the
+  // customer's territory is where the quote goes.
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const { data: banks, isLoading: banksLoading } = useBanks(
+    existingQuote?.territory_id ?? currentEnquiry?.territory_id ?? customer?.territory_id,
+  );
   // R3: only items that fit the territory the quote is (or will be) filed at.
   const { data: products } = useProductPresets(
     existingQuote?.territory_id ?? currentEnquiry?.territory_id,
@@ -103,7 +108,6 @@ export function QuoteForm({
   // ---- The customer of a quote with no enquiry ----
   const { data: customers, isFetching: customersRefreshing } = useCustomers();
   const canAddCustomer = useAccess().can("dms.customer.create");
-  const [customer, setCustomer] = useState<Customer | null>(null);
   const [customerTyped, setCustomerTyped] = useState("");
   const [contactId, setContactId] = useState("");
   const [contactTyped, setContactTyped] = useState("");
@@ -369,6 +373,20 @@ export function QuoteForm({
     setCommissionRate(0);
     initialisedRef.current = true;
   }, [open, existingQuoteId, existingQuote, currentEnquiry, selectedEnquiryId, banks, banksLoading, dealerProfile, profileLoading, defaultType]);
+
+  // Picking a customer of another territory changes the accounts on offer: one
+  // that is no longer among them gives way to the new territory's default.
+  useEffect(() => {
+    if (!initialisedRef.current || existingQuoteId || !banks) return;
+    if (banks.some((b) => b.id === bankId)) return;
+    setBankId((banks.find((b) => b.is_default) ?? banks[0])?.id ?? "");
+  }, [banks, bankId, existingQuoteId]);
+
+  /** The account already on the quote stays on offer, whatever happened to it since. */
+  const keptBank =
+    existingQuote?.bank && !banks?.some((b) => b.id === existingQuote.selected_bank_id)
+      ? { id: existingQuote.selected_bank_id, ...existingQuote.bank }
+      : null;
 
   // ---- Calculations ----
   const { taxable: taxableTotal, grand: grandTotal } = lineTotals(items);
@@ -775,6 +793,11 @@ export function QuoteForm({
                   onChange={(e) => setBankId(e.target.value)}
                 >
                   <option value="" disabled>Select a bank...</option>
+                  {keptBank && (
+                    <option value={keptBank.id}>
+                      {keptBank.bank_name} - {keptBank.account_no}
+                    </option>
+                  )}
                   {banks?.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.bank_name} - {b.account_no} {b.is_default ? "(Default)" : ""}
@@ -784,7 +807,7 @@ export function QuoteForm({
                 {msg("selected_bank_id")}
                 {banks && banks.length === 0 && (
                   <p style={{ fontSize: "0.8rem", color: "var(--color-warning-text, #d97706)", marginTop: "4px" }}>
-                    No bank account found. Please add a bank account under Configuration &gt; Bank Accounts.
+                    This territory has no bank account yet. Add one in DMS settings &gt; Masters &gt; Bank Accounts.
                   </p>
                 )}
               </div>

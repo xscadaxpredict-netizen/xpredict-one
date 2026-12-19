@@ -55,6 +55,7 @@ from core.organizations.services import (
 )
 from core.organizations.territory_records import (
     count_territory_records,
+    count_territory_settings,
     transfer_territory_records,
 )
 from core.permissions.models import App
@@ -160,7 +161,9 @@ class TerritoryDetailView(OrgScopedAPIView):
             actor=self.membership,
         )
 
-        transfer_territory_records(from_id=territory.pk, to_id=target.pk)
+        transfer_territory_records(
+            from_id=territory.pk, to_id=target.pk, to_is_root=bool(target.is_root)
+        )
         delete_territory(actor=self.membership, territory=territory, transfer_to_id=target.pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -203,7 +206,8 @@ class TerritoryDeletePreviewView(OrgScopedAPIView):
         territory = _territory(self.organization, territory_id, self.membership, change=True)
         return Response(
             {
-                "records": count_territory_records(territory.pk),
+                "records": count_territory_records(territory.pk)
+                + count_territory_settings(territory.pk),
                 "people": people_placed_at(territory),
                 "children": territories_under(territory),
                 "apps": sorted(apps_in_use_at(territory)),

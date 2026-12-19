@@ -15,6 +15,7 @@ import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError
+from django.db.models import Q
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
@@ -103,6 +104,7 @@ from .models import (
     SalesStatusChange,
     TaxMode,
     TechnoCommercialDocument,
+    bank_accounts_at_q,
     item_fits,
     quote_today,
 )
@@ -890,6 +892,14 @@ def save_quotation(
     else:
         # A new sale on a won enquiry is a new enquiry (recommendation B).
         _assert_enquiry_not_closed(enquiry)
+
+    # R4: the account it prints is one of its own territory's.
+    _bank_for_record(
+        quote_data.get("selected_bank_id"),
+        home_territory_id,
+        field="selected_bank_id",
+        kept_id=existing.bank_account_id if existing is not None else None,
+    )
 
     # THE QUOTE NUMBER IS THE SERVER'S. A saved quote keeps its number; a new one
     # gets the next in sequence. A typed or client-made number is never used.
@@ -2591,13 +2601,14 @@ def prepare_invoice(
     if shipping_address is not None:
         buyer["shipping_address"] = shipping_address.strip()
 
-    bank = None
+    bank = quote.bank_account if quote is not None else None
     if bank_account_id:
-        bank = BankAccount.objects.filter(id=bank_account_id, is_active=True).first()
-        if bank is None:
-            raise not_found("Bank account")
-    elif quote is not None:
-        bank = quote.bank_account
+        bank = _bank_for_record(
+            bank_account_id,
+            territory_id,
+            field="bank_account_id",
+            kept_id=quote.bank_account_id if quote is not None else None,
+        )
 
     invoice = Invoice(
         enquiry=enquiry,
@@ -2841,10 +2852,57 @@ def void_invoice(
 # ============================================================================
 
 
+def _bank_for_record(bank_id, *territories, field: str, kept_id=None) -> BankAccount | None:
+    """
+    THE ACCOUNT A RECORD NAMES IS ONE OF ITS OWN TERRITORY'S (R4, the owner
+    2026-12-19), checked on every save that names one: quote, invoice, payment.
+    `kept_id`: the one it already has, which it may keep whatever happened to
+    it since. An unknown account and another territory's are refused in the
+    same words. A script that decided no place is not held to the territory.
+
+    `territories`: the record's own; for a PAYMENT its invoices' too, as it is
+    filed where its recorder works and the money lands in the invoice's account.
+    """
+    if not bank_id:
+        return None
+    if kept_id and str(bank_id) == str(kept_id):
+        return BankAccount.all_territories.filter(id=bank_id).first()
+    banks = BankAccount.all_territories.filter(is_active=True)
+    place = item_place.get()
+    if place is not NOT_SET and place is not None:
+        fits = Q(pk__in=[])
+        for territory_id in territories:
+            fits |= bank_accounts_at_q(territory_id, place.root_id)
+        banks = banks.filter(fits)
+    bank = banks.filter(id=bank_id).first()
+    if bank is None:
+        raise _field_error(
+            field,
+            "not_for_this_territory",
+            "Choose one of the bank accounts of the territory this record is filed at.",
+        )
+    return bank
+
+
+def _only_default(bank: BankAccount) -> None:
+    """One default per territory: this account's neighbours stop being it."""
+    BankAccount.all_territories.filter(territory_id=bank.territory_id, is_default=True).exclude(
+        pk=bank.pk
+    ).update(is_default=False)
+
+
+def _get_bank_account(bank_id) -> BankAccount:
+    """One the person may change: the manager already hides every other territory's."""
+    bank = BankAccount.objects.filter(id=bank_id).first()
+    if bank is None:
+        raise not_found("Bank account")
+    return bank
+
+
 @tenant_atomic
 def create_bank_account(
     *,
-    territory_id: uuid.UUID,
+    territory_id: uuid.UUID | None,
     actor_user_id: uuid.UUID,
     bank_name: str,
     account_no: str,
@@ -2853,17 +2911,8 @@ def create_bank_account(
     is_default: bool = False,
     is_active: bool = True,
 ) -> BankAccount:
-    if is_default:
-        if territory_id is None:
-            BankAccount.all_territories.filter(territory_id__isnull=True, is_default=True).update(
-                is_default=False
-            )
-        else:
-            BankAccount.all_territories.filter(
-                territory_id=territory_id, is_default=True
-            ).update(is_default=False)
-
-    bank = BankAccount.objects.create(
+    """A new account of `territory_id` (None: the organisation's)."""
+    bank = BankAccount.all_territories.create(
         territory_id=territory_id,
         created_by_user_id=actor_user_id,
         bank_name=bank_name,
@@ -2873,86 +2922,29 @@ def create_bank_account(
         is_default=is_default,
         is_active=is_active,
     )
+    if is_default:
+        _only_default(bank)
     return bank
 
 
 @tenant_atomic
 def update_bank_account(
-    *,
-    bank_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-    **updates,
+    *, bank_id: uuid.UUID, actor_user_id: uuid.UUID, **updates
 ) -> BankAccount:
-    bank = BankAccount.all_territories.filter(id=bank_id).first()
-    if not bank:
-        raise not_found("Bank Account")
-
-    # Protection: Dealers cannot modify Org banks
-    if bank.territory_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot modify organization bank accounts.")
-
-    # Protection: Dealers cannot modify other dealers' banks
-    if (
-        bank.territory_id is not None
-        and not is_org_admin
-        and str(bank.territory_id) != str(request_unit_id)
-    ):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied(
-            "You do not have permission to modify this dealership's bank accounts."
-        )
-
-    if updates.get("is_default"):
-        if bank.territory_id is None:
-            BankAccount.all_territories.filter(territory_id__isnull=True, is_default=True).exclude(
-                id=bank_id
-            ).update(is_default=False)
-        else:
-            BankAccount.all_territories.filter(
-                territory_id=bank.territory_id, is_default=True
-            ).exclude(id=bank_id).update(is_default=False)
-
+    """Edit one. Its territory is fixed once made."""
+    bank = _get_bank_account(bank_id)
     for key, value in updates.items():
         setattr(bank, key, value)
-
     bank.updated_by_user_id = actor_user_id
     bank.save()
+    if updates.get("is_default"):
+        _only_default(bank)
     return bank
 
 
 @tenant_atomic
-def delete_bank_account(
-    *,
-    bank_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-) -> None:
-    bank = BankAccount.all_territories.filter(id=bank_id).first()
-    if not bank:
-        raise not_found("Bank Account")
-
-    if bank.territory_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot delete organization bank accounts.")
-
-    if (
-        bank.territory_id is not None
-        and not is_org_admin
-        and str(bank.territory_id) != str(request_unit_id)
-    ):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied(
-            "You do not have permission to delete this dealership's bank accounts."
-        )
-
-    bank.delete()
+def delete_bank_account(*, bank_id: uuid.UUID) -> None:
+    _get_bank_account(bank_id).delete()
 
 
 # ---- Items (the owner, 2026-11-27) -------------------------------------------
@@ -3760,9 +3752,6 @@ def record_payment(
             raise _field_error(
                 "bank_account_id", "required", "Select the bank account where money landed."
             )
-        bank = BankAccount.objects.filter(id=bank_account_id, is_active=True).first()
-        if bank is None:
-            raise not_found("Bank account")
 
     if not allocations:
         raise InvalidPaymentAllocationError(
@@ -3860,6 +3849,13 @@ def record_payment(
             )
 
     file_territory_id = territory_id or first_inv.territory_id
+    if deposit_kind == DepositKind.BANK:
+        bank = _bank_for_record(
+            bank_account_id,
+            file_territory_id,
+            *{inv.territory_id for inv in locked_by_id.values()},
+            field="bank_account_id",
+        )
     payment_no = _generate_payment_number(file_territory_id, day)
 
     payment = PaymentReceived.objects.create(

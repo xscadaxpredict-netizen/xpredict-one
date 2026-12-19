@@ -57,9 +57,35 @@ def count_territory_records(territory_id: uuid.UUID, app: str | None = None) -> 
     )
 
 
-def transfer_territory_records(*, from_id: uuid.UUID, to_id: uuid.UUID) -> int:
+def territory_setting_models() -> list[type]:
     """
-    Every DMS record at `from_id` now lives at `to_id`; answers how many moved.
+    Models that belong to a territory without being RECORDS filed there (R4,
+    the owner 2026-12-19): items and bank accounts, where no territory means
+    the organisation. Found by `moves_with_territory`; each says itself what may
+    not move (`assert_may_move()`) and how it arrives (`move_territory()`).
+    """
+    return [m for m in apps.get_models() if getattr(m, "moves_with_territory", False)]
+
+
+def count_territory_settings(territory_id: uuid.UUID, app: str | None = None) -> int:
+    """
+    How many of those this territory has. Apart from the records on purpose: they
+    go along on Delete, but do not keep an app from being switched off there.
+    """
+    return sum(
+        model.all_territories.filter(territory_id=territory_id).count()
+        for model in territory_setting_models()
+        if app is None or record_app(model) == app
+    )
+
+
+def transfer_territory_records(
+    *, from_id: uuid.UUID, to_id: uuid.UUID, to_is_root: bool = False
+) -> int:
+    """
+    Every DMS record at `from_id` now lives at `to_id`, and so do its items and
+    bank accounts (`territory_setting_models()`; at the root those have no
+    territory); answers how many moved. Whatever may not move refuses first.
 
     ONE TRANSACTION ON THE TENANT DATABASE, so a failure moves none.
     `all_territories`, the unfiltered manager, ON PURPOSE: this is the
@@ -68,7 +94,12 @@ def transfer_territory_records(*, from_id: uuid.UUID, to_id: uuid.UUID) -> int:
     """
     record_models = territory_record_models()
     moved = 0
+    settings_to = None if to_is_root else to_id
     with transaction.atomic(using=router.db_for_write(record_models[0])):
+        for model in territory_setting_models():
+            model.assert_may_move(from_id=from_id, to_id=settings_to)
+        for model in territory_setting_models():
+            moved += model.move_territory(from_id=from_id, to_id=settings_to)
         for model in record_models:
             moved += model.all_territories.filter(territory_id=from_id).update(
                 territory_id=to_id

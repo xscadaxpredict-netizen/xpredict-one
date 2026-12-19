@@ -7,6 +7,7 @@
 import type {
   AgentCommissionRecord,
   BankAccount,
+  NewBankAccount,
   Customer,
   Enquiry,
   NewEnquiry,
@@ -190,10 +191,16 @@ export async function updateEnquiry(
   });
 }
 
+/**
+ * Bank accounts. `territory` (R4): that of the record being written -- only its
+ * own accounts; left out, every account the person may see.
+ */
 export async function fetchBanks(
   orgSlug: string,
+  territory?: string | null,
 ): Promise<BankAccount[]> {
-  return request<BankAccount[]>(`/api/v1/orgs/${orgSlug}/dms/sales/banks/`);
+  const query = territory ? `?territory=${encodeURIComponent(territory)}` : "";
+  return request<BankAccount[]>(`/api/v1/orgs/${orgSlug}/dms/sales/banks/${query}`);
 }
 
 /**
@@ -213,7 +220,7 @@ export async function fetchProductPresets(
 
 export async function createBank(
   orgSlug: string,
-  body: Partial<BankAccount>,
+  body: NewBankAccount,
 ): Promise<BankAccount> {
   return request<BankAccount>(`/api/v1/orgs/${orgSlug}/dms/sales/banks/`, {
     method: "POST",

@@ -301,12 +301,27 @@ class QuotationItemReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+def bank_details(bank: BankAccount | None) -> dict | None:
+    """The account as a document prints it, for whoever may see the document."""
+    if bank is None:
+        return None
+    return {
+        "bank_name": bank.bank_name,
+        "account_no": bank.account_no,
+        "ifsc_code": bank.ifsc_code,
+        "branch_name": bank.branch_name,
+    }
+
+
 class QuotationReadSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     items = QuotationItemReadSerializer(many=True)
     from_details = serializers.SerializerMethodField()
     to_details = serializers.SerializerMethodField()
     selected_bank_id = serializers.CharField(source="bank_account_id")
+    # R4: the quote carries what it prints -- its reader may work elsewhere and
+    # so not see the account itself.
+    bank = serializers.SerializerMethodField()
     amount = serializers.SerializerMethodField()
     # THE QUOTE'S DATE IS THE DAY IT WAS SENT (2026-11-30); a draft shows the
     # day it was started.
@@ -365,6 +380,7 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "from_details",
             "to_details",
             "selected_bank_id",
+            "bank",
             "items",
             "amount",
             "date",
@@ -385,6 +401,9 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "territory_id",
         ]
         read_only_fields = fields
+
+    def get_bank(self, obj: Quotation) -> dict | None:
+        return bank_details(obj.bank_account)
 
     def get_sales_order(self, obj: Quotation) -> dict | None:
         return _order_summary(obj.sales_orders.all())
@@ -552,6 +571,7 @@ class BankAccountReadSerializer(serializers.ModelSerializer):
     unit_id = serializers.UUIDField(source="territory_id", read_only=True, allow_null=True)
     is_org_bank = serializers.BooleanField(read_only=True)
     ownership = serializers.SerializerMethodField()
+    territory_name = serializers.SerializerMethodField()
 
     class Meta:
         model = BankAccount
@@ -566,8 +586,16 @@ class BankAccountReadSerializer(serializers.ModelSerializer):
             "is_active",
             "is_org_bank",
             "ownership",
+            # R4: whose it is, for the owner's list.
+            "territory_name",
         ]
         read_only_fields = fields
+
+    def get_territory_name(self, obj) -> str:
+        # The view passes the names (control plane), as for items.
+        return self.context.get("territory_names", {}).get(
+            obj.territory_id, self.context.get("organisation_name", "")
+        )
 
     def get_ownership(self, obj) -> str:
         return "ORGANIZATION" if obj.territory_id is None else "DEALER"
@@ -621,6 +649,8 @@ class BankAccountWriteSerializer(serializers.Serializer):
     account_no = serializers.CharField(max_length=30)
     ifsc_code = serializers.CharField(max_length=15)
     branch_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    # R4: the OWNER's to choose on a new one (the root: the organisation's).
+    territory = serializers.UUIDField(required=False, allow_null=True)
     is_default = serializers.BooleanField(required=False, default=False)
     is_active = serializers.BooleanField(required=False, default=True)
 
@@ -1202,6 +1232,8 @@ class InvoiceReadSerializer(serializers.ModelSerializer):
             "total",
             "amount_paid",
             "balance_due",
+            # R4: whose bank accounts the invoice and payment forms offer.
+            "territory_id",
             "bank_account_id",
             "bank",
             "terms",
@@ -1231,15 +1263,7 @@ class InvoiceReadSerializer(serializers.ModelSerializer):
         return obj.enquiry.enquiry_no if obj.enquiry_id else None
 
     def get_bank(self, obj: Invoice) -> dict | None:
-        bank = obj.bank_account
-        if bank is None:
-            return None
-        return {
-            "bank_name": bank.bank_name,
-            "account_no": bank.account_no,
-            "ifsc_code": bank.ifsc_code,
-            "branch_name": bank.branch_name,
-        }
+        return bank_details(obj.bank_account)
 
 
 class InvoiceLineSerializer(serializers.Serializer):
@@ -1399,15 +1423,7 @@ class PaymentReceivedReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_bank(self, obj: PaymentReceived) -> dict | None:
-        bank = obj.bank_account
-        if bank is None:
-            return None
-        return {
-            "bank_name": bank.bank_name,
-            "account_no": bank.account_no,
-            "ifsc_code": bank.ifsc_code,
-            "branch_name": bank.branch_name,
-        }
+        return bank_details(obj.bank_account)
 
 
 class PaymentAllocationInputSerializer(serializers.Serializer):

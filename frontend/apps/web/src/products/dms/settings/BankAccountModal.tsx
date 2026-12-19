@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react";
+import { asProblem, KIND_LABEL, useTerritories } from "@xpredict/api-client";
 import type { BankAccount, NewBankAccount } from "../sales/api/types";
 import { useCreateBank, useUpdateBank } from "../sales/hooks/useEnquiries";
 import { useShellContext } from "../../../shell/context";
-import { useAccess } from "../../../shell/access";
 import styles from "./SettingsDialog.module.css";
 
 interface Props {
@@ -14,15 +14,18 @@ interface Props {
 export function BankAccountModal({ open, onClose, bank }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const { membership } = useShellContext();
-  const access = useAccess();
-  const isOrgAdmin = !membership.unit_id && (
-    membership.role === "owner" ||
-    membership.role === "admin" ||
-    access.can("dms.manual.manage")
+  // R4: the OWNER chooses where a new account goes ("" = the organisation);
+  // anybody else's goes where they work. Fixed once made.
+  const choosesTerritory = membership.role === "owner" && !bank;
+  const territories = useTerritories({ enabled: choosesTerritory });
+  const places = (territories.data ?? []).filter(
+    (t) => !t.is_root && t.apps.some((app) => app.code === "dms"),
   );
+  const [territory, setTerritory] = useState("");
 
   const createBank = useCreateBank();
   const updateBank = useUpdateBank();
+  const failed = createBank.error ?? updateBank.error;
 
   const [formData, setFormData] = useState<NewBankAccount>({
     bank_name: "",
@@ -68,7 +71,7 @@ export function BankAccountModal({ open, onClose, bank }: Props) {
         }
       });
     } else {
-      createBank.mutate(formData, {
+      createBank.mutate({ ...formData, ...(territory ? { territory } : {}) }, {
         onSuccess: () => {
           onClose();
         }
@@ -95,14 +98,38 @@ export function BankAccountModal({ open, onClose, bank }: Props) {
       <header className={styles.header}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}>
           <h2 className={styles.title}>{bank ? "Edit Bank Account" : "Add Bank Account"}</h2>
-          <span className={isOrgAdmin ? styles.oemBadge : styles.dealerBadge}>
-            {isOrgAdmin ? "Organization HQ Bank" : "Dealership Bank"}
-          </span>
+          {bank?.territory_name && <span className={styles.label}>{bank.territory_name}</span>}
         </div>
       </header>
       
       <form onSubmit={handleSubmit}>
         <div className={styles.content}>
+          {failed && (
+            <p role="alert" style={{ margin: 0, color: "var(--color-danger)" }}>
+              {asProblem(failed).detail}
+            </p>
+          )}
+          {choosesTerritory && (
+            <div className={styles.field}>
+              <label className={styles.label} htmlFor="bank-territory">
+                Territory
+              </label>
+              <select
+                id="bank-territory"
+                className={styles.select}
+                value={territory}
+                onChange={(e) => setTerritory(e.target.value)}
+              >
+                <option value="">The organisation</option>
+                {places.map((place) => (
+                  <option key={place.id} value={place.id}>
+                    {`${place.name} (${KIND_LABEL[place.kind]})`}
+                  </option>
+                ))}
+              </select>
+              <span className={styles.label}>Used only on records filed at this territory.</span>
+            </div>
+          )}
           <div className={styles.field}>
             <label className={styles.label}>
               Bank Name <span style={{ color: "red" }}>*</span>

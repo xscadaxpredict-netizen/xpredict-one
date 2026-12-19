@@ -322,6 +322,7 @@ export interface Quotation {
   is_expired?: boolean;
   from_details: AddressDetails;
   to_details: AddressDetails;
+  bank?: BankDetails | null;
   selected_bank_id: string;
   items: QuotationItem[];
   terms: string;
@@ -421,9 +422,15 @@ export interface BankAccount {
   branch_name?: string;
   is_default?: boolean;
   is_active?: boolean;
+  /** R4: whose it is, for the owner's list. */
+  territory_name?: string;
 }
 
-export type NewBankAccount = Omit<BankAccount, "id">;
+/** `territory`: the owner's to choose on a new one; left out, the organisation's. */
+export type NewBankAccount = Omit<BankAccount, "id" | "territory_name"> & { territory?: string };
+
+/** An account as a document prints it (R4: its reader may not see the account itself). */
+export type BankDetails = Pick<BankAccount, "bank_name" | "account_no" | "ifsc_code" | "branch_name">;
 
 // ---- Items (the quote form's item picker reads these) -----------------------
 
@@ -593,6 +600,8 @@ export interface InvoiceItem {
 
 export interface Invoice {
   id: string;
+  /** Where it is filed: its accounts are that territory's (R4). */
+  territory_id?: string;
   /** IN/DLM/2627/0001. Blank on the review page's preview, before Create. */
   invoice_no: string;
   status: InvoiceStatus;

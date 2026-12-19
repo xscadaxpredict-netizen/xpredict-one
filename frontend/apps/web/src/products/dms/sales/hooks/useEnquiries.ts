@@ -36,7 +36,7 @@ import {
   recordCommissionPayment,
 } from "../api/enquiries";
 import { salesKeys } from "../api/keys";
-import type { NewEnquiry, NewFollowup, NewQuotation, BankAccount, ProductPreset } from "../api/types";
+import type { NewEnquiry, NewFollowup, NewQuotation, BankAccount, NewBankAccount, ProductPreset } from "../api/types";
 
 // ---- Queries ---------------------------------------------------------------
 
@@ -65,10 +65,11 @@ export function useCustomers(search?: string) {
   });
 }
 
-export function useBanks() {
+/** R4: `territory` -- the record's territory, so only its own accounts are offered. */
+export function useBanks(territory?: string | null) {
   return useOrgQuery({
-    key: salesKeys.banks(),
-    queryFn: (orgSlug) => fetchBanks(orgSlug),
+    key: [...salesKeys.banks(), territory ?? "all"] as const,
+    queryFn: (orgSlug) => fetchBanks(orgSlug, territory),
   });
 }
 
@@ -231,7 +232,7 @@ export function useUpdateEnquiry() {
 
 export function useCreateBank() {
   return useOrgMutation({
-    mutationFn: (orgSlug, body: Partial<BankAccount>) => createBank(orgSlug, body),
+    mutationFn: (orgSlug, body: NewBankAccount) => createBank(orgSlug, body),
     invalidates: [salesKeys.banks()],
   });
 }
