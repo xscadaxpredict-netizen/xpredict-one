@@ -25,6 +25,12 @@ from products.dms.sales.models import (
     ProductCatalog,
     quote_today,
 )
+from shared.base_models import (
+    NOT_SET,
+    TerritoryScopeMissingError,
+    allowed_territories,
+    item_place,
+)
 
 from .exceptions import not_found
 from .models import (
@@ -52,6 +58,7 @@ from .models import (
     WorkOrderItem,
     WorkOrderLineType,
     WorkOrderStatus,
+    amc_types_fitting_q,
 )
 
 # ---------------------------------------------------------------------------
@@ -203,71 +210,84 @@ def asset_amc(asset: Asset, today=None) -> dict | None:
 # ---------------------------------------------------------------------------
 
 
-def list_amc_types(
-    *, territories: frozenset[uuid.UUID] | None, active_only: bool = False
-) -> QuerySet[AmcPlanType]:
+def list_amc_types(*, fits: Q | None, active_only: bool = False) -> QuerySet[AmcPlanType]:
     """
-    The AMC types filed at `territories` (None: all of them), by name, with
-    their clauses and documents and how many plans are on each (`plan_count`,
-    every territory's -- a count, not the plans).
+    The AMC types that match `fits` (`amc_types_fitting_q()`; None: all of
+    them), by name, with their clauses and documents and how many plans are on
+    each (`plan_count`, every territory's -- a count, not the plans).
 
-    `territories` IS SAID BY THE CALLER, never taken from the request's area:
-    a person sees the types of their area AND of every box above their places
-    (`resolve_territories_with_ancestors()`, 2026-12-08), which the territory
-    manager alone would hide.
+    `fits` IS SAID BY THE CALLER, never taken from the request's area: ticks do
+    not widen types, and a shared one is seen outside its territory -- both of
+    which the territory manager would get wrong.
     """
     from django.db.models import Count
 
     qs = AmcPlanType.all_territories.prefetch_related("clauses", "documents").annotate(
         plan_count=Count("plans", distinct=True)
     )
-    if territories is not None:
-        qs = qs.filter(territory_id__in=territories)
+    if fits is not None:
+        qs = qs.filter(fits)
     if active_only:
         qs = qs.filter(is_active=True)
-    return qs.order_by("name")
+    return qs.order_by("name", "created_at")
 
 
-def get_amc_type(
-    *, type_id: uuid.UUID | str, territories: frozenset[uuid.UUID] | None
-) -> AmcPlanType | None:
-    return list_amc_types(territories=territories).filter(id=type_id).first()
+def visible_amc_types_q() -> Q | None:
+    """The types the person asking sees (R4): the owner (or a script) all of them."""
+    place = item_place.get()
+    if place is NOT_SET:
+        if allowed_territories.get() is None:
+            return None
+        raise TerritoryScopeMissingError(
+            "AMC types were read with no work place decided (item_scope)."
+        )
+    if place is None or place.sees_everything:
+        return None
+    return amc_types_fitting_q(place.territory_id, place.root_id)
 
 
-def territory_and_above(territory_id) -> frozenset[uuid.UUID]:
-    """A territory and every box above it, up to the root (ids)."""
+def get_amc_type(*, type_id: uuid.UUID | str) -> AmcPlanType | None:
+    return list_amc_types(fits=visible_amc_types_q()).filter(id=type_id).first()
+
+
+def root_above(territory_id) -> uuid.UUID | None:
+    """The root of the organisation this territory is in."""
     from core.organizations.models import Territory
-    from core.organizations.selectors import with_ancestors
+    from core.organizations.selectors import root_id_of
 
-    place = Territory.objects.filter(id=territory_id).first()
-    if place is None:
-        return frozenset()
-    return with_ancestors(place.organization_id, [place])
+    place = Territory.objects.select_related("organization").filter(id=territory_id).first()
+    return root_id_of(place.organization) if place else None
+
+
+def amc_types_at(territory_id: uuid.UUID) -> Q:
+    """The types an AMC plan filed at this territory may be on."""
+    return amc_types_fitting_q(territory_id, root_above(territory_id))
 
 
 def amc_type_choices(*, territory_id: uuid.UUID | None) -> QuerySet[AmcPlanType]:
     """
-    The AMC plan form's types: ACTIVE ones filed at the plan's territory or any
-    box above it (2026-12-08). No territory (a person with nowhere to file):
-    none.
+    The AMC plan form's types: ACTIVE ones that fit the plan's territory (R4).
+    No territory (a person with nowhere to file): none.
     """
     if territory_id is None:
         return AmcPlanType.all_territories.none()
-    return list_amc_types(territories=territory_and_above(territory_id), active_only=True)
+    return list_amc_types(fits=amc_types_at(territory_id), active_only=True)
 
 
 def amc_type_homes(
     *, organization, app: str, allowed: frozenset[uuid.UUID] | None
 ) -> list:
     """
-    Where this person may file a new AMC type: the open territories of the
-    kinds a type may live at (`AmcPlanType.home_kinds`) inside their area, in
-    tree order (2026-12-08, New AMC Type's Territory field).
+    Where this person may file a new AMC type: the open territories running the
+    app, of the kinds a type may live at (`AmcPlanType.home_kinds`), in tree
+    order (New AMC Type's Territory field) -- the owner's to choose from;
+    anybody else's `allowed` is the one place they work at (R4).
     """
-    from core.organizations.models import Territory, UnitStatus
+    from core.organizations.models import UnitStatus
+    from core.organizations.selectors import territories_running
 
     places = (
-        Territory.objects.of(organization)
+        territories_running(organization, app)
         .filter(kind__in=AmcPlanType.home_kinds)
         .exclude(status=UnitStatus.DISABLED)
         .select_related("organization")

@@ -58,13 +58,17 @@ def amc_type(name: str = "Comprehensive", territory=None, **fields) -> AmcPlanTy
     """
     One of the organisation's AMC types (2026-12-07), made if missing. Every
     organisation starts with Comprehensive and Non-Comprehensive (`0030`),
-    FILED AT THE DMS ROOT (`0032`) -- offered everywhere -- unless `territory`
-    is given (2026-12-08).
+    FILED AT THE DMS ROOT AND SHARED (`0032`, `0038`) -- offered everywhere --
+    unless `territory` is given.
     """
     plan_type, _ = AmcPlanType.all_territories.get_or_create(
         territory_id=(territory or dms_root()).id,
         name=name,
-        defaults={"covers_parts": name == "Comprehensive", **fields},
+        defaults={
+            "covers_parts": name == "Comprehensive",
+            "shared": territory is None,
+            **fields,
+        },
     )
     return plan_type
 

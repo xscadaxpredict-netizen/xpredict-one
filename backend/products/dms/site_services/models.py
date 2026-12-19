@@ -21,6 +21,7 @@ from django.db import models
 
 from products.dms.homes import DEALERSHIP_RECORD
 from shared.base_models import BaseModel, OwnedRecord, PeopleScopedManager, TerritoryScopedModel
+from shared.exceptions import ConflictError
 
 # ============================================================================
 # Asset -- one installed machine (Services, 2026-12-01)
@@ -832,20 +833,32 @@ class AppointmentReportPhoto(TerritoryScopedModel):
 # ============================================================================
 
 
+def amc_types_fitting_q(territory_id, root_id) -> models.Q:
+    """
+    THE AMC TYPES THAT FIT ONE TERRITORY (R4, the owner 2026-12-19), the items'
+    rule (`items_fitting_q()`): at the organisation (the root), its own; at a
+    territory, its own and the organisation's SHARED ones; nowhere, the shared
+    ones. A region's types no longer reach the dealers under it.
+    """
+    shared = models.Q(territory_id=root_id, shared=True)
+    if territory_id is None:
+        return shared
+    if territory_id == root_id:
+        return models.Q(territory_id=root_id)
+    return models.Q(territory_id=territory_id) | shared
+
+
 class AmcPlanType(TerritoryScopedModel):
     """
     AN AMC TYPE -- THE ORGANISATION'S OWN (the owner, 2026-12-07: "what if users
     want a new type with defined clauses and documents?"), managed in DMS
     settings -> Masters -> AMC Types.
 
-    FILED AT A TERRITORY (the owner, 2026-12-08: "the types created by the
-    territory are shown only to its own territory"): a type made at the
-    organisation (the root) is offered everywhere; one made at a region,
-    dealership or branch is offered there and everywhere BELOW it -- never at
-    a sibling. A plan may only be on a type filed at its own territory or one
-    above it (`services._set_amc_type()`); people see the types of their area
-    and of every box above their places
-    (`resolve_territories_with_ancestors()`). The territory is fixed once made.
+    FILED AT A TERRITORY (2026-12-08), AND THE ORGANISATION MAY SHARE ITS OWN
+    (R4, the owner 2026-12-19, as items and roles): a territory's type is used
+    there only; the organisation's at the organisation, and everywhere when
+    SHARED -- used there, never changed there. See `amc_types_fitting_q()`.
+    The territory is fixed once made.
 
     - a name (unique at its territory, case ignored) and a short description;
     - COVERS PARTS: what "Comprehensive" really means -- whether a visit's
@@ -858,7 +871,7 @@ class AmcPlanType(TerritoryScopedModel):
       already on it keep it. A type in use is never deleted.
 
     Every organisation starts with Comprehensive (covers parts) and
-    Non-Comprehensive (does not) -- the two fixed choices this replaces.
+    Non-Comprehensive (does not), shared -- the two fixed choices this replaces.
     """
 
     home_kinds = DEALERSHIP_RECORD
@@ -867,6 +880,9 @@ class AmcPlanType(TerritoryScopedModel):
     description = models.CharField(max_length=255, blank=True, default="")
     covers_parts = models.BooleanField(default=True)
     is_active = models.BooleanField(default=True)
+    # "Shared with territories" (R4): only on the organisation's own types.
+    # Switched off, it is not offered on new plans there; plans on it keep it.
+    shared = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["name"]
@@ -877,6 +893,28 @@ class AmcPlanType(TerritoryScopedModel):
                 fields=["territory_id", "name"], name="uq_amc_plan_type_territory_name"
             ),
         ]
+
+    @classmethod
+    def assert_may_move(cls, *, from_id, to_id) -> None:
+        """
+        DELETE TERRITORY moves its types with its records; names are unique at a
+        territory, so a clash refuses first, naming the type (R4).
+        """
+        there = {
+            name.lower()
+            for name in cls.all_territories.filter(territory_id=to_id).values_list(
+                "name", flat=True
+            )
+        }
+        for name in cls.all_territories.filter(territory_id=from_id).values_list(
+            "name", flat=True
+        ):
+            if name.lower() in there:
+                raise ConflictError(
+                    code="amc_type_name_clash_at_target",
+                    message=f"The chosen territory already has an AMC type named {name}. "
+                    "Rename one of them first, or choose another territory.",
+                )
 
     def __str__(self) -> str:
         return self.name

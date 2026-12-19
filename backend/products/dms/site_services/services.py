@@ -36,7 +36,9 @@ from products.dms.sales.selectors import confirmed_amc_quotes
 from products.dms.sales.services import assert_item_fits, assert_lines_fit
 from shared.base_models import (
     NOT_SET,
+    ItemPlace,
     closed_territories,
+    item_place,
     people_scope,
     territory_scope,
     visible_people,
@@ -97,7 +99,7 @@ from .models import (
     WorkOrderLineType,
     WorkOrderStatus,
 )
-from .selectors import territory_and_above
+from .selectors import amc_types_at, root_above
 
 logger = logging.getLogger(__name__)
 
@@ -2434,17 +2436,17 @@ def _set_amc_type(plan: AmcPlan, plan_type_id) -> bool:
     picked; a plan may keep an inactive one it already has. Says whether it
     changed (a new type brings its clauses unless clauses are sent).
 
-    ONLY A TYPE FILED AT THE PLAN'S TERRITORY OR ABOVE IT (2026-12-08): a
-    sibling dealership's type looks like one that does not exist.
+    ONLY A TYPE THAT FITS THE PLAN'S TERRITORY (R4): its own, or one the
+    organisation shares. Any other looks like one that does not exist.
     """
     if not plan_type_id:
         raise InvalidInputError(message="Choose the AMC type.")
     if plan.plan_type_id and str(plan.plan_type_id) == str(plan_type_id):
         return False
     plan_type = (
-        AmcPlanType.all_territories.filter(
-            id=plan_type_id, territory_id__in=territory_and_above(plan.territory_id)
-        ).first()
+        AmcPlanType.all_territories.filter(id=plan_type_id)
+        .filter(amc_types_at(plan.territory_id))
+        .first()
     )
     if plan_type is None:
         raise InvalidInputError(message="That AMC type no longer exists. Pick it again.")
@@ -2655,33 +2657,59 @@ def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
 
 def _get_amc_type(type_id: uuid.UUID | str) -> AmcPlanType:
     """
-    A type this person may CHANGE: one filed inside their area (`objects`).
-    A type above their places is read-only to them, and looks missing here.
+    A type this person may CHANGE (R4): one filed where they work; the owner,
+    any. A shared one is read-only elsewhere, and looks missing here.
     """
-    plan_type = AmcPlanType.objects.filter(id=type_id).first()
+    types = AmcPlanType.objects.all()
+    place = item_place.get()
+    if isinstance(place, ItemPlace) and not place.sees_everything:
+        types = AmcPlanType.all_territories.filter(territory_id=place.territory_id)
+    plan_type = types.filter(id=type_id).first()
     if plan_type is None:
         raise not_found("AMC type")
     return plan_type
 
 
 def _set_amc_type_fields(plan_type: AmcPlanType, fields: dict) -> None:
-    """Name (required, unique at its territory, case ignored), description, covers parts."""
+    """
+    Name (required), description, covers parts, shared (R4: only on the
+    organisation's own). NAMES, ignoring case, as items: unique at a territory;
+    a territory's type never takes a SHARED organisation type's name; and one
+    is not shared under a name a territory uses.
+    """
     if "name" in fields:
         plan_type.name = (fields["name"] or "").strip()[:100]
     if "description" in fields:
         plan_type.description = (fields["description"] or "").strip()[:255]
     if "covers_parts" in fields:
         plan_type.covers_parts = bool(fields["covers_parts"])
+    if "shared" in fields:
+        plan_type.shared = bool(fields["shared"])
     if not plan_type.name:
         raise InvalidInputError(message="Give the AMC type a name.")
-    taken = AmcPlanType.all_territories.filter(
-        territory_id=plan_type.territory_id, name__iexact=plan_type.name
-    ).exclude(id=plan_type.id)
-    if taken.exists():
-        raise ConflictError(
-            code="amc_type_name_taken",
-            message=f"There is already an AMC type called {plan_type.name} at this territory.",
+    root_id = root_above(plan_type.territory_id)
+    at_the_root = plan_type.territory_id == root_id
+    if plan_type.shared and not at_the_root:
+        raise InvalidInputError(
+            message="Only the organisation's AMC types can be shared with territories."
         )
+    same_name = AmcPlanType.all_territories.filter(name__iexact=plan_type.name).exclude(
+        id=plan_type.id
+    )
+    refusal = None
+    if same_name.filter(territory_id=plan_type.territory_id).exists():
+        refusal = f"There is already an AMC type called {plan_type.name} at this territory."
+    elif not at_the_root and same_name.filter(territory_id=root_id, shared=True).exists():
+        refusal = (
+            f"The organisation shares an AMC type called {plan_type.name}: use that one."
+        )
+    elif at_the_root and plan_type.shared and same_name.exists():
+        refusal = (
+            f"A territory already has an AMC type called {plan_type.name}, so it cannot be "
+            "shared under that name."
+        )
+    if refusal:
+        raise ConflictError(code="amc_type_name_taken", message=refusal)
 
 
 def _write_type_clauses(plan_type: AmcPlanType, clauses: list[str], actor_user_id) -> None:
@@ -2700,7 +2728,7 @@ def create_amc_type(
     """
     NEW AMC TYPE (the owner, 2026-12-07): a name, a description, whether it
     covers parts, and its clauses in order. Documents are added to it after.
-    FILED AT `territory_id` (2026-12-08) -- offered there and below, fixed.
+    FILED AT `territory_id`, fixed; `shared` offers it everywhere (R4).
     """
     plan_type = AmcPlanType(territory_id=territory_id, created_by_user_id=actor_user_id)
     _set_amc_type_fields(plan_type, fields)

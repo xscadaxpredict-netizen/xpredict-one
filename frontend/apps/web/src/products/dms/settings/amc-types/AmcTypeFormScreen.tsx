@@ -4,10 +4,10 @@
  * its CLAUSES in order -- copied onto each new AMC plan of this type; plans
  * already made keep their own. Documents are added on the type's panel.
  *
- * ITS TERRITORY (2026-12-08): chosen on New from the places this person may
- * file at (their own first), offered on AMC plans there and below; shown, not
- * changed, on Edit. A type made above this person's places is not theirs to
- * edit.
+ * ITS TERRITORY (R4, 2026-12-19): the owner's to choose on New, anybody else's
+ * is where they work; used on AMC plans there only. An ORGANISATION type has
+ * "Shared with every territory", ticked by default as on New Item. Shown, not
+ * changed, on Edit. A shared type is not a territory's to edit.
  */
 
 import { useState, type FormEvent } from "react";
@@ -21,7 +21,7 @@ import { apiErrorMessage } from "../../shared/api/errorMessage";
 import { ClausesEditor } from "../../services/amc-plans/ClausesEditor";
 import { KIND_LABEL } from "@xpredict/api-client";
 import type { AmcTypePlace, AmcTypeRecord } from "./amcTypes";
-import { amcTypesPath, madeAboveNote } from "./amcTypeWords";
+import { amcTypesPath, SHARED_NOTE } from "./amcTypeWords";
 import {
   useAmcTypePlaces,
   useAmcTypes,
@@ -73,6 +73,7 @@ function AmcTypeForm({
   onSaved: (saved: AmcTypeRecord) => void;
 }) {
   const access = useAccess();
+  const { membership } = useShellContext();
   const permitted = access.can(existing ? "dms.amc_type.update" : "dms.amc_type.create");
   const allowed = permitted && (existing ? existing.editable : true);
   const { data: places } = useAmcTypePlaces(!existing && permitted);
@@ -80,6 +81,10 @@ function AmcTypeForm({
   // is also the first one offered (the root for the owner).
   const [territoryId, setTerritoryId] = useState("");
   const shownTerritory = territoryId || places?.[0]?.id || "";
+  const atOrganisation = existing
+    ? existing.territory_name === membership.org_name
+    : places?.find((place) => place.id === shownTerritory)?.kind === "organisation";
+  const [shared, setShared] = useState(existing?.shared ?? true);
   const [name, setName] = useState(existing?.name ?? "");
   const [description, setDescription] = useState(existing?.description ?? "");
   const [coversParts, setCoversParts] = useState(existing?.covers_parts ?? true);
@@ -101,6 +106,7 @@ function AmcTypeForm({
       name: name.trim(),
       description: description.trim(),
       covers_parts: coversParts,
+      ...(atOrganisation ? { shared } : {}),
       clauses: clauses.map((c) => c.trim()).filter(Boolean),
     };
     const onError = (err: unknown) =>
@@ -127,7 +133,7 @@ function AmcTypeForm({
         {!allowed && (
           <p className={page.notice}>
             {permitted && existing
-              ? madeAboveNote(existing.territory_name)
+              ? SHARED_NOTE
               : `You can view AMC types but not ${existing ? "edit" : "make"} them.`}
           </p>
         )}
@@ -191,7 +197,9 @@ function AmcTypeForm({
               <p className={page.hint}>
                 {existing
                   ? "Fixed once made."
-                  : "Offered on AMC plans here and in every territory under it. Fixed once made."}
+                  : atOrganisation
+                    ? "Fixed once made."
+                    : "Used only on AMC plans filed here. Fixed once made."}
               </p>
             </div>
             <div className={page.field}>
@@ -220,6 +228,22 @@ function AmcTypeForm({
                 onChange={(event) => setDescription(event.target.value)}
               />
             </div>
+            {atOrganisation && (
+              <div className={`${page.field} ${page.fieldWide}`}>
+                <label style={{ display: "flex", alignItems: "center", gap: "var(--space-2)" }}>
+                  <input
+                    type="checkbox"
+                    checked={shared}
+                    onChange={(event) => setShared(event.target.checked)}
+                  />
+                  Shared with every territory
+                </label>
+                <p className={page.hint}>
+                  Every territory may use it on its AMC plans, but only the organisation changes it.
+                  Switching it off stops new use; plans already on it keep it.
+                </p>
+              </div>
+            )}
           </div>
         </section>
 

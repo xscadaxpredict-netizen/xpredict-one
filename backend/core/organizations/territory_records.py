@@ -98,6 +98,10 @@ def transfer_territory_records(
     with transaction.atomic(using=router.db_for_write(record_models[0])):
         for model in territory_setting_models():
             model.assert_may_move(from_id=from_id, to_id=settings_to)
+        for model in record_models:
+            # A record type with names unique at a territory says so itself.
+            if hasattr(model, "assert_may_move"):
+                model.assert_may_move(from_id=from_id, to_id=to_id)
         for model in territory_setting_models():
             moved += model.move_territory(from_id=from_id, to_id=settings_to)
         for model in record_models:

@@ -7,6 +7,10 @@ from rest_framework import serializers
 from products.dms.owners import owner_of
 from products.dms.sales.api.serializers import FollowupReadSerializer, QuotationReadSerializer
 from products.dms.sales.models import ConfirmedSite, quote_today
+from shared.base_models import (
+    ItemPlace,
+    item_place,
+)
 
 from ..models import (
     ASSET_ADDRESS_PARTS,
@@ -575,6 +579,8 @@ class AmcTypeWriteSerializer(serializers.Serializer):
     description = serializers.CharField(max_length=255, required=False, allow_blank=True)
     covers_parts = serializers.BooleanField(required=False)
     is_active = serializers.BooleanField(required=False)
+    # R4: "Shared with territories", on an organisation type only.
+    shared = serializers.BooleanField(required=False)
     clauses = serializers.ListField(
         child=serializers.CharField(allow_blank=True), required=False, allow_null=True
     )
@@ -591,8 +597,8 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
     and how many plans are on it (a type in use is made inactive, not deleted).
 
     WHERE IT IS FILED (2026-12-08): `territory_id`, `territory_name` (the
-    organisation's name for the root) and `editable` -- False for a type above
-    this person's places, which they see and may not change.
+    organisation's name for the root), `shared`, and `editable` -- False for a
+    shared type from a territory, which uses it and may not change it (R4).
     """
 
     territory_name = serializers.SerializerMethodField()
@@ -608,6 +614,7 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
             "territory_id",
             "territory_name",
             "editable",
+            "shared",
             "name",
             "description",
             "covers_parts",
@@ -624,12 +631,10 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
         return territory_name(self, obj.territory_id)
 
     def get_editable(self, obj: AmcPlanType) -> bool:
-        from shared.base_models import NOT_SET, allowed_territories
-
-        allowed = allowed_territories.get()
-        if allowed is NOT_SET:
+        place = item_place.get()
+        if not isinstance(place, ItemPlace):
             return False
-        return allowed is None or obj.territory_id in allowed
+        return place.sees_everything or obj.territory_id == place.territory_id
 
     def get_clauses(self, obj: AmcPlanType) -> list[dict]:
         return [{"id": str(c.id), "text": c.text} for c in obj.clauses.all()]

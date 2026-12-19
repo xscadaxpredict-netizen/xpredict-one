@@ -12,10 +12,11 @@
  *
  *   GET    site-services/amc-types/choices/territory/       New's Territory field (amc_type.create)
  *
- * FILED AT A TERRITORY (the owner, 2026-12-08): a type is offered on AMC plans
- * at its territory and every territory under it, never at a sibling. People
- * see their area's types and those above them; they change only their area's
- * (`editable`). The territory is chosen on New and never changes.
+ * FILED AT A TERRITORY, AND THE ORGANISATION MAY SHARE ITS OWN (R4, the owner
+ * 2026-12-19, as items): a territory's type is used there only; the
+ * organisation's at the organisation, and everywhere when `shared`. People see
+ * their own territory's and the shared ones, and change only the former
+ * (`editable`); the owner all. The territory is chosen on New and never changes.
  *
  * NOTE (Q48, open): an uploaded document can be opened by anybody who has its
  * address.
@@ -37,12 +38,14 @@ export interface AmcTypeDocument {
 
 export interface AmcTypeRecord {
   id: string;
-  /** Where it is filed: offered there and below. */
+  /** Where it is filed. */
   territory_id: string;
   /** The territory's name; the organisation's for the root. */
   territory_name: string;
-  /** False for a type above this person's places: seen, not changed. */
+  /** False for a shared type seen from a territory: used, not changed. */
   editable: boolean;
+  /** "Shared with every territory": the organisation's own types only. */
+  shared: boolean;
   name: string;
   description: string;
   covers_parts: boolean;
@@ -62,6 +65,8 @@ export interface AmcTypeInput {
   description: string;
   covers_parts: boolean;
   is_active?: boolean;
+  /** Sent for an organisation type only. */
+  shared?: boolean;
   clauses: string[];
 }
 

@@ -74,6 +74,8 @@ def _type(name="Gold", **fields) -> AmcPlanType:
         "clauses": ["Two preventive visits a year.", "  ", "Response within 48 hours."],
     }
     data.update(fields)
+    # The organisation's are shared unless said (R4), as the form ticks it.
+    data.setdefault("shared", "territory_id" not in fields)
     return services.create_amc_type(**data)
 
 
@@ -210,29 +212,26 @@ class TestPlansAndTheirClauses:
         assert not AmcPlanType.objects.filter(name="Bronze").exists()
 
 
-class TestFiledAtATerritory:
+class TestWhereATypeIsUsed:
     """
-    THE OWNER, 2026-12-08: "the types created by the territory are shown only
-    to its own territory". A type is filed at a territory and offered there and
-    everywhere BELOW it -- never at a sibling; the organisation's (root's) are
-    offered everywhere.
+    R4 (the owner, 2026-12-19), as items: a territory's type is used there only;
+    the organisation's there, and everywhere when shared. Nothing flows down
+    from a region any more.
     """
 
-    def test_a_plan_takes_a_type_from_its_own_territory_or_above_never_a_siblings(
-        self, world  # noqa: F811
-    ):
-        at_root = _type("Head office plan")
+    def test_a_plan_takes_its_own_or_a_shared_type_and_no_other(self, world):  # noqa: F811
+        shared = _type("Shared plan")
+        unshared = _type("Head office plan", shared=False)
         own = _type("Peenya plan", territory_id=world["here"].id)
         siblings = _type("Hosur plan", territory_id=world["elsewhere"].id)
 
-        assert _plan(world, at_root).plan_type == at_root
+        assert _plan(world, shared).plan_type == shared
         assert _plan(world, own, asset_ids=[world["ravis_ro"].id], customer_id=world["walk_in"].id)
-        with pytest.raises(InvalidInputError, match="no longer exists"):
-            _plan(world, siblings, start_date=datetime.date(2028, 4, 1))
+        for refused in (siblings, unshared):
+            with pytest.raises(InvalidInputError, match="no longer exists"):
+                _plan(world, refused, start_date=datetime.date(2028, 4, 1))
 
-    def test_a_dealership_is_offered_its_own_its_regions_and_the_organisations(
-        self, world  # noqa: F811
-    ):
+    def test_a_regions_types_stay_at_the_region(self, world):  # noqa: F811
         from conftest import add_dealer
         from core.organizations.services import add_territory
         from products.dms.site_services import selectors
@@ -240,21 +239,87 @@ class TestFiledAtATerritory:
         org = world["here"].organization
         south = add_territory(organization=org, kind="region", name="South", code="STH")
         chennai = add_dealer(organization=org, name="Chennai Dealer", parent_id=south.id)
-        madurai = add_dealer(organization=org, name="Madurai Dealer", parent_id=south.id)
         _type("Everywhere")
+        _type("Head office only", shared=False)
         _type("South only", territory_id=south.id)
         _type("Chennai only", territory_id=chennai.id)
-        _type("Madurai only", territory_id=madurai.id)
-        _type("Peenya only", territory_id=world["here"].id)
 
-        offered = {t.name for t in selectors.amc_type_choices(territory_id=chennai.id)}
-        assert offered == {"Everywhere", "South only", "Chennai only"}
-        at_region = {t.name for t in selectors.amc_type_choices(territory_id=south.id)}
-        assert at_region == {"Everywhere", "South only"}
+        def offered(place):
+            return {t.name for t in selectors.amc_type_choices(territory_id=place.id)}
 
-    def test_the_name_is_unique_per_territory_case_ignored(self, world):  # noqa: F811
-        _type("Gold")
+        assert offered(chennai) == {"Everywhere", "Chennai only"}
+        assert offered(south) == {"Everywhere", "South only"}
+        assert offered(dms_root()) == {"Everywhere", "Head office only"}
+
+    def test_switching_sharing_off_stops_new_plans_and_keeps_old_ones(
+        self, world  # noqa: F811
+    ):
+        gold = _type()
+        plan = _plan(world, gold)
+        services.update_amc_type(type_id=gold.id, actor_user_id=ME, shared=False)
+        with pytest.raises(InvalidInputError, match="no longer exists"):
+            _plan(world, gold, start_date=datetime.date(2028, 4, 1))
+        saved = services.update_amc_plan(
+            plan_id=plan.id, actor_user_id=ME, plan_type_id=gold.id, notes="Same type"
+        )
+        assert saved.plan_type_id == gold.id
+
+    def test_only_the_organisations_is_shared(self, world):  # noqa: F811
+        with pytest.raises(InvalidInputError, match="Only the organisation"):
+            _type(territory_id=world["here"].id, shared=True)
+
+    def test_names_per_territory_never_a_shared_ones(self, world):  # noqa: F811
         _type("Gold", territory_id=world["here"].id)
         _type("Gold", territory_id=world["elsewhere"].id)
         with pytest.raises(ConflictError, match="at this territory"):
             _type("gold", territory_id=world["here"].id)
+        # The organisation may have its own, not share it under that name...
+        head_office = _type("Gold", shared=False)
+        with pytest.raises(ConflictError, match="cannot be shared"):
+            services.update_amc_type(type_id=head_office.id, actor_user_id=ME, shared=True)
+        # ...and a territory never takes a shared one's.
+        _type("Silver")
+        with pytest.raises(ConflictError, match="use that one"):
+            _type("silver", territory_id=world["here"].id)
+
+    def test_a_name_clash_stops_a_territory_being_moved_out(self, world):  # noqa: F811
+        from core.organizations.territory_records import transfer_territory_records
+
+        here, there = world["here"], world["elsewhere"]
+        moving = _type("Gold", territory_id=here.id)
+        clash = _type("GOLD", territory_id=there.id)
+        with pytest.raises(ConflictError) as refused:
+            transfer_territory_records(from_id=here.id, to_id=there.id)
+        assert refused.value.code == "amc_type_name_clash_at_target"
+        moving.refresh_from_db()
+        assert moving.territory_id == here.id
+        services.update_amc_type(type_id=clash.id, actor_user_id=ME, name="Platinum")
+        transfer_territory_records(from_id=here.id, to_id=there.id)
+        moving.refresh_from_db()
+        assert moving.territory_id == there.id
+
+
+def test_the_organisations_types_start_shared(world):  # noqa: F811
+    """`0038`: those at the root, as every territory had them; a territory's own not."""
+    import importlib
+
+    from django.apps import apps as django_apps
+    from django.db import connections
+
+    from conftest import TEST_TENANT_ALIAS as ALIAS
+
+    ours = _type("Ours", shared=False)
+    theirs = _type("Theirs", territory_id=world["here"].id)
+    migration = importlib.import_module(
+        "products.dms.site_services.migrations.0038_amc_type_shared"
+    )
+    org = world["here"].organization
+    org.db_name = connections[ALIAS].settings_dict["NAME"]
+    org.save(update_fields=["db_name"])
+    with connections[ALIAS].cursor():
+        migration.share_the_organisations_types(
+            django_apps, type("Editor", (), {"connection": connections[ALIAS]})()
+        )
+    ours.refresh_from_db()
+    theirs.refresh_from_db()
+    assert (ours.shared, theirs.shared) == (True, False)
