@@ -93,17 +93,20 @@ def enquiry_url(result, enquiry):
 
 
 def setting():
-    """North -> Delhi Motors, and Priya, a Manager placed at North (she sees Delhi's records)."""
+    """North (a dealer) -> Delhi Motors (a branch), and Priya, a Manager at North (sees Delhi's)."""
     result = found()
     north = add_territory(
-        organization=result.organization, kind="region", name="North", code=code_for("North")
+        organization=result.organization,
+        kind=TerritoryKind.DEALER,
+        name="North",
+        gstin="27AAPFU0939F1ZV",
+        code=code_for("North"),
     )
     delhi = add_territory(
         organization=result.organization,
-        kind=TerritoryKind.DEALER,
+        kind=TerritoryKind.BRANCH,
         name="Delhi Motors",
         parent_id=north.pk,
-        gstin="27AAPFU0939F1ZV",
         code=code_for("Delhi Motors"),
     )
     priya = Membership.objects.create(

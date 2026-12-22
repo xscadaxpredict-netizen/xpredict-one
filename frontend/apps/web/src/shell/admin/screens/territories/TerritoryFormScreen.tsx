@@ -94,7 +94,7 @@ export function TerritoryFormScreen({ mode }: TerritoryFormScreenProps) {
                 ? node
                   ? whereItIs(node)
                   : " "
-                : "Add a region, dealer, branch or warehouse to your territory tree."}
+                : "Add a dealer, branch or warehouse to your territory tree."}
             </p>
           </div>
         </div>

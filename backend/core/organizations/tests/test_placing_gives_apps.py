@@ -20,7 +20,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS, an_app, joined
+from conftest import TEST_TENANT_ALIAS, an_app, joined, kind_under
 from core.billing.models import AppSubscription
 from core.organizations.models import (
     ActivationCode,
@@ -65,7 +65,8 @@ def root(result):
     return Territory.objects.root_for(result.organization)
 
 
-def box(result, name, kind=TerritoryKind.REGION, parent=None, crm=False):
+def box(result, name, kind=None, parent=None, crm=False):
+    kind = kind or kind_under(parent)
     territory = add_territory(
         organization=result.organization,
         kind=kind,

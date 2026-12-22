@@ -89,7 +89,7 @@ vi.mock("../../products/dms/settings/amc-types/amcTypes", async (importOriginal)
   fetchAmcTypePlaces: vi.fn(() =>
     Promise.resolve([
       { id: "root", name: "Acme Motors", kind: "organisation", depth: 1 },
-      { id: "north", name: "North", kind: "region", depth: 2 },
+      { id: "north", name: "North", kind: "dealer", depth: 2 },
     ]),
   ),
   createAmcType: vi.fn(() => Promise.resolve({ ...TYPES[1]!, id: "t9" })),
@@ -269,7 +269,7 @@ describe("New / Edit AMC Type", () => {
     expect(createAmcType).not.toHaveBeenCalled();
 
     // Where it is filed: the person's own place first (the owner's: the
-    // organisation, where it is shared unless unticked); a region's is its own.
+    // organisation, where it is shared unless unticked); a dealer's is its own.
     const territory = await screen.findByRole("option", { name: "Acme Motors (Organisation)" });
     expect(territory).toHaveProperty("selected", true);
     expect(fetchAmcTypePlaces).toHaveBeenCalled();

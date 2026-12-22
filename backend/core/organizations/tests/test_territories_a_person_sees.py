@@ -28,7 +28,7 @@ from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, a_dms_position, an_app, joined
+from conftest import TEST_TENANT_ALIAS, a_dms_position, an_app, joined, kind_under
 from core.accounts.models import User
 from core.api import home_for
 from core.billing.models import AppSubscription
@@ -103,7 +103,8 @@ def root(result):
     return Territory.objects.root_for(result.organization)
 
 
-def box(result, name, parent=None, kind=TerritoryKind.REGION):
+def box(result, name, parent=None, kind=None):
+    kind = kind or kind_under(parent)
     # Runs DMS (the suite's own hook, conftest), as every territory did before T3.
     return add_territory(
         organization=result.organization,
@@ -145,10 +146,10 @@ def tree():
     """Acme: North (Delhi, Jaipur) and South (Chennai)."""
     result = found()
     north = box(result, "North")
-    delhi = box(result, "Delhi", north, TerritoryKind.DEALER)
-    jaipur = box(result, "Jaipur", north, TerritoryKind.DEALER)
+    delhi = box(result, "Delhi", north)
+    jaipur = box(result, "Jaipur", north)
     south = box(result, "South")
-    chennai = box(result, "Chennai", south, TerritoryKind.DEALER)
+    chennai = box(result, "Chennai", south)
     return result, north, delhi, jaipur, south, chennai
 
 
@@ -189,7 +190,7 @@ class TestWhatAPersonSees:
         result, north, *_ = tree
         person = member(result, email="a@acme.test", places=[north])
 
-        box(result, "Agra", north, TerritoryKind.DEALER)
+        box(result, "Agra", north)
 
         assert "Agra" not in sees(person)
 
@@ -366,7 +367,7 @@ class TestOnlyUnderTheirOwnTerritory:
 
     def test_a_territory_under_theirs_at_any_depth_is_allowed(self, tree):
         result, north, delhi, *_ = tree
-        branch = box(result, "Delhi East", delhi, TerritoryKind.BRANCH)
+        branch = box(result, "Delhi East", delhi)
         person = member(result, email="a@acme.test", places=[north])
 
         self._set(result, person, [branch])
@@ -423,14 +424,15 @@ class TestATickFollowsTheRuleNotTheBox:
         assert sees(person) == {"North"}
 
     def test_a_move_inside_their_branch_keeps_it(self, tree):
-        result, north, delhi, *_ = tree
+        result, north, *_ = tree
         north_west = box(result, "North West", north)
+        store = box(result, "Store", north, kind=TerritoryKind.WAREHOUSE)
         person = member(result, email="a@acme.test", places=[north])
-        TestOnlyUnderTheirOwnTerritory()._set(result, person, [delhi])
+        TestOnlyUnderTheirOwnTerritory()._set(result, person, [store])
 
-        move_territory(territory=delhi, parent_id=north_west.pk)  # still under North
+        move_territory(territory=store, parent_id=north_west.pk)  # still under North
 
-        assert ticks(person) == {"Delhi"}
+        assert ticks(person) == {"Store"}
 
     def test_somebody_at_the_organisation_keeps_it_wherever_it_goes(self, tree):
         result, _north, delhi, _jaipur, south, _chennai = tree

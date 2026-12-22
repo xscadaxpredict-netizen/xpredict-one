@@ -30,7 +30,7 @@ from __future__ import annotations
 import pytest
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS, an_app, joined
+from conftest import TEST_TENANT_ALIAS, an_app, joined, kind_under
 from core.accounts.models import User
 from core.billing.models import AppSubscription
 from core.organizations.exceptions import (
@@ -82,7 +82,8 @@ TERRITORY_ADMIN = [
 ]
 
 
-def box(org, name, parent=None, kind=TerritoryKind.REGION, apps=("dms",)):
+def box(org, name, parent=None, kind=None, apps=("dms",)):
+    kind = kind or kind_under(parent)
     return add_territory(
         organization=org,
         kind=kind,
@@ -123,8 +124,8 @@ class Acme:
         self.root = Territory.objects.root_for(self.org)
         self.north = box(self.org, "North")
         self.south = box(self.org, "South", apps=("dms", "admin"))
-        self.dealer1 = box(self.org, "Dealer-01", self.south, TerritoryKind.DEALER)
-        self.dealer2 = box(self.org, "Dealer-02", self.south, TerritoryKind.DEALER)
+        self.dealer1 = box(self.org, "Dealer-01", self.south)
+        self.dealer2 = box(self.org, "Dealer-02", self.south)
         self.role = create_admin_role(
             actor=self.owner,
             organization=self.org,
@@ -343,7 +344,7 @@ class TestTerritoryManagement:
         response = acme.client_for(acme.ravi).post(
             acme.url("territories/"),
             {
-                "kind": "branch",
+                "kind": "warehouse",
                 "name": "Adyar",
                 "code": "ADY",
                 "parent_id": str(acme.dealer1.pk),

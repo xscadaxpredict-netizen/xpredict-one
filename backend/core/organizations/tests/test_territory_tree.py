@@ -111,7 +111,7 @@ class TestTheOrganisationIsTheRoot:
 
     def test_the_database_refuses_anything_else_at_the_top(self):
         """
-        A region left beside the root instead of under it would be a second
+        A dealer left beside the root instead of under it would be a second
         top for one organisation's tree. The check constraint, not only the
         services, refuses it.
         """
@@ -122,7 +122,7 @@ class TestTheOrganisationIsTheRoot:
             Territory.objects.add_root(
                 {
                     "organization": org,
-                    "kind": TerritoryKind.REGION,
+                    "kind": TerritoryKind.DEALER,
                     "name": "North",
                 }
             )
@@ -155,33 +155,31 @@ class TestBuildingTheTree:
         assert fresh(root).numchild == 2
         assert Territory.objects.find_problems() == NO_PROBLEMS
 
-    def test_a_region_holds_dealers_and_a_dealer_holds_branches(self):
+    def test_a_dealer_holds_branches_and_a_branch_holds_warehouses(self):
         org = make_org()
-        north = Territory.objects.create(organization=org, name="North", kind=TerritoryKind.REGION)
+        north = Territory.objects.create(organization=org, name="North Motors")
         delhi = Territory.objects.add_child(
-            north, {"organization": org, "name": "Delhi Motors", "kind": TerritoryKind.DEALER}
+            north, {"organization": org, "name": "Delhi", "kind": TerritoryKind.BRANCH}
         )
         Territory.objects.add_child(
-            delhi, {"organization": org, "name": "Karol Bagh", "kind": TerritoryKind.BRANCH}
+            delhi, {"organization": org, "name": "Karol Bagh", "kind": TerritoryKind.WAREHOUSE}
         )
 
         under_north = Territory.objects.get_descendants(fresh(north))
 
-        assert [t.name for t in under_north] == ["Delhi Motors", "Karol Bagh"]
+        assert [t.name for t in under_north] == ["Delhi", "Karol Bagh"]
         assert Territory.objects.find_problems() == NO_PROBLEMS
 
-    def test_moving_a_dealership_under_a_region_takes_its_branches_along(self):
-        """
-        Every existing dealership sits directly under the organisation
-        (`0014`), so this is the first thing an organisation will do: create a
-        region and move its dealerships under it.
-        """
+    def test_moving_a_box_takes_what_is_under_it_along(self):
+        """The tree manager's move (the placement rule is the services' job)."""
         org = make_org()
-        delhi = Territory.objects.create(organization=org, name="Delhi Motors")
-        Territory.objects.add_child(
-            delhi, {"organization": org, "name": "Karol Bagh", "kind": TerritoryKind.BRANCH}
+        delhi = Territory.objects.create(
+            organization=org, name="Delhi", kind=TerritoryKind.BRANCH
         )
-        north = Territory.objects.create(organization=org, name="North", kind=TerritoryKind.REGION)
+        Territory.objects.add_child(
+            delhi, {"organization": org, "name": "Karol Bagh", "kind": TerritoryKind.WAREHOUSE}
+        )
+        north = Territory.objects.create(organization=org, name="North Motors")
 
         Territory.objects.move(fresh(delhi), fresh(north), "last-child")
 

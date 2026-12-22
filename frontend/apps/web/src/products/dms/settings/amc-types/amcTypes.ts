@@ -82,7 +82,7 @@ export function fetchAmcTypes(orgSlug: string): Promise<AmcTypeRecord[]> {
 export interface AmcTypePlace {
   id: string;
   name: string;
-  kind: "organisation" | "region" | "dealer" | "branch" | "warehouse";
+  kind: "organisation" | "dealer" | "branch" | "warehouse";
   depth: number;
 }
 

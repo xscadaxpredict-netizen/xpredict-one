@@ -111,7 +111,7 @@ const screens = [
 function place(overrides: Partial<Territory>): Territory {
   return {
     id: "x",
-    kind: "region",
+    kind: "dealer",
     name: "",
     is_root: false,
     apps: [{ code: "dms", name: "DMS" }],
@@ -158,7 +158,7 @@ describe("Masters in the list format", () => {
     renderRoute({ path: "/acme-motors/dms/settings/bank-accounts", children: screens });
     fireEvent.click(await screen.findByRole("button", { name: /Add Bank Account/ }));
 
-    await screen.findByRole("option", { name: "North (Region)" });
+    await screen.findByRole("option", { name: "North (Dealer)" });
     expect(screen.queryByRole("option", { name: /South/ })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Territory"), { target: { value: "t-north" } });
     fireEvent.submit(screen.getByRole("button", { name: "Save" }).closest("form")!);

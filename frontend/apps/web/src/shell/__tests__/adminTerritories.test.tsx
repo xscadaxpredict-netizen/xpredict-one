@@ -134,7 +134,7 @@ function realOwner() {
 function box(overrides: Partial<DmsTerritory>): DmsTerritory {
   return {
     id: "x",
-    kind: "region",
+    kind: "dealer",
     name: "",
     parent_id: "root",
     is_root: false,
@@ -159,7 +159,10 @@ function treeWith(id: string, apps: DmsTerritory["apps"]): DmsTerritory[] {
   return TREE.map((territory) => (territory.id === id ? { ...territory, apps } : territory));
 }
 
-/** In tree order, as the server sends it. */
+/**
+ * In tree order, as the server sends it. No regions since 2026-12-22: North
+ * and South are dealers, Delhi and Jaipur their branches, Noida a warehouse.
+ */
 const TREE: DmsTerritory[] = [
   box({
     id: "root",
@@ -178,7 +181,7 @@ const TREE: DmsTerritory[] = [
   box({ id: "north", name: "North", people_count: 1 }),
   box({
     id: "delhi",
-    kind: "dealer",
+    kind: "branch",
     name: "Delhi Motors",
     parent_id: "north",
     code: "DLM",
@@ -187,10 +190,10 @@ const TREE: DmsTerritory[] = [
     city: "New Delhi",
     people_count: 3,
   }),
-  box({ id: "noida", kind: "branch", name: "Noida", parent_id: "delhi", people_count: 2 }),
+  box({ id: "noida", kind: "warehouse", name: "Noida", parent_id: "delhi", people_count: 2 }),
   box({
     id: "jaipur",
-    kind: "dealer",
+    kind: "branch",
     name: "Jaipur Motors",
     parent_id: "north",
     status: "disabled",
@@ -222,7 +225,7 @@ beforeEach(() => {
 
 /** A box: its accessible name starts with its kind, which the fold button's does not. */
 function boxPattern(name: string) {
-  return new RegExp(`^(Organisation|Region|Dealer|Branch|Warehouse) ${name}`);
+  return new RegExp(`^(Organisation|Dealer|Branch|Warehouse) ${name}`);
 }
 
 function boxNamed(name: string) {
@@ -242,7 +245,7 @@ describe("the tree", () => {
     expect(screen.getByRole("heading", { name: "Territory Management" })).toBeInTheDocument();
     expect(boxNamed("Acme Motors")).toHaveTextContent("Organisation");
     expect(boxNamed("Acme Motors")).toHaveTextContent("5 below · 6 people");
-    expect(boxNamed("North")).toHaveTextContent("Region");
+    expect(boxNamed("North")).toHaveTextContent("Dealer");
     expect(boxNamed("North")).toHaveTextContent("3 below · 6 people");
     expect(boxNamed("Delhi Motors")).toHaveTextContent("1 below · 5 people");
     expect(boxNamed("Noida")).toHaveTextContent("2 people");
@@ -306,7 +309,7 @@ describe("a box's panel", () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`${PAGE}/delhi`));
     const panel = await screen.findByRole("complementary", { name: "Delhi Motors" });
-    expect(within(panel).getByText("Dealer · in North")).toBeInTheDocument();
+    expect(within(panel).getByText("Branch · in North")).toBeInTheDocument();
     expect(within(panel).getByText(GSTIN)).toBeInTheDocument();
     expect(within(panel).getByText("DLM")).toBeInTheDocument();
     expect(within(panel).getByText("New Delhi")).toBeInTheDocument();
@@ -399,19 +402,23 @@ describe("New Territory", () => {
   it("offers only the places the kind may sit", async () => {
     await openNew();
 
-    // A dealer: the organisation or a region.
-    expect(parentOptions()).toEqual([
-      "Acme Motors (Organisation)",
-      "North (Region)",
-      "South (Region)",
-    ]);
+    // A dealer: the organisation only (no regions since 2026-12-22).
+    expect(parentOptions()).toEqual(["Acme Motors (Organisation)"]);
 
     fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "branch" } });
 
-    // A branch: inside a dealer only -- the closed one says so.
+    // A branch: inside a dealer only.
+    expect(parentOptions()).toEqual(["North (Dealer)", "South (Dealer)"]);
+
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
+
+    // A warehouse: the organisation, a dealer or a branch -- the closed one says so.
     expect(parentOptions()).toEqual([
-      "Delhi Motors (Dealer)",
-      "Jaipur Motors (Dealer, closed)",
+      "Acme Motors (Organisation)",
+      "North (Dealer)",
+      "Delhi Motors (Branch)",
+      "Jaipur Motors (Branch, closed)",
+      "South (Dealer)",
     ]);
   });
 
@@ -435,12 +442,12 @@ describe("New Territory", () => {
 
   it("saves and opens the new box beside the tree", async () => {
     mockCreateTerritory.mockResolvedValue(
-      box({ id: "chd", kind: "dealer", name: "Chandigarh Auto", parent_id: "north" }),
+      box({ id: "chd", kind: "dealer", name: "Chandigarh Auto", parent_id: "root" }),
     );
     const { router } = await openNew();
 
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: " Chandigarh Auto " } });
-    fireEvent.change(screen.getByLabelText(/Parent territory/), { target: { value: "north" } });
+    fireEvent.change(screen.getByLabelText(/Parent territory/), { target: { value: "root" } });
     fireEvent.change(screen.getByLabelText(/Code/), { target: { value: "CHA" } });
     fireEvent.change(screen.getByLabelText(/GSTIN/), { target: { value: GSTIN } });
     fireEvent.change(screen.getByLabelText("City"), { target: { value: "Chandigarh" } });
@@ -449,7 +456,7 @@ describe("New Territory", () => {
     await waitFor(() =>
       expect(mockCreateTerritory).toHaveBeenCalledWith("acme-motors", {
         kind: "dealer",
-        parent_id: "north",
+        parent_id: "root",
         name: "Chandigarh Auto",
         code: "CHA",
         gstin: GSTIN,
@@ -469,7 +476,7 @@ describe("New Territory", () => {
   it("offers its parent's apps, none ticked, and keeps only those the parent runs", async () => {
     mockCreateTerritory.mockResolvedValue(box({ id: "east", name: "East" }));
     await openNew();
-    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "East" } });
     fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "EST" } });
 
@@ -494,7 +501,7 @@ describe("New Territory", () => {
 
   it("needs a code, since every number filed there carries it", async () => {
     await openNew();
-    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "East" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -517,7 +524,7 @@ describe("New Territory", () => {
       }),
     );
     await openNew();
-    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "East" } });
     fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "EST" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -537,7 +544,7 @@ describe("New Territory", () => {
       }),
     );
     await openNew();
-    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "North" } });
     fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "NTH" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -584,12 +591,12 @@ describe("Edit territory", () => {
     renderRoute({ path: `${PAGE}/delhi/edit`, children: screens });
     const parent = await screen.findByLabelText(/Parent territory/);
 
-    // A dealer's parent: the organisation or a region -- not Delhi or Noida.
+    // A branch's parent: a dealer -- never Delhi itself or what is under it.
     expect(
       within(parent)
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["Acme Motors (Organisation)", "North (Region)", "South (Region)"]);
+    ).toEqual(["North (Dealer)", "South (Dealer)"]);
     expect(screen.getByText(/Changing it moves Delhi Motors and everything under it/)).toBeInTheDocument();
 
     fireEvent.change(parent, { target: { value: "south" } });
@@ -610,9 +617,9 @@ describe("Edit territory", () => {
     const parent = await screen.findByLabelText(/Parent territory/);
 
     expect(
-      within(parent).getByRole("option", { name: "South (Region) — doesn't run DMS" }),
+      within(parent).getByRole("option", { name: "South (Dealer) — doesn't run DMS" }),
     ).toBeDisabled();
-    expect(within(parent).getByRole("option", { name: "North (Region)" })).toBeEnabled();
+    expect(within(parent).getByRole("option", { name: "North (Dealer)" })).toBeEnabled();
   });
 
   it("does not edit the organisation itself", async () => {
@@ -793,13 +800,13 @@ describe("a territory's People tab", () => {
     // Step 3 (T4b): what they can see in DMS -- Delhi, their new place,
     // locked, and only what is under it (2026-12-15).
     const list = within(dialog).getByRole("list", { name: "Can see DMS records of" });
-    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeDisabled();
-    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeChecked();
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeDisabled();
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeChecked();
     expect(
       within(list)
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
-    ).toEqual(["Delhi Motors (Dealer)Their place", "Noida (Branch)"]);
+    ).toEqual(["Delhi Motors (Branch)Their place", "Noida (Warehouse)"]);
     fireEvent.click(within(list).getByRole("checkbox", { name: /^Noida/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign (1)" }));
 
@@ -911,15 +918,15 @@ describe("a territory's People tab", () => {
       within(list)
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
-    ).toEqual(["Delhi Motors (Dealer)Their place", "Noida (Branch)"]);
-    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeDisabled();
+    ).toEqual(["Delhi Motors (Branch)Their place", "Noida (Warehouse)"]);
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeDisabled();
     expect(within(list).getByRole("checkbox", { name: /^Noida/ })).toBeChecked();
 
     // "and everything under it" on their own place ticks what is under it now.
     fireEvent.click(within(list).getByRole("checkbox", { name: /^Noida/ }));
     fireEvent.click(
       within(list).getByRole("button", {
-        name: "Tick Delhi Motors (Dealer) and everything under it",
+        name: "Tick Delhi Motors (Branch) and everything under it",
       }),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -951,10 +958,10 @@ describe("a territory's People tab", () => {
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
     ).toEqual([
-      "North (Region)Their place",
-      "Delhi Motors (Dealer)",
-      "Noida (Branch)",
-      "Jaipur Motors (Dealer, closed)— doesn't run DMS",
+      "North (Dealer)Their place",
+      "Delhi Motors (Branch)",
+      "Noida (Warehouse)",
+      "Jaipur Motors (Branch, closed)— doesn't run DMS",
     ]);
     expect(within(list).getByRole("checkbox", { name: /^Jaipur/ })).toBeDisabled();
   });
@@ -1241,9 +1248,9 @@ describe("Delete territory", () => {
     // Nothing chosen yet: nothing to confirm.
     expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
     // Anywhere but itself; no dashes -- greyed where its people's and records' apps do not run.
-    expect(within(dialog).getByRole("option", { name: "Delhi Motors (Dealer)" })).toBeEnabled();
+    expect(within(dialog).getByRole("option", { name: "Delhi Motors (Branch)" })).toBeEnabled();
     expect(
-      within(dialog).getByRole("option", { name: "South (Region) — doesn't run DMS" }),
+      within(dialog).getByRole("option", { name: "South (Dealer) — doesn't run DMS" }),
     ).toBeDisabled();
     expect(within(dialog).queryByRole("option", { name: /^Noida/ })).not.toBeInTheDocument();
 

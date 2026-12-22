@@ -29,7 +29,7 @@ import {
   useUpdateAmcType,
 } from "./useAmcTypes";
 
-/** "North (Region)" -- as every territory picker reads (no dashes). */
+/** "Delhi Motors (Dealer)" -- as every territory picker reads (no dashes). */
 function placeLabel(place: AmcTypePlace): string {
   return `${place.name} (${KIND_LABEL[place.kind]})`;
 }

@@ -141,12 +141,12 @@ beforeEach(() => {
   vi.mocked(fetchDmsRoles).mockResolvedValue(ROLES);
   vi.mocked(fetchDmsRoleBuilder).mockResolvedValue(BUILDER);
   vi.mocked(fetchDmsUsers).mockResolvedValue([]);
-  // DMS's territories: the root (kind "organisation") and one region (R2).
+  // DMS's territories: the root (kind "organisation") and one dealer (R2).
   vi.mocked(fetchInviteTerritories).mockResolvedValue({
     required: false,
     territories: [
       { id: "t-org", name: "Acme Motors", kind: "organisation", depth: 0 },
-      { id: "t-north", name: "North", kind: "region", depth: 1 },
+      { id: "t-north", name: "North", kind: "dealer", depth: 1 },
     ],
   });
 });
@@ -339,7 +339,7 @@ describe("roles belong to a territory (R2)", () => {
   it("lets the owner build a role for a territory -- never shared there", async () => {
     vi.mocked(createDmsRole).mockResolvedValue(NORTH_ROLE);
     renderRoute({ path: `${PAGE}/new`, children: screens });
-    await screen.findByRole("option", { name: "North (Region)" });
+    await screen.findByRole("option", { name: "North (Dealer)" });
 
     fireEvent.change(screen.getByLabelText(/Role name/), { target: { value: "North Lead" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "View Enquiries" }));
@@ -363,7 +363,7 @@ describe("roles belong to a territory (R2)", () => {
   it("shares an organisation role with every territory when ticked", async () => {
     vi.mocked(createDmsRole).mockResolvedValue(ORG_SHARED);
     renderRoute({ path: `${PAGE}/new`, children: screens });
-    await screen.findByRole("option", { name: "North (Region)" });
+    await screen.findByRole("option", { name: "North (Dealer)" });
 
     fireEvent.change(screen.getByLabelText(/Role name/), { target: { value: "Desk" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "View Enquiries" }));

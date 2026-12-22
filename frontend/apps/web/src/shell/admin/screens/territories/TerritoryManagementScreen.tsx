@@ -1,7 +1,7 @@
 /**
  * DMS settings -> Security & Controls -> Territory Management (the owner,
  * 2026-11-24), as designed on the canvas: DMS's territory tree as a TOP-DOWN
- * CHART -- the organisation at the top, then regions, dealers, branches and
+ * CHART -- the organisation at the top, then dealers, branches and
  * warehouses. Each box shows its kind, name and counts; a closed one is dashed
  * and says so; − / + under a box folds or unfolds what is below it.
  *
@@ -96,7 +96,7 @@ export function TerritoryManagementScreen() {
       <div className={listStyles.heading}>
         <h1 className={listStyles.title}>Territory Management</h1>
         <InfoHint label="About territories">
-          Where DMS&rsquo;s work happens in {membership.org_name}: regions, dealers, branches and
+          Where DMS&rsquo;s work happens in {membership.org_name}: dealers, branches and
           warehouses. People are placed at territories, and see the records there.
         </InfoHint>
       </div>

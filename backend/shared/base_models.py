@@ -308,7 +308,7 @@ class TerritoryScopedModel(BaseModel):
     `tests/test_record_homes.py` fails for a model that declares neither:
 
     - `home_kinds`: the kinds of territory this record may be filed at, e.g.
-      `("organisation", "region", "dealer", "branch")` for an enquiry. A
+      `("organisation", "dealer", "branch")` for an enquiry. A
       person files it, and `core.api.home_for()` offers only these kinds
       inside the person's subtree. Product structure, decided by us, not a
       per-customer setting.

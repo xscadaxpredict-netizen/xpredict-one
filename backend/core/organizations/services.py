@@ -492,21 +492,21 @@ def _subscribe_and_grant(
 # creating one, moving one -- asks `assert_placement_allowed`, so the rule
 # cannot be honoured by one door and forgotten by another.
 #
-# Version 1, the owner's tree from C72: regions may nest; a dealer sits under
-# the organisation or in a region; a branch only inside a dealer; a warehouse
-# anywhere. No dealer inside a dealer until Q57 says sub-dealers exist. Nothing
-# is ever placed AS an organisation: there is one, and sign-up made it.
+# The owner's tree from C72, WITHOUT REGIONS since 2026-12-22 (the map is the
+# geography tree's, Q152; every other rule held as it was): a dealer sits under
+# the organisation; a branch only inside a dealer; a warehouse under the
+# organisation, a dealer or a branch. No dealer inside a dealer until Q57 says
+# sub-dealers exist. Nothing is ever placed AS an organisation: there is one,
+# and sign-up made it.
 # ---------------------------------------------------------------------------
 
 _ALLOWED_PARENTS: dict[str, frozenset[str]] = {
     TerritoryKind.ORGANISATION: frozenset(),
-    TerritoryKind.REGION: frozenset({TerritoryKind.ORGANISATION, TerritoryKind.REGION}),
-    TerritoryKind.DEALER: frozenset({TerritoryKind.ORGANISATION, TerritoryKind.REGION}),
+    TerritoryKind.DEALER: frozenset({TerritoryKind.ORGANISATION}),
     TerritoryKind.BRANCH: frozenset({TerritoryKind.DEALER}),
     TerritoryKind.WAREHOUSE: frozenset(
         {
             TerritoryKind.ORGANISATION,
-            TerritoryKind.REGION,
             TerritoryKind.DEALER,
             TerritoryKind.BRANCH,
         }
@@ -563,7 +563,17 @@ def _assert_ticks_within_reach(actor: Membership, territory_ids) -> None:
 
 
 def assert_placement_allowed(kind: str, parent: Territory) -> None:
-    """Refuse a territory of this kind under this parent (C72). 409."""
+    """
+    Refuse a territory of this kind under this parent (C72). 409. A kind that
+    does not exist -- "region" since 2026-12-22 -- is bad input (422), never a
+    KeyError.
+    """
+    if kind not in _ALLOWED_PARENTS:
+        raise InvalidInputError(
+            field_errors=[
+                FieldError(field="kind", code="invalid", detail="No territory is of that kind.")
+            ]
+        )
     if parent.kind not in _ALLOWED_PARENTS[kind]:
         raise TerritoryPlacementError
 
@@ -746,7 +756,7 @@ def add_territory(
     actor: Membership | None = None,
 ) -> Territory:
     """
-    New Territory: a region, dealer, branch or warehouse in DMS's tree, under
+    New Territory: a dealer, branch or warehouse in the tree, under
     a parent its kind may sit in (`parent_id` None = the organisation).
 
     `actor` (TB1): a territory admin adds only under a territory they see, and

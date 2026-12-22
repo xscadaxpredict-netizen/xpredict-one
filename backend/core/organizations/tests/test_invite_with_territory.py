@@ -23,7 +23,7 @@ import pytest
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.organizations.exceptions import InvitationTerritoryGoneError
-from core.organizations.models import Invitation, Membership, TerritoryKind
+from core.organizations.models import Invitation, Membership
 from core.organizations.services import (
     accept_invitation,
     close_territory,
@@ -125,7 +125,7 @@ class TestInvitingWithATerritory:
         assert Invitation.objects.get(email="new@acme.test").territory is None
 
     def test_a_territory_not_running_dms_is_refused_naming_it(self, acme):
-        quiet = box(acme.org, "Quiet Dealer", acme.south, TerritoryKind.DEALER, apps=())
+        quiet = box(acme.org, "Quiet Dealer", acme.south, apps=())
         set_can_see(
             actor=acme.owner,
             organization=acme.org,
@@ -218,7 +218,7 @@ class TestADmsOnlyInviter:
         )
 
     def test_and_what_is_ticked_for_him_in_dms(self, acme):
-        branch = box(acme.org, "Adyar", acme.dealer1, TerritoryKind.BRANCH)
+        branch = box(acme.org, "Adyar", acme.dealer1)
         kumar = may_add_users(acme, acme.kumar, acme.dealer1)
         set_can_see(
             actor=acme.owner,
@@ -232,7 +232,7 @@ class TestADmsOnlyInviter:
         assert invite(acme, fresh, territory=branch).status_code == 201
 
     def test_but_not_a_territory_under_his_that_is_not_ticked(self, acme):
-        branch = box(acme.org, "Adyar", acme.dealer1, TerritoryKind.BRANCH)
+        branch = box(acme.org, "Adyar", acme.dealer1)
         kumar = may_add_users(acme, acme.kumar, acme.dealer1)
 
         assert invite(acme, kumar, territory=branch).status_code == 404

@@ -25,7 +25,7 @@ from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, a_dms_position
+from conftest import TEST_TENANT_ALIAS, a_dms_position, kind_under
 from core.accounts.models import User
 from core.billing.models import AppSubscription
 from core.organizations.exceptions import (
@@ -82,7 +82,8 @@ def found():
     return result
 
 
-def box(result, name, parent=None, kind=TerritoryKind.REGION, apps=("dms",)):
+def box(result, name, parent=None, kind=None, apps=("dms",)):
+    kind = kind or kind_under(parent)
     return add_territory(
         organization=result.organization,
         kind=kind,
@@ -240,7 +241,7 @@ class TestPlacingMovesThePerson:
 
     def test_removing_takes_every_app_and_their_ticks(self, acme):
         result, north, _south = acme
-        delhi = box(result, "Delhi", north, TerritoryKind.DEALER, apps=("dms", "crm"))
+        delhi = box(result, "Delhi", north, apps=("dms", "crm"))
         person = member(result, email="a@acme.test", places=[north])
         give_crm(result, person)
         set_can_see(
@@ -267,8 +268,8 @@ class TestPlacingMovesThePerson:
 
     def test_delete_territory_carries_every_app_to_the_target(self, acme):
         result, north, _south = acme
-        delhi = box(result, "Delhi", north, TerritoryKind.DEALER, apps=("dms", "crm"))
-        jaipur = box(result, "Jaipur", north, TerritoryKind.DEALER, apps=("dms", "crm"))
+        delhi = box(result, "Delhi", north, apps=("dms", "crm"))
+        jaipur = box(result, "Jaipur", north, apps=("dms", "crm"))
         person = member(result, email="a@acme.test", places=[delhi])
         give_crm(result, person)
 

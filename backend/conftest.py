@@ -126,6 +126,21 @@ def a_dms_position(organization, name="Sales Executive"):
     return str(add_position(organization=organization, name=name).pk)
 
 
+def kind_under(parent):
+    """
+    The kind a test's territory takes when it names none (no regions since
+    2026-12-22): a dealer at the top, a branch under a dealer, a warehouse
+    under a branch -- the one kind each place allows that holds the most.
+    """
+    from core.organizations.models import TerritoryKind
+
+    if parent is None or parent.kind == TerritoryKind.ORGANISATION:
+        return TerritoryKind.DEALER
+    if parent.kind == TerritoryKind.DEALER:
+        return TerritoryKind.BRANCH
+    return TerritoryKind.WAREHOUSE
+
+
 def an_app(organization, app="dms", role="dms.admin", can_see=()):
     """
     One app as a territory's Assign users gives it (the owner, 2026-12-22:

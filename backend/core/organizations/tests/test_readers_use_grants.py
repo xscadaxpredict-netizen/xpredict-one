@@ -41,7 +41,6 @@ class DealershipRecord:
 
     home_kinds = (
         TerritoryKind.ORGANISATION,
-        TerritoryKind.REGION,
         TerritoryKind.DEALER,
         TerritoryKind.BRANCH,
     )

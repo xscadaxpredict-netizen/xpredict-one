@@ -16,6 +16,7 @@ from core.organizations.identifiers import (
     is_valid_gstin,
     is_valid_pan,
 )
+from core.organizations.models import TerritoryKind
 
 
 class RoleNameSerializer(serializers.Serializer):
@@ -178,7 +179,12 @@ class TerritoryNewSerializer(TerritoryEditSerializer):
     made it. `parent_id` null = directly under the organisation.
     """
 
-    kind = serializers.ChoiceField(choices=["region", "dealer", "branch", "warehouse"])
+    # Every kind but the organisation, FROM THE KIND LIST ITSELF so this cannot
+    # drift from it (no region since 2026-12-22, Q152). Where each may sit is
+    # the services' rule (`assert_placement_allowed`).
+    kind = serializers.ChoiceField(
+        choices=[kind.value for kind in TerritoryKind if kind != TerritoryKind.ORGANISATION]
+    )
     parent_id = serializers.UUIDField(allow_null=True)
     # The apps it runs from the start (T3), each one its parent runs. None
     # ticked: it runs nothing until they are switched on.

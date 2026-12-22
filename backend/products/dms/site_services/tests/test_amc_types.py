@@ -231,14 +231,16 @@ class TestWhereATypeIsUsed:
             with pytest.raises(InvalidInputError, match="no longer exists"):
                 _plan(world, refused, start_date=datetime.date(2028, 4, 1))
 
-    def test_a_regions_types_stay_at_the_region(self, world):  # noqa: F811
+    def test_a_dealers_types_stay_at_the_dealer(self, world):  # noqa: F811
         from conftest import add_dealer
         from core.organizations.services import add_territory
         from products.dms.site_services import selectors
 
         org = world["here"].organization
-        south = add_territory(organization=org, kind="region", name="South", code="STH")
-        chennai = add_dealer(organization=org, name="Chennai Dealer", parent_id=south.id)
+        south = add_dealer(organization=org, name="South")
+        chennai = add_territory(
+            organization=org, kind="branch", name="Chennai Branch", code="CHB", parent_id=south.id
+        )
         _type("Everywhere")
         _type("Head office only", shared=False)
         _type("South only", territory_id=south.id)

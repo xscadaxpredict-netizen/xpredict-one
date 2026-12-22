@@ -51,7 +51,7 @@ vi.mock("../../products/dms/app-settings/api", () => ({
       required: false,
       territories: [
         { id: "t-org", name: "Acme Motors", kind: "organisation", depth: 0 },
-        { id: "t-south", name: "South Region", kind: "region", depth: 1 },
+        { id: "t-south", name: "South Region", kind: "dealer", depth: 1 },
       ],
     }),
   ),
@@ -345,7 +345,7 @@ describe("Add User", () => {
     });
     const dialog = await openDialog();
     await within(dialog).findByRole("option", { name: "Fleet viewer" });
-    await within(dialog).findByRole("option", { name: "South Region (Region)" });
+    await within(dialog).findByRole("option", { name: "South Region (Dealer)" });
 
     fill(dialog);
     fireEvent.change(within(dialog).getByLabelText("Territory"), { target: { value: "t-south" } });
@@ -362,7 +362,7 @@ describe("Add User", () => {
   it("makes somebody narrower than the organisation choose one (TC1)", async () => {
     vi.mocked(fetchInviteTerritories).mockResolvedValueOnce({
       required: true,
-      territories: [{ id: "t-south", name: "South Region", kind: "region", depth: 0 }],
+      territories: [{ id: "t-south", name: "South Region", kind: "dealer", depth: 0 }],
     });
     const dialog = await openDialog();
     await within(dialog).findByRole("option", { name: "Select a territory…" });
@@ -415,7 +415,7 @@ describe("Add User", () => {
     const dialog = await openDialog();
     const picker = within(dialog).getByLabelText("Role in DMS");
     await within(dialog).findByRole("option", { name: "Field Sales" });
-    await within(dialog).findByRole("option", { name: "South Region (Region)" });
+    await within(dialog).findByRole("option", { name: "South Region (Dealer)" });
     const offered = () =>
       within(picker)
         .getAllByRole("option")

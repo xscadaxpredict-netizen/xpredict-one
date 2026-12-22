@@ -12,7 +12,8 @@
 
 import { request } from "../request";
 
-export type TerritoryKind = "organisation" | "region" | "dealer" | "branch" | "warehouse";
+/** No "region" since 2026-12-22: the map is the geography tree's (Q152). */
+export type TerritoryKind = "organisation" | "dealer" | "branch" | "warehouse";
 
 /** A kind New Territory may create -- never a second organisation. */
 export type NewTerritoryKind = Exclude<TerritoryKind, "organisation">;
@@ -81,34 +82,31 @@ export interface NewTerritory extends TerritoryDetails {
 
 export const KIND_LABEL: Record<TerritoryKind, string> = {
   organisation: "Organisation",
-  region: "Region",
   dealer: "Dealer",
   branch: "Branch",
   warehouse: "Warehouse",
 };
 
 /** The kinds New Territory offers, in the order the owner names them. */
-export const NEW_KINDS: NewTerritoryKind[] = ["region", "dealer", "branch", "warehouse"];
+export const NEW_KINDS: NewTerritoryKind[] = ["dealer", "branch", "warehouse"];
 
 /**
  * WHAT MAY SIT UNDER WHAT -- `_ALLOWED_PARENTS` in
- * `backend/core/organizations/services.py`, which is the rule. Regions may
- * nest; a dealer sits under the organisation or a region; a branch only in a
- * dealer; a warehouse anywhere but under another warehouse.
+ * `backend/core/organizations/services.py`, which is the rule. A dealer sits
+ * under the organisation; a branch only in a dealer; a warehouse anywhere but
+ * under another warehouse. No regions (2026-12-22).
  */
 export const ALLOWED_PARENTS: Record<NewTerritoryKind, TerritoryKind[]> = {
-  region: ["organisation", "region"],
-  dealer: ["organisation", "region"],
+  dealer: ["organisation"],
   branch: ["dealer"],
-  warehouse: ["organisation", "region", "dealer", "branch"],
+  warehouse: ["organisation", "dealer", "branch"],
 };
 
 /** Said under the "Parent territory" box, so a short list is not a mystery. */
 export const PARENT_HINT: Record<NewTerritoryKind, string> = {
-  region: "A region's parent is the organisation or another region.",
-  dealer: "A dealer's parent is the organisation or a region.",
+  dealer: "A dealer's parent is the organisation.",
   branch: "A branch's parent is a dealer.",
-  warehouse: "A warehouse's parent is the organisation, a region, a dealer or a branch.",
+  warehouse: "A warehouse's parent is the organisation, a dealer or a branch.",
 };
 
 export async function fetchTerritories(orgSlug: string): Promise<Territory[]> {

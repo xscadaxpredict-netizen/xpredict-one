@@ -103,7 +103,7 @@ class TerritoriesView(OrgScopedAPIView):
     `GET .../admin/territories/` -- the organisation's whole tree, in tree order,
     every box with its details and the people placed at it.
 
-    `POST` -- New Territory: a region, dealer, branch or warehouse under a
+    `POST` -- New Territory: a dealer, branch or warehouse under a
     parent its kind may sit in (`add_territory()`). 201 with the new box.
 
     Control plane only (`OrgScopedAPIView`): territories are not tenant rows.

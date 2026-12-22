@@ -118,9 +118,9 @@ class TerritoryPlacementError(ConflictError):
     """
     That kind of territory cannot sit there (C72).
 
-    The rule is one table in `services.py`: regions at the top or inside a
-    region; dealers at the top or inside a region; branches only inside a
-    dealer; warehouses anywhere. No sub-dealers yet (Q57).
+    The rule is one table in `services.py`: dealers at the top; branches only
+    inside a dealer; warehouses at the top, in a dealer or in a branch. No
+    regions (2026-12-22), no sub-dealers yet (Q57).
 
     409, the state answer: the request is well-formed and the caller may
     arrange territories -- it is the TREE that refuses this arrangement. A

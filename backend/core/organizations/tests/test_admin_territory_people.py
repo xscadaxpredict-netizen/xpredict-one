@@ -21,7 +21,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS, a_dms_position
+from conftest import TEST_TENANT_ALIAS, a_dms_position, kind_under
 from core.accounts.models import User
 from core.billing.models import AppSubscription
 from core.organizations.models import (
@@ -70,7 +70,8 @@ def root(result, app=AppCode.DMS):
     return Territory.objects.root_for(result.organization)
 
 
-def box(result, name, kind=TerritoryKind.REGION, parent=None):
+def box(result, name, kind=None, parent=None):
+    kind = kind or kind_under(parent)
     return add_territory(
         organization=result.organization,
         kind=kind,
@@ -228,7 +229,7 @@ class TestPeopleTab:
     def test_lists_the_people_placed_here_not_below_and_never_the_owner(self, client):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        delhi = box(result, "Delhi Motors", None, north)
         member(result, email="rm@acme.test", role_code="dms.group_operations", places=[north])
         member(result, email="dm@acme.test", places=[north])
         member(result, email="below@acme.test", places=[delhi])
@@ -262,7 +263,7 @@ class TestPeopleTab:
     def test_assign_places_people_not_placed_yet_and_keeps_their_role(self, client):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        delhi = box(result, "Delhi Motors", None, north)
         meera = member(result, email="meera@acme.test", role_code="dms.service_advisor")
         newcomer = member(result, email="new@acme.test", role_code="dms.technician")
 
@@ -282,8 +283,8 @@ class TestPeopleTab:
     ):
         result = found()
         north = box(result, "North")
-        jaipur = box(result, "Jaipur Motors", TerritoryKind.DEALER, north)
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        jaipur = box(result, "Jaipur Motors", None, north)
+        delhi = box(result, "Delhi Motors", None, north)
         meera = member(result, email="meera@acme.test", places=[jaipur])
         newcomer = member(result, email="new@acme.test")
 
@@ -567,7 +568,7 @@ def with_admin_panel(result, person):
 
 
 class TestPlacedOnlyWhereTheAppRuns:
-    @pytest.mark.parametrize("kind", [TerritoryKind.REGION, TerritoryKind.WAREHOUSE])
+    @pytest.mark.parametrize("kind", [TerritoryKind.DEALER, TerritoryKind.WAREHOUSE])
     def test_another_app_that_runs_there_goes_along(self, client, kind):
         """Placing moves the person: every app they hold, at once (2026-12-16)."""
         result = found()

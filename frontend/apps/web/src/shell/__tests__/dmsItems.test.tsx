@@ -123,7 +123,7 @@ vi.mock("../../../../../packages/api-client/src/territories/api", async (importO
 function territory(overrides: Partial<Territory>): Territory {
   return {
     id: "x",
-    kind: "region",
+    kind: "dealer",
     name: "",
     parent_id: "t-root",
     is_root: false,
@@ -598,10 +598,10 @@ describe("items belong to a territory (R3)", () => {
   it("lets the owner file a new item at a territory, never shared there", async () => {
     vi.mocked(fetchTerritories).mockResolvedValue([
       territory({ id: "t-root", name: "Acme Motors", is_root: true, kind: "organisation" }),
-      territory({ id: "t-north", name: "North", kind: "region" }),
+      territory({ id: "t-north", name: "North", kind: "dealer" }),
     ]);
     renderRoute({ path: `${BASE}/new`, children: screens });
-    await screen.findByRole("option", { name: "North (Region)" });
+    await screen.findByRole("option", { name: "North (Dealer)" });
 
     expect(screen.getByRole("checkbox", { name: "Shared with every territory" })).toBeChecked();
     fireEvent.change(screen.getByLabelText("Territory"), { target: { value: "t-north" } });

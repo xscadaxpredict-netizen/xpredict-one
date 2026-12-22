@@ -44,10 +44,13 @@ class TerritoryKind(models.TextChoices):
     from the organisation, so there is one copy and nothing to drift.
 
     Which kind may sit under which is one rule in `services.py`, not here.
+
+    NO REGION (the owner, 2026-12-22): the territory tree is the BUSINESS --
+    dealers, branches, warehouses; dividing the map is the geography tree's
+    (Q152). `organizations/0044` refused to run while a region existed.
     """
 
     ORGANISATION = "organisation", "Organisation"
-    REGION = "region", "Region"
     DEALER = "dealer", "Dealer"
     BRANCH = "branch", "Branch"
     WAREHOUSE = "warehouse", "Warehouse"
@@ -370,8 +373,8 @@ class ActivationCode(BaseModel):
 
 class Territory(MP_Node, BaseModel):
     """
-    One box in the organisation's territory tree (C72): a region, a dealer, a
-    branch or a warehouse.
+    One box in the organisation's territory tree (C72): a dealer, a branch or a
+    warehouse (no regions since 2026-12-22).
 
     A TREE SINCE 2026-11-06, reversing C29. Built on django-treebeard's
     materialised path (Q56): every box stores `path`, its position from the
@@ -403,7 +406,7 @@ class Territory(MP_Node, BaseModel):
     rather than being assumed everywhere.
 
     THE DEALER-ONLY COLUMNS -- code, GSTIN, PAN, contact and address -- stay on
-    every kind and are simply blank on a region. One table rather than one per
+    every kind and may be blank on a warehouse. One table rather than one per
     kind is the point of C72's single tree; a warehouse may well want an
     address too.
     """
@@ -500,7 +503,7 @@ class Territory(MP_Node, BaseModel):
             ),
             # THE ROOT IS THE ORGANISATION, AT THE TOP, AND NOTHING ELSE IS.
             # A root that is not kind `organisation`, an `organisation` box
-            # below the top, or a region left at the top level beside the root
+            # below the top, or a dealer left at the top level beside the root
             # are all refused by the database, not just by the services.
             models.CheckConstraint(
                 condition=(
