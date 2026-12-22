@@ -139,7 +139,6 @@ describe("the list", () => {
       "App name",
       "Owner",
       "Members",
-      "Actions",
     ]);
   });
 
@@ -186,51 +185,8 @@ describe("the list", () => {
   });
 });
 
-describe("the ⋮ on every row", () => {
-  it("is on every row, named for its app", async () => {
-    await openPage();
-    fireEvent.change(screen.getByRole("combobox", { name: "Show" }), {
-      target: { value: "all" },
-    });
-
-    for (const name of ["DMS", "CRM", "E-commerce"]) {
-      const row = screen.getByRole("row", { name: new RegExp(name) });
-      expect(
-        within(row).getByRole("button", { name: `More actions for ${name}` }),
-      ).toBeInTheDocument();
-    }
-  });
-
-  it("offers Assign users on an active app", async () => {
-    await openPage();
-
-    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for DMS" }), {
-      key: "Enter",
-    });
-
-    const menu = await screen.findByRole("menu");
-    const item = within(menu).getByRole("menuitem", { name: "Assign users" });
-    expect(item).not.toHaveAttribute("aria-disabled");
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(1);
-  });
-
-  it("does not let you assign users to an app you do not subscribe to", async () => {
-    await openPage();
-    fireEvent.change(screen.getByRole("combobox", { name: "Show" }), {
-      target: { value: "inactive" },
-    });
-
-    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for E-commerce" }), {
-      key: "Enter",
-    });
-
-    const menu = await screen.findByRole("menu");
-    expect(within(menu).getByRole("menuitem", { name: "Assign users" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-  });
-});
+// The row's ⋮ held Assign users alone and went with it (the owner,
+// 2026-12-22): `applicationsNoAssign.test.tsx`.
 
 describe("the topbar search", () => {
   it("becomes this page's search", async () => {
@@ -410,18 +366,6 @@ describe("an app opened beside the list", () => {
 
     expect(rowNames()).toEqual(["DMS"]);
     expect(screen.getByRole("complementary", { name: "CRM" })).toBeInTheDocument();
-  });
-
-  it("is not opened by the row's ⋮", async () => {
-    const { router } = renderRoute({
-      path: "/acme-motors/admin/applications",
-      children: withAdmin,
-    });
-    await screen.findByRole("table");
-
-    fireEvent.click(screen.getByRole("button", { name: "More actions for CRM" }));
-
-    expect(router.state.location.pathname).toBe("/acme-motors/admin/applications");
   });
 
   it("says so when the address names an app not on the list", async () => {

@@ -481,14 +481,14 @@ describe("a person opened beside the list", () => {
     expect(within(panel).queryByText("Basic Information")).not.toBeInTheDocument();
   });
 
-  it("draws a live + and a tile per app, the tile actions greyed out", async () => {
+  it("draws a tile per app and no +, the tile actions greyed out", async () => {
     const panel = await openPanel("nish", "Nishanth S");
     fireEvent.click(within(panel).getByRole("tab", { name: "Applications" }));
 
-    // Assign applications (C83) is live; the tiles' Edit | Disable | Unassign are not yet.
+    // Assign applications is gone (2026-12-22): apps are given by placing somebody.
     expect(
-      within(panel).getByRole("button", { name: "Assign applications to Nishanth S" }),
-    ).not.toHaveAttribute("aria-disabled");
+      within(panel).queryByRole("button", { name: "Assign applications to Nishanth S" }),
+    ).not.toBeInTheDocument();
 
     const tiles = within(
       within(panel).getByRole("list", { name: "Nishanth S's applications" }),

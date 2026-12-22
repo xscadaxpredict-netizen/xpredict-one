@@ -33,7 +33,10 @@ import type * as territoriesApi from "../../../../../packages/api-client/src/ter
 import AdminRoutes from "../admin/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import type * as applicationsApi from "../admin/api/applications";
+import { fetchRoles } from "../admin/api/roles";
+import type * as rolesApi from "../admin/api/roles";
+import { me, ownerMembership, roleCatalogue } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -61,6 +64,18 @@ vi.mock("../../../../../packages/api-client/src/territories/api", async (importO
   switchOffApp: vi.fn(),
 }));
 
+// Assign users gives apps (2026-12-22): its roles and positions.
+vi.mock("../admin/api/roles", async (importOriginal) => ({
+  ...(await importOriginal<typeof rolesApi>()),
+  fetchRoles: vi.fn(),
+}));
+vi.mock("../admin/api/applications", async (importOriginal) => ({
+  ...(await importOriginal<typeof applicationsApi>()),
+  fetchApplicationPositions: vi.fn(() =>
+    Promise.resolve([{ id: "p-tech", name: "Technician", reports_to: "Owner" }]),
+  ),
+}));
+
 vi.mock("../hooks/useNotifications", () => ({
   useNotifications: () => ({
     notifications: [],
@@ -72,6 +87,7 @@ vi.mock("../hooks/useNotifications", () => ({
 }));
 
 const mockFetchMe = vi.mocked(fetchMe);
+const mockFetchRoles = vi.mocked(fetchRoles);
 const mockFetchTerritories = vi.mocked(fetchTerritories);
 const mockCreateTerritory = vi.mocked(createTerritory);
 const mockUpdateTerritory = vi.mocked(updateTerritory);
@@ -195,6 +211,7 @@ beforeEach(() => {
   useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
   mockFetchMe.mockResolvedValue(me({ memberships: [realOwner()] }));
   mockFetchTerritories.mockResolvedValue(TREE);
+  mockFetchRoles.mockResolvedValue(roleCatalogue());
   mockFetchPeople.mockReset();
   mockAssignPeople.mockReset();
   mockRemovePerson.mockReset();
@@ -623,6 +640,7 @@ function personAt(overrides: Partial<TerritoryPerson>): TerritoryPerson {
     places: [],
     apps_not_run_here: [],
     apps: ["DMS"],
+    held_apps: [],
     ...overrides,
   };
 }
@@ -639,20 +657,18 @@ const AT_DELHI: TerritoryPerson[] = [
   }),
 ];
 
-/** Who Assign users may place: the server's own list (holders, not here yet). */
+/** Who Assign users may seat and give apps to: the server's own list (2026-12-22). */
 const CANDIDATES: TerritoryPerson[] = [
-  personAt({
-    id: "arjun",
-    first_name: "Arjun",
-    last_name: "Kumar",
-    role: { code: "dms.technician", name: "Technician" },
-  }),
+  personAt({ id: "arjun", first_name: "Arjun", last_name: "Kumar", role: null, apps: [] }),
   personAt({
     id: "meera",
     first_name: "Meera",
     last_name: "Iyer",
-    role: { code: "dms.technician", name: "Technician" },
+    role: null,
+    apps: ["DMS"],
+    held_apps: ["dms"],
     other_places: ["Jaipur Motors"],
+    places: [{ id: "jaipur", name: "Jaipur Motors" }],
   }),
 ];
 
@@ -731,7 +747,7 @@ describe("a territory's People tab", () => {
     expect(mockFetchPeople).not.toHaveBeenCalled();
   });
 
-  it("assigns people who hold the app, from the server's own list", async () => {
+  it("seats people and gives them apps, from the server's own list (2026-12-22)", async () => {
     mockFetchCandidates.mockResolvedValue(CANDIDATES);
     mockAssignPeople.mockResolvedValue(AT_DELHI);
     const { panel } = await openPeople();
@@ -740,22 +756,43 @@ describe("a territory's People tab", () => {
     const dialog = await screen.findByRole("dialog", { name: "Assign users" });
     await within(dialog).findByText("Arjun Kumar");
 
-    expect(mockFetchCandidates).toHaveBeenCalledWith("acme-motors", "delhi", "dms");
-    // No role field, no "current place" choice.
-    expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
+    // Not one app's holders any more: everybody who has joined.
+    expect(mockFetchCandidates).toHaveBeenCalledWith("acme-motors", "delhi");
+    expect(within(dialog).getByText("No apps yet")).toBeInTheDocument();
     // One territory per person (2026-12-15): somebody working elsewhere is
     // greyed, saying where -- removed there first.
     expect(
-      within(dialog).getByText(/Technician · works at Jaipur Motors — remove them there first/),
+      within(dialog).getByText(/Works at Jaipur Motors — remove them there first/),
     ).toBeInTheDocument();
     expect(within(dialog).getByRole("checkbox", { name: /Meera Iyer/ })).toBeDisabled();
 
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Arjun Kumar/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
 
-    // Step 2 (T4b): what they can see -- Delhi, their new place, locked, and
-    // only what is under it (2026-12-15).
-    const list = within(dialog).getByRole("list", { name: "Can see records of" });
+    // Step 2: Delhi's apps -- never the Admin panel. Ticking opens the role
+    // and position; Done brings the list back with the app ticked.
+    const apps = within(dialog).getByRole("list", { name: "Apps of Delhi Motors" });
+    expect(within(apps).getAllByRole("checkbox").map((box) => box.closest("label")?.textContent))
+      .toEqual(["DMDMSNot chosen"]);
+    fireEvent.click(within(apps).getByRole("checkbox", { name: /DMS/ }));
+    fireEvent.change(await within(dialog).findByRole("combobox", { name: /role/i }), {
+      target: { value: "dms.technician" },
+    });
+    fireEvent.change(await within(dialog).findByRole("combobox", { name: /position/i }), {
+      target: { value: "p-tech" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(
+      within(within(dialog).getByRole("list", { name: "Apps of Delhi Motors" })).getByRole(
+        "checkbox",
+        { name: /DMS/ },
+      ),
+    ).toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+
+    // Step 3 (T4b): what they can see in DMS -- Delhi, their new place,
+    // locked, and only what is under it (2026-12-15).
+    const list = within(dialog).getByRole("list", { name: "Can see DMS records of" });
     expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeDisabled();
     expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeChecked();
     expect(
@@ -767,13 +804,85 @@ describe("a territory's People tab", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign (1)" }));
 
     await waitFor(() =>
-      expect(mockAssignPeople).toHaveBeenCalledWith(
-        "acme-motors",
-        "delhi",
-        "dms",
-        ["arjun"],
-        ["noida"],
-      ),
+      expect(mockAssignPeople).toHaveBeenCalledWith("acme-motors", "delhi", "dms", ["arjun"], [
+        { app: "dms", role: "dms.technician", position: "p-tech", can_see: ["noida"] },
+      ]),
+    );
+  });
+
+  it("greys an app somebody chosen already holds, and adds the rest", async () => {
+    mockFetchCandidates.mockResolvedValue([
+      personAt({
+        id: "ravi",
+        first_name: "Ravi",
+        last_name: "Sharma",
+        apps: ["DMS"],
+        held_apps: ["dms"],
+        places: [{ id: "root", name: "Acme Motors" }],
+      }),
+    ]);
+    mockFetchPeople.mockResolvedValue([]);
+    const { panel } = await openTab("root", "Acme Motors", /People/);
+
+    fireEvent.click(await within(panel).findByRole("button", { name: "+ Assign users" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign users" });
+    expect(await within(dialog).findByText("Works here · holds DMS")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Ravi Sharma/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+
+    const apps = within(dialog).getByRole("list", { name: "Apps of Acme Motors" });
+    // The organisation's apps, never the Admin panel (Assign Admin's).
+    expect(within(apps).queryByRole("checkbox", { name: /Admin panel/ })).not.toBeInTheDocument();
+    expect(within(apps).getByRole("checkbox", { name: /DMS/ })).toBeDisabled();
+    expect(within(apps).getByText("Ravi Sharma already holds it")).toBeInTheDocument();
+    expect(within(apps).getByRole("checkbox", { name: /CRM/ })).toBeEnabled();
+    // Nothing chosen yet: nothing to send.
+    expect(within(dialog).getByRole("button", { name: "Assign (1)" })).toBeDisabled();
+  });
+
+  it("seats somebody who holds apps but works nowhere with what they hold", async () => {
+    mockFetchCandidates.mockResolvedValue([
+      personAt({ id: "asha", first_name: "Asha", last_name: "Nair", held_apps: ["dms"] }),
+    ]);
+    mockAssignPeople.mockResolvedValue(AT_DELHI);
+    const { panel } = await openPeople();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "+ Assign users" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign users" });
+    expect(await within(dialog).findByText("Holds DMS · not placed yet")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Asha Nair/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign (1)" }));
+
+    await waitFor(() =>
+      expect(mockAssignPeople).toHaveBeenCalledWith("acme-motors", "delhi", "dms", ["asha"], []),
+    );
+  });
+
+  it("is greyed without admin.user.assign_app: placing gives apps", async () => {
+    const owner = realOwner();
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          {
+            ...owner,
+            apps: owner.apps.map((app) =>
+              app.key === "admin"
+                ? {
+                    ...app,
+                    permissions: app.permissions.filter((code) => code !== "admin.user.assign_app"),
+                  }
+                : app,
+            ),
+          },
+        ],
+      }),
+    );
+    const { panel } = await openPeople();
+
+    expect(within(panel).getByRole("button", { name: "+ Assign users" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
     );
   });
 
@@ -933,7 +1042,7 @@ describe("a territory's People tab", () => {
     // No Move (2026-12-15): elsewhere is remove, give again, then assign.
     expect(
       within(dialog).getByText(
-        "To put them at another territory, remove them here, give them their apps, roles and position again, then assign them there.",
+        "To put them at another territory, remove them here, then assign them there, choosing their apps, roles and positions again.",
       ),
     ).toBeInTheDocument();
 
@@ -961,9 +1070,8 @@ describe("a territory's People tab", () => {
     await within(dialog).findByText("Kiran Rao");
 
     // One territory per person, holding only apps it runs (2026-12-16).
-    expect(within(dialog).getByText(/holds Inventory, which doesn't run here/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Holds Inventory, which doesn't run here/)).toBeInTheDocument();
     expect(within(dialog).getByRole("checkbox", { name: /Kiran Rao/ })).toBeDisabled();
-    expect(within(dialog).getByText(/where they work in every app they hold/)).toBeInTheDocument();
   });
 
   it("says removing takes every app they hold, with its role and position", async () => {

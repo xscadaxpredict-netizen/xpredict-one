@@ -211,21 +211,6 @@ export async function resendInvitation(orgSlug: string, userId: string): Promise
   });
 }
 
-/**
- * Assign applications to a person (C83): one or more apps, each with its role.
- * All or nothing; adds, never replaces. Answers with the person's row.
- */
-export async function assignApps(
-  orgSlug: string,
-  userId: string,
-  apps: AppGrant[],
-): Promise<OrgUser> {
-  return request<OrgUser>(`/api/v1/orgs/${orgSlug}/admin/users/${userId}/apps/`, {
-    method: "POST",
-    body: JSON.stringify({ apps }),
-  });
-}
-
 /* --------------- the app tile: Edit | Disable | Unassign ---------------- */
 
 function appUrl(orgSlug: string, userId: string, app: string): string {

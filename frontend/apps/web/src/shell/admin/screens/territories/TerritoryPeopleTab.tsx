@@ -4,14 +4,17 @@
  * row of buttons), then who works AT this territory in that
  * app -- not under it -- with their role there, and where else they work in it.
  *
- *   + Assign users -- this territory becomes where the chosen people work
+ *   + Assign users -- seats the chosen people here AND gives them apps, each
+ *                    with its role and position (the owner, 2026-12-22: the
+ *                    one door through which apps are given)
  *   each row's ⋮   -- Edit what they can see (T4b), Remove from territory
  *
  * NO MOVE (the owner, 2026-12-15): one territory per person; to go elsewhere
  * somebody is removed, then assigned at the other territory.
  *
- * Placing people is the Admin panel's own act, `admin.territory.assign_people`
- * (Organisation admin holds it); greyed without it. The Admin panel's own
+ * Placing people gives them apps, so it needs both acts' permissions,
+ * `admin.territory.assign_people` and `admin.user.assign_app` (Organisation
+ * admin holds both); greyed without them. The Admin panel's own
  * people -- its admins, here or at the organisation (TB1: territory admins) --
  * are listed wherever it runs; their role is given on Admins and Roles, and
  * their row's ⋮ edits whose people they manage ("Can manage people of").
@@ -101,11 +104,13 @@ function AppPeople({ node, tree, app }: { node: TreeNode; tree: Tree; app: Terri
     app.code,
   );
   const readOnly = app.code === ADMIN_PANEL;
-  const mayAssign = useAccess().can("admin.territory.assign_people");
+  const access = useAccess();
+  const mayAssign =
+    access.can("admin.territory.assign_people") && access.can("admin.user.assign_app");
   const canPlace = mayAssign && !readOnly;
   const whyNot = readOnly
     ? "Admin panel roles are given on Admins and Roles"
-    : "Your role lets you see people, not place them";
+    : "Your role does not let you place people and give them apps";
   const [assigning, setAssigning] = useState(false);
   const [query, setQuery] = useState("");
 

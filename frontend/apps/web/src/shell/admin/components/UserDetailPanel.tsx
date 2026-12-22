@@ -38,7 +38,6 @@ import {
   useSetAppStatus,
   useUnassignApp,
 } from "../hooks/useUsers";
-import { AssignAppsDialog } from "./AssignAppsDialog";
 import { ConfirmAppDialog } from "./ConfirmAppDialog";
 import { EditAppDialog } from "./EditAppDialog";
 import { describeProblem } from "./InviteLinkPanel";
@@ -289,22 +288,18 @@ function Invitation({ user }: { user: OrgUser }) {
 }
 
 /**
- * The Applications tab, Zoho's way: a "+" to give them another app, a dashed
- * rule, then a tile per app — its badge, name, their role in it, and
- * Edit | Disable | Unassign underneath.
+ * The Applications tab, Zoho's way: a tile per app — its badge, name, their
+ * role in it, and Edit | Disable | Unassign underneath.
  *
- * THE "+" ASSIGNS APPLICATIONS (C83): it opens the two-step dialog, for
- * whoever holds `admin.user.assign_app`. Not on the owner's panel -- they hold
- * every app by rule -- and not shown without the permission.
+ * NO "+" ANY MORE (the owner, 2026-12-22): apps are given by placing somebody
+ * in a territory (Territory Management -> People -> Assign users), so nobody
+ * can hold an app their territory does not run. The tab says where to go.
  *
  * EACH PRODUCT TILE'S Edit | Disable | Unassign WORK (the owner, 2026-11-20):
  * `TileActions`. The owner's tiles and the Admin panel tile keep them greyed.
  */
 function ApplicationsTab({ user }: { user: OrgUser }) {
   const name = displayName(user);
-  const access = useAccess();
-  const canAssign = user.role !== "owner" && access.can("admin.user.assign_app");
-  const [assigning, setAssigning] = useState(false);
   // A refusal from any tile's action, shown above the tiles.
   const [problem, setProblem] = useState<string | null>(null);
   const isOwner = user.role === "owner";
@@ -318,23 +313,13 @@ function ApplicationsTab({ user }: { user: OrgUser }) {
           {problem}
         </p>
       )}
+      {!isOwner && (
+        <p className={styles.note}>
+          Apps are given where somebody works: Security &amp; Controls → Territory Management → a
+          territory → People → Assign users.
+        </p>
+      )}
       <div className={styles.apps}>
-        {canAssign && (
-          <>
-            <button
-              type="button"
-              className={styles.addApp}
-              aria-label={`Assign applications to ${name}`}
-              title="Assign applications"
-              onClick={() => setAssigning(true)}
-            >
-              <PlusIcon />
-            </button>
-            <AssignAppsDialog user={user} open={assigning} onOpenChange={setAssigning} />
-          </>
-        )}
-        <span className={styles.rule} aria-hidden="true" />
-
         {empty ? (
           <p className={styles.note}>No apps yet. They cannot open anything.</p>
         ) : (
@@ -562,10 +547,3 @@ function appInitials(key: string): string {
   return APP_CATALOG.find((app) => app.key === key)?.initials ?? key.slice(0, 2).toUpperCase();
 }
 
-function PlusIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}
