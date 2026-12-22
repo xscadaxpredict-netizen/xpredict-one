@@ -110,24 +110,15 @@ class PositionChoiceSerializer(serializers.Serializer):
 
 
 class AppGrantInputSerializer(serializers.Serializer):
-    """One app being granted, and the role code to grant it with."""
+    """
+    One app being granted, and the role code to grant it with -- since
+    2026-12-22 by placing somebody (a territory's Assign users,
+    `PlacedAppSerializer`).
+    """
 
     app = serializers.CharField(max_length=20)
     # A CODE, not a name. The backend owns the vocabulary (C19) and the form
     # sends what it was given in the catalogue.
-    role = serializers.CharField(max_length=60)
-    # The position on that app's chart (step 5, 2026-11-27): required for DMS,
-    # refused for an app with no chart -- the services' rule.
-    position = serializers.UUIDField(required=False, allow_null=True, default=None)
-
-
-class AssignUsersSerializer(serializers.Serializer):
-    """
-    Applications -> an app -> Assign users: the people (membership or
-    invitation ids, as the Users list gives them) and the one role they all get.
-    """
-
-    users = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
     role = serializers.CharField(max_length=60)
     # The position on that app's chart (step 5, 2026-11-27): required for DMS,
     # refused for an app with no chart -- the services' rule.
@@ -141,16 +132,6 @@ class AppRoleSerializer(serializers.Serializer):
     # The position on that app's chart (step 5, 2026-11-27): required for DMS,
     # refused for an app with no chart -- the services' rule.
     position = serializers.UUIDField(required=False, allow_null=True, default=None)
-
-
-class AssignAppsSerializer(serializers.Serializer):
-    """
-    Assign applications (C83): one or more apps, each with what that app needs
-    to be assigned -- today its role. An app that later needs more (a
-    department, an approver) adds its fields to `AppGrantInputSerializer`.
-    """
-
-    apps = AppGrantInputSerializer(many=True, allow_empty=False)
 
 
 class _PersonOnlySerializer(serializers.Serializer):

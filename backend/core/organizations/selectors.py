@@ -1209,6 +1209,11 @@ class TerritoryPersonData:
     Every app they hold, by name ("Admin panel" included) -- placing and
     removing move all of them (2026-12-16), and the screens say which.
     """
+    held_apps: list[str] = field(default_factory=list)
+    """
+    Assign users only: the same apps BY CODE, so the dialog can grey the ones
+    they hold already (the owner, 2026-12-22: placing gives apps).
+    """
 
 
 def _ticks(grant: MembershipAppAccess) -> list[PlaceData]:
@@ -1318,47 +1323,62 @@ def _app_words(codes) -> list[str]:
 def territory_candidates(
     organization: Organization,
     territory: Territory,
-    app: str,
     viewer: Membership | None = None,
 ) -> list[TerritoryPersonData]:
     """
-    Who Assign users may place here in `app` (T3): everybody who has joined and
-    holds the app, but is not placed here yet -- `other_places` is everywhere
-    they work in it now. The owner is never offered (placed nowhere, by rule).
+    Who Assign users may seat here and give apps to (the owner, 2026-12-22):
+    everybody who has joined, never the owner (everywhere by rule), and -- for
+    a territory admin -- only the people in their reach (TB1; somebody seated
+    nowhere is reached from the organisation only).
 
-    ONE TERRITORY PER PERSON, THE SAME IN EVERY APP (2026-12-15/16): the
-    screen greys anybody with `other_places` (the organisation counts -- it is
-    a place like any other now) and anybody with `apps_not_run_here`, the apps
-    they hold that this territory does not run.
+    Not for one app any more: placing GIVES the apps. Somebody already here is
+    offered while this territory runs an app they do not hold yet (the Admin
+    panel apart -- Assign Admin's); anybody else is offered with what the
+    screen greys them for: `other_places` (they work elsewhere -- remove them
+    there first) and `apps_not_run_here` (apps they hold that do not run here).
+    `apps` is everything they hold; `places` where they sit.
     """
-    grants = list(
-        _grants_with_places(
-            app_id=app,
-            membership__organization=organization,
-            membership__status=MembershipStatus.ACTIVE,
-        ).exclude(territories__territory=territory)
+    members = list(
+        Membership.objects.filter(organization=organization, status=MembershipStatus.ACTIVE)
+        .exclude(is_owner=True)
+        .select_related("user")
+        .prefetch_related(*GRANTS_PREFETCH)
     )
-    # A territory admin is offered only the people in their reach (TB1).
     scope = administers_within(viewer) if viewer is not None else None
     if scope is not None:
-        inside = {
-            m.pk
-            for m in Membership.objects.filter(
-                pk__in=[grant.membership_id for grant in grants]
-            ).prefetch_related(*GRANTS_PREFETCH)
-            if _person_inside(scope, m)
-        }
-        grants = [grant for grant in grants if grant.membership_id in inside]
+        members = [m for m in members if _person_inside(scope, m)]
     running = apps_running_at(territory)
-    held = _held_apps([grant.membership_id for grant in grants])
+    givable = running - {AppCode.ADMIN}
     people = []
-    for grant in grants:
-        theirs = held.get(grant.membership_id, set())
+    for person in members:
+        grants = list(person.grants.all())
+        held = {grant.app_id for grant in grants}
+        seats = {
+            placed.territory.pk: placed.territory
+            for grant in grants
+            for placed in grant.territories.all()
+        }
+        if territory.pk in seats and not (givable - held):
+            continue
+        user = person.user
         people.append(
-            replace(
-                _territory_person(grant, territory),
-                apps_not_run_here=_app_words(theirs - running),
-                apps=_app_words(theirs),
+            TerritoryPersonData(
+                id=person.pk,
+                first_name=user.first_name,
+                last_name=user.last_name,
+                email=user.email,
+                role=None,
+                other_places=sorted(
+                    seat.display_name for pk, seat in seats.items() if pk != territory.pk
+                ),
+                access_status="active",
+                places=sorted(
+                    (PlaceData(seat.pk, seat.display_name) for seat in seats.values()),
+                    key=lambda place: place.name,
+                ),
+                apps_not_run_here=_app_words(held - running),
+                apps=_app_words(held),
+                held_apps=sorted(held),
             )
         )
     return _by_name(people)

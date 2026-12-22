@@ -27,7 +27,8 @@ pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
 BUILDER_URL = "/api/v1/orgs/{slug}/admin/role-builder/"
 ROLES_URL = "/api/v1/orgs/{slug}/admin/panel-roles/"
 CATALOGUE_URL = "/api/v1/orgs/{slug}/admin/roles/"
-ASSIGN_URL = "/api/v1/orgs/{slug}/admin/users/{id}/apps/"
+# Apps are given by placing somebody (2026-12-22): here, at the organisation box.
+ASSIGN_URL = "/api/v1/orgs/{slug}/admin/territories/{territory}/people/"
 PASSWORD = "correct horse battery staple"
 
 PEOPLE_ADMIN = ["admin.user.view", "admin.user.create", "admin.user.assign_app"]
@@ -332,8 +333,11 @@ class TestTenantIsolation:
         client.force_authenticate(user=mine.user)
 
         response = client.post(
-            ASSIGN_URL.format(slug=mine.organization.slug, id=asha.id),
-            {"apps": [{"app": "dms", "role": their_role.code}]},
+            ASSIGN_URL.format(
+                slug=mine.organization.slug,
+                territory=Territory.objects.root_for(mine.organization).pk,
+            ),
+            {"users": [str(asha.id)], "apps": [{"app": "dms", "role": their_role.code}]},
             format="json",
         )
 
@@ -355,8 +359,12 @@ class TestTenantIsolation:
         client.force_authenticate(user=mine.user)
 
         response = client.post(
-            ASSIGN_URL.format(slug=mine.organization.slug, id=asha.id),
+            ASSIGN_URL.format(
+                slug=mine.organization.slug,
+                territory=Territory.objects.root_for(mine.organization).pk,
+            ),
             {
+                "users": [str(asha.id)],
                 "apps": [
                     {
                         "app": "dms",

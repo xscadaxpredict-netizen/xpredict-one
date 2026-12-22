@@ -207,7 +207,6 @@ class TestPlacingMovesThePerson:
             organization=result.organization,
             territory=north,
             person_ids=[person.pk],
-            app=AppCode.DMS,
         )
 
         assert where(person) == {"dms": ["North"], "crm": ["North"]}
@@ -223,7 +222,6 @@ class TestPlacingMovesThePerson:
                 organization=result.organization,
                 territory=south,
                 person_ids=[person.pk],
-                app=AppCode.DMS,
             )
 
         assert where(person) == {"dms": [], "crm": []}
@@ -238,7 +236,6 @@ class TestPlacingMovesThePerson:
                 organization=result.organization,
                 territory=north,
                 person_ids=[person.pk],
-                app=AppCode.DMS,
             )
 
     def test_removing_takes_every_app_and_their_ticks(self, acme):
@@ -342,7 +339,7 @@ class TestAssignUsersSaysWhy:
         person = member(result, email="ravi@acme.test")
         give_crm(result, person)
 
-        [row] = territory_candidates(result.organization, south, AppCode.DMS)
+        [row] = territory_candidates(result.organization, south)
 
         assert row.id == person.pk
         assert row.apps_not_run_here == ["CRM"]
@@ -361,7 +358,7 @@ class TestAssignUsersSaysWhy:
         result, _north, south = acme
         member(result, email="a@acme.test", places=[root(result)])
 
-        [row] = territory_candidates(result.organization, south, AppCode.DMS)
+        [row] = territory_candidates(result.organization, south)
 
         assert row.other_places == ["Acme Water"]
 
@@ -374,7 +371,7 @@ class TestAssignUsersSaysWhy:
 
         response = client.post(
             f"/api/v1/orgs/{result.organization.slug}/admin/territories/{south.pk}/people/",
-            {"app": "dms", "users": [str(person.pk)]},
+            {"users": [str(person.pk)]},
             format="json",
         )
 

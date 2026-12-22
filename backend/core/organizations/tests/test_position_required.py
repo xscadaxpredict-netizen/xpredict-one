@@ -4,10 +4,12 @@ and since 2026-12-17 A POSITION WHEREVER ANY APP BUT THE ADMIN PANEL IS GIVEN,
 from the organisation's one chart.
 
 The owner, C77 amended 2026-11-25: nobody holds DMS without a position. Every
-flow that gives DMS names one -- Assign applications, Assign users, DMS
-settings -> Users -> Add User -- and the flows that change somebody's DMS role
-change it too: the app tile's Edit and DMS Users -> Edit (the owner,
-2026-11-27). There is no "Assign users" on a position.
+flow that gives DMS names one -- a territory's Assign users (since 2026-12-22
+the one door through which apps are given; Assign applications and the
+Applications page's Assign users are gone) and DMS settings -> Users -> Add
+User -- and the flows that change somebody's DMS role change it too: the app
+tile's Edit and DMS Users -> Edit (the owner, 2026-11-27). There is no
+"Assign users" on a position.
 
 Each refusal is asserted by its code, so another rule cannot pass for it.
 """
@@ -15,7 +17,6 @@ Each refusal is asserted by its code, so another rule cannot pass for it.
 from __future__ import annotations
 
 import pytest
-from django.utils import timezone
 from rest_framework.test import APIClient
 
 from conftest import TEST_TENANT_ALIAS, a_dms_position
@@ -28,6 +29,7 @@ from core.organizations.models import (
     Membership,
     MembershipAppAccess,
     Position,
+    Territory,
 )
 from core.organizations.services import accept_invitation, add_position, sign_up
 from core.permissions.models import AppCode
@@ -35,9 +37,8 @@ from core.permissions.models import AppCode
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
 
 PASSWORD = "correct horse battery staple"
-ASSIGN_APPS = "/api/v1/orgs/{slug}/admin/users/{id}/apps/"
+PLACE = "/api/v1/orgs/{slug}/admin/territories/{territory}/people/"
 APP_TILE = "/api/v1/orgs/{slug}/admin/users/{id}/apps/{app}/"
-ASSIGN_USERS = "/api/v1/orgs/{slug}/admin/applications/{app}/members/"
 DMS_USERS = "/api/v1/orgs/{slug}/dms/settings/users/"
 
 
@@ -69,10 +70,29 @@ def grant(membership) -> MembershipAppAccess:
     return MembershipAppAccess.objects.get(membership=membership, app_id=AppCode.DMS)
 
 
-def assign(client, result, person_id, entry):
+def assign(client, result, person_ids, entry):
+    """Seat them at the organisation box, giving this app (2026-12-22)."""
+    if not isinstance(person_ids, list):
+        person_ids = [person_ids]
+    root = Territory.objects.root_for(result.organization)
     return as_owner(client, result).post(
-        ASSIGN_APPS.format(slug=result.organization.slug, id=person_id),
-        {"apps": [entry]},
+        PLACE.format(slug=result.organization.slug, territory=root.pk),
+        {"users": [str(p) for p in person_ids], "apps": [entry]},
+        format="json",
+    )
+
+
+def invite_from_dms(client, result, position, email="kiran@acme.test"):
+    """DMS settings -> Users -> Add User: a pending person holding DMS."""
+    return as_owner(client, result).post(
+        DMS_USERS.format(slug=result.organization.slug),
+        {
+            "first_name": "Kiran",
+            "last_name": "R",
+            "email": email,
+            "role": "dms.manager",
+            "position": position,
+        },
         format="json",
     )
 
@@ -83,7 +103,7 @@ def code_of(response) -> str:
     return errors[0]["code"] if errors else body.get("code")
 
 
-class TestAssignApplications:
+class TestAssignUsersAtATerritory:
     def test_dms_without_a_position_is_refused_and_nothing_is_given(self, client):
         result = found()
         asha = newcomer(result)
@@ -105,8 +125,7 @@ class TestAssignApplications:
 
         assert response.status_code == 200, response.content
         assert str(grant(asha).position_id) == position
-        tile = next(a for a in response.json()["apps"] if a["app"] == "dms")
-        assert (tile["position_id"], tile["position_name"]) == (position, "Sales Executive")
+        assert grant(asha).position.name == "Sales Executive"
 
     def test_every_app_needs_one_from_the_same_chart(self, client):
         """Not DMS alone any more (the owner, 2026-12-17): CRM asks too, and takes
@@ -144,23 +163,13 @@ class TestAssignApplications:
         """An invitation is not a grant: the form's own check is all that guards it."""
         result = found()
         top = Position.objects.root_for(result.organization)
-        invitation = Invitation.objects.create(
-            organization=result.organization,
-            email="kiran@acme.test",
-            token="kiran-token",
-            expires_at=timezone.now() + timezone.timedelta(days=7),
-        )
 
-        response = assign(
-            client,
-            result,
-            invitation.id,
-            {"app": "dms", "role": "dms.manager", "position": str(top.pk)},
-        )
+        response = invite_from_dms(client, result, str(top.pk))
 
         assert response.status_code == 409
         assert response.json()["code"] == "position_is_the_top"
-        assert not InvitationAppGrant.objects.filter(invitation=invitation).exists()
+        assert not Invitation.objects.filter(email="kiran@acme.test").exists()
+        assert not InvitationAppGrant.objects.exists()
 
     def test_another_organisations_position_is_not_found(self, client):
         result = found()
@@ -177,42 +186,24 @@ class TestAssignApplications:
         assert response.status_code == 404
 
     def test_a_pending_person_carries_it_and_joins_in_it(self, client):
+        """Pending people are given apps by their app's own Add User (2026-12-22 (b))."""
         result = found()
-        invitation = Invitation.objects.create(
-            organization=result.organization,
-            email="kiran@acme.test",
-            first_name="Kiran",
-            last_name="R",
-            token="kiran-token",
-            expires_at=timezone.now() + timezone.timedelta(days=7),
-        )
         position = a_dms_position(result.organization)
 
-        response = assign(
-            client,
-            result,
-            invitation.id,
-            {"app": "dms", "role": "dms.manager", "position": position},
-        )
-        joined = accept_invitation(token="kiran-token", password=PASSWORD).membership
+        response = invite_from_dms(client, result, position)
+        token = Invitation.objects.get(pk=response.json()["id"]).token
+        joined = accept_invitation(token=token, password=PASSWORD).membership
 
-        assert response.status_code == 200, response.content
+        assert response.status_code == 201, response.content
         assert str(grant(joined).position_id) == position
 
 
-class TestAssignUsers:
-    def _post(self, client, result, users, **extra):
-        return as_owner(client, result).post(
-            ASSIGN_USERS.format(slug=result.organization.slug, app="dms"),
-            {"users": [str(u) for u in users], "role": "dms.manager", **extra},
-            format="json",
-        )
-
+class TestSeveralPeopleAtOnce:
     def test_needs_a_position_and_gives_nobody_without_one(self, client):
         result = found()
         a, b = newcomer(result), newcomer(result, "b@acme.test")
 
-        response = self._post(client, result, [a.id, b.id])
+        response = assign(client, result, [a.id, b.id], {"app": "dms", "role": "dms.manager"})
 
         assert response.status_code == 422
         assert code_of(response) == "position_required"
@@ -223,9 +214,14 @@ class TestAssignUsers:
         a, b = newcomer(result), newcomer(result, "b@acme.test")
         position = a_dms_position(result.organization)
 
-        response = self._post(client, result, [a.id, b.id], position=position)
+        response = assign(
+            client,
+            result,
+            [a.id, b.id],
+            {"app": "dms", "role": "dms.manager", "position": position},
+        )
 
-        assert response.status_code == 204, response.content
+        assert response.status_code == 200, response.content
         assert {str(grant(a).position_id), str(grant(b).position_id)} == {position}
 
 
@@ -264,16 +260,10 @@ class TestAppTileEdit:
 
     def test_a_pending_person_s_position_changes_on_the_invitation(self, client):
         result = found()
-        invitation = Invitation.objects.create(
-            organization=result.organization,
-            email="kiran@acme.test",
-            token="kiran-token",
-            expires_at=timezone.now() + timezone.timedelta(days=7),
-        )
         first = a_dms_position(result.organization)
         second = a_dms_position(result.organization, "Sales Manager")
-        assign(
-            client, result, invitation.id, {"app": "dms", "role": "dms.manager", "position": first}
+        invitation = Invitation.objects.get(
+            pk=invite_from_dms(client, result, first).json()["id"]
         )
 
         response = self._edit(client, result, invitation.id, position=second)

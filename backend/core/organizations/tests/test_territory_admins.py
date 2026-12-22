@@ -30,7 +30,7 @@ from __future__ import annotations
 import pytest
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, an_app, joined
 from core.accounts.models import User
 from core.billing.models import AppSubscription
 from core.organizations.exceptions import (
@@ -451,3 +451,59 @@ class TestTheScreensAreTold:
             "admin.position.update",
             "admin.position.delete",
         }
+
+
+class TestPlacingPeople:
+    """
+    Assign users gives apps (the owner, 2026-12-22): a territory admin who may
+    place people and give apps does both only inside his reach (TB1).
+    """
+
+    @pytest.fixture
+    def lata(self, acme):
+        role = create_admin_role(
+            actor=acme.owner,
+            organization=acme.org,
+            name="Territory placer",
+            description="",
+            permissions=[*TERRITORY_ADMIN, "admin.user.assign_app"],
+        )
+        lata = at(acme.org, "lata@acme.test", acme.south)
+        acme.make_admin(lata, role)
+        set_can_see(
+            actor=acme.owner,
+            organization=acme.org,
+            person_id=lata.pk,
+            app=AppCode.ADMIN,
+            territory_ids=[acme.dealer1.pk],
+        )
+        return lata
+
+    def _place(self, acme, actor, people):
+        return acme.client_for(actor).post(
+            acme.url(f"territories/{acme.dealer1.pk}/people/"),
+            {"users": [str(p.pk) for p in people], "apps": [an_app(acme.org)]},
+            format="json",
+        )
+
+    def test_candidates_are_his_reach(self, acme, lata):
+        newcomer = joined(acme.org, "new@acme.test")
+
+        rows = (
+            acme.client_for(lata)
+            .get(acme.url(f"territories/{acme.dealer1.pk}/people/candidates/"))
+            .json()
+        )
+
+        emails = {row["email"] for row in rows}
+        assert "meena@acme.test" in emails
+        # Outside his reach: Dealer-02, North, and somebody seated nowhere.
+        assert not emails & {"suresh@acme.test", "arjun@acme.test", newcomer.user.email}
+
+    def test_somebody_outside_his_reach_does_not_exist_for_him(self, acme, lata):
+        newcomer = joined(acme.org, "new@acme.test")
+
+        outside = self._place(acme, lata, [newcomer])
+
+        assert outside.status_code == 404
+        assert not newcomer.grants.exists()

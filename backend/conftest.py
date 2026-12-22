@@ -126,6 +126,30 @@ def a_dms_position(organization, name="Sales Executive"):
     return str(add_position(organization=organization, name=name).pk)
 
 
+def an_app(organization, app="dms", role="dms.admin", can_see=()):
+    """
+    One app as a territory's Assign users gives it (the owner, 2026-12-22:
+    placing somebody GIVES them apps): `{app, role, position, can_see}`, the
+    position from `a_dms_position()` (every app but the Admin panel takes one).
+    `can_see` as ids or territories.
+    """
+    return {
+        "app": str(app),
+        "role": role,
+        "position": a_dms_position(organization),
+        "can_see": [str(getattr(t, "pk", t)) for t in can_see],
+    }
+
+
+def joined(organization, email):
+    """Somebody who has joined and holds nothing -- placing gives them apps."""
+    from core.accounts.models import User
+    from core.organizations.models import Membership
+
+    user = User.objects.create_user(email=email, password=None)
+    return Membership.objects.create(user=user, organization=organization)
+
+
 def a_customer(territory_id, name=None):
     """
     A customer at a territory, for a test that builds an enquiry by hand: every

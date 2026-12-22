@@ -2377,8 +2377,10 @@ def assign_apps(
     apps: list[dict],
 ) -> Membership | Invitation:
     """
-    Give a person one or more apps, each with its role (the owner, 2026-11-20:
-    Admin panel -> Users -> a person -> Applications -> Assign applications).
+    Give a person one or more apps, each with its role. Since 2026-12-22 only
+    an app's own Add User (`invite_to_app()`) calls it: Admin panel -> Users ->
+    Assign applications and Applications -> Assign users are gone, and a
+    joined person gets apps by being placed (`assign_to_territory()`).
 
     ADDS, NEVER REPLACES. An app the person already has is refused
     (`AppAlreadyHeldError`): changing a role is that app's own Edit.
@@ -2454,43 +2456,6 @@ def assign_apps(
                 invitation=person, app_id=app, role=role, position=positions.get(app)
             )
     return person
-
-
-@transaction.atomic
-def assign_users_to_app(
-    *,
-    actor: Membership,
-    organization: Organization,
-    app: str,
-    person_ids: list[uuid.UUID],
-    role: str,
-    position: uuid.UUID | None = None,
-) -> None:
-    """
-    Applications -> an app -> Assign users (the owner, 2026-11-20): give one app
-    to several people, all with the same role.
-
-    THE SAME ACT AS ASSIGN APPLICATIONS, seen from the app's side, so it is
-    `assign_apps()` once per person -- every rule there holds here: bought,
-    organisation-level role, C27, not the owner, not an app they already hold,
-    and only people the actor may manage (else 404).
-
-    ALL OR NOTHING: one transaction around them all, so one person who cannot
-    be given the app means nobody is.
-    """
-    if len(set(person_ids)) != len(person_ids):
-        raise InvalidInputError(
-            field_errors=[
-                FieldError(field="users", code="duplicate", detail="Name each person once.")
-            ]
-        )
-    for person_id in person_ids:
-        assign_apps(
-            actor=actor,
-            organization=organization,
-            person_id=person_id,
-            apps=[{"app": app, "role": role, "position": position}],
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -2713,24 +2678,33 @@ def assign_to_territory(
     organization: Organization,
     territory: Territory,
     person_ids: list[uuid.UUID],
-    app: str,
-    can_see: list[uuid.UUID] | None = None,
+    apps: list[dict] | None = None,
 ) -> None:
     """
-    A territory's Assign users: this territory becomes where each person works
-    -- IN EVERY APP THEY HOLD (the owner, 2026-12-16). Their roles stay. `app`
-    is the app the People tab lists (they must hold it) and the one `can_see`
-    ticks. ALL OR NOTHING: one person who cannot be placed (pending, already
-    here, already placed elsewhere, holding an app that does not run here)
-    assigns nobody.
+    A territory's Assign users -- THE ONE DOOR THROUGH WHICH APPS ARE GIVEN
+    (the owner, 2026-12-22: "when we place a user in a territory it will ask
+    for the app to choose"). Each person is seated HERE and given `apps`, each
+    `{app, role, position, can_see}`, in one transaction, ALL OR NOTHING.
+    Giving and placing used to be separate acts on separate screens, so
+    somebody could hold an app their territory did not run; here only an app
+    THIS territory runs can be chosen, so that cannot be built.
 
-    ONE TERRITORY PER PERSON (the owner, 2026-12-15/16): somebody already
-    working at another territory -- the organisation included -- is refused,
-    naming it: remove them there first. There is no Move.
-
-    `can_see` (T4): the territories under this one each of them may also see
-    (`_write_ticks()` refuses anything beside or above it). This territory is
-    seen by rule; ticking it is harmless and not stored.
+    - The apps: running here (the grant writer's rule), bought, never the Admin
+      panel (Assign Admin's) nor an owner role; each role one the giver sees
+      that fits THIS territory (R2), each position required but the Admin
+      panel's (2026-12-17); `can_see` (T4) ticks under this territory.
+    - The people: joined (pending people join first -- the owner,
+      2026-12-22 (b)), never the owner, only people the actor may manage
+      (else 404), and holding none of the apps already (changing a role is
+      the app tile's Edit).
+    - ONE TERRITORY PER PERSON (2026-12-15/16): somebody working elsewhere --
+      the organisation included -- is refused, naming it. Somebody already
+      HERE is given more apps (the owner, 2026-12-22 (2)); with none chosen
+      there is nothing to do (`AlreadyInTerritoryError`).
+    - Somebody holding apps but seated nowhere (older data, (c)) keeps them,
+      refused while one does not run here (`_place_person`), and gains those
+      chosen. With no app chosen they are seated with what they hold;
+      somebody holding nothing must be given one.
     """
     wanted = list(dict.fromkeys(person_ids))
     if not wanted:
@@ -2738,22 +2712,75 @@ def assign_to_territory(
             field_errors=[FieldError(field="users", code="required", detail="Choose somebody.")]
         )
     assert_sees_territory(actor, territory)
-    _assert_ticks_within_reach(actor, can_see or [])
+
+    apps = list(apps or [])
+    grants = _resolve_grants(organization, apps)
+    requested = [app for app, _role in grants]
+    if len(set(requested)) != len(requested):
+        raise InvalidInputError(
+            field_errors=[FieldError(field="apps", code="duplicate", detail="Name each app once.")]
+        )
+    _assert_grants_are_legal(organization, None, grants)
+    positions = {
+        entry["app"]: _resolve_position(organization, entry["app"], entry.get("position"))
+        for entry in apps
+    }
+    # RUNNING HERE is `grant_app_access()`'s own rule (`_assert_app_runs_at`),
+    # checked where every grant is written -- a copy here was revert-checked
+    # and could not fail (2026-12-22).
+    for _app, role in grants:
+        _assert_role_offered(actor, organization, role, territory.pk)
+    for entry in apps:
+        _assert_ticks_within_reach(actor, entry.get("can_see") or [])
+
     for person_id in wanted:
-        person, grant = _places_grant(actor, organization, person_id, app)
+        person = find_person(organization, person_id)
+        _assert_can_manage_person(actor, person)
+        if isinstance(person, Invitation):
+            raise PendingPersonCannotBePlacedError
+        if person.is_owner:
+            raise OwnerHoldsEveryAppError
+        # Where they work first: "remove them there" says more than any app.
         current = person_territory(person)
-        if current is not None and current.pk == territory.pk:
-            raise AlreadyInTerritoryError
-        if current is not None:
+        if current is not None and current.pk != territory.pk:
             raise AlreadyPlacedError(
                 f"{_person_name(person)} works at {current.display_name}. "
                 "Remove them there first.",
                 person_id=str(person.pk),
                 territory_id=str(current.pk),
             )
-        _place_person(person, territory, actor.user_id)
-        if can_see:
-            _write_ticks(actor, organization, grant, can_see)
+        held = set(person.grants.values_list("app_id", flat=True))
+        if held & set(requested):
+            raise AppAlreadyHeldError
+        if not requested and not held:
+            raise InvalidInputError(
+                field_errors=[
+                    FieldError(field="apps", code="required", detail="Choose an app.")
+                ]
+            )
+        if current is not None and not requested:
+            raise AlreadyInTerritoryError
+        if current is None:
+            # What they already hold comes here first -- refused, naming it,
+            # while one of those apps does not run here.
+            _place_person(person, territory, actor.user_id)
+        for app, role in grants:
+            grant_app_access(
+                membership=person,
+                app=app,
+                role=role,
+                territories=[territory],
+                actor_id=actor.user_id,
+                position=positions.get(app),
+            )
+        for entry in apps:
+            if entry.get("can_see"):
+                _write_ticks(
+                    actor,
+                    organization,
+                    _held_grant(person, entry["app"]),
+                    [uuid.UUID(str(t)) for t in entry["can_see"]],
+                )
 
 
 @transaction.atomic

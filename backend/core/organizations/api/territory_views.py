@@ -58,7 +58,7 @@ from core.organizations.territory_records import (
     count_territory_settings,
     transfer_territory_records,
 )
-from core.permissions.models import App
+from core.permissions.models import App, AppCode
 from shared.exceptions import not_found
 
 # ---------------------------------------------------------------------------
@@ -307,14 +307,20 @@ def _app_of(request: Request) -> str:
 class TerritoryPeopleView(OrgScopedAPIView):
     """
     `GET .../territories/<id>/people/?app=` -- the people placed AT this
-    territory in that app. `POST` `{app, users: [ids], can_see}` -- Assign
-    users: this territory becomes where each works in it (`assign_to_territory()`;
-    somebody placed elsewhere is refused), all or nothing. Answers with the list.
+    territory in that app. `POST` `{users: [ids], apps: [{app, role, position,
+    can_see}]}` -- Assign users, THE ONE DOOR THROUGH WHICH APPS ARE GIVEN (the
+    owner, 2026-12-22): each is seated here and given those apps
+    (`assign_to_territory()`), all or nothing. Answers with the people here in
+    the tab's app (`?app=`).
+
+    BOTH ACTS' PERMISSIONS (the owner, 2026-12-22 (a)): it places somebody
+    (`admin.territory.assign_people`) and gives them apps
+    (`admin.user.assign_app`).
     """
 
     required_permissions: ClassVar[list[str]] = ["admin.territory.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "POST": ["admin.territory.assign_people"],
+        "POST": ["admin.territory.assign_people", "admin.user.assign_app"],
     }
 
     def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
@@ -327,14 +333,19 @@ class TerritoryPeopleView(OrgScopedAPIView):
         payload = AssignPeopleSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
-        app = payload.validated_data["app"]
+        apps = payload.validated_data["apps"]
+        # The list answered is the tab's app (`?app=`), else the first given.
+        app = (
+            _app_of(request)
+            if "app" in request.query_params
+            else (apps[0]["app"] if apps else AppCode.DMS)
+        )
         assign_to_territory(
             actor=self.membership,
             organization=self.organization,
             territory=territory,
             person_ids=payload.validated_data["users"],
-            app=app,
-            can_see=payload.validated_data["can_see"],
+            apps=apps,
         )
         people = territory_people(self.organization, territory, app)
         return Response(TerritoryPersonSerializer(people, many=True).data)
@@ -342,17 +353,16 @@ class TerritoryPeopleView(OrgScopedAPIView):
 
 class TerritoryCandidatesView(OrgScopedAPIView):
     """
-    `GET .../territories/<id>/people/candidates/?app=` -- who Assign users may
-    place here in that app: holders of it, not placed here yet.
+    `GET .../territories/<id>/people/candidates/` -- who Assign users may seat
+    here and give apps to (2026-12-22; no longer per app -- a `?app=` is
+    ignored).
     """
 
     required_permissions: ClassVar[list[str]] = _PEOPLE_WRITE
 
     def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
         territory = _territory(self.organization, territory_id, self.membership)
-        people = territory_candidates(
-            self.organization, territory, _app_of(request), self.membership
-        )
+        people = territory_candidates(self.organization, territory, self.membership)
         return Response(TerritoryPersonSerializer(people, many=True).data)
 
 

@@ -10,6 +10,7 @@ import re
 
 from rest_framework import serializers
 
+from core.organizations.api.serializers import AppGrantInputSerializer
 from core.organizations.identifiers import (
     TERRITORY_CODE_PATTERN,
     is_valid_gstin,
@@ -215,6 +216,8 @@ class TerritoryPersonSerializer(serializers.Serializer):
     apps_not_run_here = serializers.ListField(child=serializers.CharField(), read_only=True)
     # Every app they hold, by name: placing and removing move all of them (2026-12-16).
     apps = serializers.ListField(child=serializers.CharField(), read_only=True)
+    # Assign users only: the apps they hold BY CODE, so the dialog greys them (2026-12-22).
+    held_apps = serializers.ListField(child=serializers.CharField(), read_only=True)
 
 
 class AppChoiceSerializer(serializers.Serializer):
@@ -223,16 +226,39 @@ class AppChoiceSerializer(serializers.Serializer):
     app = serializers.CharField(max_length=20)
 
 
-class AssignPeopleSerializer(AppChoiceSerializer):
+class PlacedAppSerializer(AppGrantInputSerializer):
     """
-    Assign users: who, in which app. Their role and position come with the app.
-    `can_see` (T4): territories each may ALSO see, added to what they have.
+    One app given by placing somebody: its role and position, and `can_see`
+    (T4) -- the territories under this one they may ALSO see in it.
     """
 
-    users = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
     can_see = serializers.ListField(
         child=serializers.UUIDField(), required=False, allow_empty=True, default=list
     )
+
+
+class AssignPeopleSerializer(serializers.Serializer):
+    """
+    Assign users (the owner, 2026-12-22): who, and the apps of this territory
+    each is given -- the one door through which apps are given. `apps` may be
+    empty only for somebody who already holds one (older data, seated with
+    what they hold); the services say so.
+
+    REFUSED, NOT IGNORED: the old body named ONE app (`app`, `can_see`) whose
+    holders were placed. A stale screen still sending it must not believe it
+    gave anything.
+    """
+
+    users = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
+    apps = PlacedAppSerializer(many=True, required=False, default=list)
+
+    def validate(self, attrs):
+        stale = sorted({"app", "can_see"} & set(self.initial_data))
+        if stale:
+            raise serializers.ValidationError(
+                dict.fromkeys(stale, "Name the apps in `apps`, each with its role and position.")
+            )
+        return attrs
 
 
 class CanSeeSerializer(serializers.Serializer):

@@ -28,7 +28,7 @@ from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, a_dms_position
+from conftest import TEST_TENANT_ALIAS, a_dms_position, an_app, joined
 from core.accounts.models import User
 from core.api import home_for
 from core.billing.models import AppSubscription
@@ -318,15 +318,14 @@ class TestSetCanSee:
 
     def test_assign_users_ticks_under_the_new_territory(self, tree):
         result, _north, _delhi, _jaipur, south, chennai = tree
-        person = member(result, email="a@acme.test", places=[])
+        person = joined(result.organization, "a@acme.test")
 
         assign_to_territory(
             actor=Membership.objects.get(user=result.user),
             organization=result.organization,
             territory=south,
             person_ids=[person.pk],
-            app=AppCode.DMS,
-            can_see=[chennai.pk],
+            apps=[an_app(result.organization, can_see=[chennai])],
         )
 
         assert ticks(person) == {"Chennai"}
@@ -395,7 +394,7 @@ class TestOnlyUnderTheirOwnTerritory:
 
     def test_assign_users_refuses_a_tick_beside_the_new_territory(self, tree):
         result, north, _delhi, _jaipur, south, _c = tree
-        person = member(result, email="a@acme.test", places=[])
+        person = joined(result.organization, "a@acme.test")
 
         with pytest.raises(NotUnderTheirTerritoryError):
             assign_to_territory(
@@ -403,11 +402,11 @@ class TestOnlyUnderTheirOwnTerritory:
                 organization=result.organization,
                 territory=south,
                 person_ids=[person.pk],
-                app=AppCode.DMS,
-                can_see=[north.pk],
+                apps=[an_app(result.organization, can_see=[north])],
             )
 
-        assert sees(person) == set()  # all or nothing: not placed either
+        # All or nothing: not placed, and DMS not given either.
+        assert not person.grants.exists()
 
 
 class TestATickFollowsTheRuleNotTheBox:
@@ -490,7 +489,7 @@ class TestOneTerritoryPerPerson:
                 organization=result.organization,
                 territory=south,
                 person_ids=[person.pk],
-                app=AppCode.DMS,
+                # Seated with what they hold: they hold DMS at North.
             )
 
         assert "works at North. Remove them there first." in refused.value.message
@@ -508,20 +507,15 @@ class TestOneTerritoryPerPerson:
             person_id=person.pk,
             app=AppCode.DMS,
         )
-        # R2: removing took DMS too (the owner, 2026-12-18) -- given afresh.
+        # R2: removing took DMS too (the owner, 2026-12-18) -- and placing
+        # gives it afresh (2026-12-22).
         assert not person.grants.exists()
-        grant_app_access(
-            membership=person,
-            app=AppCode.DMS,
-            role=Role.objects.get(code="dms.admin"),
-            territories=[],
-        )
         assign_to_territory(
             actor=owner,
             organization=result.organization,
             territory=south,
             person_ids=[person.pk],
-            app=AppCode.DMS,
+            apps=[an_app(result.organization)],
         )
 
         assert sees(person) == {"South"}
@@ -736,12 +730,15 @@ class TestTheEndpoints:
 
     def test_assign_users_takes_what_they_will_see(self, client, tree):
         result, _north, _delhi, _j, south, chennai = tree
-        person = member(result, email="a@acme.test", places=[])
+        person = joined(result.organization, "a@acme.test")
         client.force_authenticate(user=result.user)
 
         response = client.post(
             f"/api/v1/orgs/{result.organization.slug}/admin/territories/{south.pk}/people/",
-            {"app": "dms", "users": [str(person.pk)], "can_see": [str(chennai.pk)]},
+            {
+                "users": [str(person.pk)],
+                "apps": [an_app(result.organization, can_see=[chennai])],
+            },
             format="json",
         )
 

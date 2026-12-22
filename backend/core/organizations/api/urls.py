@@ -43,7 +43,6 @@ from core.organizations.api.views import (
     ResendInvitationView,
     RoleBuilderView,
     UserAppStatusView,
-    UserAppsView,
     UserAppView,
     UserDetailView,
     UserStatusView,
@@ -107,9 +106,8 @@ urlpatterns = [
         ResendInvitationView.as_view(),
         name="user-resend-invitation",
     ),
-    # Assign applications (C83). BEFORE the <str:action> route, for the reason
-    # above: "apps" would otherwise reach the status view as a status.
-    path("admin/users/<str:user_id>/apps/", UserAppsView.as_view(), name="user-apps"),
+    # Assign applications (C83) is GONE (the owner, 2026-12-22): apps are
+    # given by placing somebody in a territory. `apps/` alone matches nothing.
     # "Can see records of" (T4), before the generic `<app>/<action>/`.
     path(
         "admin/users/<str:user_id>/apps/<str:app>/can-see/",
