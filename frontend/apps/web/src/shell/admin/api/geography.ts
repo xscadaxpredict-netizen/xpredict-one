@@ -21,7 +21,7 @@ import { request } from "@xpredict/api-client";
 
 /**
  * One location of the map. Mirrors `LocationSerializer`. The list comes in
- * TREE ORDER: every location after its parent. The top shows the organisation.
+ * TREE ORDER: every location after its parent. The top reads "All locations".
  */
 export interface Location {
   id: string;

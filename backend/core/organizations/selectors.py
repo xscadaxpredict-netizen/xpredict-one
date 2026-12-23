@@ -1439,13 +1439,12 @@ def location_tree(organization: Organization) -> list[Location]:
     """
     The organisation's whole map in tree order, the top first, each location
     with `parent_id` and `territory_count` -- the territories assigned AT it.
-    The top is always there (`root_for()` makes it on first use) and shows the
-    organisation's name.
+    The top is always there (`root_for()` makes it on first use) and reads
+    "All locations".
     """
     Location.objects.root_for(organization)
     locations = list(
         Location.objects.of(organization)
-        .select_related("organization")
         .annotate(territory_count=Count("territories", distinct=True))
         .order_by("path")
     )

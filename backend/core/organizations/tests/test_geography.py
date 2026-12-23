@@ -106,7 +106,7 @@ class TestTheMap:
 
         top = Location.objects.root_for(result.organization)
 
-        assert (top.is_root, top.depth, top.display_name) == (True, 1, "Acme Water")
+        assert (top.is_root, top.depth, top.display_name) == (True, 1, "All locations")
 
     def test_a_free_tree_any_names_any_depth(self):
         result = found()
@@ -386,7 +386,7 @@ class TestTheEndpoints:
         rows = client.get(url(result)).json()
 
         assert [(r["name"], r["is_root"], r["territory_count"]) for r in rows] == [
-            ("Acme Water", True, 0),
+            ("All locations", True, 0),
             ("Delhi", False, 1),
         ]
         assert rows[1]["parent_id"] == rows[0]["id"]

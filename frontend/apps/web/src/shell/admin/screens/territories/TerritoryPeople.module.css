@@ -16,6 +16,12 @@
   gap: var(--space-2);
 }
 
+/* A caption in the toolbar takes the room, so the button stays at the right end. */
+.toolbar > .caption {
+  flex: 1;
+  min-width: 0;
+}
+
 .search {
   flex: 1;
   min-width: 0;

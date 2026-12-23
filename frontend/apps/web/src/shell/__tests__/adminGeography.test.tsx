@@ -102,7 +102,7 @@ function place(overrides: Partial<Location>): Location {
 
 /** In tree order, as the server sends it. */
 const MAP: Location[] = [
-  place({ id: "top", name: "Acme Motors", parent_id: null, is_root: true }),
+  place({ id: "top", name: "All locations", parent_id: null, is_root: true }),
   place({ id: "india", name: "India" }),
   place({ id: "karnataka", name: "Karnataka", parent_id: "india" }),
   place({ id: "bangalore", name: "Bangalore", parent_id: "karnataka", territory_count: 1 }),
@@ -182,13 +182,13 @@ async function showMap(path = PAGE) {
 }
 
 describe("the map", () => {
-  it("draws the organisation on top and each location under its parent", async () => {
+  it("draws All locations on top, not the organisation, and each location under its parent", async () => {
     await showMap();
 
     expect(screen.getByRole("heading", { name: "Geography", level: 1 })).toBeInTheDocument();
     const map = screen.getByRole("region", { name: "Geography tree" });
-    // The top shows the organisation (no place a territory is assigned to).
-    expect(within(map).getByRole("button", { name: /^Organisation Acme Motors/ })).toBeInTheDocument();
+    expect(within(map).getByRole("button", { name: /^All locations/ })).toBeInTheDocument();
+    expect(within(map).queryByText(/Organisation|Acme Motors/)).not.toBeInTheDocument();
     expect(boxNamed("Bangalore")).toHaveTextContent("1 territory");
     expect(boxNamed("Delhi")).toHaveTextContent("0 territories");
     // Not counting the top: the toolbar's count and the top's own box.
@@ -214,7 +214,7 @@ describe("a location's panel", () => {
     await showMap(`${PAGE}/goa`);
 
     const panel = await screen.findByRole("complementary", { name: "Goa" });
-    expect(within(panel).getByText("In India")).toBeInTheDocument();
+    expect(within(panel).getByText("Under India")).toBeInTheDocument();
     expect(await within(panel).findByText("Branch-2")).toBeInTheDocument();
     expect(within(panel).getByText("Branch · under Dealer-1")).toBeInTheDocument();
     expect(fetchLocationTerritories).toHaveBeenCalledWith("acme-motors", "goa");
@@ -294,7 +294,7 @@ describe("New Location and Edit", () => {
     const name = await screen.findByLabelText(/Location name/);
 
     fireEvent.change(name, { target: { value: " Mumbai " } });
-    fireEvent.change(screen.getByLabelText(/^In/), { target: { value: "india" } });
+    fireEvent.change(screen.getByLabelText(/^Under/), { target: { value: "india" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
@@ -320,10 +320,10 @@ describe("New Location and Edit", () => {
 
   it("never offers moving a location under itself or what is under it", async () => {
     renderRoute({ path: `${PAGE}/india/edit`, children: screens });
-    const parent = await screen.findByLabelText(/^In/);
+    const parent = await screen.findByLabelText(/^Under/);
 
     expect(within(parent).getAllByRole("option").map((option) => option.textContent)).toEqual([
-      "Acme Motors (top)",
+      "All locations",
     ]);
   });
 

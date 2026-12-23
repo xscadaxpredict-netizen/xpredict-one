@@ -9,7 +9,7 @@ class LocationSerializer(serializers.Serializer):
     """
     One location of the organisation's map, for the chart and its side panel.
     A flat list in tree order -- each after its parent -- built into the tree
-    from `parent_id`. The top shows the organisation's name.
+    from `parent_id`. The top reads "All locations".
     """
 
     id = serializers.UUIDField(read_only=True)

@@ -176,13 +176,17 @@ class TerritoryManager(_RootedTreeManager):
 #: with the chart, like the territory tree's organisation box.
 OWNER_POSITION_NAME = "Owner"
 
+#: THE TOP OF THE MAP READS "ALL LOCATIONS" (the owner, 2026-12-23): it showed the
+#: organisation's name, which is not a place. Shown, never stored.
+TOP_LOCATION_NAME = "All locations"
+
 
 class LocationManager(_RootedTreeManager):
     """
     The geography tree's manager (the owner, 2026-12-22): ONE PER
     ORGANISATION, shaped like `PositionManager`. `root_for(organization)` is
-    the top, made on first use; it shows the organisation's name, stores none,
-    and is never a place a territory is assigned to. `create()` adds a location
+    the top, made on first use; it reads "All locations", stores no name, and
+    is never a place a territory is assigned to. `create()` adds a location
     directly under the top. Sorted by `path`, not by name.
     """
 
@@ -409,8 +413,8 @@ class Location(MP_Node, BaseModel):
     location gets no apps and no users (services).
 
     Shaped like `Position`: django-treebeard, one tree per organisation, a top
-    made on first use that shows the organisation's name and is never a
-    territory's location. Managed in the Admin panel -> Security & Controls ->
+    made on first use that reads "All locations" and is never a territory's
+    location. Managed in the Admin panel -> Security & Controls ->
     Geography (`admin.geography.*`, organisation-only). Every query filters by
     `organization` -- all roots share one path sequence.
     """
@@ -460,8 +464,8 @@ class Location(MP_Node, BaseModel):
 
     @property
     def display_name(self) -> str:
-        """Its name -- the top shows the organisation's."""
-        return self.name or (self.organization.name if self.is_root else "")
+        """Its name -- the top reads "All locations"."""
+        return self.name or (TOP_LOCATION_NAME if self.is_root else "")
 
     def save(self, *args, **kwargs) -> None:
         """REFUSE A LOCATION WITH NO PLACE ON THE MAP -- the territory tree's rule."""

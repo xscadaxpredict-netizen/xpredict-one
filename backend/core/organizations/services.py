@@ -1283,7 +1283,7 @@ def _resolve_reports_to(organization: Organization, reports_to_id) -> Position:
 # ---------------------------------------------------------------------------
 # THE GEOGRAPHY TREE (the owner, 2026-12-22): the organisation's free map, to
 # which every territory is assigned -- a label, nothing is filtered by it.
-# Shaped like the position chart below: the top shows the organisation and is
+# Shaped like the position chart below: the top reads "All locations" and is
 # never a place; Edit renames and moves (no separate Move); Delete is refused
 # while locations sit under it or territories are assigned to it. Managed in
 # the Admin panel -> Security & Controls -> Geography (organisation-only).

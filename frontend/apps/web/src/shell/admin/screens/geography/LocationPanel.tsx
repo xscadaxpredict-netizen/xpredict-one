@@ -8,7 +8,7 @@
  *
  * THE ⋮: Edit (its own page) and Delete. Delete is greyed while locations sit
  * under it or territories are assigned to it; the server refuses those too,
- * and its words show here. The top shows the organisation: nothing to edit,
+ * and its words show here. The top ("All locations") is no place: nothing to edit,
  * and no territory is assigned to it.
  *
  * ONE LOCATION PER TERRITORY (the owner, 2026-12-22): assigning a territory
@@ -51,7 +51,7 @@ export function LocationPanel({ node, onClose }: { node: LocationNode; onClose: 
 
   const where = location.is_root
     ? "Top of the map"
-    : `In ${node.parent?.location.name ?? "—"}`;
+    : `Under ${node.parent?.location.name ?? "—"}`;
 
   return (
     <DetailPanel
@@ -126,7 +126,7 @@ function BasicInfo({ node }: { node: LocationNode }) {
     <dl className={factStyles.facts}>
       {!location.is_root && (
         <div>
-          <dt>In</dt>
+          <dt>Under</dt>
           <dd>{node.parent?.location.name ?? "—"}</dd>
         </div>
       )}
@@ -255,7 +255,7 @@ function LocationActions({
         ]}
         note={
           location.is_root
-            ? "This is the top of the map: it shows the organisation and is not edited or deleted."
+            ? "This is the top of the map, not a place: it is not edited or deleted."
             : canDelete && (hasChildren || used)
               ? "To delete it, first move the locations under it and assign its territories to another location."
               : !canEdit && !canDelete

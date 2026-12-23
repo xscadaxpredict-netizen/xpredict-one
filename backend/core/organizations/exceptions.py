@@ -886,7 +886,7 @@ class LocationNameTakenError(ConflictError):
 
 class LocationIsTheTopError(ConflictError):
     """
-    The map's top shows the organisation and is not a place: it is not edited,
+    The map's top reads "All locations" and is not a place: it is not edited,
     moved or deleted, and no territory is assigned to it.
     """
 

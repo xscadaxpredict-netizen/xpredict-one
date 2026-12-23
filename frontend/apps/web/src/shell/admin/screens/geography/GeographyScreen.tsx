@@ -6,9 +6,10 @@
  * territories by place.
  *
  * TOP-DOWN like Territory Management's tree and the position chart: the top
- * shows the organisation (never a place a territory is assigned to), then each
- * location under its parent. A box shows its name and how many territories
- * are assigned to it.
+ * reads "All locations" (the owner, 2026-12-23, not the organisation's name;
+ * never a place a territory is assigned to), then each location
+ * under its parent. A box shows its name and how many territories are
+ * assigned to it.
  *
  * CLICKING A BOX opens it beside the map (`LocationPanel`) at
  * `geography/<id>`; its Territories tab assigns them. NEW LOCATION and Edit
@@ -230,7 +231,6 @@ function Branch({ node, selectedId, folded, forcedOpen, query, onToggle, onOpen 
           aria-current={location.id === selectedId ? "true" : undefined}
           onClick={() => onOpen(location.id)}
         >
-          {location.is_root && <span className={chartStyles.meta}>Organisation</span>}
           <span className={chartStyles.boxName}>{location.name}</span>
           <span className={chartStyles.meta}>
             {location.is_root

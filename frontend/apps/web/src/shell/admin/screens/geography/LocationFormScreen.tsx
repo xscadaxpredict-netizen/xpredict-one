@@ -1,10 +1,11 @@
 /**
  * NEW LOCATION and EDIT LOCATION -- one form on its OWN PAGE (the geography
  * tree, 2026-12-22), in the big-form format (`formPageStyles`), like the
- * position chart's: name and "In" (where it sits); Save / Cancel.
+ * position chart's: name and "Under" (its parent; the owner, 2026-12-23,
+ * not "In"); Save / Cancel.
  *
- * EDIT IS THIS PAGE FILLED IN, and changing "In" MOVES the location and
- * everything under it -- no separate Move. "In" never offers the location
+ * EDIT IS THIS PAGE FILLED IN, and changing "Under" MOVES the location and
+ * everything under it -- no separate Move. "Under" never offers the location
  * itself or anything under it.
  *
  *   admin/geography/new
@@ -128,7 +129,7 @@ function LocationForm({
     }
     const body: LocationInput = {
       name: name.trim(),
-      // The top shows the organisation: the server takes null for it.
+      // Under "All locations", the top: the server takes null for it.
       parent_id: parent === rootId ? null : parent,
     };
     const onError = (err: unknown) => {
@@ -192,7 +193,7 @@ function LocationForm({
             </div>
             <div className={page.field}>
               <label className={page.label} htmlFor="location-parent">
-                In<span className={page.required}>*</span>
+                Under<span className={page.required}>*</span>
               </label>
               <select
                 id="location-parent"
@@ -207,7 +208,7 @@ function LocationForm({
               >
                 {options.map((node) => (
                   <option key={node.location.id} value={node.location.id}>
-                    {node.location.is_root ? `${node.location.name} (top)` : node.location.name}
+                    {node.location.name}
                   </option>
                 ))}
               </select>
