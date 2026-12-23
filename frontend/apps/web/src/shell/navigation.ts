@@ -71,6 +71,13 @@ interface NavItemFields {
    * written once, beside the sub-module they belong to.
    */
   tabs?: NavTab[];
+
+  /**
+   * Left out of the sidebar for now, for everybody. THE MENU ENTRY ONLY: the
+   * page still opens at its address, and its permissions and endpoints are
+   * untouched. Delete the line to show it again.
+   */
+  hidden?: true;
 }
 
 /** One tab of a sub-module's page (C79). Each is its own address. */
@@ -651,6 +658,8 @@ export const APP_CATALOG: AppDefinition[] = [
             icon: "map-pin",
             section: "geography",
             search: "locations",
+            // Hidden for now (the owner, 2026-12-23). Delete this line to unhide.
+            hidden: true,
           },
         ],
       },
