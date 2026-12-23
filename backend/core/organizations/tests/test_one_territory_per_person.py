@@ -41,6 +41,7 @@ from core.organizations.models import (
     MembershipAppTerritory,
     MembershipAppViewTerritory,
     Territory,
+    TerritoryApp,
     TerritoryKind,
 )
 from core.organizations.selectors import territory_candidates, territory_people
@@ -54,6 +55,7 @@ from core.organizations.services import (
     remove_from_territory,
     set_can_see,
     sign_up,
+    switch_on_app,
 )
 from core.permissions.models import AppCode, Role
 from shared.base_models import people_scope, territory_scope
@@ -84,14 +86,19 @@ def found():
 
 def box(result, name, parent=None, kind=None, apps=("dms",)):
     kind = kind or kind_under(parent)
-    return add_territory(
+    territory = add_territory(
         organization=result.organization,
         kind=kind,
         name=name,
         parent_id=parent.pk if parent else None,
         gstin=GSTIN if kind == TerritoryKind.DEALER else "",
-        apps=list(apps),
     )
+    # Its apps after it is made: a new territory has no location until it is
+    # assigned one (2026-12-22) -- the conftest hook does that here.
+    for app in apps:
+        if not TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
+            switch_on_app(territory=territory, app=app)
+    return territory
 
 
 def root(result):

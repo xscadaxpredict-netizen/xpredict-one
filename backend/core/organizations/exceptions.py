@@ -877,6 +877,69 @@ class PositionHeldError(ConflictError):
         self.invitations = invitations
 
 
+class LocationNameTakenError(ConflictError):
+    """Another location on this organisation's map has this name (case-insensitively)."""
+
+    code = "location_name_taken"
+    message = "Another location already uses that name."
+
+
+class LocationIsTheTopError(ConflictError):
+    """
+    The map's top shows the organisation and is not a place: it is not edited,
+    moved or deleted, and no territory is assigned to it.
+    """
+
+    code = "location_is_the_top"
+    message = "That is the top of the map: choose a location under it."
+
+
+class LocationMoveIntoItselfError(ConflictError):
+    """A location cannot move under itself or anything under it."""
+
+    code = "location_move_into_itself"
+    message = "A location cannot move under itself or a location under it."
+
+
+class LocationHasChildrenError(ConflictError):
+    """Delete refuses a location with locations under it: move or delete them first."""
+
+    code = "location_has_children"
+    message = "Locations sit under this one. Move or delete them first."
+
+
+class LocationHasTerritoriesError(ConflictError):
+    """
+    Delete refuses a location territories are assigned to (the owner,
+    2026-12-22): assign them elsewhere first. Checked by name before the
+    PROTECT foreign key could fire.
+    """
+
+    code = "location_has_territories"
+
+    def __init__(self, *, territories: int) -> None:
+        super().__init__(
+            message=f"{territories} {'territory is' if territories == 1 else 'territories are'} "
+            "assigned to this location. Assign them to another location first."
+        )
+        self.territories = territories
+
+
+class TerritoryHasNoLocationError(ConflictError):
+    """
+    A territory with no location gets no apps and no people (the owner,
+    2026-12-22): assign it to a location in Geography first. The
+    organisation's own box is not held up by it.
+    """
+
+    code = "territory_has_no_location"
+
+    def __init__(self, *, territory: str) -> None:
+        super().__init__(
+            message=f"{territory} has no location yet. Assign it to one in Geography first."
+        )
+
+
 class AppTakesNoPositionError(ConflictError):
     """
     A position given for the Admin panel: it has no records for a reporting

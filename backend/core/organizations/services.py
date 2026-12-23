@@ -61,6 +61,11 @@ from core.organizations.exceptions import (
     InvitationNeedsSignInError,
     InvitationTerritoryGoneError,
     InvitationWrongAccountError,
+    LocationHasChildrenError,
+    LocationHasTerritoriesError,
+    LocationIsTheTopError,
+    LocationMoveIntoItselfError,
+    LocationNameTakenError,
     MoveLosesAppError,
     NotAnAdminError,
     NotAnInvitationError,
@@ -98,6 +103,7 @@ from core.organizations.exceptions import (
     TerritoryCodeTakenError,
     TerritoryGstinRequiredError,
     TerritoryHasChildrenError,
+    TerritoryHasNoLocationError,
     TerritoryIsTheOrganisationError,
     TerritoryMoveIntoItselfError,
     TerritoryNameTakenError,
@@ -109,6 +115,7 @@ from core.organizations.models import (
     ActivationCode,
     Invitation,
     InvitationAppGrant,
+    Location,
     Membership,
     MembershipAppAccess,
     MembershipAppRole,
@@ -775,6 +782,10 @@ def add_territory(
     _assert_territory_code_free(organization, code)
     _assert_gstin_if_dealer(kind, gstin)
     wanted = list(dict.fromkeys(apps or []))
+    if wanted:
+        # A new territory has no location yet (it is assigned one in
+        # Geography), so it starts running nothing (the owner, 2026-12-22).
+        raise TerritoryHasNoLocationError(territory=(name or "").strip() or "A new territory")
     _assert_parent_runs(parent, wanted)
 
     territory = _add_territory(
@@ -1030,6 +1041,7 @@ def switch_on_app(*, territory: Territory, app: str, actor_id: uuid.UUID | None 
     _assert_not_the_root(territory)
     if not App.objects.filter(code=app).exists():
         raise not_found("App")
+    assert_has_location(territory)
     parent = Territory.objects.select_for_update().get(pk=_parent_of(territory).pk)
     if TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
         raise AppAlreadyRunsHereError
@@ -1266,6 +1278,144 @@ def _resolve_reports_to(organization: Organization, reports_to_id) -> Position:
     except (Position.DoesNotExist, DjangoValidationError, ValueError):
         # Another organisation's position is one the caller cannot see (C49).
         raise not_found("Position") from None
+
+
+# ---------------------------------------------------------------------------
+# THE GEOGRAPHY TREE (the owner, 2026-12-22): the organisation's free map, to
+# which every territory is assigned -- a label, nothing is filtered by it.
+# Shaped like the position chart below: the top shows the organisation and is
+# never a place; Edit renames and moves (no separate Move); Delete is refused
+# while locations sit under it or territories are assigned to it. Managed in
+# the Admin panel -> Security & Controls -> Geography (organisation-only).
+# ---------------------------------------------------------------------------
+
+_LOCATION_PARENT_UNCHANGED = object()
+
+
+def assert_has_location(territory: Territory) -> None:
+    """
+    NO LOCATION, NO APPS AND NO PEOPLE (the owner, 2026-12-22): switching an
+    app on, placing somebody and inviting somebody to a territory all ask it.
+    The organisation's own box is never held up -- its first admin is placed
+    there before anybody has drawn a map.
+    """
+    if not territory.is_root and territory.location_id is None:
+        raise TerritoryHasNoLocationError(territory=territory.display_name)
+
+
+def _resolve_location_parent(organization: Organization, parent_id) -> Location:
+    """The location to sit under: the top when None, else one on this organisation's map."""
+    if parent_id is None:
+        return Location.objects.root_for(organization)
+    try:
+        return Location.objects.of(organization).get(id=parent_id)
+    except (Location.DoesNotExist, DjangoValidationError, ValueError):
+        raise not_found("Location") from None
+
+
+def _clean_location_name(name: str) -> str:
+    name = (name or "").strip()
+    if not name:
+        raise InvalidInputError(
+            field_errors=[FieldError(field="name", code="required", detail="Name the location.")]
+        )
+    return name
+
+
+def _assert_location_name_free(
+    organization: Organization, name: str, excluding: uuid.UUID | None = None
+) -> None:
+    existing = Location.objects.of(organization).filter(name__iexact=name)
+    if excluding is not None:
+        existing = existing.exclude(pk=excluding)
+    if existing.exists():
+        raise LocationNameTakenError
+
+
+@transaction.atomic
+def add_location(
+    *, organization: Organization, name: str, parent_id: uuid.UUID | None = None
+) -> Location:
+    """New Location under `parent_id` (None = the top of the map)."""
+    name = _clean_location_name(name)
+    parent = _resolve_location_parent(organization, parent_id)
+    _assert_location_name_free(organization, name)
+    return Location.objects.add_child(parent, {"organization": organization, "name": name})
+
+
+@transaction.atomic
+def edit_location(
+    *, location: Location, name: str | None = None, parent_id=_LOCATION_PARENT_UNCHANGED
+) -> Location:
+    """
+    Edit Location: its name AND where it sits, in one save -- moving it takes
+    everything under it along, and the territories assigned keep it. Never the
+    top; never under itself. `parent_id` None is the top; left out, it stays.
+    """
+    if location.is_root:
+        raise LocationIsTheTopError
+    organization = location.organization
+    if name is not None:
+        location.name = _clean_location_name(name)
+        _assert_location_name_free(organization, location.name, excluding=location.pk)
+    location.save()
+
+    if parent_id is not _LOCATION_PARENT_UNCHANGED:
+        parent = _resolve_location_parent(organization, parent_id)
+        # Under itself or anything under it: treebeard refuses the move, and
+        # that refusal is the rule (an explicit copy was revert-checked and
+        # could not fail, 2026-12-22).
+        if parent.path != location.path[: -Location.steplen]:
+            try:
+                Location.objects.move(location, parent, "last-child")
+            except InvalidMoveToDescendant:
+                raise LocationMoveIntoItselfError from None
+    return Location.objects.get(pk=location.pk)
+
+
+@transaction.atomic
+def delete_location(*, location: Location) -> None:
+    """
+    Delete Location: refused while locations sit under it, and while
+    territories are assigned to it (the owner, 2026-12-22) -- by name, before
+    the PROTECT foreign key could fire. Never the top.
+    """
+    if location.is_root:
+        raise LocationIsTheTopError
+    below = Location.objects.filter(
+        organization_id=location.organization_id,
+        path__startswith=location.path,
+        depth=location.depth + 1,
+    ).exists()
+    if below:
+        raise LocationHasChildrenError
+    territories = Territory.objects.filter(location=location).count()
+    if territories:
+        raise LocationHasTerritoriesError(territories=territories)
+    Location.objects.filter(pk=location.pk).delete()
+
+
+@transaction.atomic
+def assign_territories_to_location(
+    *, organization: Organization, location: Location, territory_ids: list[uuid.UUID]
+) -> None:
+    """
+    A location's "+ Assign territories" (the owner, 2026-12-22): each territory
+    is now AT this location -- ONE location per territory, so one that sat
+    elsewhere MOVES here. Never the top of the map. Another organisation's
+    territory is 404, all or nothing.
+    """
+    if location.is_root:
+        raise LocationIsTheTopError
+    wanted = list(dict.fromkeys(territory_ids))
+    if not wanted:
+        raise InvalidInputError(
+            field_errors=[
+                FieldError(field="territories", code="required", detail="Choose a territory.")
+            ]
+        )
+    territories = _territories_of(organization, wanted)
+    Territory.objects.filter(pk__in=[t.pk for t in territories]).update(location=location)
 
 
 def _assert_not_the_top(position: Position) -> None:
@@ -2350,6 +2500,7 @@ def invite_to_app(
     place = None
     if territory is not None:
         [place] = _territories_of(organization, [territory])
+        assert_has_location(place)
         _assert_app_runs_at(app, [place])
     elif administers_within(actor) is not None:
         raise InvalidInputError(
@@ -2722,6 +2873,7 @@ def assign_to_territory(
             field_errors=[FieldError(field="users", code="required", detail="Choose somebody.")]
         )
     assert_sees_territory(actor, territory)
+    assert_has_location(territory)
 
     apps = list(apps or [])
     grants = _resolve_grants(organization, apps)

@@ -180,6 +180,8 @@ class TestTheTree:
             "postal_code",
             "people_count",
             "apps",
+            # Where it is on the map (the geography tree, 2026-12-22).
+            "location",
         }
 
     def test_tree_order_each_box_after_its_parent(self, client):

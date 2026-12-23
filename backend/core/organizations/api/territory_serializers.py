@@ -60,10 +60,16 @@ class TerritorySerializer(serializers.Serializer):
     apps = serializers.ListField(
         child=serializers.DictField(), source="running_apps", read_only=True
     )
+    # Where it is on the map (the geography tree, 2026-12-22), or null.
+    location = serializers.SerializerMethodField()
 
     def get_is_root(self, territory) -> bool:
         # The column is True or NULL (MySQL has no partial unique index).
         return bool(territory.is_root)
+
+    def get_location(self, territory) -> dict | None:
+        location = territory.location
+        return None if location is None else {"id": str(location.pk), "name": location.name}
 
 
 class TerritoryEditSerializer(serializers.Serializer):

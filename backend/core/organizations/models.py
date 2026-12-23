@@ -177,6 +177,31 @@ class TerritoryManager(_RootedTreeManager):
 OWNER_POSITION_NAME = "Owner"
 
 
+class LocationManager(_RootedTreeManager):
+    """
+    The geography tree's manager (the owner, 2026-12-22): ONE PER
+    ORGANISATION, shaped like `PositionManager`. `root_for(organization)` is
+    the top, made on first use; it shows the organisation's name, stores none,
+    and is never a place a territory is assigned to. `create()` adds a location
+    directly under the top. Sorted by `path`, not by name.
+    """
+
+    def root_for(self, organization):
+        """The organisation's top of the map."""
+        return self._locked_root(
+            organization,
+            lambda: self.filter(organization=organization, is_root=True),
+            {"organization": organization, "name": "", "is_root": True},
+        )
+
+    def of(self, organization):
+        """The organisation's map -- what every geography question asks."""
+        return self.filter(organization=organization)
+
+    def create(self, **kwargs):
+        return self.add_child(self.root_for(kwargs["organization"]), kwargs)
+
+
 class PositionManager(_RootedTreeManager):
     """
     The position chart's manager. ONE CHART PER ORGANISATION (the owner,
@@ -371,6 +396,84 @@ class ActivationCode(BaseModel):
         state = "spent" if self.spent_at else "unspent"
         return f"{self.label or self.pk} ({state})"
 
+class Location(MP_Node, BaseModel):
+    """
+    One place on the organisation's GEOGRAPHY TREE (the owner, 2026-12-22): a
+    free tree the organisation draws itself -- "India" > "Karnataka" >
+    "Bangalore", or "North Zone" -- any names, any depth.
+
+    IT LABELS TERRITORIES AND NOTHING ELSE. Every territory belongs to one
+    location (`Territory.location`); records, people, apps and "Can see
+    records of" stay on territories, and the pickers list territories
+    sectioned by location so they can be given by place. A territory with no
+    location gets no apps and no users (services).
+
+    Shaped like `Position`: django-treebeard, one tree per organisation, a top
+    made on first use that shows the organisation's name and is never a
+    territory's location. Managed in the Admin panel -> Security & Controls ->
+    Geography (`admin.geography.*`, organisation-only). Every query filters by
+    `organization` -- all roots share one path sequence.
+    """
+
+    # Five characters per level, as the territory tree (see `Territory.steplen`).
+    steplen = 5
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="locations"
+    )
+    name = models.CharField(max_length=200)
+    is_root = models.BooleanField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="True for the map's top (the organisation), NULL otherwise. Never set by hand.",
+    )
+    """True or NULL, never False: MySQL has no partial unique index (C39)."""
+
+    objects = LocationManager()
+
+    class Meta:
+        # Overridden by the manager, which sorts by `path` (see `Territory`).
+        ordering = ["name"]
+        constraints = [
+            # EXACTLY ONE TOP PER ORGANISATION; `root_for()` makes it.
+            models.UniqueConstraint(
+                fields=["organization", "is_root"], name="location_one_root_per_org"
+            ),
+            # THE ROOT IS AT THE TOP AND NOTHING ELSE IS -- `is_root__isnull`
+            # first, as on `Position` (a CHECK on a NULL passes in MySQL).
+            models.CheckConstraint(
+                condition=(
+                    models.Q(is_root__isnull=False, is_root=True, depth=1)
+                    | models.Q(is_root__isnull=True, depth__gte=2)
+                ),
+                name="location_root_is_the_top",
+            ),
+            # One "Delhi" per organisation, case-insensitively (the collation).
+            models.UniqueConstraint(
+                fields=["organization", "name"], name="location_unique_org_name"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.display_name
+
+    @property
+    def display_name(self) -> str:
+        """Its name -- the top shows the organisation's."""
+        return self.name or (self.organization.name if self.is_root else "")
+
+    def save(self, *args, **kwargs) -> None:
+        """REFUSE A LOCATION WITH NO PLACE ON THE MAP -- the territory tree's rule."""
+        if not self.path:
+            raise ValueError(
+                "A Location needs a place on the map: create it with "
+                "Location.objects.create() (directly under the top) or "
+                "Location.objects.add_child(parent, {...})."
+            )
+        super().save(*args, **kwargs)
+
+
 class Territory(MP_Node, BaseModel):
     """
     One box in the organisation's territory tree (C72): a dealer, a branch or a
@@ -463,6 +566,22 @@ class Territory(MP_Node, BaseModel):
     postal_code = models.CharField(max_length=20, blank=True)
 
     status = models.CharField(max_length=20, choices=UnitStatus.choices, default=UnitStatus.ACTIVE)
+
+    location = models.ForeignKey(
+        Location,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="territories",
+    )
+    """
+    WHERE IT IS ON THE MAP (the owner, 2026-12-22): one location, assigned
+    from the geography screen (assigning it elsewhere moves it). Empty until
+    then -- and while empty, no app is switched on and nobody is placed here
+    (the organisation's own box apart). A label: it filters nothing.
+    PROTECT: a location is deleted only with no territory at it (services
+    refuse first, by name).
+    """
 
     is_root = models.BooleanField(
         null=True,

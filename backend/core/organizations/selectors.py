@@ -30,6 +30,7 @@ from core.organizations.models import (
     GrantStatus,
     Invitation,
     InvitationAppGrant,
+    Location,
     Membership,
     MembershipAppAccess,
     MembershipAppRole,
@@ -1151,7 +1152,7 @@ def territory_tree(
     )
     territories = list(
         Territory.objects.of(organization)
-        .select_related("organization")
+        .select_related("organization", "location")
         .annotate(people_count=Coalesce(Subquery(people, output_field=IntegerField()), Value(0)))
         .order_by("path")
     )
@@ -1426,6 +1427,55 @@ def position_chart(organization: Organization) -> list[Position]:
             # THE OWNER HOLDS THE OWNER POSITION, by rule -- no grant row.
             position.people_count = 1
     return positions
+
+
+# ---------------------------------------------------------------------------
+# THE GEOGRAPHY TREE (the owner, 2026-12-22): the organisation's map, shaped
+# like the position chart above. A label on territories; nothing filters by it.
+# ---------------------------------------------------------------------------
+
+
+def location_tree(organization: Organization) -> list[Location]:
+    """
+    The organisation's whole map in tree order, the top first, each location
+    with `parent_id` and `territory_count` -- the territories assigned AT it.
+    The top is always there (`root_for()` makes it on first use) and shows the
+    organisation's name.
+    """
+    Location.objects.root_for(organization)
+    locations = list(
+        Location.objects.of(organization)
+        .select_related("organization")
+        .annotate(territory_count=Count("territories", distinct=True))
+        .order_by("path")
+    )
+    ids_by_path = {location.path: location.pk for location in locations}
+    for location in locations:
+        parent_path = location.path[: -Location.steplen]
+        location.parent_id = ids_by_path.get(parent_path) if parent_path else None
+    return locations
+
+
+def location_territories(organization: Organization, location: Location) -> list[Territory]:
+    """
+    The territories assigned AT this location (not below it), by name, each
+    with `parent_name` -- the territory it sits under, so two branches of one
+    name are told apart.
+    """
+    territories = list(
+        Territory.objects.of(organization)
+        .filter(location=location)
+        .select_related("organization")
+        .order_by("name")
+    )
+    names = dict(Territory.objects.of(organization).values_list("path", "name"))
+    root_path = Territory.objects.root_for(organization).path
+    for territory in territories:
+        parent_path = territory.path[: -Territory.steplen]
+        territory.parent_name = (
+            organization.name if parent_path == root_path else names.get(parent_path, "")
+        )
+    return territories
 
 
 @dataclass(frozen=True)

@@ -101,14 +101,19 @@ def root(result):
 
 def box(result, name, parent=None, kind=None, apps=()):
     kind = kind or kind_under(parent)
-    return add_territory(
+    territory = add_territory(
         organization=result.organization,
         kind=kind,
         name=name,
         parent_id=parent.pk if parent else None,
         gstin="27AAPFU0939F1ZV" if kind == TerritoryKind.DEALER else "",
-        apps=list(apps),
     )
+    # Its apps after it is made: a new territory has no location until it is
+    # assigned one (2026-12-22) -- the conftest hook does that here.
+    for app in apps:
+        if not TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
+            switch_on_app(territory=territory, app=app)
+    return territory
 
 
 def runs(territory) -> set[str]:
@@ -161,7 +166,7 @@ class TestWhatRunsWhere:
         assert runs(north) == {"dms"}
         assert runs(delhi) == {"dms"}
 
-    def test_a_new_territory_may_not_start_with_an_app_its_parent_lacks(self):
+    def test_a_territory_may_not_run_an_app_its_parent_lacks(self):
         result = found()
         north = box(result, "North", apps=["dms"])
 
@@ -169,7 +174,7 @@ class TestWhatRunsWhere:
             box(result, "Delhi Motors", north, apps=["dms", "crm"])
 
         assert "North" in refused.value.message
-        assert not Territory.objects.filter(name="Delhi Motors").exists()
+        assert "crm" not in runs(Territory.objects.get(name="Delhi Motors"))
 
     def test_nor_an_app_the_organisation_does_not_subscribe_to(self):
         result = found()
@@ -455,7 +460,7 @@ class TestTheEndpoints:
         assert response.status_code == 403
         assert runs(north) == set()
 
-    def test_new_territory_takes_its_apps(self, client):
+    def test_new_territory_takes_no_apps_until_it_has_a_location(self, client):
         result = found()
         client.force_authenticate(user=result.user)
 
@@ -471,8 +476,11 @@ class TestTheEndpoints:
             format="json",
         )
 
-        assert response.status_code == 201, response.content
-        assert [a["code"] for a in response.json()["apps"]] == ["dms"]
+        # Since the geography tree (2026-12-22): a new territory has no location,
+        # so it starts running nothing -- located first, then switched on.
+        assert response.status_code == 409
+        assert response.json()["code"] == "territory_has_no_location"
+        assert not Territory.objects.filter(name="North").exists()
 
     def test_another_organisation_s_territory_is_not_found(self, client):
         ours = found()

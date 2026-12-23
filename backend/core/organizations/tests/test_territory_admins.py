@@ -44,6 +44,7 @@ from core.organizations.models import (
     Membership,
     MembershipAppViewTerritory,
     Territory,
+    TerritoryApp,
     TerritoryKind,
 )
 from core.organizations.selectors import administers_within
@@ -84,14 +85,19 @@ TERRITORY_ADMIN = [
 
 def box(org, name, parent=None, kind=None, apps=("dms",)):
     kind = kind or kind_under(parent)
-    return add_territory(
+    territory = add_territory(
         organization=org,
         kind=kind,
         name=name,
         parent_id=parent.pk if parent else None,
         gstin=GSTIN if kind == TerritoryKind.DEALER else "",
-        apps=list(apps),
     )
+    # Its apps after it is made: a new territory has no location until it is
+    # assigned one (2026-12-22) -- the conftest hook does that here.
+    for app in apps:
+        if not TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
+            switch_on_app(territory=territory, app=app)
+    return territory
 
 
 def at(org, email, place):
@@ -451,6 +457,12 @@ class TestTheScreensAreTold:
             "admin.position.create",
             "admin.position.update",
             "admin.position.delete",
+            # The geography tree (`permissions/0052`, 2026-12-22).
+            "admin.geography.view",
+            "admin.geography.create",
+            "admin.geography.update",
+            "admin.geography.delete",
+            "admin.geography.assign_territories",
         }
 
 

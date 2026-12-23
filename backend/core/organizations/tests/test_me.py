@@ -150,7 +150,7 @@ WHOLE_ADMIN_PANEL = [
     ),
     # Security & Controls -> Territory Management (T2b, `permissions/0045`, 2026-12-14).
     # Position after it (`permissions/0048`, 2026-12-17).
-    module("security_and_controls", sub("territory"), sub("position")),
+    module("security_and_controls", sub("territory"), sub("position"), sub("geography")),
 ]
 
 
@@ -243,7 +243,8 @@ class TestTheOwner:
         # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14);
         # 29 with its Assign people (T3, `permissions/0046`); 33 with
         # Position's four (`permissions/0048`, 2026-12-17).
-        assert len(admin.permissions) == 33
+        # 38 with Geography's five (`permissions/0052`, 2026-12-22).
+        assert len(admin.permissions) == 38
         # The Admin panel's whole tree (C79): the old `dealers` word is gone
         # with the rest of the flat list -- Dealers is not in the tree (Q64).
         assert tree(admin.modules) == WHOLE_ADMIN_PANEL

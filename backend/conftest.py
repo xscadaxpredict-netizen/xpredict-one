@@ -277,6 +277,57 @@ def territories_run_dms():
     post_save.disconnect(sender=Territory, dispatch_uid="tests-auto-dms")
 
 
+# ---------------------------------------------------------------------------
+# EVERY TERRITORY A TEST BUILDS HAS A LOCATION, for the same reason as above:
+# since the geography tree (the owner, 2026-12-22) a territory with no location
+# takes no apps and no people, and hundreds of tests build a dealer and place
+# somebody there. Each organisation's test territories sit at one location,
+# "Test Location". PRODUCTION HAS NO SUCH HOOK: a territory is assigned its
+# location in Geography. The geography tests ask for `territories_unlocated`.
+# ---------------------------------------------------------------------------
+
+_AUTO_LOCATION = {"on": True}
+
+
+def _new_territory_has_a_location(sender, instance, created, raw=False, **kwargs):
+    if not created or raw or instance.is_root or not _AUTO_LOCATION["on"]:
+        return
+    if instance.location_id is not None:
+        return
+    from core.organizations.models import Location, Territory
+
+    root = Location.objects.root_for(instance.organization)
+    location = Location.objects.of(instance.organization).filter(name="Test Location").first()
+    if location is None:
+        location = Location.objects.add_child(
+            root, {"organization": instance.organization, "name": "Test Location"}
+        )
+    Territory.objects.filter(pk=instance.pk).update(location=location)
+    instance.location_id = location.pk
+
+
+@pytest.fixture(autouse=True)
+def territories_have_a_location():
+    from django.db.models.signals import post_save
+
+    from core.organizations.models import Territory
+
+    post_save.connect(
+        _new_territory_has_a_location, sender=Territory, dispatch_uid="tests-auto-location"
+    )
+    _AUTO_LOCATION["on"] = True
+    yield
+    post_save.disconnect(sender=Territory, dispatch_uid="tests-auto-location")
+
+
+@pytest.fixture
+def territories_unlocated():
+    """A territory built in this test has no location until the test assigns one."""
+    _AUTO_LOCATION["on"] = False
+    yield
+    _AUTO_LOCATION["on"] = True
+
+
 @pytest.fixture
 def territories_run_nothing():
     """A territory built in this test runs no app until the test switches one on."""

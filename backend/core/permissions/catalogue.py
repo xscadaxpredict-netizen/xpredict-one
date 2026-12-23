@@ -122,6 +122,32 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "Edit a position, or change whom it reports to",
     ),
     ("admin.position.delete", "admin", "security_and_controls", "Position", "Delete a position"),
+    # Security & Controls -> Geography (`permissions/0052`, the owner 2026-12-22):
+    # the organisation's map, every territory assigned to one location.
+    # ORGANISATION-ONLY (below).
+    (
+        "admin.geography.view",
+        "admin",
+        "security_and_controls",
+        "Geography",
+        "See the organisation's geography tree",
+    ),
+    ("admin.geography.create", "admin", "security_and_controls", "Geography", "Add a location"),
+    (
+        "admin.geography.update",
+        "admin",
+        "security_and_controls",
+        "Geography",
+        "Rename a location, or move it under another",
+    ),
+    ("admin.geography.delete", "admin", "security_and_controls", "Geography", "Delete a location"),
+    (
+        "admin.geography.assign_territories",
+        "admin",
+        "security_and_controls",
+        "Geography",
+        "Assign territories to a location",
+    ),
     ("admin.role.view", "admin", "roles", "Roles", "Read what each role grants"),
     # The Admin panel's Organization -> Profile page (C78, `permissions/0012`).
     (
@@ -564,6 +590,13 @@ ORGANISATION_ONLY = [
     "admin.position.create",
     "admin.position.update",
     "admin.position.delete",
+    # The geography tree (`permissions/0052`, the owner 2026-12-22): drawn at
+    # the organisation only.
+    "admin.geography.view",
+    "admin.geography.create",
+    "admin.geography.update",
+    "admin.geography.delete",
+    "admin.geography.assign_territories",
 ]
 
 # EVERY DMS PERMISSION: what DMS's two built-ins hold (the owner, 2026-12-17;

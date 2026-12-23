@@ -63,7 +63,8 @@ class TestPermissions:
         # four `admin.position.*` in, four `dms.position.*` and two
         # `dms.sharing.*` out.
         # 142: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
-        assert Permission.objects.count() == 142
+        # 147: Geography's five (`0052`, 2026-12-22).
+        assert Permission.objects.count() == 147
 
     def test_split_by_app_as_decided(self):
         """
@@ -85,7 +86,8 @@ class TestPermissions:
         # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14).
         # 29: its Assign people (T3, `permissions/0046`).
         # 33: Security & Controls -> Position's four (`permissions/0048`).
-        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 33
+        # 38: Security & Controls -> Geography's five (`permissions/0052`).
+        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 38
         # 98: Services -> Assets' four (`0032`, 2026-12-01).
         # 103: Services -> Requests' five (`0033`, 2026-12-01).
         # 99: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
