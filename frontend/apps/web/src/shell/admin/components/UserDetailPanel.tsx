@@ -29,6 +29,7 @@ import {
 
 import type { Membership } from "../../api/auth";
 import { useAccess } from "../../access";
+import { useShellContext } from "../../context";
 import { APP_CATALOG } from "../../navigation";
 import { adminRoleLabel } from "../administers";
 import type { OrgUser, UserAppRole } from "../api/users";
@@ -431,6 +432,9 @@ interface TileActionsProps {
  * on a disabled app, which needs no question -- a refusal from Enable shows
  * above the tiles. A pending person's apps open nothing yet, so there is
  * nothing to disable: that button stays greyed.
+ *
+ * NOT YOUR OWN ROLE (the owner, 2026-12-23): any role may be given from here,
+ * to other people. Your own Edit and Enable are greyed; the server refuses too.
  */
 function TileActions({ user, grant, onProblem }: TileActionsProps) {
   const access = useAccess();
@@ -438,6 +442,9 @@ function TileActions({ user, grant, onProblem }: TileActionsProps) {
   const label = appName(grant.app);
   const isPending = user.status === "invited";
   const isDisabled = grant.status === "disabled";
+  const { me } = useShellContext();
+  const isSelf = user.email.toLowerCase() === me.email.toLowerCase();
+  const ownAccess = "You cannot change your own access";
 
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState<"disable" | "unassign" | null>(null);
@@ -445,8 +452,9 @@ function TileActions({ user, grant, onProblem }: TileActionsProps) {
   const { mutateAsync: unassign } = useUnassignApp();
 
   // The role in this app -- not `admin.user.update`, which is Edit user.
-  const canEdit = access.can("admin.user.edit_app");
-  const canToggle = access.can("admin.user.disable_app") && !isPending;
+  const canEdit = access.can("admin.user.edit_app") && !isSelf;
+  const canToggle =
+    access.can("admin.user.disable_app") && !isPending && !(isSelf && isDisabled);
   const canUnassign = access.can("admin.user.unassign_app");
 
   async function run(action: () => Promise<unknown>) {
@@ -464,13 +472,14 @@ function TileActions({ user, grant, onProblem }: TileActionsProps) {
         label="Edit"
         target={`${label} for ${name}`}
         allowed={canEdit}
+        why={isSelf ? ownAccess : undefined}
         onPress={() => setEditing(true)}
       />
       <TileButton
         label={isDisabled ? "Enable" : "Disable"}
         target={`${label} for ${name}`}
         allowed={canToggle}
-        why={isPending ? "Not until they join" : undefined}
+        why={isPending ? "Not until they join" : isSelf ? ownAccess : undefined}
         onPress={() =>
           isDisabled
             ? // Enabling gives back what they had: nothing to confirm.

@@ -25,3 +25,21 @@ export interface TerritoryScopedRole {
 export function roleFitsTerritory(role: TerritoryScopedRole, territoryId: string | null): boolean {
   return role.territory_id === null || role.shared || role.territory_id === territoryId;
 }
+
+/** A role as a picker is told about it (the Admin panel's and DMS's, 2026-12-23). */
+export interface GivableRole {
+  /** Whether the viewer may give it. */
+  grantable: boolean;
+  /** Below the viewer's own role in that app. */
+  below_yours: boolean;
+}
+
+/**
+ * Why the viewer may not give this role, in a picker's words; null if they may.
+ * Only roles below your own, holding nothing you do not (the owner,
+ * 2026-12-23). The server checks again.
+ */
+export function whyNotGiven(role: GivableRole): string | null {
+  if (role.grantable) return null;
+  return role.below_yours ? "more than you hold" : "not below your role";
+}

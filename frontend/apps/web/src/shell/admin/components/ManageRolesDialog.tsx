@@ -11,12 +11,11 @@
 
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, whyNotGiven } from "@xpredict/api-client";
 
 import { Button } from "../../components/Button";
 import { FormBanner } from "../../components/FormBanner";
 import type { Admin } from "../api/admins";
-import { whyNotGiven } from "../api/roles";
 import { useChangeAdminRole } from "../hooks/useAdmins";
 import { usePanelRoles } from "../hooks/useRoles";
 import { useUsers } from "../hooks/useUsers";

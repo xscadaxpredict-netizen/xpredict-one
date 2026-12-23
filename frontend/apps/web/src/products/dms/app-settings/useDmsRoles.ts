@@ -5,6 +5,7 @@ import {
   deleteDmsRole,
   fetchDmsRoleBuilder,
   fetchDmsRoles,
+  moveDmsRole,
   updateDmsRole,
   type DmsRoleInput,
 } from "./roles";
@@ -53,6 +54,15 @@ export function useUpdateDmsRole() {
   return useOrgMutation({
     mutationFn: (orgSlug, variables: { code: string; body: DmsRoleInput }) =>
       updateDmsRole(orgSlug, variables.code, variables.body),
+    invalidates: ROLES_CHANGED,
+  });
+}
+
+/** Move up / Move down (2026-12-23). */
+export function useMoveDmsRole() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, { code, direction }: { code: string; direction: "up" | "down" }) =>
+      moveDmsRole(orgSlug, code, direction),
     invalidates: ROLES_CHANGED,
   });
 }

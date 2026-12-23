@@ -57,7 +57,7 @@ from core.organizations.services import (
     invitation_for_link,
     invitation_link,
     invite_person,
-    move_admin_role,
+    move_app_role,
     remove_person,
     resend_invitation,
     set_app_status,
@@ -67,6 +67,7 @@ from core.organizations.services import (
     update_admin_role,
     update_person_details,
 )
+from core.permissions.models import AppCode
 from shared.exceptions import not_found
 
 
@@ -593,9 +594,10 @@ class PanelRoleMoveView(OrgScopedAPIView):
     def post(self, request: Request, org_slug: str, role_code: str) -> Response:
         payload = MoveRoleSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        move_admin_role(
+        move_app_role(
             actor=self.membership,
             organization=self.organization,
+            app=AppCode.ADMIN,
             code=role_code,
             up=payload.validated_data["direction"] == "up",
         )

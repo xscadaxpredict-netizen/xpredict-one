@@ -130,6 +130,9 @@ class TestTheList:
             "position",
             # What they see beside their places (T4).
             "can_see",
+            # Whether they are the viewer's to change (2026-12-23).
+            "below_yours",
+            "is_you",
         }
 
     def test_the_owner_first_then_people_in_the_order_they_arrived(self, client):
@@ -452,7 +455,16 @@ class TestTheRolesItOffers:
         )
         assert "dms.admin" in codes
         assert "dms.owner" not in codes
-        assert set(response.json()[0]) == {"code", "name", "summary", "territory_id", "shared"}
+        assert set(response.json()[0]) == {
+            "code",
+            "name",
+            "summary",
+            "territory_id",
+            "shared",
+            # Whether the viewer may give it, and why not (2026-12-23).
+            "grantable",
+            "below_yours",
+        }
 
     def test_an_organisation_admin_is_refused(self, client):
         result = found()

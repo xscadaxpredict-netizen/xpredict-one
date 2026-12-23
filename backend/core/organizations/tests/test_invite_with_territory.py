@@ -36,7 +36,7 @@ from core.organizations.services import (
     set_can_see,
 )
 from core.organizations.tests.test_territory_admins import Acme, at, box
-from core.permissions.models import AppCode
+from core.permissions.models import AppCode, Role
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import NotFoundError
 
@@ -67,6 +67,24 @@ def acme():
     return acme
 
 
+def a_lower_role(acme) -> Role:
+    """
+    What these inviters give: a role BELOW their own (the owner, 2026-12-23) --
+    made at the first invite, so after theirs, and shared so it fits anywhere.
+    """
+    return Role.objects.filter(
+        organization_id=acme.org.id, name="Newcomer"
+    ).first() or create_app_role(
+        actor=acme.owner,
+        organization=acme.org,
+        app=AppCode.DMS,
+        name="Newcomer",
+        description="",
+        permissions=["dms.user.view"],
+        shared=True,
+    )
+
+
 def invite(acme, actor, *, email="new@acme.test", territory=None):
     return acme.client_for(actor).post(
         f"/api/v1/orgs/{acme.org.slug}/dms/settings/users/",
@@ -74,7 +92,7 @@ def invite(acme, actor, *, email="new@acme.test", territory=None):
             "first_name": "New",
             "last_name": "Person",
             "email": email,
-            "role": "dms.manager",
+            "role": a_lower_role(acme).code,
             "position": str(a_dms_position(acme.org)),
             "territory": str(territory.pk) if territory else None,
         },

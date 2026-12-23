@@ -201,10 +201,11 @@ roles is `member` and is NAMED by `admin_role {code, name}` (on `/me`, the Users
 the Admins tab). Never label or count "holds Administration at all" as Organization Admin.
 Reach is separate: ANY Admin panel role is organisation-wide (`_administers()`), with only
 that role's permissions. **Assign Admin** (`POST /admin/admins/`, page
-`admins-and-roles/assign-admin`) gives one. **ADMIN PANEL ROLES ARE ORDERED
-(2026-12-23): somebody gives, changes, unassigns, edits and moves only roles BELOW their
-own (`is_below_own_role()`), never an equal one, and never beyond what they hold;** the
-owner is above all. The admin row's **Manage Roles / Unassign**
+`admins-and-roles/assign-admin`) gives one. **ROLES ARE ORDERED, in the Admin
+panel and in DMS (2026-12-23): somebody gives, edits and moves only roles BELOW their own in
+that app, and acts only on people whose role is (`roles_below()`), never an equal one, and
+never beyond what they hold;** the owner is above all. FROM THE ADMIN PANEL any app role may be
+given to other people, never to oneself (`OwnAppAccessError`). The admin row's **Manage Roles / Unassign**
 (`PUT`/`DELETE /admin/admins/<id>/`) change or remove it -- never your own role, never
 somebody whose role is more than you hold.
 

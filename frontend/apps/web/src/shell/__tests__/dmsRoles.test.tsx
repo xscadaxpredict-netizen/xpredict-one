@@ -16,6 +16,7 @@ import {
   deleteDmsRole,
   fetchDmsRoleBuilder,
   fetchDmsRoles,
+  moveDmsRole,
   updateDmsRole,
   type DmsRole,
   type DmsRoleBuilder,
@@ -41,6 +42,7 @@ vi.mock("../../products/dms/app-settings/roles", async (importOriginal) => ({
   createDmsRole: vi.fn(),
   updateDmsRole: vi.fn(),
   deleteDmsRole: vi.fn(),
+  moveDmsRole: vi.fn(),
 }));
 
 vi.mock("../../products/dms/app-settings/api", async (importOriginal) => ({
@@ -71,6 +73,11 @@ function role(overrides: Partial<DmsRole>): DmsRole {
     territory_name: null,
     shared: false,
     editable: true,
+    order: 2,
+    grantable: true,
+    below_yours: true,
+    can_move_up: false,
+    can_move_down: false,
     ...overrides,
   };
 }
@@ -85,7 +92,7 @@ const FIELD_SALES = role({
 });
 
 const ROLES: DmsRole[] = [
-  role({ code: "owner", name: "Owner", summary: "Every permission, by rule.", users: 1 }),
+  role({ code: "owner", order: null, grantable: false, below_yours: false, name: "Owner", summary: "Every permission, by rule.", users: 1 }),
   role({ code: "dms.manager", name: "Manager", summary: "Everything at this dealer", users: 2 }),
   FIELD_SALES,
 ];
@@ -187,7 +194,12 @@ describe("the list", () => {
     renderRoute({ path: PAGE, children: screens });
     await screen.findByRole("table");
 
-    expect(await menuOf("Field Sales")).toEqual(["Edit Role", "Delete Role"]);
+    expect(await menuOf("Field Sales")).toEqual([
+      "Edit Role",
+      "Move up",
+      "Move down",
+      "Delete Role",
+    ]);
     expect(screen.queryByRole("button", { name: "More actions for Manager" })).not.toBeInTheDocument();
   });
 });
@@ -407,5 +419,80 @@ describe("roles belong to a territory (R2)", () => {
         permissions: ["dms.enquiry.view"],
       }),
     );
+  });
+});
+
+describe("the order (the owner, 2026-12-23)", () => {
+  const DESK = role({ code: "dms.custom_desk", name: "Desk", built_in: false, order: 3, can_move_up: true });
+  const owner = ROLES[0]!;
+  const admin = { ...ROLES[1]!, order: 1 };
+
+  it("numbers the roles, highest first, and says what the order means", async () => {
+    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, admin, FIELD_SALES, DESK]);
+    renderRoute({ path: PAGE, children: screens });
+    await screen.findByRole("table");
+
+    const places = screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+    expect(places).toEqual(["—", "1", "2", "3"]);
+    expect(
+      screen.getByText("Highest first. People give only roles below their own."),
+    ).toBeInTheDocument();
+  });
+
+  it("Move up sends the role up, and the list is read again", async () => {
+    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, admin, FIELD_SALES, DESK]);
+    vi.mocked(moveDmsRole).mockResolvedValue([]);
+    renderRoute({ path: PAGE, children: screens });
+    await screen.findByRole("table");
+    await menuOf("Desk");
+    // Last in the list: nowhere lower to go.
+    expect(screen.getByRole("menuitem", { name: "Move down" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+
+    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, admin, DESK, FIELD_SALES]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }));
+
+    await waitFor(() =>
+      expect(moveDmsRole).toHaveBeenCalledWith("acme-motors", "dms.custom_desk", "up"),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("rowheader").map((cell) => within(cell).getByRole("link").textContent),
+      ).toEqual(["Owner", "Manager", "Desk", "Field Sales"]),
+    );
+  });
+
+  it("says why when a role could not be moved", async () => {
+    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, admin, FIELD_SALES, DESK]);
+    vi.mocked(moveDmsRole).mockRejectedValue(
+      new ApiError({
+        type: "about:blank",
+        title: "Forbidden",
+        status: 403,
+        detail: "A role cannot move above your own.",
+        code: "role_not_below_yours",
+        trace_id: "t-1",
+      }),
+    );
+    renderRoute({ path: PAGE, children: screens });
+    await screen.findByRole("table");
+    await menuOf("Desk");
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("A role cannot move above your own.");
+  });
+
+  it("will not edit a role that is not yours to change, even by its address", async () => {
+    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, { ...FIELD_SALES, editable: false }]);
+    renderRoute({ path: `${PAGE}/dms.custom_abc/edit`, children: screens });
+
+    expect(await screen.findByText("This role is not yours to change.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 });

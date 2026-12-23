@@ -38,6 +38,10 @@ class AppUserSerializer(serializers.Serializer):
     can_see = PlaceSerializer(many=True, read_only=True)
     status = serializers.CharField(read_only=True)
     access_status = serializers.CharField(read_only=True, allow_null=True)
+    # Their role is below THE VIEWER's, so theirs to change; and the viewer's
+    # own row, where only the name is (2026-12-23).
+    below_yours = serializers.BooleanField(read_only=True)
+    is_you = serializers.BooleanField(read_only=True)
 
 
 class DmsInviteSerializer(serializers.Serializer):
@@ -82,6 +86,10 @@ class InvitableRoleSerializer(serializers.Serializer):
     # it -- a form placing somebody narrows the list to what fits there.
     territory_id = serializers.UUIDField(read_only=True, allow_null=True)
     shared = serializers.BooleanField(read_only=True)
+    # Whether THE VIEWER may give it, and whether it is below their own role --
+    # which says why not (2026-12-23). The server checks again.
+    grantable = serializers.BooleanField(read_only=True)
+    below_yours = serializers.BooleanField(read_only=True)
 
 
 class DmsEditSerializer(serializers.Serializer):

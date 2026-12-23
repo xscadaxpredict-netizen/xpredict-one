@@ -10,7 +10,9 @@
  * THE ⋮ IS A CUSTOM ROLE'S ONLY: Edit Role (its page, filled in,
  * `dms.role.update`) and Delete Role (`dms.role.delete`; the server refuses
  * while anybody holds it, and says so). Built-in roles cannot be changed --
- * nor the organisation's shared roles from a territory (R2, `editable`).
+ * nor the organisation's shared roles from a territory (R2), nor a role that is
+ * not below your own (2026-12-23) -- `editable` says all three. Move up / Move
+ * down change its place in the order (`dms.role.update`).
  */
 
 import { asProblem } from "@xpredict/api-client";
@@ -30,8 +32,11 @@ import { roleInitials, type DmsRole } from "./roles";
 import { useDeleteDmsRole, useDmsRoleBuilder } from "./useDmsRoles";
 import { useDmsUsers } from "./useDmsUsers";
 
-/** A custom role's ⋮, on its row or in its panel: Edit Role, Delete Role. */
-export function DmsRoleActions({ role }: { role: DmsRole }) {
+/** The Roles list moves the role, and shows why when it could not. */
+export type MoveDmsRole = (role: DmsRole, direction: "up" | "down") => void;
+
+/** A custom role's ⋮, on its row or in its panel: Edit, Move up, Move down, Delete. */
+export function DmsRoleActions({ role, onMove }: { role: DmsRole; onMove: MoveDmsRole }) {
   const access = useAccess();
   const { membership } = useShellContext();
   const navigate = useNavigate();
@@ -42,6 +47,7 @@ export function DmsRoleActions({ role }: { role: DmsRole }) {
   const [refusal, setRefusal] = useState<string | null>(null);
 
   if (role.built_in || !role.editable) return null;
+  const canUpdate = access.can("dms.role.update");
 
   return (
     <>
@@ -50,8 +56,18 @@ export function DmsRoleActions({ role }: { role: DmsRole }) {
         items={[
           {
             label: "Edit Role",
-            disabled: !access.can("dms.role.update"),
+            disabled: !canUpdate,
             onSelect: () => void navigate(`${rolesPath}/${role.code}/edit`),
+          },
+          {
+            label: "Move up",
+            disabled: !canUpdate || !role.can_move_up,
+            onSelect: () => onMove(role, "up"),
+          },
+          {
+            label: "Move down",
+            disabled: !canUpdate || !role.can_move_down,
+            onSelect: () => onMove(role, "down"),
           },
           {
             label: "Delete Role",
@@ -102,7 +118,7 @@ function RoleOwnership({ role }: { role: DmsRole }) {
   if (role.built_in || !role.territory_name) return null;
   let words = `Belongs to ${role.territory_name}`;
   if (role.shared) {
-    words += role.editable
+    words += role.editable || !role.grantable
       ? " · Shared with every territory"
       : " · Shared by the organisation: you can give it, not change it";
   }
@@ -111,7 +127,13 @@ function RoleOwnership({ role }: { role: DmsRole }) {
 
 type Tab = "permissions" | "users";
 
-export function DmsRolePanel({ role, onClose }: { role: DmsRole; onClose: () => void }) {
+interface DmsRolePanelProps {
+  role: DmsRole;
+  onClose: () => void;
+  onMove: MoveDmsRole;
+}
+
+export function DmsRolePanel({ role, onClose, onMove }: DmsRolePanelProps) {
   const [tab, setTab] = useState<Tab>("permissions");
 
   return (
@@ -128,7 +150,7 @@ export function DmsRolePanel({ role, onClose }: { role: DmsRole; onClose: () => 
             {role.summary && <p className={panel.description}>{role.summary}</p>}
             <RoleOwnership role={role} />
           </div>
-          <DmsRoleActions role={role} />
+          <DmsRoleActions role={role} onMove={onMove} />
         </>
       }
     >

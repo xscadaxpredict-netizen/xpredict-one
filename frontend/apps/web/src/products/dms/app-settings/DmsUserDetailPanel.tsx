@@ -101,7 +101,8 @@ export function DmsUserDetailPanel({ user, onClose }: DmsUserDetailPanelProps) {
  * never holds.
  */
 function PendingInvitation({ user }: { user: AppUser }) {
-  const may = useAccess().can("dms.user.create");
+  // Whoever holds the link joins as them: not for a role not below yours (2026-12-23).
+  const may = useAccess().can("dms.user.create") && user.below_yours;
   const { mutateAsync: loadLink } = useDmsInviteLink();
   const { mutate: resend, isPending, isSuccess } = useResendDmsInvitation();
 

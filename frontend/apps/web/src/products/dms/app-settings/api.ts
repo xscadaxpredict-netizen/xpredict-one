@@ -36,6 +36,10 @@ export interface AppUser {
   access_status: "active" | "disabled" | null;
   /** Their DMS position (step 5, 2026-11-27); "Owner" for the owner. Null before one was required. */
   position: { id: string; name: string } | null;
+  /** Their DMS role is below YOURS, so they are yours to change (2026-12-23). */
+  below_yours: boolean;
+  /** Your own row: only your name is yours to change. */
+  is_you: boolean;
 }
 
 /** A position Add User / Edit may give (step 5). Never the Owner position. */
@@ -63,6 +67,10 @@ export interface InvitableRole {
   territory_id: string | null;
   /** The organisation shares it with every territory. */
   shared: boolean;
+  /** Whether YOU may give it: below your own role, nothing you do not hold (2026-12-23). */
+  grantable: boolean;
+  /** Below your own role -- `whyNotGiven()` says which of the two it fails. */
+  below_yours: boolean;
 }
 
 export async function fetchInviteRoles(orgSlug: string): Promise<InvitableRole[]> {

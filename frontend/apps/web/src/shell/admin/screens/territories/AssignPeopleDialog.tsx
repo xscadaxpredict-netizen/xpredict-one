@@ -43,6 +43,7 @@ import { ChevronRightIcon, SearchIcon, XIcon } from "lucide-react";
 
 import { Button } from "../../../components/Button";
 import { FormBanner } from "../../../components/FormBanner";
+import { useShellContext } from "../../../context";
 import { findApp } from "../../../navigation";
 import { rolesFor } from "../../api/roles";
 import { AppDetailsStep, type AppDetails, type DetailsApp } from "../../components/AppDetailsStep";
@@ -396,6 +397,7 @@ function PeopleStep({
   query: string;
   setQuery: (query: string) => void;
 }) {
+  const { me } = useShellContext();
   if (loading) {
     return (
       <p className={styles.hint} role="status">
@@ -420,7 +422,11 @@ function PeopleStep({
       user.email.toLowerCase().includes(needle),
   );
 
+  // Any role, to OTHER people (the owner, 2026-12-23): never yourself.
+  const isSelf = (user: TerritoryPerson) => user.email.toLowerCase() === me.email.toLowerCase();
+
   function whereNow(user: TerritoryPerson): string {
+    if (isSelf(user)) return "This is you — somebody else gives you apps";
     if (user.other_places.length > 0) {
       return `Works at ${user.other_places.join(", ")} — remove them there first`;
     }
@@ -451,7 +457,8 @@ function PeopleStep({
         {shown.map((user) => {
           const ticked = chosen.includes(user.id);
           // One territory per person, holding only apps it runs.
-          const blocked = user.other_places.length > 0 || user.apps_not_run_here.length > 0;
+          const blocked =
+            isSelf(user) || user.other_places.length > 0 || user.apps_not_run_here.length > 0;
           return (
             <li key={user.id} className={styles.row} data-chosen={ticked ? "" : undefined}>
               <label className={styles.rowLabel} aria-disabled={blocked ? "true" : undefined}>

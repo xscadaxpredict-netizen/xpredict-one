@@ -750,6 +750,19 @@ describe("a territory's People tab", () => {
     expect(mockFetchPeople).not.toHaveBeenCalled();
   });
 
+  it("never offers yourself: somebody else gives you apps (2026-12-23)", async () => {
+    mockFetchCandidates.mockResolvedValue([{ ...CANDIDATES[0]!, email: me().email }]);
+    const { panel } = await openPeople();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "+ Assign users" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign users" });
+
+    expect(await within(dialog).findByRole("checkbox", { name: /Arjun Kumar/ })).toBeDisabled();
+    expect(
+      within(dialog).getByText("This is you — somebody else gives you apps"),
+    ).toBeInTheDocument();
+  });
+
   it("seats people and gives them apps, from the server's own list (2026-12-22)", async () => {
     mockFetchCandidates.mockResolvedValue(CANDIDATES);
     mockAssignPeople.mockResolvedValue(AT_DELHI);

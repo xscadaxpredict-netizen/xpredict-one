@@ -31,14 +31,14 @@
  * New Role's "Copy permissions from" already starts a role from another.
  */
 
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, whyNotGiven } from "@xpredict/api-client";
 import { DetailPanel, RolePermissionsList } from "@xpredict/ui";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { useAccess } from "../../access";
 import { useShellContext } from "../../context";
-import { type PanelRole, whyNotGiven } from "../api/roles";
+import type { PanelRole } from "../api/roles";
 import { useAdmins } from "../hooks/useAdmins";
 import { useDeletePanelRole, useRoleBuilder } from "../hooks/useRoles";
 import { roleInitials } from "../screens/RolesScreen";

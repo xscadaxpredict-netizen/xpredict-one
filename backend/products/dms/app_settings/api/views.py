@@ -15,6 +15,7 @@ from rest_framework.response import Response
 from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.api.serializers import (
     EditTerritoryRoleSerializer,
+    MoveRoleSerializer,
     NewTerritoryRoleSerializer,
     PanelRoleSerializer,
     PositionChoiceSerializer,
@@ -36,6 +37,7 @@ from core.organizations.services import (
     invitation_for_link,
     invitation_link,
     invite_to_app,
+    move_app_role,
     remove_from_app,
     resend_invitation,
     set_app_status,
@@ -201,9 +203,13 @@ def _territory_param(asked: str) -> uuid.UUID | None:
         raise not_found("Territory") from None
 
 
-def _row(organization, person_id) -> dict:
+def _row(organization, person_id, viewer) -> dict:
     """The person as the list draws them, after a change -- so the two cannot disagree."""
-    person = next(p for p in app_users(organization, AppCode.DMS) if str(p.id) == str(person_id))
+    person = next(
+        p
+        for p in app_users(organization, AppCode.DMS, viewer)
+        if str(p.id) == str(person_id)
+    )
     return AppUserSerializer(person).data
 
 
@@ -240,7 +246,7 @@ class DmsUserDetailView(OrgScopedAPIView):
             can_see=can_see,
             **data,
         )
-        return Response(_row(self.organization, user_id))
+        return Response(_row(self.organization, user_id, self.membership))
 
     def delete(self, request: Request, org_slug: str, user_id: str) -> Response:
         remove_from_app(
@@ -278,8 +284,9 @@ class DmsUserStatusView(OrgScopedAPIView):
             person_id=user_id,
             app=AppCode.DMS,
             status=self._STATUSES[action],
+            inside_app=True,
         )
-        return Response(_row(self.organization, user_id))
+        return Response(_row(self.organization, user_id, self.membership))
 
 
 class DmsUserRolesView(OrgScopedAPIView):
@@ -396,6 +403,29 @@ class DmsRoleDetailView(OrgScopedAPIView):
             actor=self.membership,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class DmsRoleMoveView(OrgScopedAPIView):
+    """
+    Move up / Move down in the order (the owner, 2026-12-23): `POST
+    {"direction": "up" | "down"}`. Changing a role is `dms.role.update`, with
+    the list's view beside it (C81). Answers with the whole list, renumbered.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.role.view", "dms.role.update"]
+
+    def post(self, request: Request, org_slug: str, role_code: str) -> Response:
+        payload = MoveRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        move_app_role(
+            actor=self.membership,
+            organization=self.organization,
+            app=AppCode.DMS,
+            code=role_code,
+            up=payload.validated_data["direction"] == "up",
+        )
+        rows = app_roles(self.organization, AppCode.DMS, self.membership)
+        return Response(PanelRoleSerializer(rows, many=True).data)
 
 
 class DmsRoleBuilderView(OrgScopedAPIView):

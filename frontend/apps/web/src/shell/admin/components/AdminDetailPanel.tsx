@@ -14,6 +14,7 @@
  * necessarily allowed Applications (C79).
  */
 
+import { whyNotGiven } from "@xpredict/api-client";
 import { DetailPanel } from "@xpredict/ui";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -22,7 +23,6 @@ import { useAccess } from "../../access";
 import { useShellContext } from "../../context";
 import { findApp } from "../../navigation";
 import type { Admin } from "../api/admins";
-import { whyNotGiven } from "../api/roles";
 import { useUnassignAdmin } from "../hooks/useAdmins";
 import { usePanelRoles } from "../hooks/useRoles";
 import { useUsers } from "../hooks/useUsers";

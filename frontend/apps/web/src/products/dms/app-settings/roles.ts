@@ -27,8 +27,21 @@ export interface DmsRole {
   territory_name: string | null;
   /** The organisation shares it with every territory: they may give it, not change it. */
   shared: boolean;
-  /** Whether YOU may edit and delete it: the owner any; others their own territory's. */
+  /**
+   * Whether YOU may edit and delete it: the owner any; others their own
+   * territory's, below their own role (2026-12-23).
+   */
   editable: boolean;
+  /**
+   * THE ORDER (the owner, 2026-12-23), as the Admin panel's: 1 is the highest;
+   * null for the Owner, above every role. The list comes in this order.
+   */
+  order: number | null;
+  /** Whether YOU may give it, and whether it is below your own role. */
+  grantable: boolean;
+  below_yours: boolean;
+  can_move_up: boolean;
+  can_move_down: boolean;
 }
 
 /** A role "Copy permissions from" offers, and every role's held codes. */
@@ -80,6 +93,18 @@ export function updateDmsRole(orgSlug: string, code: string, body: DmsRoleInput)
   return request<DmsRole>(`${BASE(orgSlug)}/roles/${code}/`, {
     method: "PUT",
     body: JSON.stringify(body),
+  });
+}
+
+/** Move up / Move down among the roles you see; never past your own (403). */
+export function moveDmsRole(
+  orgSlug: string,
+  code: string,
+  direction: "up" | "down",
+): Promise<DmsRole[]> {
+  return request<DmsRole[]>(`${BASE(orgSlug)}/roles/${code}/move/`, {
+    method: "POST",
+    body: JSON.stringify({ direction }),
   });
 }
 

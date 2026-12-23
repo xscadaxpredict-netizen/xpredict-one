@@ -24,6 +24,7 @@ import {
   asProblem,
   KIND_LABEL,
   roleFitsTerritory,
+  whyNotGiven,
   type TerritoryKind,
 } from "@xpredict/api-client";
 import { InfoHint, InviteLinkPanel } from "@xpredict/ui";
@@ -242,8 +243,8 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
                     : "Select a role…"}
               </option>
               {offered?.map((role) => (
-                <option key={role.code} value={role.code}>
-                  {role.name}
+                <option key={role.code} value={role.code} disabled={!role.grantable}>
+                  {role.grantable ? role.name : `${role.name} — ${whyNotGiven(role) ?? ""}`}
                 </option>
               ))}
             </select>

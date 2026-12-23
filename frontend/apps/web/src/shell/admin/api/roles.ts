@@ -172,12 +172,6 @@ export interface PanelRole {
   can_move_down: boolean;
 }
 
-/** Why the viewer may not give this role, as a picker says it; null if they may. */
-export function whyNotGiven(role: PanelRole): string | null {
-  if (role.grantable) return null;
-  return role.below_yours ? "more than you hold" : "not below your role";
-}
-
 export async function fetchPanelRoles(orgSlug: string): Promise<PanelRole[]> {
   return request<PanelRole[]>(`/api/v1/orgs/${orgSlug}/admin/panel-roles/`);
 }

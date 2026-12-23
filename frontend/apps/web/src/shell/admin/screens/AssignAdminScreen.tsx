@@ -20,7 +20,7 @@
  * applies every rule again and says which one refused.
  */
 
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, whyNotGiven } from "@xpredict/api-client";
 import { ErrorState } from "@xpredict/ui";
 import { useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -28,7 +28,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useShellContext } from "../../context";
 import { Button } from "../../components/Button";
 import { FormBanner } from "../../components/FormBanner";
-import { type PanelRole, whyNotGiven } from "../api/roles";
+import type { PanelRole } from "../api/roles";
 import type { OrgUser } from "../api/users";
 import { displayName } from "../components/UserActions";
 import { useAssignAdmin } from "../hooks/useAdmins";

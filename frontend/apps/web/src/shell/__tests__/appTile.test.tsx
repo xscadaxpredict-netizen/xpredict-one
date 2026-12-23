@@ -148,6 +148,9 @@ const OWNER = user({
   administers: "organisation",
 });
 
+/** The signed-in person's own address, as `/me` sends it. */
+const YOU = me().email;
+
 const routes = [
   { path: "admin/users", element: <UsersScreen /> },
   { path: "admin/users/:userId", element: <UsersScreen /> },
@@ -201,6 +204,17 @@ describe("the tile's actions", () => {
       "aria-disabled",
       "true",
     );
+  });
+
+  it("leave your own role and your own switched-off app to somebody else (2026-12-23)", async () => {
+    mockFetchUsers.mockResolvedValue([{ ...SAM, email: YOU }]);
+    const panel = await openApplications("sam", "Sam Lee");
+
+    expect(action(panel, "Edit", "DMS for Sam Lee")).toHaveAttribute(
+      "title",
+      "You cannot change your own access",
+    );
+    expect(action(panel, "Enable", "DMS for Sam Lee")).toHaveAttribute("aria-disabled", "true");
   });
 
   it("stay greyed on the owner's tiles: they hold every app by rule", async () => {

@@ -725,13 +725,25 @@ class RoleBeyondOwnAccessError(AuthorizationError):
 
 class RoleNotBelowYoursError(AuthorizationError):
     """
-    ADMIN PANEL ROLES ARE ORDERED, highest first (the owner, 2026-12-23): you
-    give, change and move only roles BELOW your own -- never an equal one. The
+    ROLES ARE ORDERED, highest first -- the Admin panel's and DMS's (the owner,
+    2026-12-23): you give, change and move only roles BELOW your own in that
+    app, and act only on people whose role is below it -- never equal. The
     owner is above every role. `is_below_own_role()` decides.
     """
 
     code = "role_not_below_yours"
     message = "You can only give a role below your own."
+
+
+class OwnAppAccessError(ConflictError):
+    """
+    Nobody gives THEMSELVES an app, or changes their own role in one (the
+    owner, 2026-12-23) -- from the Admin panel, where somebody may give any DMS
+    role to other people, or inside the app, where only their name is theirs.
+    """
+
+    code = "own_app_access"
+    message = "You cannot change your own access. Ask somebody above you."
 
 
 class RoleCannotMoveError(ConflictError):
