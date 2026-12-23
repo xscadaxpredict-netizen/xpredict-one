@@ -20,6 +20,7 @@ import { useState, type ReactNode } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   asProblem,
+  hasLocation,
   useSwitchOffApp,
   useSwitchOnApp,
   type TerritoryApp,
@@ -66,6 +67,8 @@ export function TerritoryAppsTab({ node }: TerritoryAppsTabProps) {
   const parentName = parent?.territory.name ?? "its parent";
   const whyNotOn = isOwn
     ? "Your own territory is changed by somebody above you"
+    : !hasLocation(territory)
+    ? `${territory.name} has no location yet. Assign it to one in Geography first`
     : !canChange
     ? "Your role lets you see the apps, not change them"
     : offered.length === 0

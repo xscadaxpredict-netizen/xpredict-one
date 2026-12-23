@@ -215,13 +215,15 @@ export const ADMIN_PANEL_TREE: AppModule[] = [
       { code: "admins_and_roles", tabs: ["admin", "app_admin", "role"] },
     ],
   },
-  // Security & Controls -> Territory Management (T2b, `permissions/0045`) and
-  // Position (`permissions/0048`, 2026-12-17).
+  // Security & Controls -> Territory Management (T2b, `permissions/0045`),
+  // Position (`permissions/0048`, 2026-12-17) and Geography (`permissions/0052`,
+  // 2026-12-22).
   {
     code: "security_and_controls",
     sub_modules: [
       { code: "territory", tabs: [] },
       { code: "position", tabs: [] },
+      { code: "geography", tabs: [] },
     ],
   },
 ];

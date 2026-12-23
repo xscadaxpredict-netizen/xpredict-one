@@ -49,6 +49,17 @@ export interface Territory {
    * app it subscribes to; any other box only what is switched on there.
    */
   apps: TerritoryApp[];
+  /**
+   * Where it is on the map (the geography tree, 2026-12-22), or null. With
+   * none, no app is switched on here and nobody is placed here -- the
+   * organisation's own box apart.
+   */
+  location: { id: string; name: string } | null;
+}
+
+/** May apps be switched on and people placed here? Not without a location (2026-12-22). */
+export function hasLocation(territory: Pick<Territory, "is_root" | "location">): boolean {
+  return territory.is_root || territory.location !== null;
 }
 
 /** One app that runs at a territory (T3). */

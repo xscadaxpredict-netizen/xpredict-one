@@ -23,6 +23,7 @@
 import { useState } from "react";
 import {
   asProblem,
+  hasLocation,
   useTerritoryPeople,
   type TerritoryApp,
   type TerritoryPerson,
@@ -107,9 +108,12 @@ function AppPeople({ node, tree, app }: { node: TreeNode; tree: Tree; app: Terri
   const access = useAccess();
   const mayAssign =
     access.can("admin.territory.assign_people") && access.can("admin.user.assign_app");
-  const canPlace = mayAssign && !readOnly;
+  const located = hasLocation(territory);
+  const canPlace = mayAssign && !readOnly && located;
   const whyNot = readOnly
     ? "Admin panel roles are given on Admins and Roles"
+    : !located
+    ? `${territory.name} has no location yet. Assign it to one in Geography first`
     : "Your role does not let you place people and give them apps";
   const [assigning, setAssigning] = useState(false);
   const [query, setQuery] = useState("");

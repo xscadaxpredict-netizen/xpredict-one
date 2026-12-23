@@ -150,6 +150,8 @@ function box(overrides: Partial<DmsTerritory>): DmsTerritory {
     postal_code: "",
     people_count: 0,
     apps: [{ code: "dms", name: "DMS" }],
+    // Every territory here is on the map (the geography tree, 2026-12-22).
+    location: { id: "loc-1", name: "Test Location" },
     ...overrides,
   };
 }
@@ -473,28 +475,22 @@ describe("New Territory", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`${PAGE}/chd`));
   });
 
-  it("offers its parent's apps, none ticked, and keeps only those the parent runs", async () => {
-    mockCreateTerritory.mockResolvedValue(box({ id: "east", name: "East" }));
+  it("takes no apps: a new territory has no location yet (2026-12-22)", async () => {
+    mockCreateTerritory.mockResolvedValue(box({ id: "east", name: "East", location: null }));
     await openNew();
     fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "East" } });
     fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "EST" } });
 
-    // Under the organisation: every app it subscribes to, nothing ticked.
-    expect(screen.getByRole("checkbox", { name: "CRM" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "DMS" })).not.toBeChecked();
-    fireEvent.click(screen.getByRole("checkbox", { name: "CRM" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "DMS" }));
-
-    // North runs DMS only: CRM is no longer offered, and not sent.
-    fireEvent.change(screen.getByLabelText(/Parent territory/), { target: { value: "north" } });
-    expect(screen.queryByRole("checkbox", { name: "CRM" })).not.toBeInTheDocument();
+    // No app ticks; it says where apps are switched on instead.
+    expect(screen.queryByRole("checkbox", { name: "DMS" })).not.toBeInTheDocument();
+    expect(screen.getByText(/assign it to one\s+in Geography after saving/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
       expect(mockCreateTerritory).toHaveBeenCalledWith(
         "acme-motors",
-        expect.objectContaining({ parent_id: "north", apps: ["dms"] }),
+        expect.objectContaining({ apps: [] }),
       ),
     );
   });
@@ -1183,6 +1179,39 @@ describe("a territory's Apps tab", () => {
     const button = within(panel).getByRole("button", { name: "+ Assign app" });
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveAttribute("title", "Every app North runs already runs here");
+  });
+
+  it("greys Assign app and Assign users at a territory with no location (2026-12-22)", async () => {
+    mockFetchTerritories.mockResolvedValue(
+      TREE.map((t) => (t.id === "delhi" ? { ...t, location: null } : t)),
+    );
+    mockFetchPeople.mockResolvedValue([]);
+    const { panel } = await openTab("delhi", "Delhi Motors", /Apps/);
+    const why = "Delhi Motors has no location yet. Assign it to one in Geography first";
+
+    const assignApp = within(panel).getByRole("button", { name: "+ Assign app" });
+    expect(assignApp).toHaveAttribute("aria-disabled", "true");
+    expect(assignApp).toHaveAttribute("title", why);
+
+    fireEvent.click(within(panel).getByRole("tab", { name: /People/ }));
+    const assignUsers = await within(panel).findByRole("button", { name: "+ Assign users" });
+    expect(assignUsers).toHaveAttribute("aria-disabled", "true");
+    expect(assignUsers).toHaveAttribute("title", why);
+  });
+
+  it("names its location in Basic Info", async () => {
+    const { panel } = await openTab("delhi", "Delhi Motors", /Basic Info/);
+    expect(within(panel).getByText("Test Location")).toBeInTheDocument();
+  });
+
+  it("says what is held up while it has no location", async () => {
+    mockFetchTerritories.mockResolvedValue(
+      TREE.map((t) => (t.id === "delhi" ? { ...t, location: null } : t)),
+    );
+    const { panel } = await openTab("delhi", "Delhi Motors", /Basic Info/);
+    expect(
+      within(panel).getByText(/no app is switched on and nobody is placed here/),
+    ).toBeInTheDocument();
   });
 
   it("asks before removing an app, and shows the server's refusal", async () => {

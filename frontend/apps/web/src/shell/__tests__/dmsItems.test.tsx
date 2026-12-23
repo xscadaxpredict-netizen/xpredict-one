@@ -139,6 +139,7 @@ function territory(overrides: Partial<Territory>): Territory {
     postal_code: "",
     people_count: 0,
     apps: [{ code: "dms", name: "DMS" }],
+    location: { id: "loc-1", name: "Test Location" },
     ...overrides,
   };
 }

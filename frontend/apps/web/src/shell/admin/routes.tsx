@@ -24,6 +24,8 @@ import { AdminsAndRolesScreen } from "./screens/AdminsAndRolesScreen";
 import { AssignAdminScreen } from "./screens/AssignAdminScreen";
 import { ApplicationsScreen } from "./screens/ApplicationsScreen";
 import { EditRoleScreen, NewRoleScreen } from "./screens/NewRoleScreen";
+import { GeographyScreen } from "./screens/geography/GeographyScreen";
+import { LocationFormScreen } from "./screens/geography/LocationFormScreen";
 import { PositionFormScreen } from "./screens/positions/PositionFormScreen";
 import { PositionScreen } from "./screens/positions/PositionScreen";
 import { ProfileScreen } from "./screens/ProfileScreen";
@@ -111,6 +113,20 @@ const routes: ModuleRoute[] = [
     element: <PositionFormScreen mode="edit" />,
   },
   { path: "positions/:positionId", section: "position", element: <PositionScreen /> },
+  // Security & Controls -> Geography (the owner, 2026-12-22): the organisation's
+  // map, to which every territory is assigned. `new` wins over `:locationId`.
+  { path: "geography", section: "geography", element: <GeographyScreen /> },
+  {
+    path: "geography/new",
+    permission: "admin.geography.create",
+    element: <LocationFormScreen mode="new" />,
+  },
+  {
+    path: "geography/:locationId/edit",
+    permission: "admin.geography.update",
+    element: <LocationFormScreen mode="edit" />,
+  },
+  { path: "geography/:locationId", section: "geography", element: <GeographyScreen /> },
 ];
 
 export default function AdminRoutes() {
