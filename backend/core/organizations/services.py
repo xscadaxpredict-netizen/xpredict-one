@@ -116,7 +116,6 @@ from core.organizations.exceptions import (
 from core.organizations.identifiers import extract_pan, is_valid_gstin
 from core.organizations.models import (
     ActivationCode,
-    GrantStatus,
     Invitation,
     InvitationAppGrant,
     Location,
@@ -135,6 +134,10 @@ from core.organizations.models import (
     UnitStatus,
 )
 from core.organizations.selectors import (
+    ACT_MORE_THAN_YOU,
+    ACT_NOT_BELOW,
+    ACT_PEER,
+    ACT_SELF,
     GRANTS_PREFETCH,
     ORGANISATION_ADMIN_ROLE,
     active_admin_grant,
@@ -145,6 +148,7 @@ from core.organizations.selectors import (
     can_manage,
     can_manage_person,
     is_below_own_role,
+    is_peer_admin,
     is_territory_admin,
     may_edit_role,
     permissions_for,
@@ -154,6 +158,7 @@ from core.organizations.selectors import (
     root_id_of,
     runs_at,
     territories_seen_by,
+    why_not_act_on,
     works_at,
 )
 from core.organizations.tasks import schedule_provisioning
@@ -2054,15 +2059,31 @@ def _assert_can_manage_person(actor: Membership, person: Membership | Invitation
     """
     if not can_manage_person(actor, person):
         raise not_found("User")
-    if (
-        isinstance(person, Membership)
-        and person.pk != actor.pk
-        and is_territory_admin(actor)
-        and active_admin_grant(person) is not None
-        and person_territory(person) is not None
-        and person_territory(person) == person_territory(actor)
-    ):
+    if isinstance(person, Membership) and is_peer_admin(actor, person):
         raise PeerAdminError(person_id=str(person.pk))
+
+
+def _assert_under_you(actor: Membership, person: Membership | Invitation) -> None:
+    """
+    FROM THE ADMIN PANEL, only people under the actor's Admin panel role (the
+    owner, 2026-12-23): never themselves, never an equal or higher role, never
+    the owner, never a role holding more than theirs. `why_not_act_on()` decides.
+    Inside an app the same question is `_assert_role_below_yours()`, asked of
+    that app's own roles.
+    """
+    reason = why_not_act_on(actor)(person)
+    if reason is None:
+        return
+    raise {
+        ACT_SELF: OwnAppAccessError(),
+        ACT_PEER: PeerAdminError(person_id=str(person.pk)),
+        ACT_NOT_BELOW: RoleNotBelowYoursError(
+            "Their role is not below yours, so you cannot change them."
+        ),
+        ACT_MORE_THAN_YOU: RoleBeyondOwnAccessError(
+            "Their role grants more than you hold, so you cannot change them."
+        ),
+    }[reason]
 
 
 def _assert_grants_are_legal(
@@ -2277,6 +2298,7 @@ def update_person_details(
     first_name: str,
     last_name: str,
     email: str,
+    inside_app: bool = False,
 ) -> Membership | Invitation:
     """
     Edit in the Admin panel (the owner, 2026-11-20): somebody's BASIC
@@ -2290,9 +2312,14 @@ def update_person_details(
 
     The address follows C25: a member's is how they sign in and is refused if
     changed; a pending person's may still be corrected.
+
+    ONLY PEOPLE UNDER THE ACTOR (2026-12-23) -- and their own name, which
+    grants nothing. `inside_app` (an app's own Edit) has asked its own order.
     """
     person = find_person(organization, person_id)
     _assert_can_manage_person(actor, person)
+    if not inside_app and person.pk != actor.pk:
+        _assert_under_you(actor, person)
 
     if isinstance(person, Invitation):
         if email.lower() != person.email.lower():
@@ -2714,13 +2741,16 @@ def change_app_role(
     fits any place (2026-11-24: only app roles); an app without territories
     keeps its organisation-level roles. A disabled grant stays disabled.
 
-    WHICH ROLES (the owner, 2026-12-23): from the Admin panel any role, for
-    anybody but the actor themselves; `inside_app` (the app's own Edit) a new
-    role only below the actor's own -- the one they hold now may stay.
+    WHICH ROLES (the owner, 2026-12-23): from the Admin panel ANY role of the
+    app, to somebody UNDER the actor (`_assert_under_you()`); `inside_app` (the
+    app's own Edit) a new role only below the actor's own -- the one they hold
+    now may stay.
     """
     person = _person_for_app_action(actor, organization, person_id, app)
     if person.pk == actor.pk:
         raise OwnAppAccessError
+    if not inside_app:
+        _assert_under_you(actor, person)
     [(_, new_role)] = _resolve_grants(organization, [{"app": app, "role": role}])
 
     if isinstance(person, Invitation):
@@ -2791,13 +2821,13 @@ def set_app_status(
     Members only: a pending person's apps open nothing yet (`AppNotYetInUseError`).
 
     `inside_app` (DMS settings): only somebody whose role is below the actor's.
-    From the Admin panel: anybody, but nobody switches their OWN back on.
+    From the Admin panel: only somebody under the actor (`_assert_under_you()`).
     """
     person = _person_for_app_action(actor, organization, person_id, app)
     if inside_app:
         _assert_role_below_yours(actor, person, app)
-    elif person.pk == actor.pk and status == GrantStatus.ACTIVE:
-        raise OwnAppAccessError
+    else:
+        _assert_under_you(actor, person)
     if isinstance(person, Invitation):
         raise AppNotYetInUseError
 
@@ -2816,13 +2846,19 @@ def unassign_app(
     organization: Organization,
     person_id: uuid.UUID,
     app: str,
+    inside_app: bool = False,
 ) -> Membership | Invitation:
     """
     The app tile's Unassign: take one app away. Its role and places go with it
     (`revoke_app_access`). A person may be left with no app at all (C73
     retired). For a pending person, the app comes off their invitation.
+
+    From the Admin panel only somebody under the actor (`_assert_under_you()`);
+    `inside_app` (the app's own Delete) has asked its own order.
     """
     person = _person_for_app_action(actor, organization, person_id, app)
+    if not inside_app:
+        _assert_under_you(actor, person)
 
     if isinstance(person, Invitation):
         deleted, _ = person.app_grants.filter(app_id=app).delete()
@@ -3021,12 +3057,17 @@ def remove_from_territory(
     left holding a territory's role somewhere else. 404 if they do not work
     here; refused for somebody holding an Admin panel role for the whole
     organisation (`AdminSitsAtTheRootError`) -- unassign it first.
+
+    ONLY SOMEBODY UNDER THE ACTOR, never themselves (the owner, 2026-12-23,
+    Q156; `_assert_under_you()`): it takes their Admin panel role too, so
+    without this it was a way round the role order.
     """
     assert_sees_territory(actor, territory)
     person, _grant = _places_grant(actor, organization, person_id, app)
     current = person_territory(person)
     if current is None or current.pk != territory.pk:
         raise not_found("User")
+    _assert_under_you(actor, person)
     admin = person.grants.filter(app_id=AppCode.ADMIN).first()
     admin_role = admin.roles.select_related("role").first().role if admin else None
     if admin_role is not None and organisation_only_in(admin_role):
@@ -3191,6 +3232,7 @@ def update_app_user(
         first_name=first_name,
         last_name=last_name,
         email=email,
+        inside_app=True,
     )
     if is_self:
         return person
@@ -3238,7 +3280,9 @@ def remove_from_app(
     _assert_role_below_yours(
         actor, _person_for_app_action(actor, organization, person_id, app), app
     )
-    person = unassign_app(actor=actor, organization=organization, person_id=person_id, app=app)
+    person = unassign_app(
+        actor=actor, organization=organization, person_id=person_id, app=app, inside_app=True
+    )
     if isinstance(person, Invitation) and not person.app_grants.exists():
         person.delete()
 
@@ -3265,6 +3309,8 @@ def remove_person(*, actor: Membership, organization: Organization, person_id: u
         # owner has nobody who could appoint one (C14), and a request does not
         # have to come from our menu.
         raise OwnerProtectedError
+    # Only people under the actor, never themselves (the owner, 2026-12-23; Q68).
+    _assert_under_you(actor, person)
 
     person.delete()
 
@@ -3295,6 +3341,8 @@ def set_person_status(
         # An organization whose owner is switched off has nobody who could
         # switch them back on.
         raise OwnerProtectedError
+    # Only people under the actor, never themselves (the owner, 2026-12-23; Q68).
+    _assert_under_you(actor, person)
 
     person.status = status
     person.save(update_fields=["status"])
@@ -4306,14 +4354,7 @@ def _admin_to_act_on(
         raise NotAnAdminError
     if person.pk == actor.pk:
         raise OwnAdminRoleError
-    if not is_below_own_role(actor, current):
-        raise RoleNotBelowYoursError("Their role is not below yours, so you cannot change it.")
-    if not actor.is_owner and not (
-        {p.code for p in current.permissions.all()} <= permissions_for(actor)
-    ):
-        raise RoleBeyondOwnAccessError(
-            "Their role grants more than you hold, so you cannot change it."
-        )
+    _assert_under_you(actor, person)
     return person, current
 
 

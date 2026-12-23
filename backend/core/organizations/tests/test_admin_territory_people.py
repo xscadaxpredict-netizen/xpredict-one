@@ -258,6 +258,8 @@ class TestPeopleTab:
             "places",
             # Assign users only: the apps they hold, by code (2026-12-22).
             "held_apps",
+            # Why the viewer may not remove them (2026-12-23).
+            "why_not",
         }
 
     def test_assign_places_people_not_placed_yet_and_keeps_their_role(self, client):

@@ -644,6 +644,7 @@ function personAt(overrides: Partial<TerritoryPerson>): TerritoryPerson {
     apps_not_run_here: [],
     apps: ["DMS"],
     held_apps: [],
+    why_not: null,
     ...overrides,
   };
 }
@@ -1201,6 +1202,29 @@ describe("a territory's People tab", () => {
     expect(
       within(menu).getByText(/Admin panel role at the organisation.*unassign it/),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["not_below", "You cannot remove them. Their role is not below your role."],
+    ["more_than_you", "You cannot remove them. Their role is more than you hold."],
+    ["self", "You cannot remove yourself. Ask somebody above you."],
+  ] as const)("greys Remove for somebody not under you, with why: %s", async (why_not, words) => {
+    mockFetchPeople.mockResolvedValue([
+      personAt({ id: "ravi", first_name: "Ravi", last_name: "Sharma", why_not }),
+    ]);
+    const { panel } = await openTab("delhi", "Delhi Motors", /People/);
+    await within(panel).findByText("Ravi Sharma");
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for Ravi Sharma" }), {
+      key: "Enter",
+    });
+    const menu = await screen.findByRole("menu");
+
+    expect(within(menu).getByRole("menuitem", { name: "Remove from territory" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(within(menu).getByText(words)).toBeInTheDocument();
   });
 
   it("has no Move: one territory per person", async () => {

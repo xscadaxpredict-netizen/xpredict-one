@@ -194,6 +194,8 @@ class TestTheList:
             "territory",
             "territory_apps",
             "territory_is_root",
+            # Why the viewer may not act on them (2026-12-23).
+            "why_not",
         }
 
     def test_a_grant_carries_the_role_code_and_its_name(self, client):

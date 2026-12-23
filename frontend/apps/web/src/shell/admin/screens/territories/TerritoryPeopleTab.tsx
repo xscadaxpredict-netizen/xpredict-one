@@ -18,6 +18,9 @@
  * people -- its admins, here or at the organisation (TB1: territory admins) --
  * are listed wherever it runs; their role is given on Admins and Roles, and
  * their row's ⋮ edits whose people they manage ("Can manage people of").
+ *
+ * REMOVE REACHES ONLY PEOPLE UNDER YOU (the owner, 2026-12-23), as the Users
+ * page: it takes every app they hold, an Admin panel role included.
  */
 
 import { useState } from "react";
@@ -35,6 +38,7 @@ import { SearchIcon } from "lucide-react";
 
 import { useAccess } from "../../../access";
 import { useShellContext } from "../../../context";
+import { whyNotActOn } from "../../administers";
 import pickerStyles from "../../components/RolePicker.module.css";
 import { AssignPeopleDialog } from "./AssignPeopleDialog";
 import { CanSeeDialog } from "./CanSeeDialog";
@@ -258,6 +262,8 @@ function PersonRow({ node, tree, app, person, canPlace, canTick, whyNot }: Perso
       : isPeer
         ? "Only somebody above you can change another admin at your territory."
         : null;
+  // Remove takes everything they hold, so only from people under you.
+  const notUnder = whyNotActOn(person);
 
   return (
     <li className={styles.row}>
@@ -288,7 +294,7 @@ function PersonRow({ node, tree, app, person, canPlace, canTick, whyNot }: Perso
           {
             label: "Remove from territory",
             danger: true,
-            disabled: !canPlace || holdsAdminPanel,
+            disabled: !canPlace || holdsAdminPanel || notUnder !== null,
             onSelect: () => setOpened("remove"),
           },
         ]}
@@ -296,6 +302,10 @@ function PersonRow({ node, tree, app, person, canPlace, canTick, whyNot }: Perso
           tickBlocked ??
           (!canPlace
             ? `${whyNot}.`
+            : person.why_not === "self"
+              ? "You cannot remove yourself. Ask somebody above you."
+            : notUnder
+              ? `You cannot remove them. ${notUnder}`
             : holdsAdminPanel
               ? "They hold an Admin panel role at the organisation — unassign it before removing them."
               : undefined)

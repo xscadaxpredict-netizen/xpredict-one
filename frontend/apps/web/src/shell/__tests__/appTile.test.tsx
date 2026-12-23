@@ -95,6 +95,7 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     territory: null,
     territory_apps: [],
     territory_is_root: false,
+    why_not: null,
     ...overrides,
   };
 }
@@ -147,9 +148,6 @@ const OWNER = user({
   apps: [DMS_GROUP_OPS],
   administers: "organisation",
 });
-
-/** The signed-in person's own address, as `/me` sends it. */
-const YOU = me().email;
 
 const routes = [
   { path: "admin/users", element: <UsersScreen /> },
@@ -206,15 +204,30 @@ describe("the tile's actions", () => {
     );
   });
 
-  it("leave your own role and your own switched-off app to somebody else (2026-12-23)", async () => {
-    mockFetchUsers.mockResolvedValue([{ ...SAM, email: YOU }]);
+  it.each([
+    ["self", "You cannot change your own access. Ask somebody above you."],
+    ["peer", "Only somebody above you can change another admin at your territory."],
+    ["not_below", "Their role is not below your role."],
+    ["more_than_you", "Their role is more than you hold."],
+  ] as const)("are greyed, with why, on somebody not under you: %s (2026-12-23)", async (why, words) => {
+    mockFetchUsers.mockResolvedValue([{ ...RAVI, why_not: why }]);
+    const panel = await openApplications("ravi", "Ravi Kumar");
+
+    for (const verb of ["Edit", "Disable", "Unassign"]) {
+      const button = action(panel, verb, "DMS for Ravi Kumar");
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveAttribute("title", words);
+      fireEvent.click(button);
+    }
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("leave a switched-off app off when they are not under you", async () => {
+    mockFetchUsers.mockResolvedValue([{ ...SAM, why_not: "not_below" }]);
     const panel = await openApplications("sam", "Sam Lee");
 
-    expect(action(panel, "Edit", "DMS for Sam Lee")).toHaveAttribute(
-      "title",
-      "You cannot change your own access",
-    );
-    expect(action(panel, "Enable", "DMS for Sam Lee")).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(action(panel, "Enable", "DMS for Sam Lee"));
+    expect(mockSetAppStatus).not.toHaveBeenCalled();
   });
 
   it("stay greyed on the owner's tiles: they hold every app by rule", async () => {

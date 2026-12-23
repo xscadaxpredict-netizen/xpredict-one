@@ -55,6 +55,7 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     territory: null,
     territory_apps: [],
     territory_is_root: false,
+    why_not: null,
     ...overrides,
   };
 }
@@ -227,6 +228,51 @@ describe("the ⋮ follows the viewer's permissions (the owner's report, 2026-11-
     expect(within(menu).getByRole("menuitem", { name: "Edit" })).not.toHaveAttribute("aria-disabled");
     expect(within(menu).getByRole("menuitem", { name: "Deactivate" })).toHaveAttribute("aria-disabled", "true");
     expect(within(menu).getByRole("menuitem", { name: "Delete" })).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("the ⋮ reaches only people under you (the owner, 2026-12-23)", () => {
+  const ALL = ["admin.user.view", "admin.user.update", "admin.user.deactivate", "admin.user.delete"];
+
+  async function menuFor(why_not: usersApi.OrgUser["why_not"]) {
+    signedInHolding(ALL);
+    mockFetchUsers.mockResolvedValue([
+      user({ id: "nish", first_name: "Nishanth", last_name: "S", why_not }),
+    ]);
+    await openPage();
+    return openMenu("Nishanth S");
+  }
+
+  function greyed(menu: HTMLElement) {
+    return within(menu)
+      .getAllByRole("menuitem")
+      .filter((item) => item.getAttribute("aria-disabled") === "true")
+      .map((item) => item.textContent);
+  }
+
+  it("offers all three on somebody under you, and says nothing", async () => {
+    const menu = await menuFor(null);
+
+    expect(greyed(menu)).toEqual([]);
+    expect(menu).not.toHaveTextContent("role");
+  });
+
+  it.each([
+    ["not_below", "Their role is not below your role."],
+    ["more_than_you", "Their role is more than you hold."],
+    ["peer", "Only somebody above you can change another admin at your territory."],
+  ] as const)("greys all three with why: %s", async (why, words) => {
+    const menu = await menuFor(why);
+
+    expect(greyed(menu)).toEqual(["Edit", "Deactivate", "Delete"]);
+    expect(menu).toHaveTextContent(words);
+  });
+
+  it("leaves you only Edit on your own row", async () => {
+    const menu = await menuFor("self");
+
+    expect(greyed(menu)).toEqual(["Deactivate", "Delete"]);
+    expect(menu).toHaveTextContent("You can only edit your own name here.");
   });
 });
 

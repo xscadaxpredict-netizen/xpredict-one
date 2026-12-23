@@ -99,6 +99,9 @@ class OrgUserSerializer(serializers.Serializer):
     territory_apps = serializers.ListField(child=serializers.CharField(), read_only=True)
     # They work at the organisation itself (TB2): organisation-only roles fit only there.
     territory_is_root = serializers.BooleanField(read_only=True)
+    # Why the viewer may not act on them (2026-12-23): "self", "peer",
+    # "not_below", "more_than_you", or null -- the FACT; the screen has the words.
+    why_not = serializers.CharField(read_only=True, allow_null=True)
 
 
 class PositionChoiceSerializer(serializers.Serializer):

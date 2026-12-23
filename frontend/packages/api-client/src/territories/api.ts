@@ -11,6 +11,7 @@
  */
 
 import { request } from "../request";
+import type { WhyNot } from "../roles";
 
 /** No "region" since 2026-12-22: the map is the geography tree's (Q152). */
 export type TerritoryKind = "organisation" | "dealer" | "branch" | "warehouse";
@@ -242,6 +243,11 @@ export interface TerritoryPerson {
    * app somebody already has (2026-12-22: placing gives apps). Empty elsewhere.
    */
   held_apps: string[];
+  /**
+   * The People tab: why YOU may not remove them, or null (the owner,
+   * 2026-12-23): only people under your Admin panel role. Null elsewhere.
+   */
+  why_not: WhyNot | null;
 }
 
 /**

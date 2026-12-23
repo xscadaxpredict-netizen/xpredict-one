@@ -325,7 +325,9 @@ class TerritoryPeopleView(OrgScopedAPIView):
 
     def get(self, request: Request, org_slug: str, territory_id: str) -> Response:
         territory = _territory(self.organization, territory_id, self.membership)
-        people = territory_people(self.organization, territory, _app_of(request))
+        people = territory_people(
+            self.organization, territory, _app_of(request), self.membership
+        )
         return Response(TerritoryPersonSerializer(people, many=True).data)
 
     def post(self, request: Request, org_slug: str, territory_id: str) -> Response:
@@ -347,7 +349,7 @@ class TerritoryPeopleView(OrgScopedAPIView):
             person_ids=payload.validated_data["users"],
             apps=apps,
         )
-        people = territory_people(self.organization, territory, app)
+        people = territory_people(self.organization, territory, app, self.membership)
         return Response(TerritoryPersonSerializer(people, many=True).data)
 
 

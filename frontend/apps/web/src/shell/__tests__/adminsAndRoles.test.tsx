@@ -728,6 +728,7 @@ function orgUser(id: string, first: string, territory: { id: string; name: strin
     territory,
     territory_apps: ["admin", "dms"],
     territory_is_root: false,
+    why_not: null,
   };
 }
 

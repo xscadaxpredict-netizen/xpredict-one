@@ -428,6 +428,81 @@ def is_below_own_role(membership: Membership, role: Role) -> bool:
     return roles_below(membership, role.app_id)(role)
 
 
+# Why somebody may not act on a person from the Admin panel (`why_not_act_on()`).
+ACT_SELF = "self"
+ACT_PEER = "peer"
+ACT_NOT_BELOW = "not_below"
+ACT_MORE_THAN_YOU = "more_than_you"
+
+
+def _sits_at(membership: Membership) -> uuid.UUID | None:
+    """The one territory somebody works at, from their (prefetched) grants."""
+    return next(
+        (place.territory_id for g in membership.grants.all() for place in g.territories.all()),
+        None,
+    )
+
+
+def is_peer_admin(actor: Membership, person: Membership) -> bool:
+    """
+    PEERS (TB1, Q140): another admin at a territory admin's OWN territory --
+    changed only from above, whatever their roles' order.
+    """
+    return (
+        person.pk != actor.pk
+        and is_territory_admin(actor)
+        and active_admin_grant(person) is not None
+        and _sits_at(person) is not None
+        and _sits_at(person) == _sits_at(actor)
+    )
+
+
+def why_not_act_on(actor: Membership):
+    """
+    THE ADMIN PANEL'S RULE FOR PEOPLE (the owner, 2026-12-23): the Users page's
+    Edit, Deactivate and Delete, the Applications tab's Edit, Disable and
+    Unassign, and Manage Roles / Unassign on the Admins tab reach only somebody
+    whose Admin panel role is BELOW the actor's own. Returns a test giving the
+    reason not, or None when they may:
+
+    - `self`: their own row (each act decides what that means);
+    - `peer`: `is_peer_admin()`;
+    - `not_below`: an equal or higher Admin panel role, and the owner;
+    - `more_than_you`: a lower role holding something the actor does not.
+
+    Somebody with NO Admin panel role is under everybody who has one. The owner
+    may act on anybody. A switched-off Admin panel role still counts for the
+    person holding it: it can be switched back on.
+
+    The service refuses by this and the Users list greys by it, so the two
+    cannot disagree. The actor is read once, so a list asks this once.
+    """
+    if actor.is_owner:
+        return lambda person: None
+    below = roles_below(actor, AppCode.ADMIN)
+    mine = permissions_for(actor)
+
+    def reason(person: Membership | Invitation) -> str | None:
+        if isinstance(person, Invitation):
+            return None  # pending: no Admin panel role before they join (C83)
+        if person.pk == actor.pk:
+            return ACT_SELF
+        if person.is_owner:
+            return ACT_NOT_BELOW
+        if is_peer_admin(actor, person):
+            return ACT_PEER
+        role = admin_panel_role(person)
+        if role is None:
+            return None
+        if not below(role):
+            return ACT_NOT_BELOW
+        if not {p.code for p in role.permissions.all()} <= mine:
+            return ACT_MORE_THAN_YOU
+        return None
+
+    return reason
+
+
 def is_territory_admin(membership: Membership) -> bool:
     """Holds an active Admin panel role placed below the organisation, or nowhere (TB1)."""
     return (
@@ -1266,6 +1341,11 @@ class TerritoryPersonData:
     Assign users only: the same apps BY CODE, so the dialog can grey the ones
     they hold already (the owner, 2026-12-22: placing gives apps).
     """
+    why_not: str | None = None
+    """
+    The People tab only: why the viewer may not remove them
+    (`why_not_act_on()`, 2026-12-23), or None.
+    """
 
 
 def _ticks(grant: MembershipAppAccess) -> list[PlaceData]:
@@ -1331,25 +1411,36 @@ def _by_name(people: list[TerritoryPersonData]) -> list[TerritoryPersonData]:
 
 
 def territory_people(
-    organization: Organization, territory: Territory, app: str
+    organization: Organization,
+    territory: Territory,
+    app: str,
+    viewer: Membership | None = None,
 ) -> list[TerritoryPersonData]:
     """
     The people placed AT this territory in `app` -- not under it -- by name
     (T3: the People tab is per app). Only people who have joined: an
     invitation sits nowhere (C83). The owner is never listed: they are
-    everywhere by rule and placed nowhere.
+    everywhere by rule and placed nowhere. `viewer` is who is looking: each row
+    says why they may not remove that person (`why_not`).
     """
     grants = list(
         _grants_with_places(
             app_id=app, membership__organization=organization, territories__territory=territory
         )
     )
-    held = _held_apps([grant.membership_id for grant in grants])
+    ids = [grant.membership_id for grant in grants]
+    held = _held_apps(ids)
+    blocked: dict[uuid.UUID, str | None] = {}
+    if viewer is not None:
+        why_not = why_not_act_on(viewer)
+        people = Membership.objects.filter(pk__in=ids).prefetch_related(*GRANTS_PREFETCH)
+        blocked = {person.pk: why_not(person) for person in people}
     return _by_name(
         [
             replace(
                 _territory_person(grant, territory),
                 apps=_app_words(held.get(grant.membership_id, set())),
+                why_not=blocked.get(grant.membership_id),
             )
             for grant in grants
         ]
@@ -1767,6 +1858,12 @@ class OrgUserData:
     Admin panel role holding anything organisation-only.
     """
 
+    why_not: str | None = None
+    """
+    Why the viewer may not act on them -- `self`, `peer`, `not_below`, `more_than_you`
+    (`why_not_act_on()`) -- or None. What the list and the panel grey by.
+    """
+
 
 def org_users(organization: Organization, viewer: Membership) -> list[OrgUserData]:
     """
@@ -1803,7 +1900,8 @@ def org_users(organization: Organization, viewer: Membership) -> list[OrgUserDat
     members = [m for m in memberships if _person_inside(scope, m)]
 
     running: dict[uuid.UUID, list[str]] = {}
-    people = [_membership_row(m, running) for m in members] + [
+    why_not = why_not_act_on(viewer)
+    people = [replace(_membership_row(m, running), why_not=why_not(m)) for m in members] + [
         _invitation_row(i) for i in invitations
     ]
 

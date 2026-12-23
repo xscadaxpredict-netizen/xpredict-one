@@ -230,6 +230,9 @@ class TerritoryPersonSerializer(serializers.Serializer):
     apps = serializers.ListField(child=serializers.CharField(), read_only=True)
     # Assign users only: the apps they hold BY CODE, so the dialog greys them (2026-12-22).
     held_apps = serializers.ListField(child=serializers.CharField(), read_only=True)
+    # The People tab: why the viewer may not remove them, or null (2026-12-23) --
+    # the same four facts as the Users list's `why_not`.
+    why_not = serializers.CharField(read_only=True, allow_null=True)
 
 
 class AppChoiceSerializer(serializers.Serializer):

@@ -368,7 +368,7 @@ class TestFromTheAdminPanel:
         assert refused(self.tile(acme, desk, acme.admin_role), OWN)
         assert acme.held(desk) == "Junior"
 
-    def test_nobody_switches_their_own_back_on(self, acme, three, desk):
+    def test_nobody_switches_their_own_off_or_on(self, acme, three, desk):
         grant_app_access(
             membership=desk,
             app=AppCode.DMS,
@@ -379,7 +379,8 @@ class TestFromTheAdminPanel:
         client = acme.as_(desk)
         at = acme.admin(f"users/{desk.pk}/apps/dms/")
 
-        assert client.post(f"{at}disable/").status_code == 200
+        # Off too, since the Users page follows the order (2026-12-23).
+        assert refused(client.post(f"{at}disable/"), OWN)
         assert refused(client.post(f"{at}enable/"), OWN)
 
 

@@ -43,3 +43,12 @@ export function whyNotGiven(role: GivableRole): string | null {
   if (role.grantable) return null;
   return role.below_yours ? "more than you hold" : "not below your role";
 }
+
+/**
+ * Why the viewer may not act on a PERSON from the Admin panel (the owner,
+ * 2026-12-23), as the server says it -- the Users list and a territory's People:
+ * `self` your own row · `peer` another admin at your own territory (TB1) ·
+ * `not_below` an equal or higher role, and the owner · `more_than_you` a lower
+ * role holding something you do not.
+ */
+export type WhyNot = "self" | "peer" | "not_below" | "more_than_you";
