@@ -795,11 +795,11 @@ describe("a territory's People tab", () => {
 
     // Step 3 (T4b): what they can see in DMS -- Delhi, their new place,
     // locked, and only what is under it (2026-12-15).
-    const list = within(dialog).getByRole("list", { name: "Can see DMS records of" });
+    const list = within(dialog).getByRole("group", { name: "Can see DMS records of" });
     expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeDisabled();
     expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeChecked();
     expect(
-      within(list)
+      within(within(list).getByRole("list", { name: "Territories in Test Location" }))
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
     ).toEqual(["Delhi Motors (Branch)Their place", "Noida (Warehouse)"]);
@@ -907,11 +907,11 @@ describe("a territory's People tab", () => {
 
     await rowAction("Priya Mehta", "Edit what they can see");
     const dialog = await screen.findByRole("dialog", { name: "What Priya Mehta can see" });
-    const list = within(dialog).getByRole("list", { name: "Priya Mehta can see records of" });
+    const list = within(dialog).getByRole("group", { name: "Priya Mehta can see records of" });
 
     // Never beside their territory (Jaipur, South) nor above it (North, Acme).
     expect(
-      within(list)
+      within(within(list).getByRole("list", { name: "Territories in Test Location" }))
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
     ).toEqual(["Delhi Motors (Branch)Their place", "Noida (Warehouse)"]);
@@ -947,10 +947,10 @@ describe("a territory's People tab", () => {
 
     await rowAction("Priya Mehta", "Edit what they can see");
     const dialog = await screen.findByRole("dialog", { name: "What Priya Mehta can see" });
-    const list = within(dialog).getByRole("list", { name: "Priya Mehta can see records of" });
+    const list = within(dialog).getByRole("group", { name: "Priya Mehta can see records of" });
 
     expect(
-      within(list)
+      within(within(list).getByRole("list", { name: "Territories in Test Location" }))
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
     ).toEqual([
@@ -960,6 +960,70 @@ describe("a territory's People tab", () => {
       "Jaipur Motors (Branch, closed)— doesn't run DMS",
     ]);
     expect(within(list).getByRole("checkbox", { name: /^Jaipur/ })).toBeDisabled();
+  });
+
+  it("sections the territories by location, and ticks a whole location at once (2026-12-22)", async () => {
+    mockSetCanSee.mockResolvedValue({ can_see: [] });
+    // Tree order under North: North (Test Location), Delhi (none), Noida and
+    // Jaipur (Goa; Jaipur does not run DMS).
+    mockFetchTerritories.mockResolvedValue(
+      TREE.map((t) =>
+        t.id === "delhi"
+          ? { ...t, location: null }
+          : t.id === "noida"
+            ? { ...t, location: { id: "goa", name: "Goa" } }
+            : t.id === "jaipur"
+              ? { ...t, location: { id: "goa", name: "Goa" }, apps: [] }
+              : t,
+      ),
+    );
+    mockFetchPeople.mockResolvedValue([
+      personAt({
+        id: "priya",
+        first_name: "Priya",
+        last_name: "Mehta",
+        places: [{ id: "north", name: "North" }],
+      }),
+    ]);
+    const { panel } = await openTab("north", "North", /People/);
+    await within(panel).findByText("Priya Mehta");
+
+    await rowAction("Priya Mehta", "Edit what they can see");
+    const dialog = await screen.findByRole("dialog", { name: "What Priya Mehta can see" });
+    const list = within(dialog).getByRole("group", { name: "Priya Mehta can see records of" });
+
+    // In the order the rows first meet each location -- but no location LAST,
+    // though Delhi comes before Noida in the tree.
+    expect(
+      within(list)
+        .getAllByRole("region")
+        .map((section) => section.getAttribute("aria-label")),
+    ).toEqual(["Test Location", "Goa", "No location"]);
+
+    // Test Location holds only their place: nothing to tick.
+    expect(
+      within(list).getByRole("checkbox", { name: "Tick everything in Test Location" }),
+    ).toBeDisabled();
+
+    // Goa: Noida may be ticked, Jaipur may not -- ticking Goa leaves Jaipur alone.
+    const goa = within(list).getByRole("checkbox", { name: "Tick everything in Goa" });
+    expect(within(within(list).getByRole("region", { name: "Goa" })).getByText("0 of 1"))
+      .toBeInTheDocument();
+    fireEvent.click(goa);
+    expect(within(list).getByRole("checkbox", { name: /^Noida/ })).toBeChecked();
+    expect(within(list).getByRole("checkbox", { name: /^Jaipur/ })).not.toBeChecked();
+    expect(goa).toBeChecked();
+    // Ticked again, the whole location comes off.
+    fireEvent.click(goa);
+    expect(within(list).getByRole("checkbox", { name: /^Noida/ })).not.toBeChecked();
+
+    fireEvent.click(within(list).getByRole("checkbox", { name: "Tick everything in No location" }));
+    expect(within(list).getByRole("checkbox", { name: /^Delhi Motors/ })).toBeChecked();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mockSetCanSee).toHaveBeenCalledWith("acme-motors", "priya", "dms", ["delhi"]),
+    );
   });
 
   it("lets go of a tick from before the rule when saving (beside their territory)", async () => {
@@ -1390,7 +1454,7 @@ describe("the Admin panel's people on a territory (TB2)", () => {
 
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Edit whose people they manage" }));
     const dialog = await screen.findByRole("dialog", { name: "Whose people Ravi Sharma manages" });
-    const list = within(dialog).getByRole("list", { name: "Ravi Sharma can manage people of" });
+    const list = within(dialog).getByRole("group", { name: "Ravi Sharma can manage people of" });
 
     // People, not records: Delhi does not run the Admin panel and is still tickable.
     expect(within(list).getByRole("checkbox", { name: /Delhi Motors/ })).toBeEnabled();
