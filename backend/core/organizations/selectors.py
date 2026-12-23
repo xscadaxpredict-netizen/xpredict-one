@@ -377,6 +377,39 @@ def active_admin_grant(membership: Membership) -> MembershipAppAccess | None:
     )
 
 
+def admin_role_rank(role: Role) -> tuple:
+    """
+    WHERE AN ADMIN PANEL ROLE STANDS (the owner, 2026-12-23): the smaller, the
+    higher. The built-in Organization Admin first, then the organisation's own
+    in the order Move up / Move down keeps (`display_order`); the oldest first
+    where two share a number, so no two roles are ever equal.
+    """
+    if role.is_built_in:
+        return (0,)
+    return (1, role.display_order, role.created_at, str(role.pk))
+
+
+def ordered_admin_roles(organization: Organization) -> list[Role]:
+    """The organisation's OWN Admin panel roles, highest first (permissions prefetched)."""
+    roles = Role.objects.filter(
+        organization_id=organization.id, app_id=AppCode.ADMIN
+    ).prefetch_related("permissions")
+    return sorted(roles, key=admin_role_rank)
+
+
+def is_below_own_role(membership: Membership, role: Role) -> bool:
+    """
+    Is this Admin panel role BELOW the one this person holds -- never equal
+    (the owner, 2026-12-23)? Every role is below the owner; somebody with no
+    Admin panel role switched on is above nothing.
+    """
+    if membership.is_owner:
+        return True
+    grant = active_admin_grant(membership)
+    own = next((held.role for held in grant.roles.all()), None) if grant else None
+    return own is not None and admin_role_rank(role) > admin_role_rank(own)
+
+
 def is_territory_admin(membership: Membership) -> bool:
     """Holds an active Admin panel role placed below the organisation, or nowhere (TB1)."""
     return (
@@ -2751,6 +2784,13 @@ class PanelRoleData:
     territory_name: str | None = None
     shared: bool = False
     editable: bool = False
+    # THE ORDER (Admin panel roles, 2026-12-23): 1 is the highest, None for the
+    # owner's row, which is above every role; whether it is below the viewer's
+    # own; and which way the viewer may move it.
+    order: int | None = None
+    below_yours: bool = False
+    can_move_up: bool = False
+    can_move_down: bool = False
 
 
 def admin_panel_roles(
@@ -2759,8 +2799,8 @@ def admin_panel_roles(
     """
     The Admin panel's roles, as its Roles tab lists them (the owner,
     2026-11-18): Organization Owner, Organization Admin, then the
-    organisation's own (C88). App roles (DMS's) are not here -- they belong to
-    each app's own settings, which are not built yet (C78).
+    organisation's own (C88) -- HIGHEST FIRST (the owner, 2026-12-23). App
+    roles (DMS's) are not here -- they belong to each app's own settings (C78).
 
     ORGANIZATION OWNER IS NOT A `Role` ROW. The owner holds everything by rule
     (C72 step 2c), so its row is written here. ORGANIZATION ADMIN IS the
@@ -2785,6 +2825,7 @@ def admin_panel_roles(
         app_id=AppCode.ADMIN, code=ORGANISATION_ADMIN_ROLE
     )
     may_give = _may_give(viewer)
+    below = _below(viewer)
 
     return [
         PanelRoleData(
@@ -2805,37 +2846,42 @@ def admin_panel_roles(
             modified_by=None,
             grantable=may_give(org_admin),
             organisation_only=any(p.organisation_only for p in org_admin.permissions.all()),
+            order=1,
+            below_yours=below(org_admin),
         ),
-        *_custom_panel_roles(organization, may_give),
+        *_custom_panel_roles(organization, may_give, below),
     ]
+
+
+def _below(viewer: Membership | None):
+    """`is_below_own_role()` for this viewer; False for nobody in particular."""
+    return lambda role: viewer is not None and is_below_own_role(viewer, role)
 
 
 def _may_give(viewer: Membership | None):
     """
-    Whether `viewer` may give a role in Assign Admin: never beyond their own
-    access (the owner chose (b), 2026-11-23) -- the owner may give any. The
-    same rule `assign_admin_role()` enforces; this only greys the picker.
-    Prefetch the roles' `permissions`.
+    Whether `viewer` may give a role in Assign Admin: BELOW THEIR OWN (the
+    owner, 2026-12-23) and never beyond their own access (2026-11-23) -- the
+    owner may give any. The same two rules `_assert_may_give_admin_role()`
+    enforces; this only greys the picker. Prefetch the roles' `permissions`.
     """
     if viewer is None:
         return lambda role: False
     if viewer.is_owner:
         return lambda role: True
     held = permissions_for(viewer)
-    return lambda role: {p.code for p in role.permissions.all()} <= held
+    return lambda role: (
+        is_below_own_role(viewer, role) and {p.code for p in role.permissions.all()} <= held
+    )
 
 
-def _custom_panel_roles(organization: Organization, may_give) -> list[PanelRoleData]:
+def _custom_panel_roles(organization: Organization, may_give, below) -> list[PanelRoleData]:
     """
     The organisation's OWN Admin panel roles (the role builder, C72 piece 5),
-    after the built-ins, oldest first. Users counts the members holding one;
+    after the built-ins, highest first. Users counts the members holding one;
     Modified By is whoever last saved it.
     """
-    roles = list(
-        Role.objects.filter(organization_id=organization.id, app_id=AppCode.ADMIN)
-        .prefetch_related("permissions")
-        .order_by("created_at", "name")
-    )
+    roles = ordered_admin_roles(organization)
     if not roles:
         return []
 
@@ -2858,9 +2904,14 @@ def _custom_panel_roles(organization: Organization, may_give) -> list[PanelRoleD
             modified_by=editors.get(role.updated_by_user_id or role.created_by_user_id),
             grantable=may_give(role),
             organisation_only=any(p.organisation_only for p in role.permissions.all()),
-            editable=True,
+            editable=below(role),
+            order=index + 2,  # Organization Admin is 1
+            below_yours=below(role),
+            # Past a role that is not below the viewer's own -- theirs -- never.
+            can_move_up=below(role) and index > 0 and below(roles[index - 1]),
+            can_move_down=below(role) and index < len(roles) - 1,
         )
-        for role in roles
+        for index, role in enumerate(roles)
     ]
 
 

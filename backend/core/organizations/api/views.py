@@ -28,6 +28,7 @@ from core.organizations.api.serializers import (
     ChangeAdminRoleSerializer,
     InviteLinkSerializer,
     InviteSerializer,
+    MoveRoleSerializer,
     NewPanelRoleSerializer,
     OrganizationProfileSerializer,
     OrgUserSerializer,
@@ -56,6 +57,7 @@ from core.organizations.services import (
     invitation_for_link,
     invitation_link,
     invite_person,
+    move_admin_role,
     remove_person,
     resend_invitation,
     set_app_status,
@@ -572,8 +574,33 @@ class PanelRoleDetailView(OrgScopedAPIView):
 
     def delete(self, request: Request, org_slug: str, role_code: str) -> Response:
         """Delete Role: refused (409) while anybody holds it."""
-        delete_admin_role(organization=self.organization, code=role_code)
+        delete_admin_role(
+            actor=self.membership, organization=self.organization, code=role_code
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PanelRoleMoveView(OrgScopedAPIView):
+    """
+    Move up / Move down (the owner, 2026-12-23): `POST {"direction": "up" |
+    "down"}` swaps the role with its neighbour in the order. Changing a role is
+    `admin.role.update`, with the Roles tab's view beside it (C81). Answers
+    with the whole list, since two rows changed.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.role.view", "admin.role.update"]
+
+    def post(self, request: Request, org_slug: str, role_code: str) -> Response:
+        payload = MoveRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        move_admin_role(
+            actor=self.membership,
+            organization=self.organization,
+            code=role_code,
+            up=payload.validated_data["direction"] == "up",
+        )
+        rows = admin_panel_roles(self.organization, self.membership)
+        return Response(PanelRoleSerializer(rows, many=True).data)
 
 
 class RoleBuilderView(OrgScopedAPIView):

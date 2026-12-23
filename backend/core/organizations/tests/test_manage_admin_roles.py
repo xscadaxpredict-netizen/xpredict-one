@@ -249,7 +249,7 @@ class TestWhoCannotBeActedOn:
         )
 
         assert response.status_code == 403
-        assert response.json()["code"] == "role_beyond_own_access"
+        assert response.json()["code"] == "role_not_below_yours"
         assert standing(fresh(ravi)) == "admin"
 
     def test_a_weaker_admin_can_be_managed(self, client, acme):

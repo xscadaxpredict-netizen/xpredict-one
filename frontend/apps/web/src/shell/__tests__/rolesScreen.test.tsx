@@ -15,7 +15,7 @@ import { usePageSearch } from "../../stores/pageSearchStore";
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { ROLE_ORDER, me, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -41,6 +41,7 @@ function panelRole(overrides: Partial<rolesApi.PanelRole> & { code: string }): r
     built_in: true,
     users: 0,
     modified_by: null,
+    ...ROLE_ORDER,
     grantable: true,
     organisation_only: false,
     ...overrides,
@@ -49,6 +50,7 @@ function panelRole(overrides: Partial<rolesApi.PanelRole> & { code: string }): r
 
 const OWNER = panelRole({
   code: "owner",
+  order: null,
   name: "Organization Owner",
   summary: "Every permission, by rule.",
   users: 1,
@@ -83,6 +85,7 @@ describe("the Roles tab", () => {
     await screen.findByRole("table");
 
     expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
+      "Order",
       "Role Name",
       "Users",
       "Modified By",
@@ -95,10 +98,30 @@ describe("the Roles tab", () => {
     expect(within(owner).getByText("Every permission, by rule.")).toBeInTheDocument();
     expect(within(owner).getByText("OO")).toBeInTheDocument();
     expect(within(owner).getByText("1")).toBeInTheDocument();
-    expect(within(owner).getByText("—")).toBeInTheDocument();
+    // No order (above every role) and nobody modified it.
+    expect(within(owner).getAllByText("—")).toHaveLength(2);
 
     const admin = screen.getByRole("row", { name: /Organization Admin/ });
     expect(within(admin).getByText("3")).toBeInTheDocument();
+  });
+
+  it("shows each role's place, highest first, and what the order means", async () => {
+    mockFetchPanelRoles.mockResolvedValue([
+      OWNER,
+      { ...ADMIN, order: 1 },
+      panelRole({ code: "c1", name: "Billing Admin", built_in: false, order: 2 }),
+    ]);
+    renderRoute({ path: PATH, children: routes });
+    await screen.findByRole("table");
+
+    const places = screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0]?.textContent);
+    expect(places).toEqual(["—", "1", "2"]);
+    expect(
+      screen.getByText("Highest first. People give only roles below their own."),
+    ).toBeInTheDocument();
   });
 
   it("shows who modified a role when somebody has", async () => {

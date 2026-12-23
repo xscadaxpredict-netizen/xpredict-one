@@ -723,6 +723,24 @@ class RoleBeyondOwnAccessError(AuthorizationError):
     message = "You cannot build a role with permissions you do not hold yourself."
 
 
+class RoleNotBelowYoursError(AuthorizationError):
+    """
+    ADMIN PANEL ROLES ARE ORDERED, highest first (the owner, 2026-12-23): you
+    give, change and move only roles BELOW your own -- never an equal one. The
+    owner is above every role. `is_below_own_role()` decides.
+    """
+
+    code = "role_not_below_yours"
+    message = "You can only give a role below your own."
+
+
+class RoleCannotMoveError(ConflictError):
+    """Move up on the first custom role, or Move down on the last one."""
+
+    code = "role_cannot_move"
+    message = "This role cannot move any further."
+
+
 class BuiltInRoleUnchangeableError(ConflictError):
     """
     Edit Role / Delete Role named Organization Owner or Organization Admin.

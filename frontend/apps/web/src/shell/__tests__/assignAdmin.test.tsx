@@ -18,7 +18,7 @@ import { fetchUsers } from "../admin/api/users";
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import { renderRoute } from "./harness";
-import { ADMIN_PANEL_TREE, adminRoleFor, appAccess, me, membership, panelRoleFor } from "./factories";
+import { ADMIN_PANEL_TREE, ROLE_ORDER, adminRoleFor, appAccess, me, membership, panelRoleFor } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -120,10 +120,10 @@ const PEOPLE = [
 ];
 
 const ROLES: rolesApi.PanelRole[] = [
-  { code: "owner", name: "Organization Owner", summary: "", built_in: true, users: 1, modified_by: null, grantable: false, organisation_only: false },
-  { code: "admin.org_admin", name: "Organization Admin", summary: "", built_in: true, users: 1, modified_by: null, grantable: true, organisation_only: false },
-  { code: "admin.custom_app", name: "Application Admin", summary: "", built_in: false, users: 0, modified_by: "Asha S", grantable: true, organisation_only: false },
-  { code: "admin.custom_big", name: "Super Admin", summary: "", built_in: false, users: 0, modified_by: "Asha S", grantable: false, organisation_only: false },
+  { code: "owner", name: "Organization Owner", summary: "", built_in: true, users: 1, modified_by: null, ...ROLE_ORDER, grantable: false, organisation_only: false },
+  { code: "admin.org_admin", name: "Organization Admin", summary: "", built_in: true, users: 1, modified_by: null, ...ROLE_ORDER, grantable: true, organisation_only: false },
+  { code: "admin.custom_app", name: "Application Admin", summary: "", built_in: false, users: 0, modified_by: "Asha S", ...ROLE_ORDER, grantable: true, organisation_only: false },
+  { code: "admin.custom_big", name: "Super Admin", summary: "", built_in: false, users: 0, modified_by: "Asha S", ...ROLE_ORDER, grantable: false, organisation_only: false },
 ];
 
 beforeEach(() => {
@@ -245,6 +245,21 @@ describe("the role", () => {
       "Super Admin — more than you hold",
     ]);
     expect(within(select).getByRole("option", { name: "Super Admin — more than you hold" })).toBeDisabled();
+  });
+
+  it("says which roles are not below yours", async () => {
+    mockPanelRoles.mockResolvedValue([
+      { ...ROLES[1]!, grantable: false, below_yours: false },
+      ROLES[2]!,
+    ]);
+    renderRoute({ path: PAGE, children: withAdmin });
+    const select = await screen.findByRole("combobox", { name: /Role/ });
+
+    expect(
+      await within(select).findByRole("option", {
+        name: "Organization Admin — not below your role",
+      }),
+    ).toBeDisabled();
   });
 
   it("comes chosen from a custom role's Assign Users", async () => {

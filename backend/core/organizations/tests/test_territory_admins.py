@@ -287,11 +287,34 @@ class TestReach:
         assert [row["email"] for row in rows] == ["ravi@acme.test"]
 
 
+def a_lower_role(acme):
+    """Below the Territory admin role: a new role starts last (2026-12-23)."""
+    return create_admin_role(
+        actor=acme.owner,
+        organization=acme.org,
+        name="People viewer",
+        description="",
+        permissions=["admin.user.view"],
+    )
+
+
 class TestPeers:
-    def test_he_may_make_somebody_at_his_territory_an_admin(self, acme):
+    def test_never_his_own_role(self, acme):
+        """Only roles below his own (the owner, 2026-12-23)."""
         response = acme.client_for(acme.ravi).post(
             acme.url("admins/"),
             {"users": [str(acme.meena.pk)], "role": acme.role.code},
+            format="json",
+        )
+
+        assert response.status_code == 403
+        assert response.json()["code"] == "role_not_below_yours"
+
+    def test_he_may_make_somebody_at_his_territory_a_lower_admin(self, acme):
+        role = a_lower_role(acme)
+        response = acme.client_for(acme.ravi).post(
+            acme.url("admins/"),
+            {"users": [str(acme.meena.pk)], "role": role.code},
             format="json",
         )
 
@@ -313,7 +336,7 @@ class TestPeers:
 
     def test_an_admin_below_him_is_his_to_change(self, acme):
         switch_on_app(territory=acme.dealer1, app=AppCode.ADMIN)
-        acme.make_admin(acme.kumar)
+        acme.make_admin(acme.kumar, a_lower_role(acme))
 
         unassign_admin_role(
             actor=acme.fresh(acme.ravi), organization=acme.org, person_id=acme.kumar.pk

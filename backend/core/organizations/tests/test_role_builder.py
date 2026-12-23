@@ -156,6 +156,12 @@ class TestCreating:
             "territory_name": None,
             "shared": False,
             "editable": True,
+            # The order (2026-12-23): after Organization Admin, the owner's to
+            # change, and alone in the list, so it cannot move.
+            "order": 2,
+            "below_yours": True,
+            "can_move_up": False,
+            "can_move_down": False,
         }
         role = Role.objects.get(code=response.json()["code"])
         assert role.organization_id == result.organization.id

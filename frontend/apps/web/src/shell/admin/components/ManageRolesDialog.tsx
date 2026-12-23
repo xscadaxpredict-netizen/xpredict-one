@@ -1,7 +1,8 @@
 /**
  * Admins -> an admin's ⋮ -> Manage Roles (the owner, 2026-11-23): change the
  * ONE Admin panel role they hold (C89). Their current role is chosen to start
- * with; a role granting more than you hold is greyed, as in Assign Admin.
+ * with; a role not below yours, or granting more than you hold, is greyed, as in
+ * Assign Admin.
  *
  * Radix, like every Admin panel dialog (C85): the request runs while it is
  * open, so the server's refusal is shown here. NONE OF THIS IS SECURITY: the
@@ -15,6 +16,7 @@ import { asProblem } from "@xpredict/api-client";
 import { Button } from "../../components/Button";
 import { FormBanner } from "../../components/FormBanner";
 import type { Admin } from "../api/admins";
+import { whyNotGiven } from "../api/roles";
 import { useChangeAdminRole } from "../hooks/useAdmins";
 import { usePanelRoles } from "../hooks/useRoles";
 import { useUsers } from "../hooks/useUsers";
@@ -100,7 +102,7 @@ function ManageRoles({ admin, onDone }: { admin: Admin; onDone: () => void }) {
                 {r.code === admin.admin_role.code
                   ? r.name
                   : !r.grantable
-                    ? `${r.name} — more than you hold`
+                    ? `${r.name} — ${whyNotGiven(r) ?? ""}`
                     : belowOrganisation && r.organisation_only
                       ? `${r.name} — only for the whole organisation`
                       : r.name}

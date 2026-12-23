@@ -89,10 +89,12 @@ from core.organizations.exceptions import (
     PositionMoveIntoItselfError,
     PositionNameTakenError,
     RoleBeyondOwnAccessError,
+    RoleCannotMoveError,
     RoleHasNoTerritoryError,
     RoleInUseError,
     RoleNameClashAtTargetError,
     RoleNameTakenError,
+    RoleNotBelowYoursError,
     RoleNotForThisTerritoryError,
     RoleNotInAppError,
     RoleScopeMismatchError,
@@ -135,11 +137,13 @@ from core.organizations.selectors import (
     ORGANISATION_ADMIN_ROLE,
     active_admin_grant,
     admin_panel_role,
+    admin_role_rank,
     administers_within,
     app_takes_a_position,
     apps_running_at,
     can_manage,
     can_manage_person,
+    is_below_own_role,
     is_territory_admin,
     may_edit_role,
     permissions_for,
@@ -3582,9 +3586,55 @@ def update_admin_role(
     )
 
 
-def delete_admin_role(*, organization: Organization, code: str) -> None:
+def delete_admin_role(*, actor: Membership, organization: Organization, code: str) -> None:
     """Delete Role on the Admin panel: `delete_app_role()` for the Admin panel."""
-    delete_app_role(organization=organization, app=AppCode.ADMIN, code=code)
+    delete_app_role(actor=actor, organization=organization, app=AppCode.ADMIN, code=code)
+
+
+@transaction.atomic
+def move_admin_role(
+    *, actor: Membership, organization: Organization, code: str, up: bool
+) -> None:
+    """
+    MOVE UP / MOVE DOWN (the owner, 2026-12-23): one of the organisation's own
+    Admin panel roles changes places with its neighbour in the order. Whoever
+    holds a role may give, change and move only those below it, so:
+
+    - the role must be below the actor's own (`_own_app_role()`, 403);
+    - it never passes a role that is not -- the actor's own (403), or anybody
+      could raise a role over themselves;
+    - Organization Admin stays first: built-in roles are not in this list.
+
+    Every role is numbered 1, 2, 3 again, so roles made before there was an
+    order (all 100) get their own place on the first move. The rows are LOCKED:
+    two people moving at once swap one after the other.
+    """
+    # Locked before anything else reads them, and ordered FROM the locked rows:
+    # a plain read could still see the order as it was before the other move.
+    roles = sorted(
+        Role.objects.select_for_update()
+        .filter(organization_id=organization.id, app_id=AppCode.ADMIN)
+        .order_by("pk"),
+        key=admin_role_rank,
+    )
+    role = _own_app_role(organization, AppCode.ADMIN, code, actor)
+    at = next(index for index, other in enumerate(roles) if other.pk == role.pk)
+    to = at - 1 if up else at + 1
+    if not 0 <= to < len(roles):
+        raise RoleCannotMoveError
+    if not is_below_own_role(actor, roles[to]):
+        raise RoleNotBelowYoursError("A role cannot move above your own.")
+    roles[at], roles[to] = roles[to], roles[at]
+    for place, other in enumerate(roles, start=1):
+        if other.display_order != place:
+            other.display_order = place
+            other.save(update_fields=["display_order", "updated_at"])
+
+
+#: A NEW ROLE STARTS LAST (the owner, 2026-12-23): above nobody until somebody
+#: moves it up. Moving numbers an Admin panel's roles 1, 2, 3, so this is after
+#: them all; several new ones share it, the oldest first.
+_NEW_ROLE_ORDER = 30_000
 
 
 @transaction.atomic
@@ -3631,7 +3681,7 @@ def create_app_role(
         organization_id=organization.id,
         territory_id=home,
         shared=shared,
-        display_order=100,
+        display_order=_NEW_ROLE_ORDER,
         created_by_user_id=actor.user_id,
         updated_by_user_id=actor.user_id,
     )
@@ -3806,15 +3856,19 @@ def _own_app_role(
     R2 (a territory app, `actor` required): a role the actor may not see is
     not found (404); one they see but may not change -- the organisation's
     shared role, seen from a territory -- is 403 (`SharedRoleReadOnlyError`).
+
+    THE ADMIN PANEL (`actor` required too): only a role BELOW the actor's own
+    is theirs to edit, delete or move (the owner, 2026-12-23), or somebody
+    could widen the very role they hold.
     """
     if code == "owner":
         raise BuiltInRoleUnchangeableError
     roles = roles_for_organization(organization.id).select_for_update().filter(
         app_id=app, code=code
     )
+    if actor is None:
+        raise ValueError(f"Changing a {app} role needs the actor.")
     if app in TERRITORY_ROLE_APPS:
-        if actor is None:
-            raise ValueError(f"Changing a {app} role needs the actor (R2).")
         roles = roles.filter(roles_seen_q(actor, organization))
     role = roles.first()
     if role is None:
@@ -3823,6 +3877,8 @@ def _own_app_role(
         raise BuiltInRoleUnchangeableError
     if app in TERRITORY_ROLE_APPS and not may_edit_role(actor, role):
         raise SharedRoleReadOnlyError
+    if app == AppCode.ADMIN and not is_below_own_role(actor, role):
+        raise RoleNotBelowYoursError("You can only change a role below your own.")
     return role
 
 
@@ -4008,6 +4064,26 @@ def _checked_app_role(
 # ---------------------------------------------------------------------------
 
 
+def _assert_may_give_admin_role(actor: Membership, role: Role) -> None:
+    """
+    GIVING AN ADMIN PANEL ROLE, from Assign Admin and Manage Roles alike:
+
+    1. BELOW THE GIVER'S OWN (the owner, 2026-12-23) -- never an equal one;
+    2. NEVER BEYOND THEIR OWN ACCESS (2026-11-23): a role may sit low in the
+       order and still hold something strong, so its permissions are asked too.
+
+    The owner is above every role and holds everything.
+    """
+    if actor.is_owner:
+        return
+    if not is_below_own_role(actor, role):
+        raise RoleNotBelowYoursError
+    if not {p.code for p in role.permissions.all()} <= permissions_for(actor):
+        raise RoleBeyondOwnAccessError(
+            "You cannot give a role with permissions you do not hold yourself."
+        )
+
+
 @transaction.atomic
 def assign_admin_role(
     *,
@@ -4027,10 +4103,9 @@ def assign_admin_role(
     - looked up through `roles_for_organization()`, Admin panel roles only:
       another organisation's role, a DMS role, "owner" or a made-up code is not
       found (404);
-    - NEVER BEYOND THE GIVER'S OWN ACCESS (the owner chose (b), 2026-11-23):
-      anybody with `admin.admin.assign_admin` may give any Admin panel role --
-      Organization Admin included -- that grants nothing they do not hold
-      themselves (403). The owner holds everything by rule.
+    - BELOW THE GIVER'S OWN, AND NEVER BEYOND THEIR ACCESS (403,
+      `_assert_may_give_admin_role()`): so only the owner makes an Organization
+      Admin.
 
     EACH PERSON, refused with the reason (409) unless they are:
     - somebody the actor may manage (404 otherwise, as everywhere);
@@ -4060,12 +4135,7 @@ def assign_admin_role(
     )
     if role is None:
         raise not_found("Role")
-    if not actor.is_owner and not (
-        {p.code for p in role.permissions.all()} <= permissions_for(actor)
-    ):
-        raise RoleBeyondOwnAccessError(
-            "You cannot give a role with permissions you do not hold yourself."
-        )
+    _assert_may_give_admin_role(actor, role)
 
     root = Territory.objects.root_for(organization)
     for person_id in person_ids:
@@ -4114,10 +4184,10 @@ def _admin_to_act_on(
     - somebody holding no Admin panel role (use Assign Admin): 409;
     - THE ACTOR THEMSELVES (the owner's choice, 2026-11-23): 409 -- taking
       your own role away locks you out with no way back;
-    - somebody whose CURRENT role grants more than the actor holds (the
-      owner's choice): 403 -- "never beyond your own access" applied to the
-      person acted on, or an "Application Admin" with `unassign_admin` could
-      strip a full Organization Admin. The owner may act on anybody.
+    - somebody whose CURRENT role is not below the actor's (the owner,
+      2026-12-23), or grants more than the actor holds (2026-11-23): 403 -- or
+      an "Application Admin" with `unassign_admin` could strip a full
+      Organization Admin. The owner may act on anybody.
     """
     person = find_person(organization, person_id)
     _assert_can_manage_person(actor, person)
@@ -4130,6 +4200,8 @@ def _admin_to_act_on(
         raise NotAnAdminError
     if person.pk == actor.pk:
         raise OwnAdminRoleError
+    if not is_below_own_role(actor, current):
+        raise RoleNotBelowYoursError("Their role is not below yours, so you cannot change it.")
     if not actor.is_owner and not (
         {p.code for p in current.permissions.all()} <= permissions_for(actor)
     ):
@@ -4151,7 +4223,7 @@ def change_admin_role(
     Manage Roles: replace the Admin panel role somebody holds (one per person,
     C89) -- every `_admin_to_act_on()` refusal, then the new role the same way
     Assign Admin checks it: an Admin panel role of this organisation's (404
-    otherwise) that grants nothing beyond the actor's access (403). Their grant
+    otherwise), below the actor's own and within their access (403). Their grant
     stays at the root; the role row records who changed it (Q71).
     """
     person, _current = _admin_to_act_on(actor, organization, person_id)
@@ -4164,12 +4236,7 @@ def change_admin_role(
     )
     if role is None:
         raise not_found("Role")
-    if not actor.is_owner and not (
-        {p.code for p in role.permissions.all()} <= permissions_for(actor)
-    ):
-        raise RoleBeyondOwnAccessError(
-            "You cannot give a role with permissions you do not hold yourself."
-        )
+    _assert_may_give_admin_role(actor, role)
 
     # Where they work, as Assign Admin (TB1): the new role must fit there.
     where = person_territory(person)

@@ -586,3 +586,15 @@ export function aCustomer(id = "c1", name = "Acme Foods") {
     created_at: "",
   };
 }
+
+/**
+ * An Admin panel role's place in the order (2026-12-23), as the owner sees a
+ * role on its own in the list. Spread into a `PanelRole` fixture.
+ */
+export const ROLE_ORDER = {
+  order: 2,
+  below_yours: true,
+  editable: true,
+  can_move_up: false,
+  can_move_down: false,
+};

@@ -338,6 +338,19 @@ class PanelRoleSerializer(serializers.Serializer):
     territory_name = serializers.CharField(read_only=True, allow_null=True)
     shared = serializers.BooleanField(read_only=True)
     editable = serializers.BooleanField(read_only=True)
+    # THE ORDER (Admin panel roles, the owner 2026-12-23): 1 is the highest,
+    # null for the owner's row; whether it is below THE VIEWER's own role (they
+    # give and change only those); which way they may move it.
+    order = serializers.IntegerField(read_only=True, allow_null=True)
+    below_yours = serializers.BooleanField(read_only=True)
+    can_move_up = serializers.BooleanField(read_only=True)
+    can_move_down = serializers.BooleanField(read_only=True)
+
+
+class MoveRoleSerializer(serializers.Serializer):
+    """Move up / Move down on a role's row."""
+
+    direction = serializers.ChoiceField(choices=["up", "down"])
 
 
 class NewPanelRoleSerializer(serializers.Serializer):

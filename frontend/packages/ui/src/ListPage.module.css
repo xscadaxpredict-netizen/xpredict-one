@@ -155,6 +155,12 @@
   color: var(--color-text);
 }
 
+/* A row's place in an order (the Admin panel's roles, 2026-12-23): 1, 2, 3. */
+.order {
+  width: 72px;
+  color: var(--color-text-2);
+}
+
 /* A record's cell: its badge, then its name over a second line. */
 .entity {
   display: flex;

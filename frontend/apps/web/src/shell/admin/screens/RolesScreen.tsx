@@ -11,7 +11,10 @@
  *   Filter     All roles (default), Built-in roles, Custom roles -- the
  *              organisation's own, made in New Role (C72 piece 5).
  *   Add Role   opens New Role, for whoever holds `admin.role.create`.
- *   Table      Role Name (with its summary under it), Users (everyone holding
+ *   Order      HIGHEST FIRST (the owner, 2026-12-23): somebody gives and changes
+ *              only roles below their own. A new role starts last; the ⋮ moves
+ *              it (`admin.role.update`).
+ *   Table      Order, Role Name (with its summary under it), Users (everyone holding
  *              it: active, deactivated and pending) and Modified By ("—" for a
  *              built-in role, which nobody modifies).
  *
@@ -28,8 +31,8 @@ import { useShellContext } from "../../context";
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import type { PanelRole } from "../api/roles";
 import { ListFilter } from "@xpredict/ui";
-import { RoleDetailPanel, RoleRowActions } from "../components/RoleDetailPanel";
-import { usePanelRoles } from "../hooks/useRoles";
+import { type MoveRole, RoleDetailPanel, RoleRowActions } from "../components/RoleDetailPanel";
+import { useMovePanelRole, usePanelRoles } from "../hooks/useRoles";
 import { listPageStyles as styles } from "@xpredict/ui";
 
 type RoleFilter = "all" | "built_in" | "custom";
@@ -80,6 +83,10 @@ export function RolesTab({ roleCode }: { roleCode?: string }) {
   const selected = roleCode ? roles?.find((role) => role.code === roleCode) : undefined;
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<RoleFilter>("all");
+  const { mutate: move, error: moveError } = useMovePanelRole();
+  const onMove: MoveRole = (role, direction) =>
+    // Refused means the order here is out of date: read it again.
+    move({ code: role.code, direction }, { onError: () => void refetch() });
 
   const needle = query.trim().toLowerCase();
   const shown = roles
@@ -95,6 +102,7 @@ export function RolesTab({ roleCode }: { roleCode?: string }) {
             {shown.length === 1 ? "1 role" : `${String(shown.length)} roles`}
           </span>
         )}
+        <span className={styles.count}>Highest first. People give only roles below their own.</span>
         <span className={styles.spacer} />
         {/*
           New Role (C72 piece 5), for whoever may build roles. Without the
@@ -129,7 +137,7 @@ export function RolesTab({ roleCode }: { roleCode?: string }) {
         data-detail={selected ? "" : undefined}
       >
         <div className={styles.listArea}>
-          {isPending && <TableSkeleton label="roles" columns={[360, 120, 160]} rows={2} />}
+          {isPending && <TableSkeleton label="roles" columns={[60, 360, 120, 160]} rows={2} />}
 
           {isError && (
             <ErrorState
@@ -140,11 +148,20 @@ export function RolesTab({ roleCode }: { roleCode?: string }) {
             />
           )}
 
+          {moveError && (
+            <p className={styles.missing} role="alert">
+              {asProblem(moveError).detail}
+            </p>
+          )}
+
           {shown && (
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <thead>
                   <tr>
+                    <th scope="col" className={styles.order}>
+                      Order
+                    </th>
                     <th scope="col">Role Name</th>
                     <th scope="col" className={styles.number}>
                       Users
@@ -163,6 +180,7 @@ export function RolesTab({ roleCode }: { roleCode?: string }) {
                       href={`${basePath}/${role.code}`}
                       isOpen={role.code === selected?.code}
                       onOpen={() => void navigate(`${basePath}/${role.code}`)}
+                      onMove={onMove}
                     />
                   ))}
                 </tbody>
@@ -198,6 +216,7 @@ export function RolesTab({ roleCode }: { roleCode?: string }) {
               key={selected.code}
               role={selected}
               onClose={() => void navigate(basePath)}
+              onMove={onMove}
             />
           </div>
         )}
@@ -211,15 +230,19 @@ interface RoleRowProps {
   href: string;
   isOpen: boolean;
   onOpen: () => void;
+  onMove: MoveRole;
 }
 
 /**
  * One role. The whole row opens it beside the list; the name is also a real
- * link, so a keyboard reaches it. A custom role has a ⋮ (drawn only).
+ * link, so a keyboard reaches it. A custom role has a ⋮.
  */
-function RoleRow({ role, href, isOpen, onOpen }: RoleRowProps) {
+function RoleRow({ role, href, isOpen, onOpen, onMove }: RoleRowProps) {
   return (
     <tr className={styles.row} data-open={isOpen || undefined} onClick={onOpen}>
+      <td className={styles.order}>
+        {role.order ?? <span className={styles.none}>—</span>}
+      </td>
       <th scope="row">
         <div className={styles.entity}>
           <span className={styles.badge} aria-hidden="true">
@@ -242,7 +265,7 @@ function RoleRow({ role, href, isOpen, onOpen }: RoleRowProps) {
       <td>{role.modified_by ?? <span className={styles.none}>—</span>}</td>
       {/* Stops clicks from the ⋮ menu (a portal) reaching the row. */}
       <td className={styles.actions} onClick={(event) => event.stopPropagation()}>
-        <RoleRowActions role={role} />
+        <RoleRowActions role={role} onMove={onMove} />
       </td>
     </tr>
   );

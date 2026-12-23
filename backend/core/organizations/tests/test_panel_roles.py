@@ -119,6 +119,11 @@ class TestTheList:
             "territory_name",
             "shared",
             "editable",
+            # The order, highest first (2026-12-23).
+            "order",
+            "below_yours",
+            "can_move_up",
+            "can_move_down",
         }
 
     def test_both_are_built_in_and_nobody_has_modified_them(self, client):

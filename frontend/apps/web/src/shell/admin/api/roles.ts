@@ -148,8 +148,9 @@ export interface PanelRole {
   /** Who last changed it -- always null for a built-in role. */
   modified_by: string | null;
   /**
-   * Whether THE VIEWER may give it in Assign Admin (C89): it grants nothing
-   * they do not hold. Never the owner's row. Greys the picker only.
+   * Whether THE VIEWER may give it in Assign Admin: it is below their own role
+   * (2026-12-23) and grants nothing they do not hold (C89). Never the owner's
+   * row. Greys the picker only.
    */
   grantable: boolean;
   /**
@@ -158,6 +159,23 @@ export interface PanelRole {
    * and Organization Admin.
    */
   organisation_only: boolean;
+  /**
+   * THE ORDER (the owner, 2026-12-23): 1 is the highest; null for the owner's
+   * row, which is above every role. The list comes in this order.
+   */
+  order: number | null;
+  /** Below THE VIEWER's own role: they give, change and move only those. */
+  below_yours: boolean;
+  /** Whether THE VIEWER may edit and delete it: a custom role below their own. */
+  editable: boolean;
+  can_move_up: boolean;
+  can_move_down: boolean;
+}
+
+/** Why the viewer may not give this role, as a picker says it; null if they may. */
+export function whyNotGiven(role: PanelRole): string | null {
+  if (role.grantable) return null;
+  return role.below_yours ? "more than you hold" : "not below your role";
 }
 
 export async function fetchPanelRoles(orgSlug: string): Promise<PanelRole[]> {
@@ -243,6 +261,21 @@ export async function updatePanelRole(
   return request<PanelRole>(`/api/v1/orgs/${orgSlug}/admin/panel-roles/${code}/`, {
     method: "PUT",
     body: JSON.stringify(body),
+  });
+}
+
+/**
+ * Move up / Move down: the role changes places with its neighbour. Refused
+ * (403 `role_not_below_yours`) for a role not below yours, or past your own.
+ */
+export async function movePanelRole(
+  orgSlug: string,
+  code: string,
+  direction: "up" | "down",
+): Promise<PanelRole[]> {
+  return request<PanelRole[]>(`/api/v1/orgs/${orgSlug}/admin/panel-roles/${code}/move/`, {
+    method: "POST",
+    body: JSON.stringify({ direction }),
   });
 }
 

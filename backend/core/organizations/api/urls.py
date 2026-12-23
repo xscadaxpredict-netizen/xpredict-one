@@ -43,6 +43,7 @@ from core.organizations.api.views import (
     InviteLinkView,
     OrganizationProfileView,
     PanelRoleDetailView,
+    PanelRoleMoveView,
     PanelRolesView,
     ProvisioningView,
     ResendInvitationView,
@@ -93,6 +94,12 @@ urlpatterns = [
         "admin/panel-roles/<str:role_code>/",
         PanelRoleDetailView.as_view(),
         name="panel-role-detail",
+    ),
+    # Move up / Move down in the order (2026-12-23).
+    path(
+        "admin/panel-roles/<str:role_code>/move/",
+        PanelRoleMoveView.as_view(),
+        name="panel-role-move",
     ),
     # New Role's grid: the section tree and the roles to copy from (C72 piece 5).
     path("admin/role-builder/", RoleBuilderView.as_view(), name="role-builder"),
