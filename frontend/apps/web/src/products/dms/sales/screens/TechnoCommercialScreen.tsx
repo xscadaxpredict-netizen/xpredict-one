@@ -1,12 +1,12 @@
 /**
  * Sales -> TECHNO-COMMERCIAL, in the shared list format (the owner, 2026-11-26:
  * Sales like the Admin panel and DMS settings): every techno-commercial
- * document, a filter on the left (all / linked to a site / general) and Upload
+ * document, a filter on the left (all / on a quotation / on a customer / general) and Upload
  * Document on the right, a ⋮ per row, and a document opening beside the list at
  * its own address (`sales/techno-commercial/<id>`, `TechnoCommercialPanel`).
  *
  * Was a table of expanding rows with icon buttons and its own search box; the
- * topbar's search finds a title, site, quote or file now. Upload, edit, view,
+ * topbar's search finds a title, customer, quote or file now. Upload, edit, view,
  * download and delete are the old calls, unchanged.
  */
 
@@ -42,24 +42,27 @@ import { formatDate } from "../../../../shared/format/date";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import styles from "./Sales.module.css";
 
-type Filter = "all" | "site" | "general";
+type Filter = "all" | "quotation" | "customer" | "general";
 
 const FILTERS = [
   { value: "all", label: "All documents" },
-  { value: "site", label: "Linked to a site" },
+  { value: "quotation", label: "On a quotation" },
+  { value: "customer", label: "On a customer only" },
   { value: "general", label: "General" },
 ] as const;
 
-const FILTER_WORD: Record<Filter, string> = {
-  all: "",
-  site: "site ",
-  general: "general ",
-};
-
-/** A document is "linked" when it names a site, picked or typed in. */
-function isLinked(doc: TechnoCommercialDocument): boolean {
-  return Boolean(doc.site || doc.site_name);
+/** Who a document is for (2026-12-24); a number or name typed in older ones counts too. */
+function kindOf(doc: TechnoCommercialDocument): Exclude<Filter, "all"> {
+  if (doc.quotation || doc.quote_number) return "quotation";
+  return doc.customer || doc.customer_name ? "customer" : "general";
 }
+
+const NONE: Record<Filter, string> = {
+  all: "No documents",
+  quotation: "No documents on a quotation",
+  customer: "No documents on a customer only",
+  general: "No general documents",
+};
 
 export function TechnoCommercialScreen() {
   const { membership } = useShellContext();
@@ -105,7 +108,7 @@ export function TechnoCommercialScreen() {
    */
   const shown = documents?.filter(
     (doc) =>
-      (filter === "all" || (filter === "site") === isLinked(doc)) &&
+      (filter === "all" || filter === kindOf(doc)) &&
       matches(doc, query),
   );
   const selected = documentId
@@ -233,7 +236,7 @@ export function TechnoCommercialScreen() {
           {isPending && (
             <TableSkeleton
               label="techno-commercial documents"
-              columns={[260, 220, 110, 56]}
+              columns={[260, 200, 160, 110, 56]}
               rows={5}
             />
           )}
@@ -256,7 +259,8 @@ export function TechnoCommercialScreen() {
                 <thead>
                   <tr>
                     <th scope="col">Document</th>
-                    <th scope="col">Site / Customer</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Quotation</th>
                     <th scope="col">Uploaded</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -282,8 +286,8 @@ export function TechnoCommercialScreen() {
                   {documents && documents.length === 0
                     ? "No techno-commercial documents yet. Upload one to view, edit or download it any time."
                     : query.trim()
-                      ? `No ${FILTER_WORD[filter]}documents match “${query.trim()}”.`
-                      : `No ${FILTER_WORD[filter]}documents.`}
+                      ? `${NONE[filter]} match “${query.trim()}”.`
+                      : `${NONE[filter]}.`}
                 </p>
               )}
             </div>
@@ -314,8 +318,8 @@ export function TechnoCommercialScreen() {
         )}
       </div>
 
-      {/* Mounted only while open: it loads the sites list, and two copies
-          would share field ids. */}
+      {/* Mounted only while open: it loads the customers and quotations, and
+          two copies would share field ids. */}
       {dialogOpen && (
         <TechnoCommercialDialog
           open={dialogOpen}
@@ -399,19 +403,9 @@ function DocumentRow({
         </div>
       </th>
       <td>
-        {isLinked(doc) ? (
-          <div className={listStyles.stack}>
-            <span>{doc.site_name}</span>
-            {doc.quote_number && (
-              <span className={`${listStyles.sub} ${styles.nowrap}`}>
-                {doc.quote_number}
-              </span>
-            )}
-          </div>
-        ) : (
-          <span className={listStyles.sub}>General</span>
-        )}
+        {doc.customer_name || <span className={listStyles.sub}>General</span>}
       </td>
+      <td className={styles.nowrap}>{doc.quote_number || "—"}</td>
       <td className={styles.nowrap}>{formatDate(doc.created_at)}</td>
       {/* Stops clicks from the ⋮ and its dialogs (portals, which React still
           bubbles) reaching the row and opening it. */}
@@ -427,11 +421,11 @@ function DocumentRow({
 
 // ---- Helpers ----------------------------------------------------------------
 
-/** Case-insensitive, across what somebody would type: title, site, quote, file, notes. */
+/** Case-insensitive, across what somebody would type: title, customer, site, quote, file, notes. */
 function matches(doc: TechnoCommercialDocument, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [doc.title, doc.site_name, doc.quote_number, doc.file_name, doc.notes]
+  return [doc.title, doc.customer_name, doc.site_name, doc.quote_number, doc.file_name, doc.notes]
     .filter(Boolean)
     .join(" ")
     .toLowerCase()

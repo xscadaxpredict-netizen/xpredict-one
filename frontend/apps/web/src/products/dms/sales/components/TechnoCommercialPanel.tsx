@@ -4,17 +4,19 @@
  * side panel: header with the title, file name and the row's own ⋮, a tab row
  * that stays put, and the tab's content scrolling.
  *
- *   Details   what the document is, for which site and quote, the file, notes
+ *   Details   what the document is, for which customer and quotation, the file, notes
  *
  * The file itself opens in the viewer (View) or is saved (Download), from the
  * Details tab's buttons or the ⋮.
  */
 
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { TechnoCommercialDocument } from "../api/technoCommercial";
 import { formatDate } from "../../../../shared/format/date";
+import { useShellContext } from "../../../../shell/context";
 import styles from "../screens/Sales.module.css";
 
 type Tab = "details";
@@ -39,6 +41,7 @@ export function downloadDocument(doc: TechnoCommercialDocument) {
 
 export function TechnoCommercialPanel({ doc, menu, onView, onClose }: TechnoCommercialPanelProps) {
   const [tab, setTab] = useState<Tab>("details");
+  const sales = `/${useShellContext().membership.org_slug}/dms/sales`;
 
   return (
     <DetailPanel
@@ -90,8 +93,21 @@ export function TechnoCommercialPanel({ doc, menu, onView, onClose }: TechnoComm
             <Fact label="Title" wide>
               {doc.title}
             </Fact>
-            <Fact label="Site / Customer">{doc.site_name || "General"}</Fact>
-            <Fact label="Quote reference">{doc.quote_number}</Fact>
+            <Fact label="Customer">
+              {doc.customer ? (
+                <Link to={`${sales}/customers/${doc.customer}`}>{doc.customer_name}</Link>
+              ) : (
+                doc.customer_name || "General"
+              )}
+            </Fact>
+            <Fact label="Quotation">
+              {doc.quotation ? (
+                <Link to={`${sales}/quotations/${doc.quotation}`}>{doc.quote_number}</Link>
+              ) : (
+                doc.quote_number || (doc.customer ? "Not on a quotation" : "")
+              )}
+            </Fact>
+            {doc.site && <Fact label="Site">{doc.site_name}</Fact>}
             <Fact label="File" wide>
               {doc.file_name}
             </Fact>

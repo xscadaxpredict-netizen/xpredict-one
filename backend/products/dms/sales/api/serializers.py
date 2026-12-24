@@ -857,6 +857,8 @@ class QuotationCreateSerializer(serializers.Serializer):
 
 class TechnoCommercialDocumentReadSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
+    # Its customer's name; the name typed, on a document from before it had one.
+    customer_name = serializers.SerializerMethodField()
     file_url = serializers.SerializerMethodField()
 
     class Meta:
@@ -869,6 +871,8 @@ class TechnoCommercialDocumentReadSerializer(serializers.ModelSerializer):
             "file_size",
             "mime_type",
             "notes",
+            "customer",
+            "customer_name",
             "site",
             "site_name",
             "quotation",
@@ -881,6 +885,9 @@ class TechnoCommercialDocumentReadSerializer(serializers.ModelSerializer):
             "territory_id",
         ]
         read_only_fields = fields
+
+    def get_customer_name(self, obj: TechnoCommercialDocument) -> str:
+        return obj.customer.name if obj.customer_id else obj.site_name
 
     def get_file_url(self, obj: TechnoCommercialDocument) -> str:
         if obj.file:
@@ -896,12 +903,36 @@ class TechnoCommercialDocumentWriteSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=255)
     file = serializers.FileField(required=False)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
-    site = serializers.UUIDField(required=False, allow_null=True)
-    site_name = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
+    # Who it is for (2026-12-24): a customer, or one of its quotations, or (blank) nobody.
+    customer = serializers.UUIDField(required=False, allow_null=True)
     quotation = serializers.UUIDField(required=False, allow_null=True)
-    quote_number = serializers.CharField(
-        max_length=100, required=False, allow_blank=True, default=""
-    )
+
+
+class TechnoCommercialChoicesSerializer(serializers.Serializer):
+    """What the upload form picks from: `{customers, quotations}`."""
+
+    customers = serializers.SerializerMethodField()
+    quotations = serializers.SerializerMethodField()
+
+    def get_customers(self, obj) -> list[dict]:
+        return [
+            {"id": str(c.id), "name": c.name, "detail": c.work_phone or c.mobile or c.email}
+            for c in obj["customers"]
+        ]
+
+    def get_quotations(self, obj) -> list[dict]:
+        return [
+            {
+                "id": str(q.id),
+                "quote_no": q.quote_no,
+                "title": q.title,
+                "status": q.status,
+                "created_at": q.created_at,
+                "customer_id": str(q.customer_id),
+                "customer_name": q.customer.name,
+            }
+            for q in obj["quotations"]
+        ]
 
 
 # ---- Status moves and sales orders (2026-11-28) ------------------------------

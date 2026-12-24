@@ -57,6 +57,7 @@ from .serializers import (
     SalesOrderWriteSerializer,
     SiteChoiceSerializer,
     StatusChangeSerializer,
+    TechnoCommercialChoicesSerializer,
     TechnoCommercialDocumentReadSerializer,
     TechnoCommercialDocumentWriteSerializer,
 )
@@ -876,26 +877,23 @@ class ItemStatusView(_ItemView):
         return self.respond(request, pk)
 
 
-class ConfirmedSiteListView(TenantAPIView):
-    """
-    GET: the confirmed sites a techno-commercial document can be filed against
-    -- id, name, customer, order confirmation number and the site's quotes.
-    """
+class TechnoCommercialChoicesView(TenantAPIView):
+    """GET: the customers and quotations a document can be uploaded to."""
 
-    required_permissions: ClassVar[list[str]] = ["dms.techno_commercial.view"]
+    # Nothing on its own: uploading a document or editing one opens it.
+    required_permissions: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.techno_commercial.create",
+        "dms.techno_commercial.update",
+    ]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        rows = [
-            {
-                "id": str(site.id),
-                "site_name": site.site_name,
-                "customer_name": site.enquiry.party_name if site.enquiry else "",
-                "oc_number": site.oc_number,
-                "quotes": [{"id": str(q.id), "quote_no": q.quote_no} for q in site.site_quotes],
-            }
-            for site in selectors.list_confirmed_sites()
-        ]
-        return Response(rows)
+        customers, quotations = selectors.techno_commercial_choices()
+        return Response(
+            TechnoCommercialChoicesSerializer(
+                {"customers": customers, "quotations": quotations}
+            ).data
+        )
 
 
 class TechnoCommercialDocumentListCreateView(TenantAPIView):
@@ -924,21 +922,19 @@ class TechnoCommercialDocumentListCreateView(TenantAPIView):
                 {"file": ["This field is required."]}, status=status.HTTP_400_BAD_REQUEST
             )
 
+        attached = {
+            "customer_id": payload.validated_data.get("customer"),
+            "quotation_id": payload.validated_data.get("quotation"),
+        }
+        home = services.techno_commercial_home(**attached) or request.territory_id
         doc = services.create_techno_commercial_document(
-            territory_id=request.territory_id,
+            territory_id=home,
             created_by_user_id=request.user.id,
             file=file,
             title=payload.validated_data["title"],
             notes=payload.validated_data.get("notes", ""),
-            site_id=payload.validated_data.get("site"),
-            site_name=payload.validated_data.get("site_name", ""),
-            quotation_id=payload.validated_data.get("quotation"),
-            quote_number=payload.validated_data.get("quote_number", ""),
-            **owner_input(
-                self.organization,
-                dict(payload.validated_data),
-                territory_id=request.territory_id,
-            ),
+            **attached,
+            **owner_input(self.organization, dict(payload.validated_data), territory_id=home),
         )
         doc_fetched = selectors.get_techno_commercial_document(
             document_id=doc.id,
@@ -975,15 +971,16 @@ class TechnoCommercialDocumentDetailView(TenantAPIView):
         payload.is_valid(raise_exception=True)
 
         file = request.FILES.get("file")
-        updates =with_checked_owner(
-            self.organization,
-            payload.validated_data,
-            territory_id=territory_of(TechnoCommercialDocument, pk),
-        )
+        # Moved to another customer, it is filed where that one is.
+        home = services.techno_commercial_home(
+            customer_id=payload.validated_data.get("customer"),
+            quotation_id=payload.validated_data.get("quotation"),
+        ) or territory_of(TechnoCommercialDocument, pk)
+        updates = with_checked_owner(self.organization, payload.validated_data, territory_id=home)
         if file:
             updates["file"] = file
-        if "site" in updates:
-            updates["site_id"] = updates.pop("site")
+        if "customer" in updates:
+            updates["customer_id"] = updates.pop("customer")
         if "quotation" in updates:
             updates["quotation_id"] = updates.pop("quotation")
 

@@ -556,6 +556,9 @@ def update_enquiry(
         Quotation.objects.filter(enquiry=enquiry).update(
             customer=enquiry.customer, contact=enquiry.contact
         )
+        TechnoCommercialDocument.objects.filter(quotation__enquiry=enquiry).update(
+            customer=enquiry.customer
+        )
     return enquiry
 
 
@@ -3410,6 +3413,40 @@ def _format_file_size(size_bytes: int) -> str:
     return f"{size_bytes} B"
 
 
+def _document_for(
+    customer_id: uuid.UUID | str | None, quotation_id: uuid.UUID | str | None
+) -> tuple[Customer | None, Quotation | None]:
+    """
+    Who a techno-commercial document is for (the owner, 2026-12-24): one of the customer's
+    quotations, or the customer alone, or (neither) nobody. The quotation decides the
+    customer; naming somebody else's quotation is refused.
+    """
+    customer = _get_customer(customer_id)
+    if not quotation_id:
+        return customer, None
+    quotation = (
+        Quotation.objects.filter(visible_quotes_q())
+        .filter(id=quotation_id)
+        .select_related("customer")
+        .first()
+    )
+    if quotation is None:
+        raise not_found("Quotation")
+    if customer is not None and customer.id != quotation.customer_id:
+        raise InvalidInputError(
+            message=f"{quotation.quote_no} is not a quotation of {customer.name}."
+        )
+    return quotation.customer, quotation
+
+
+def techno_commercial_home(
+    *, customer_id: uuid.UUID | str | None, quotation_id: uuid.UUID | str | None
+) -> uuid.UUID | None:
+    """Where a document for them is filed: where the customer is. None: a general one."""
+    customer, _ = _document_for(customer_id, quotation_id)
+    return customer.territory_id if customer else None
+
+
 @tenant_atomic
 def create_techno_commercial_document(
     *,
@@ -3418,45 +3455,26 @@ def create_techno_commercial_document(
     file,
     title: str,
     notes: str = "",
-    site_id: uuid.UUID | str | None = None,
-    site_name: str = "",
+    customer_id: uuid.UUID | str | None = None,
     quotation_id: uuid.UUID | str | None = None,
-    quote_number: str = "",
     owner_user_id: uuid.UUID | None = None,
 ) -> TechnoCommercialDocument:
-    file_name = getattr(file, "name", "document")
-    file_size_bytes = getattr(file, "size", 0)
-    file_size = _format_file_size(file_size_bytes)
-    mime_type = getattr(file, "content_type", "")
-
-    site = None
-    if site_id:
-        site = ConfirmedSite.objects.filter(id=site_id).first()
-        if site and not site_name:
-            site_name = site.site_name or (site.customer.name if site.customer else "")
-
-    quotation = None
-    if quotation_id:
-        quotation = Quotation.objects.filter(id=quotation_id).first()
-        if quotation and not quote_number:
-            quote_number = quotation.quote_number
-
-    doc = TechnoCommercialDocument.objects.create(
-        territory_id=territory_id,
+    """`territory_id` is where a GENERAL document goes; one for a customer goes to theirs."""
+    customer, quotation = _document_for(customer_id, quotation_id)
+    return TechnoCommercialDocument.objects.create(
+        territory_id=customer.territory_id if customer else territory_id,
         created_by_user_id=created_by_user_id,
         owner_user_id=owner_user_id or created_by_user_id,
         file=file,
         title=title,
-        file_name=file_name,
-        file_size=file_size,
-        mime_type=mime_type,
+        file_name=getattr(file, "name", "document"),
+        file_size=_format_file_size(getattr(file, "size", 0)),
+        mime_type=getattr(file, "content_type", ""),
         notes=notes,
-        site=site,
-        site_name=site_name,
+        customer=customer,
         quotation=quotation,
-        quote_number=quote_number,
+        quote_number=quotation.quote_no if quotation else "",
     )
-    return doc
 
 
 @tenant_atomic
@@ -3467,9 +3485,17 @@ def update_techno_commercial_document(
     is_manager_or_admin: bool = True,
     **updates,
 ) -> TechnoCommercialDocument:
+    """
+    `customer_id` / `quotation_id`: sent (even None) sets it, left out keeps it -- and what is
+    kept is not looked up, so a colleague who cannot see the quotation may edit the title.
+    """
     doc = TechnoCommercialDocument.objects.filter(id=document_id).first()
     if not doc:
         raise not_found("TechnoCommercialDocument")
+
+    # First, as it may refuse: the old file is deleted from the disk below.
+    if "customer_id" in updates or "quotation_id" in updates:
+        _change_who_it_is_for(doc, updates)
 
     file = updates.pop("file", None)
     owner = updates.pop(OWNER_FIELD, None)
@@ -3484,34 +3510,41 @@ def update_techno_commercial_document(
         doc.file_size = _format_file_size(getattr(file, "size", 0))
         doc.mime_type = getattr(file, "content_type", doc.mime_type)
 
-    if "site_id" in updates:
-        s_id = updates.pop("site_id")
-        if s_id:
-            doc.site = ConfirmedSite.objects.filter(id=s_id).first()
-            if doc.site and not updates.get("site_name"):
-                doc.site_name = doc.site.site_name or (
-                    doc.site.customer.name if doc.site.customer else ""
-                )
-        else:
-            doc.site = None
-
-    if "quotation_id" in updates:
-        q_id = updates.pop("quotation_id")
-        if q_id:
-            doc.quotation = Quotation.objects.filter(id=q_id).first()
-            if doc.quotation and not updates.get("quote_number"):
-                doc.quote_number = doc.quotation.quote_number
-        else:
-            doc.quotation = None
-
-    for key, value in updates.items():
-        if hasattr(doc, key):
-            setattr(doc, key, value)
+    for key in ("title", "notes"):
+        if key in updates:
+            setattr(doc, key, updates[key])
 
     doc.updated_by_user_id = actor_user_id
     set_owner(doc, owner)
     doc.save()
     return doc
+
+
+def _change_who_it_is_for(doc: TechnoCommercialDocument, updates: dict) -> None:
+    before = doc.customer_id
+    customer_given, quotation_given = "customer_id" in updates, "quotation_id" in updates
+    customer_id, quotation_id = updates.pop("customer_id", None), updates.pop("quotation_id", None)
+
+    if quotation_given:
+        customer, quotation = _document_for(customer_id, quotation_id)
+        if quotation is None and not customer_given:
+            customer = doc.customer
+        doc.quote_number = quotation.quote_no if quotation else ""
+    else:
+        customer, quotation = _get_customer(customer_id), doc.quotation
+        if quotation is not None and (customer is None or customer.id != quotation.customer_id):
+            raise InvalidInputError(
+                message=f"This document is on {quotation.quote_no}. Take it off that quotation "
+                "to change its customer."
+            )
+
+    doc.customer, doc.quotation = customer, quotation
+    if customer_given or doc.customer_id != before:
+        # The old site, or a typed name, was the old customer's.
+        if doc.customer_id != before or customer is None:
+            doc.site, doc.site_name = None, ""
+        if customer is not None:
+            doc.territory_id = customer.territory_id
 
 
 @tenant_atomic

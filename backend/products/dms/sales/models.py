@@ -1655,9 +1655,12 @@ class InvoiceItem(TerritoryScopedModel):
 class TechnoCommercialDocument(TerritoryScopedModel, OwnedRecord):
     """
     Techno-commercial documents uploaded and managed in the DMS Sales module.
+
+    FOR A CUSTOMER, AND MAYBE ONE OF ITS QUOTATIONS (the owner, 2026-12-24); neither is a
+    general document. With a quotation, `customer` is always the quotation's.
     """
 
-    # Filed where its author works: its site and quotation are both optional (merge, 2026-11-23).
+    # Filed where its customer is; a general one where its author works.
     home_kinds = DEALERSHIP_RECORD
 
     title = models.CharField(max_length=255)
@@ -1666,6 +1669,14 @@ class TechnoCommercialDocument(TerritoryScopedModel, OwnedRecord):
     file_size = models.CharField(max_length=50, blank=True, default="")
     mime_type = models.CharField(max_length=100, blank=True, default="")
     notes = models.TextField(blank=True, default="")
+    customer = models.ForeignKey(
+        "Customer",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="techno_commercial_documents",
+    )
+    # Only on documents from before `customer`: the confirmed site picked, or a typed name.
     site = models.ForeignKey(
         "ConfirmedSite",
         on_delete=models.SET_NULL,
@@ -1681,6 +1692,7 @@ class TechnoCommercialDocument(TerritoryScopedModel, OwnedRecord):
         blank=True,
         related_name="techno_commercial_documents",
     )
+    # The quotation's number, kept when the quotation is deleted (or typed, before 2026-12-24).
     quote_number = models.CharField(max_length=100, blank=True, default="")
 
     class Meta:

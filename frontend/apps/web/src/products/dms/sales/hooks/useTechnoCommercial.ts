@@ -5,7 +5,7 @@
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 import {
   deleteTechnoCommercialDocument,
-  fetchConfirmedSites,
+  fetchTechnoCommercialChoices,
   fetchTechnoCommercialDocuments,
   updateTechnoCommercialDocument,
   uploadTechnoCommercialDocument,
@@ -13,11 +13,12 @@ import {
 } from "../api/technoCommercial";
 import { salesKeys } from "../api/keys";
 
-/** Confirmed sites, for a document's Site field (they were the old Site Services' list). */
-export function useConfirmedSites() {
+/** The upload form's customers and quotations; read afresh each time the form opens. */
+export function useTechnoCommercialChoices() {
   return useOrgQuery({
-    key: salesKeys.confirmedSites(),
-    queryFn: (orgSlug) => fetchConfirmedSites(orgSlug),
+    key: salesKeys.technoCommercialChoices(),
+    queryFn: (orgSlug) => fetchTechnoCommercialChoices(orgSlug),
+    staleTime: 0,
   });
 }
 

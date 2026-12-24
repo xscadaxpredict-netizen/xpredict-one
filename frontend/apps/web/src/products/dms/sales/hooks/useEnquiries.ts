@@ -113,7 +113,7 @@ export function useAddFollowup() {
       orgSlug,
       variables: { enquiryId: string; body: NewFollowup },
     ) => addFollowup(orgSlug, variables.enquiryId, variables.body),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -123,7 +123,7 @@ export function useUpdateFollowup() {
       orgSlug,
       variables: { enquiryId: string; followupId: string; body: Partial<NewFollowup> },
     ) => updateFollowup(orgSlug, variables.enquiryId, variables.followupId, variables.body),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -133,7 +133,7 @@ export function useDeleteFollowup() {
       orgSlug,
       variables: { enquiryId: string; followupId: string },
     ) => deleteFollowup(orgSlug, variables.enquiryId, variables.followupId),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -153,7 +153,7 @@ export function useSaveQuotation() {
         variables.body,
         variables.existingQuoteId,
       ),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -207,7 +207,7 @@ export function useDeleteQuotation() {
       variables: { enquiryId: string | null; quoteId: string; confirm?: boolean },
     ) =>
       deleteQuotation(orgSlug, variables.enquiryId, variables.quoteId, variables.confirm),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -222,7 +222,7 @@ export function useQuotationDependencies() {
 export function useDeleteEnquiry() {
   return useOrgMutation({
     mutationFn: (orgSlug, enquiryId: string) => deleteEnquiry(orgSlug, enquiryId),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 

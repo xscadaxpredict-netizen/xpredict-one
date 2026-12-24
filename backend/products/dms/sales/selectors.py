@@ -27,7 +27,6 @@ from .models import (
     Contact,
     Customer,
     Enquiry,
-    EnquiryStatus,
     Followup,
     Invoice,
     Package,
@@ -46,20 +45,6 @@ from .models import (
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
-
-
-def list_confirmed_sites() -> QuerySet[ConfirmedSite]:
-    """
-    Live confirmed sites, newest first: made by a confirmed sales order (their
-    enquiry is Closed). Techno-commercial documents pick one. (Served by the old
-    Site Services' `sites/` until it was removed, 2026-12-16.)
-    """
-    return (
-        ConfirmedSite.objects.filter(is_active=True, enquiry__status=EnquiryStatus.CLOSED)
-        .select_related("enquiry__customer")
-        .prefetch_related("enquiry__quotations", "sales_orders__quotation")
-        .order_by("-created_at")
-    )
 
 
 def list_enquiries() -> QuerySet[Enquiry]:
@@ -372,7 +357,6 @@ def amc_site_choices(*, order: SalesOrder):
     The sites an AMC order may cover: the customer's active sites (made by
     any of their enquiries' confirmed orders). Empty means a new site is made.
     """
-    from .models import ConfirmedSite
 
     return ConfirmedSite.objects.filter(
         party_sites(order), is_active=True
@@ -457,10 +441,11 @@ def list_techno_commercial_documents(
             Q(title__icontains=search)
             | Q(file_name__icontains=search)
             | Q(notes__icontains=search)
+            | Q(customer__name__icontains=search)
             | Q(site_name__icontains=search)
             | Q(quote_number__icontains=search)
         )
-    return qs.select_related("site", "quotation").order_by("-created_at")
+    return qs.select_related("customer").order_by("-created_at")
 
 
 def get_techno_commercial_document(
@@ -469,7 +454,23 @@ def get_techno_commercial_document(
     actor_user_id: uuid.UUID | None = None,
     is_manager_or_admin: bool = True,
 ) -> TechnoCommercialDocument | None:
-    return TechnoCommercialDocument.objects.filter(pk=document_id).first()
+    return (
+        TechnoCommercialDocument.objects.filter(pk=document_id).select_related("customer").first()
+    )
+
+
+def techno_commercial_choices() -> tuple[QuerySet[Customer], QuerySet[Quotation]]:
+    """
+    Who a document may be for (the owner, 2026-12-24): the customers the caller may see, and
+    the quotations, newest first -- each quotation once, its latest version.
+    """
+    quotations = (
+        Quotation.objects.filter(visible_quotes_q())
+        .exclude(status=QuotationStatus.REVISED)
+        .select_related("customer")
+        .order_by("-created_at")
+    )
+    return Customer.objects.order_by("name"), quotations
 
 
 def list_agent_commissions(
