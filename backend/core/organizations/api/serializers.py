@@ -99,6 +99,9 @@ class OrgUserSerializer(serializers.Serializer):
     territory_apps = serializers.ListField(child=serializers.CharField(), read_only=True)
     # They work at the organisation itself (TB2): organisation-only roles fit only there.
     territory_is_root = serializers.BooleanField(read_only=True)
+    # Why the viewer may not act on them (2026-12-23): "self", "peer",
+    # "not_below", "more_than_you", or null -- the FACT; the screen has the words.
+    why_not = serializers.CharField(read_only=True, allow_null=True)
 
 
 class PositionChoiceSerializer(serializers.Serializer):
@@ -110,24 +113,15 @@ class PositionChoiceSerializer(serializers.Serializer):
 
 
 class AppGrantInputSerializer(serializers.Serializer):
-    """One app being granted, and the role code to grant it with."""
+    """
+    One app being granted, and the role code to grant it with -- since
+    2026-12-22 by placing somebody (a territory's Assign users,
+    `PlacedAppSerializer`).
+    """
 
     app = serializers.CharField(max_length=20)
     # A CODE, not a name. The backend owns the vocabulary (C19) and the form
     # sends what it was given in the catalogue.
-    role = serializers.CharField(max_length=60)
-    # The position on that app's chart (step 5, 2026-11-27): required for DMS,
-    # refused for an app with no chart -- the services' rule.
-    position = serializers.UUIDField(required=False, allow_null=True, default=None)
-
-
-class AssignUsersSerializer(serializers.Serializer):
-    """
-    Applications -> an app -> Assign users: the people (membership or
-    invitation ids, as the Users list gives them) and the one role they all get.
-    """
-
-    users = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
     role = serializers.CharField(max_length=60)
     # The position on that app's chart (step 5, 2026-11-27): required for DMS,
     # refused for an app with no chart -- the services' rule.
@@ -141,16 +135,6 @@ class AppRoleSerializer(serializers.Serializer):
     # The position on that app's chart (step 5, 2026-11-27): required for DMS,
     # refused for an app with no chart -- the services' rule.
     position = serializers.UUIDField(required=False, allow_null=True, default=None)
-
-
-class AssignAppsSerializer(serializers.Serializer):
-    """
-    Assign applications (C83): one or more apps, each with what that app needs
-    to be assigned -- today its role. An app that later needs more (a
-    department, an approver) adds its fields to `AppGrantInputSerializer`.
-    """
-
-    apps = AppGrantInputSerializer(many=True, allow_empty=False)
 
 
 class _PersonOnlySerializer(serializers.Serializer):
@@ -357,6 +341,19 @@ class PanelRoleSerializer(serializers.Serializer):
     territory_name = serializers.CharField(read_only=True, allow_null=True)
     shared = serializers.BooleanField(read_only=True)
     editable = serializers.BooleanField(read_only=True)
+    # THE ORDER (Admin panel roles, the owner 2026-12-23): 1 is the highest,
+    # null for the owner's row; whether it is below THE VIEWER's own role (they
+    # give and change only those); which way they may move it.
+    order = serializers.IntegerField(read_only=True, allow_null=True)
+    below_yours = serializers.BooleanField(read_only=True)
+    can_move_up = serializers.BooleanField(read_only=True)
+    can_move_down = serializers.BooleanField(read_only=True)
+
+
+class MoveRoleSerializer(serializers.Serializer):
+    """Move up / Move down on a role's row."""
+
+    direction = serializers.ChoiceField(choices=["up", "down"])
 
 
 class NewPanelRoleSerializer(serializers.Serializer):

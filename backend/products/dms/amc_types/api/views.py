@@ -20,55 +20,34 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from core.api import TenantAPIView, home_for
-from core.organizations.selectors import (
-    resolve_territories_with_ancestors,
-)
+from core.api import TenantAPIView
 from products.dms.amc_types.api.serializers import (
     AmcTypeDocumentWriteSerializer,
     AmcTypeRecordSerializer,
     AmcTypeWriteSerializer,
 )
+from products.dms.item_places import filing_place, item_root
+from products.dms.sales.services import amc_type_use
 from products.sms.site_services import selectors, services
-from products.sms.site_services.models import (
-    AmcPlanType,
-)
-from shared.base_models import (
-    allowed_territories,
-)
 
 
 def _type_out(request: Request, record, many: bool = False):
-    return AmcTypeRecordSerializer(record, many=many, context={"request": request}).data
+    context = {"request": request, "amc_type_use": amc_type_use()}
+    return AmcTypeRecordSerializer(record, many=many, context=context).data
 
 
 class _DmsAmcTypeView(TenantAPIView):
-    def seen(self) -> frozenset | None:
-        return resolve_territories_with_ancestors(self.membership, self.app_code)
+    """
+    FILED AT A TERRITORY, THE ORGANISATION'S SHARED OR NOT (R4, 2026-12-19): a
+    person sees the types of the place they work at and the shared ones, and
+    changes only the former; the owner sees and changes all.
+    """
 
     def record(self, pk):
-        record = selectors.get_amc_type(type_id=pk, territories=self.seen())
+        record = selectors.get_amc_type(type_id=pk)
         if not record:
             raise NotFound("AMC type not found.")
         return record
-
-    def new_type_home(self, wanted):
-        """
-        Where a NEW type is filed: the territory the form chose, if it is a
-        place this person may file a type at -- anything else is a 404, as a
-        territory they cannot see must be. Nothing chosen: their own place
-        (the root for the owner).
-        """
-        home = home_for(
-            AmcPlanType,
-            membership=self.membership,
-            organization=self.organization,
-            requested=str(wanted) if wanted else None,
-            app=self.app_code,
-        )
-        if wanted and home != wanted:
-            raise NotFound("Territory not found.")
-        return home
 
 
 class DmsAmcTypeListView(_DmsAmcTypeView):
@@ -81,14 +60,19 @@ class DmsAmcTypeListView(_DmsAmcTypeView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.amc_type.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        rows = selectors.list_amc_types(territories=self.seen())
+        rows = selectors.list_amc_types(fits=selectors.visible_amc_types_q())
         return Response(_type_out(request, rows, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = AmcTypeWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
-        territory_id = self.new_type_home(data.pop("territory_id", None))
+        # As a new item (`filing_place()`): the owner chooses, anybody else's goes
+        # where they work; a type of the organisation's is filed at the root.
+        territory_id = (
+            filing_place(self, request, data.pop("territory_id", None), what="an AMC type")
+            or item_root()
+        )
         made = services.create_amc_type(
             territory_id=territory_id, actor_user_id=request.user.id, **data
         )
@@ -102,7 +86,7 @@ class DmsAmcTypeListView(_DmsAmcTypeView):
 class DmsAmcTypeDetailView(_DmsAmcTypeView):
     """
     One type: GET; PATCH (name, description, covers parts, active, clauses --
-    what is sent); DELETE (refused while a plan is on it).
+    what is sent); DELETE (refused while a plan, quotation or sales order is on it).
     """
 
     required_permissions: ClassVar[list[str]] = ["dms.amc_type.view"]
@@ -177,7 +161,7 @@ class DmsAmcTypeTerritoryChoicesView(TenantAPIView):
         places = selectors.amc_type_homes(
             organization=self.organization,
             app=self.app_code,
-            allowed=allowed_territories.get(),
+            allowed=None if self.membership.is_owner else frozenset({request.territory_id}),
         )
         return Response(
             [

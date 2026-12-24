@@ -28,7 +28,6 @@ import { useAccess } from "../../access";
 import { findApp } from "../../navigation";
 import type { Application, ApplicationMember } from "../api/applications";
 import { useApplicationMembers } from "../hooks/useApplications";
-import { ApplicationActions } from "./ApplicationActions";
 import { recordPanelStyles as styles } from "@xpredict/ui";
 
 interface ApplicationDetailPanelProps {
@@ -55,7 +54,6 @@ export function ApplicationDetailPanel({ app, onClose }: ApplicationDetailPanelP
             <h2 className={styles.name}>{app.name}</h2>
             {definition && <p className={styles.description}>{definition.description}</p>}
           </div>
-          <ApplicationActions app={app} />
         </>
       }
     >

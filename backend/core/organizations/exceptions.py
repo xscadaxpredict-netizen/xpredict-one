@@ -118,9 +118,9 @@ class TerritoryPlacementError(ConflictError):
     """
     That kind of territory cannot sit there (C72).
 
-    The rule is one table in `services.py`: regions at the top or inside a
-    region; dealers at the top or inside a region; branches only inside a
-    dealer; warehouses anywhere. No sub-dealers yet (Q57).
+    The rule is one table in `services.py`: dealers at the top; branches only
+    inside a dealer; warehouses at the top, in a dealer or in a branch. No
+    regions (2026-12-22), no sub-dealers yet (Q57).
 
     409, the state answer: the request is well-formed and the caller may
     arrange territories -- it is the TREE that refuses this arrangement. A
@@ -723,6 +723,36 @@ class RoleBeyondOwnAccessError(AuthorizationError):
     message = "You cannot build a role with permissions you do not hold yourself."
 
 
+class RoleNotBelowYoursError(AuthorizationError):
+    """
+    ROLES ARE ORDERED, highest first -- the Admin panel's and DMS's (the owner,
+    2026-12-23): you give, change and move only roles BELOW your own in that
+    app, and act only on people whose role is below it -- never equal. The
+    owner is above every role. `is_below_own_role()` decides.
+    """
+
+    code = "role_not_below_yours"
+    message = "You can only give a role below your own."
+
+
+class OwnAppAccessError(ConflictError):
+    """
+    Nobody gives THEMSELVES an app, or changes their own role in one (the
+    owner, 2026-12-23) -- from the Admin panel, where somebody may give any DMS
+    role to other people, or inside the app, where only their name is theirs.
+    """
+
+    code = "own_app_access"
+    message = "You cannot change your own access. Ask somebody above you."
+
+
+class RoleCannotMoveError(ConflictError):
+    """Move up on the first custom role, or Move down on the last one."""
+
+    code = "role_cannot_move"
+    message = "This role cannot move any further."
+
+
 class BuiltInRoleUnchangeableError(ConflictError):
     """
     Edit Role / Delete Role named Organization Owner or Organization Admin.
@@ -875,6 +905,69 @@ class PositionHeldError(ConflictError):
         )
         self.people = people
         self.invitations = invitations
+
+
+class LocationNameTakenError(ConflictError):
+    """Another location on this organisation's map has this name (case-insensitively)."""
+
+    code = "location_name_taken"
+    message = "Another location already uses that name."
+
+
+class LocationIsTheTopError(ConflictError):
+    """
+    The map's top reads "All locations" and is not a place: it is not edited,
+    moved or deleted, and no territory is assigned to it.
+    """
+
+    code = "location_is_the_top"
+    message = "That is the top of the map: choose a location under it."
+
+
+class LocationMoveIntoItselfError(ConflictError):
+    """A location cannot move under itself or anything under it."""
+
+    code = "location_move_into_itself"
+    message = "A location cannot move under itself or a location under it."
+
+
+class LocationHasChildrenError(ConflictError):
+    """Delete refuses a location with locations under it: move or delete them first."""
+
+    code = "location_has_children"
+    message = "Locations sit under this one. Move or delete them first."
+
+
+class LocationHasTerritoriesError(ConflictError):
+    """
+    Delete refuses a location territories are assigned to (the owner,
+    2026-12-22): assign them elsewhere first. Checked by name before the
+    PROTECT foreign key could fire.
+    """
+
+    code = "location_has_territories"
+
+    def __init__(self, *, territories: int) -> None:
+        super().__init__(
+            message=f"{territories} {'territory is' if territories == 1 else 'territories are'} "
+            "assigned to this location. Assign them to another location first."
+        )
+        self.territories = territories
+
+
+class TerritoryHasNoLocationError(ConflictError):
+    """
+    A territory with no location gets no apps and no people (the owner,
+    2026-12-22): assign it to a location in Geography first. The
+    organisation's own box is not held up by it.
+    """
+
+    code = "territory_has_no_location"
+
+    def __init__(self, *, territory: str) -> None:
+        super().__init__(
+            message=f"{territory} has no location yet. Assign it to one in Geography first."
+        )
 
 
 class AppTakesNoPositionError(ConflictError):

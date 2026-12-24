@@ -15,6 +15,7 @@ import {
   deleteQuotation,
   fetchQuotations,
   getQuotationDependencies,
+  fetchAmcTypesAt,
   fetchBanks,
   fetchDealerProfile,
   fetchEnquiries,
@@ -34,7 +35,7 @@ import {
   fetchCustomers,
 } from "../api/enquiries";
 import { salesKeys } from "../api/keys";
-import type { NewEnquiry, NewFollowup, NewQuotation, BankAccount, ProductPreset } from "../api/types";
+import type { NewEnquiry, NewFollowup, NewQuotation, BankAccount, NewBankAccount, ProductPreset } from "../api/types";
 
 // ---- Queries ---------------------------------------------------------------
 
@@ -63,10 +64,20 @@ export function useCustomers(search?: string) {
   });
 }
 
-export function useBanks() {
+/** R4: `territory` -- the record's territory, so only its own accounts are offered. */
+export function useBanks(territory?: string | null) {
   return useOrgQuery({
-    key: salesKeys.banks(),
-    queryFn: (orgSlug) => fetchBanks(orgSlug),
+    key: [...salesKeys.banks(), territory ?? "all"] as const,
+    queryFn: (orgSlug) => fetchBanks(orgSlug, territory),
+  });
+}
+
+/** The AMC types a quote or order filed at `territory` may name; none asked for without one. */
+export function useAmcTypesAt(territory: string | undefined) {
+  return useOrgQuery({
+    key: [...salesKeys.amcTypes(), territory ?? ""] as const,
+    queryFn: (orgSlug) => fetchAmcTypesAt(orgSlug, territory!),
+    enabled: Boolean(territory),
   });
 }
 
@@ -78,10 +89,11 @@ export function useDealerProfile() {
   });
 }
 
-export function useProductPresets() {
+/** R3: `territory` -- the record's territory, so only items that fit it are offered. */
+export function useProductPresets(territory?: string | null) {
   return useOrgQuery({
-    key: salesKeys.products(),
-    queryFn: (orgSlug) => fetchProductPresets(orgSlug),
+    key: [...salesKeys.products(), territory ?? "all"] as const,
+    queryFn: (orgSlug) => fetchProductPresets(orgSlug, territory),
   });
 }
 
@@ -228,7 +240,7 @@ export function useUpdateEnquiry() {
 
 export function useCreateBank() {
   return useOrgMutation({
-    mutationFn: (orgSlug, body: Partial<BankAccount>) => createBank(orgSlug, body),
+    mutationFn: (orgSlug, body: NewBankAccount) => createBank(orgSlug, body),
     invalidates: [salesKeys.banks()],
   });
 }

@@ -9,6 +9,7 @@ path, not in the token (C2).
 from django.urls import path
 
 from .views import (
+    AmcTypeChoicesView,
     BankAccountDetailView,
     BankAccountListView,
     ConfirmedSiteListView,
@@ -171,6 +172,7 @@ urlpatterns = [
     # The enquiry form's contact-person picker. No Contacts page (2026-12-01):
     # contact persons are edited on their customer.
     path("contacts/picker/", ContactPickerView.as_view(), name="contact-picker"),
+    path("amc-types/", AmcTypeChoicesView.as_view(), name="sales-amc-type-choices"),
     path("banks/", BankAccountListView.as_view(), name="bank-list"),
     path("banks/<uuid:pk>/", BankAccountDetailView.as_view(), name="bank-detail"),
     path("products/", ProductPresetListView.as_view(), name="product-preset-list"),

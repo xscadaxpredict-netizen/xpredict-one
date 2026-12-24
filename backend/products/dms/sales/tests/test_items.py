@@ -30,7 +30,7 @@ from core.organizations.services import grant_app_access
 from core.permissions.models import AppCode, Role
 from products.dms.sales import services
 from products.dms.sales.models import Enquiry, ProductCatalog
-from shared.base_models import allowed_territories, people_scope, territory_scope
+from shared.base_models import ItemPlace, item_scope, people_scope, territory_scope
 from shared.exceptions import AuthorizationError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -126,7 +126,9 @@ class TestNewItem:
         client.post(f"{world['base']}/items/", PUMP, format="json")
 
         again = client.post(
-            f"{world['base']}/items/", {**PUMP, "item_code": "ITM-0007"}, format="json"
+            f"{world['base']}/items/",
+            {**PUMP, "name": "Another pump", "item_code": "ITM-0007"},
+            format="json",
         )
 
         assert again.status_code == status.HTTP_409_CONFLICT
@@ -272,7 +274,8 @@ class TestSalesAndPurchaseInformation:
 
 class TestPermissions:
     def test_a_rep_cannot_open_items_but_still_quotes_from_them(self, world):
-        _as(world["owner"]).post(f"{world['base']}/items/", PUMP, format="json")
+        # The organisation's item, shared with territories (R3).
+        _as(world["owner"]).post(f"{world['base']}/items/", {**PUMP, "shared": True}, format="json")
         rep = _as(world["rep"])
 
         assert rep.get(f"{world['base']}/items/").status_code == status.HTTP_403_FORBIDDEN
@@ -283,41 +286,56 @@ class TestPermissions:
 
 
 class TestTheSharingDefault:
-    """Fixed until the Sharing tab: organisation's items Public: Read, a territory's Private."""
+    """
+    R3 (the owner, 2026-12-18): a territory's item is seen there only; the
+    organisation's at the organisation, and everywhere when shared. Only the
+    organisation changes its own items.
+    """
 
     def _tenant(self):
         return current_tenant_db.set(TEST_TENANT_ALIAS)
 
-    def test_a_dealers_item_is_private_and_the_organisations_is_seen_by_all(self, world):
+    def test_a_dealers_item_is_its_own_and_a_shared_one_is_seen_by_all(self, world):
+        root = uuid.uuid4()
         token = self._tenant()
         try:
-            with territory_scope(None), people_scope(None):
-                company = services.create_item(
-                    territory_id=None, actor_user_id=uuid.uuid4(), name="Customer", base_price=1
+            with territory_scope(None), people_scope(None), item_scope(None):
+                shared = services.create_item(
+                    territory_id=None, actor_user_id=uuid.uuid4(), name="Shared", base_price=1,
+                    shared=True,
+                )
+                unshared = services.create_item(
+                    territory_id=None, actor_user_id=uuid.uuid4(), name="Head office", base_price=1
                 )
                 own = services.create_item(
                     territory_id=world["a"].pk, actor_user_id=uuid.uuid4(), name="A's", base_price=1
                 )
-            scope = allowed_territories.set(frozenset({world["b"].pk}))
-            try:
+            with territory_scope(frozenset({world["b"].pk})), item_scope(
+                ItemPlace(territory_id=world["b"].pk, root_id=root)
+            ):
                 seen_by_b = set(ProductCatalog.objects.values_list("id", flat=True))
-            finally:
-                allowed_territories.reset(scope)
+            with territory_scope(frozenset({root})), item_scope(
+                ItemPlace(territory_id=root, root_id=root)
+            ):
+                seen_at_the_organisation = set(ProductCatalog.objects.values_list("id", flat=True))
         finally:
             current_tenant_db.reset(token)
 
-        assert company.id in seen_by_b
-        assert own.id not in seen_by_b
+        assert seen_by_b == {shared.id}
+        assert seen_at_the_organisation == {shared.id, unshared.id}
+        assert own.id not in seen_at_the_organisation
 
     def test_only_the_organisation_changes_its_items(self, world):
         token = self._tenant()
         try:
-            with territory_scope(None), people_scope(None):
+            with territory_scope(None), people_scope(None), item_scope(None):
                 company = services.create_item(
-                    territory_id=None, actor_user_id=uuid.uuid4(), name="Customer", base_price=1
+                    territory_id=None, actor_user_id=uuid.uuid4(), name="Customer", base_price=1,
+                    shared=True,
                 )
-            scope = allowed_territories.set(frozenset({world["a"].pk}))
-            try:
+            with territory_scope(frozenset({world["a"].pk})), item_scope(
+                ItemPlace(territory_id=world["a"].pk, root_id=uuid.uuid4())
+            ):
                 with pytest.raises(AuthorizationError) as refused:
                     services.update_item(
                         item_id=company.id,
@@ -334,8 +352,6 @@ class TestTheSharingDefault:
                     organisation_level=False,
                     base_price=2,
                 )
-            finally:
-                allowed_territories.reset(scope)
         finally:
             current_tenant_db.reset(token)
 

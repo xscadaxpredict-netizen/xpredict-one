@@ -115,6 +115,8 @@ export interface SightRow {
   blocked: string | null;
   /** The rows under it that may be ticked -- the "and everything under it" shortcut. */
   below: string[];
+  /** Where it is on the map (the geography tree, 2026-12-22): the picker's sections. */
+  location: { id: string; name: string } | null;
 }
 
 /**
@@ -159,6 +161,7 @@ export function sightRows(
         locked: lockedIds.has(node.territory.id),
         blocked: runs(node) ? null : `doesn't run ${app.name}`,
         below: under(node),
+        location: node.territory.location,
       },
     ];
   });

@@ -6,6 +6,11 @@
  *   ☑ Sales information   selling price, tax, sales description
  *   ☐ Purchase information cost price, purchase description
  *
+ * WHERE IT IS FILED (R3, the owner 2026-12-18): the OWNER's New Item has a
+ * Territory (default the organisation); anybody else's goes where they work.
+ * An organisation item has "Shared with every territory" -- ticked by default
+ * on New Item, since most organisation items are meant for every dealer.
+ *
  * NO STOCK HERE (the owner, 2026-12-18): "Track inventory" left DMS -- stock is
  * the Inventory app's (Q149). An item already tracked keeps its figures and
  * stays goods; the form neither shows nor sends them.
@@ -22,7 +27,7 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { ArrowLeftIcon } from "lucide-react";
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, KIND_LABEL, useTerritories } from "@xpredict/api-client";
 import { formDialogStyles as dialog, formPageStyles as page } from "@xpredict/ui";
 
 import { accessFor } from "../../../shell/access";
@@ -121,6 +126,22 @@ export function ItemForm({
   const update = useUpdateItem();
   const saving = create.isPending || update.isPending;
   const taxCode = taxCodeName(values.item_type);
+  // R3: where a NEW item is filed -- the owner chooses ("" = the organisation).
+  const isOwner = membership.role === "owner";
+  const territories = useTerritories({ enabled: isOwner && !existing });
+  const rootId = territories.data?.find((t) => t.is_root)?.id ?? null;
+  const dmsPlaces = (territories.data ?? []).filter(
+    (t) => !t.is_root && t.apps.some((app) => app.code === "dms"),
+  );
+  const [territory, setTerritory] = useState("");
+  // An organisation item: the owner's at the organisation, or anybody whose one
+  // place is the organisation (its box carries the organisation's name).
+  const atOrganisation = existing
+    ? existing.territory_name === membership.org_name && !existing.unit_id
+    : isOwner
+      ? territory === "" || territory === rootId
+      : membership.territory?.name === membership.org_name;
+  const [shared, setShared] = useState(existing ? existing.shared : true);
   // An item whose stock was tracked before stock left DMS stays goods.
   const trackedAlready = Boolean(existing?.track_inventory);
   const isService = values.item_type === "SERVICE";
@@ -157,10 +178,17 @@ export function ItemForm({
       base_price: values.base_price.trim() || undefined,
       cost_price: values.cost_price.trim() || undefined,
       remove_image: removeImage && !values.image ? true : undefined,
+      // R3: sharing only on an organisation item; the territory on New only.
+      shared: atOrganisation ? shared : undefined,
+      territory: !existing && isOwner && territory ? territory : undefined,
     };
     const onError = (err: unknown) => {
       if (asProblem(err).code === "item_code_taken") {
         setErrors({ item_code: apiErrorMessage(err, "That code is taken.") });
+        return;
+      }
+      if (asProblem(err).code === "item_name_taken") {
+        setErrors({ name: apiErrorMessage(err, "That name is taken.") });
         return;
       }
       setErrors({
@@ -362,6 +390,54 @@ export function ItemForm({
         <p className={page.banner} role="alert">
           {errors.sections}
         </p>
+      )}
+
+      {/* ---- Where it is filed (R3) ---- */}
+      {((isOwner && !existing) || atOrganisation) && (
+        <section className={page.card} aria-labelledby="item-card-where">
+          <h2 id="item-card-where" className={page.cardTitle}>
+            Where it is filed
+          </h2>
+          {isOwner && !existing && (
+            <div className={page.field}>
+              <label className={page.label} htmlFor="item-territory">
+                Territory
+              </label>
+              <select
+                id="item-territory"
+                className={page.select}
+                value={territory}
+                onChange={(event) => setTerritory(event.target.value)}
+              >
+                <option value="">The organisation</option>
+                {dmsPlaces.map((place) => (
+                  <option key={place.id} value={place.id}>
+                    {`${place.name} (${KIND_LABEL[place.kind]})`}
+                  </option>
+                ))}
+              </select>
+              <p className={page.hint}>
+                A territory&rsquo;s item is used there only; its own people see and change it.
+              </p>
+            </div>
+          )}
+          {atOrganisation && (
+            <label className={styles.sectionToggle}>
+              <input
+                type="checkbox"
+                checked={shared}
+                onChange={(event) => setShared(event.target.checked)}
+              />
+              Shared with every territory
+            </label>
+          )}
+          {atOrganisation && (
+            <p className={page.hint}>
+              Every territory may use it on its records, but only the organisation changes it.
+              Switching it off stops new use; records already using it keep it.
+            </p>
+          )}
+        </section>
       )}
 
       {/* ---- Sales information ---- */}

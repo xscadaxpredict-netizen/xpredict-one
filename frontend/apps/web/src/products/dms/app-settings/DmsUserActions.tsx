@@ -9,7 +9,9 @@
  *
  * GREYED, NOT HIDDEN, as the Admin panel's: for the OWNER (who holds every app
  * by rule, and whom the server refuses), for Deactivate on somebody PENDING
- * (nothing to switch off before they join), and for anything this person may
+ * (nothing to switch off before they join), for somebody whose DMS role is not
+ * below yours (the owner, 2026-12-23) -- on your OWN row only Edit is live, for
+ * your name -- and for anything this person may
  * not do. Every one is also refused by the server; this is the screen agreeing.
  */
 
@@ -44,6 +46,7 @@ export function DmsUserActions({ user, onRemoved, onStatusError }: DmsUserAction
   const canSwitch = access.can("dms.user.deactivate");
   const canDelete = access.can("dms.user.delete");
 
+  const yours = user.below_yours;
   const isOff = user.access_status === "disabled";
   const name = displayName(user);
 
@@ -52,10 +55,10 @@ export function DmsUserActions({ user, onRemoved, onStatusError }: DmsUserAction
       <RowMenu
         label={`More actions for ${name}`}
         items={[
-          { label: "Edit", disabled: !canEdit || user.is_owner, onSelect: () => setOpened("edit") },
+          { label: "Edit", disabled: !canEdit || !(yours || user.is_you), onSelect: () => setOpened("edit") },
           {
             label: isOff ? "Activate" : "Deactivate",
-            disabled: !canSwitch || user.is_owner || user.status === "pending" || isPending,
+            disabled: !canSwitch || !yours || user.status === "pending" || isPending,
             onSelect: () =>
               setStatus(
                 { userId: user.id, action: isOff ? "activate" : "deactivate" },
@@ -68,18 +71,22 @@ export function DmsUserActions({ user, onRemoved, onStatusError }: DmsUserAction
           {
             label: "Delete",
             danger: true,
-            disabled: !canDelete || user.is_owner,
+            disabled: !canDelete || !yours,
             onSelect: () => setOpened("remove"),
           },
         ]}
         note={
           user.is_owner
             ? "The owner holds every app by default, so they cannot be changed here."
-            : user.status === "pending"
-              ? "They have not joined yet, so there is no DMS to deactivate."
-              : !canEdit && !canSwitch && !canDelete
-                ? "Your role lets you view people, not change them."
-                : undefined
+            : user.is_you
+              ? "Only your name is yours to change here."
+              : !yours
+                ? "Their role is not below yours, so you cannot change them."
+                : user.status === "pending"
+                  ? "They have not joined yet, so there is no DMS to deactivate."
+                  : !canEdit && !canSwitch && !canDelete
+                    ? "Your role lets you view people, not change them."
+                    : undefined
         }
       />
 

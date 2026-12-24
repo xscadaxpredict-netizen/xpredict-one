@@ -79,20 +79,20 @@ class TestOneTree:
     def test_codes_and_names_are_unique_in_the_organisation(self):
         org = an_org()
         Territory.objects.create(
-            organization=org, kind=TerritoryKind.REGION, name="South", code="STH"
+            organization=org, kind=TerritoryKind.WAREHOUSE, name="South", code="STH"
         )
         with pytest.raises(IntegrityError), transaction.atomic():
             Territory.objects.create(
-                organization=org, kind=TerritoryKind.REGION, name="Other", code="STH"
+                organization=org, kind=TerritoryKind.WAREHOUSE, name="Other", code="STH"
             )
         with pytest.raises(IntegrityError), transaction.atomic():
-            Territory.objects.create(organization=org, kind=TerritoryKind.REGION, name="South")
+            Territory.objects.create(organization=org, kind=TerritoryKind.WAREHOUSE, name="South")
 
     def test_two_organisations_may_share_a_code(self):
         for slug in ("acme", "bharat"):
             org = an_org(slug)
             Territory.objects.create(
-                organization=org, kind=TerritoryKind.REGION, name="South", code="STH"
+                organization=org, kind=TerritoryKind.WAREHOUSE, name="South", code="STH"
             )
         assert Territory.objects.filter(code="STH").count() == 2
 

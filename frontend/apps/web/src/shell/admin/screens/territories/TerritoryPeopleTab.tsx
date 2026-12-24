@@ -4,22 +4,29 @@
  * row of buttons), then who works AT this territory in that
  * app -- not under it -- with their role there, and where else they work in it.
  *
- *   + Assign users -- this territory becomes where the chosen people work
+ *   + Assign users -- seats the chosen people here AND gives them apps, each
+ *                    with its role and position (the owner, 2026-12-22: the
+ *                    one door through which apps are given)
  *   each row's ⋮   -- Edit what they can see (T4b), Remove from territory
  *
  * NO MOVE (the owner, 2026-12-15): one territory per person; to go elsewhere
  * somebody is removed, then assigned at the other territory.
  *
- * Placing people is the Admin panel's own act, `admin.territory.assign_people`
- * (Organisation admin holds it); greyed without it. The Admin panel's own
+ * Placing people gives them apps, so it needs both acts' permissions,
+ * `admin.territory.assign_people` and `admin.user.assign_app` (Organisation
+ * admin holds both); greyed without them. The Admin panel's own
  * people -- its admins, here or at the organisation (TB1: territory admins) --
  * are listed wherever it runs; their role is given on Admins and Roles, and
  * their row's ⋮ edits whose people they manage ("Can manage people of").
+ *
+ * REMOVE REACHES ONLY PEOPLE UNDER YOU (the owner, 2026-12-23), as the Users
+ * page: it takes every app they hold, an Admin panel role included.
  */
 
 import { useState } from "react";
 import {
   asProblem,
+  hasLocation,
   useTerritoryPeople,
   type TerritoryApp,
   type TerritoryPerson,
@@ -31,6 +38,7 @@ import { SearchIcon } from "lucide-react";
 
 import { useAccess } from "../../../access";
 import { useShellContext } from "../../../context";
+import { whyNotActOn } from "../../administers";
 import pickerStyles from "../../components/RolePicker.module.css";
 import { AssignPeopleDialog } from "./AssignPeopleDialog";
 import { CanSeeDialog } from "./CanSeeDialog";
@@ -101,11 +109,16 @@ function AppPeople({ node, tree, app }: { node: TreeNode; tree: Tree; app: Terri
     app.code,
   );
   const readOnly = app.code === ADMIN_PANEL;
-  const mayAssign = useAccess().can("admin.territory.assign_people");
-  const canPlace = mayAssign && !readOnly;
+  const access = useAccess();
+  const mayAssign =
+    access.can("admin.territory.assign_people") && access.can("admin.user.assign_app");
+  const located = hasLocation(territory);
+  const canPlace = mayAssign && !readOnly && located;
   const whyNot = readOnly
     ? "Admin panel roles are given on Admins and Roles"
-    : "Your role lets you see people, not place them";
+    : !located
+    ? `${territory.name} has no location yet. Assign it to one in Geography first`
+    : "Your role does not let you place people and give them apps";
   const [assigning, setAssigning] = useState(false);
   const [query, setQuery] = useState("");
 
@@ -249,6 +262,8 @@ function PersonRow({ node, tree, app, person, canPlace, canTick, whyNot }: Perso
       : isPeer
         ? "Only somebody above you can change another admin at your territory."
         : null;
+  // Remove takes everything they hold, so only from people under you.
+  const notUnder = whyNotActOn(person);
 
   return (
     <li className={styles.row}>
@@ -279,7 +294,7 @@ function PersonRow({ node, tree, app, person, canPlace, canTick, whyNot }: Perso
           {
             label: "Remove from territory",
             danger: true,
-            disabled: !canPlace || holdsAdminPanel,
+            disabled: !canPlace || holdsAdminPanel || notUnder !== null,
             onSelect: () => setOpened("remove"),
           },
         ]}
@@ -287,6 +302,10 @@ function PersonRow({ node, tree, app, person, canPlace, canTick, whyNot }: Perso
           tickBlocked ??
           (!canPlace
             ? `${whyNot}.`
+            : person.why_not === "self"
+              ? "You cannot remove yourself. Ask somebody above you."
+            : notUnder
+              ? `You cannot remove them. ${notUnder}`
             : holdsAdminPanel
               ? "They hold an Admin panel role at the organisation — unassign it before removing them."
               : undefined)

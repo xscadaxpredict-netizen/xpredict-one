@@ -6,9 +6,8 @@ several people, all or nothing.
 
 THE RULES THAT MATTER:
 
-- nobody gives a role beyond their own access -- but anybody with
-  `admin.admin.assign_admin` may give any role they do not exceed, Organization
-  Admin included (the owner chose (b));
+- only a role BELOW the giver's own (the owner, 2026-12-23), never beyond
+  their own access: `test_admin_role_order.py`;
 - one Admin panel role per person; Assign Admin only adds;
 - not a pending person, not the owner, not somebody placed at a dealership
   (an Admin panel role reaches the whole organisation);
@@ -252,11 +251,11 @@ class TestTheRole:
         assert response.status_code == 404
 
     def test_never_beyond_the_givers_own_access(self, client, acme):
-        """Somebody who may assign admins still cannot give more than they hold."""
+        """A role below theirs that holds more than they do is still refused."""
         giver = giver_holding(acme, GIVER)
         client.force_authenticate(user=giver.user)
 
-        response = assign(client, acme, [member(acme)], ORGANISATION_ADMIN_ROLE)
+        response = assign(client, acme, [member(acme)], custom_role(acme).code)
 
         assert response.status_code == 403
         assert response.json()["code"] == "role_beyond_own_access"
@@ -268,19 +267,20 @@ class TestTheRole:
 
         assert assign(client, acme, [member(acme)], role.code).status_code == 200
 
-    def test_an_organization_admin_may_make_another_one(self, client, acme):
-        """The owner's choice (b): Organization Admin holds all of its own permissions."""
+    def test_an_organization_admin_may_not_make_another_one(self, client, acme):
+        """Never an equal role (the owner, 2026-12-23): only the owner makes one."""
         ravi = member(acme, "ravi@acme.test")
         assign(client, acme, [ravi], ORGANISATION_ADMIN_ROLE)
         client.force_authenticate(user=ravi.user)
 
         response = assign(client, acme, [member(acme, "meena@acme.test")], ORGANISATION_ADMIN_ROLE)
 
-        assert response.status_code == 200
+        assert response.status_code == 403
+        assert response.json()["code"] == "role_not_below_yours"
 
     def test_grantable_follows_the_viewer(self, client, acme):
-        role = custom_role(acme)
         giver = giver_holding(acme, [*GIVER, *APPLICATION_ADMIN])
+        role = custom_role(acme)
 
         as_owner = {r["code"]: r["grantable"] for r in client.get(url(acme, "panel-roles/")).json()}
         client.force_authenticate(user=giver.user)

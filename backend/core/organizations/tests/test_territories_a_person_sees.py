@@ -28,7 +28,7 @@ from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, a_dms_position
+from conftest import TEST_TENANT_ALIAS, a_dms_position, an_app, joined, kind_under
 from core.accounts.models import User
 from core.api import home_for
 from core.billing.models import AppSubscription
@@ -103,7 +103,8 @@ def root(result):
     return Territory.objects.root_for(result.organization)
 
 
-def box(result, name, parent=None, kind=TerritoryKind.REGION):
+def box(result, name, parent=None, kind=None):
+    kind = kind or kind_under(parent)
     # Runs DMS (the suite's own hook, conftest), as every territory did before T3.
     return add_territory(
         organization=result.organization,
@@ -145,10 +146,10 @@ def tree():
     """Acme: North (Delhi, Jaipur) and South (Chennai)."""
     result = found()
     north = box(result, "North")
-    delhi = box(result, "Delhi", north, TerritoryKind.DEALER)
-    jaipur = box(result, "Jaipur", north, TerritoryKind.DEALER)
+    delhi = box(result, "Delhi", north)
+    jaipur = box(result, "Jaipur", north)
     south = box(result, "South")
-    chennai = box(result, "Chennai", south, TerritoryKind.DEALER)
+    chennai = box(result, "Chennai", south)
     return result, north, delhi, jaipur, south, chennai
 
 
@@ -189,7 +190,7 @@ class TestWhatAPersonSees:
         result, north, *_ = tree
         person = member(result, email="a@acme.test", places=[north])
 
-        box(result, "Agra", north, TerritoryKind.DEALER)
+        box(result, "Agra", north)
 
         assert "Agra" not in sees(person)
 
@@ -318,15 +319,14 @@ class TestSetCanSee:
 
     def test_assign_users_ticks_under_the_new_territory(self, tree):
         result, _north, _delhi, _jaipur, south, chennai = tree
-        person = member(result, email="a@acme.test", places=[])
+        person = joined(result.organization, "a@acme.test")
 
         assign_to_territory(
             actor=Membership.objects.get(user=result.user),
             organization=result.organization,
             territory=south,
             person_ids=[person.pk],
-            app=AppCode.DMS,
-            can_see=[chennai.pk],
+            apps=[an_app(result.organization, can_see=[chennai])],
         )
 
         assert ticks(person) == {"Chennai"}
@@ -367,7 +367,7 @@ class TestOnlyUnderTheirOwnTerritory:
 
     def test_a_territory_under_theirs_at_any_depth_is_allowed(self, tree):
         result, north, delhi, *_ = tree
-        branch = box(result, "Delhi East", delhi, TerritoryKind.BRANCH)
+        branch = box(result, "Delhi East", delhi)
         person = member(result, email="a@acme.test", places=[north])
 
         self._set(result, person, [branch])
@@ -395,7 +395,7 @@ class TestOnlyUnderTheirOwnTerritory:
 
     def test_assign_users_refuses_a_tick_beside_the_new_territory(self, tree):
         result, north, _delhi, _jaipur, south, _c = tree
-        person = member(result, email="a@acme.test", places=[])
+        person = joined(result.organization, "a@acme.test")
 
         with pytest.raises(NotUnderTheirTerritoryError):
             assign_to_territory(
@@ -403,11 +403,11 @@ class TestOnlyUnderTheirOwnTerritory:
                 organization=result.organization,
                 territory=south,
                 person_ids=[person.pk],
-                app=AppCode.DMS,
-                can_see=[north.pk],
+                apps=[an_app(result.organization, can_see=[north])],
             )
 
-        assert sees(person) == set()  # all or nothing: not placed either
+        # All or nothing: not placed, and DMS not given either.
+        assert not person.grants.exists()
 
 
 class TestATickFollowsTheRuleNotTheBox:
@@ -424,14 +424,15 @@ class TestATickFollowsTheRuleNotTheBox:
         assert sees(person) == {"North"}
 
     def test_a_move_inside_their_branch_keeps_it(self, tree):
-        result, north, delhi, *_ = tree
+        result, north, *_ = tree
         north_west = box(result, "North West", north)
+        store = box(result, "Store", north, kind=TerritoryKind.WAREHOUSE)
         person = member(result, email="a@acme.test", places=[north])
-        TestOnlyUnderTheirOwnTerritory()._set(result, person, [delhi])
+        TestOnlyUnderTheirOwnTerritory()._set(result, person, [store])
 
-        move_territory(territory=delhi, parent_id=north_west.pk)  # still under North
+        move_territory(territory=store, parent_id=north_west.pk)  # still under North
 
-        assert ticks(person) == {"Delhi"}
+        assert ticks(person) == {"Store"}
 
     def test_somebody_at_the_organisation_keeps_it_wherever_it_goes(self, tree):
         result, _north, delhi, _jaipur, south, _chennai = tree
@@ -490,7 +491,7 @@ class TestOneTerritoryPerPerson:
                 organization=result.organization,
                 territory=south,
                 person_ids=[person.pk],
-                app=AppCode.DMS,
+                # Seated with what they hold: they hold DMS at North.
             )
 
         assert "works at North. Remove them there first." in refused.value.message
@@ -508,20 +509,15 @@ class TestOneTerritoryPerPerson:
             person_id=person.pk,
             app=AppCode.DMS,
         )
-        # R2: removing took DMS too (the owner, 2026-12-18) -- given afresh.
+        # R2: removing took DMS too (the owner, 2026-12-18) -- and placing
+        # gives it afresh (2026-12-22).
         assert not person.grants.exists()
-        grant_app_access(
-            membership=person,
-            app=AppCode.DMS,
-            role=Role.objects.get(code="dms.admin"),
-            territories=[],
-        )
         assign_to_territory(
             actor=owner,
             organization=result.organization,
             territory=south,
             person_ids=[person.pk],
-            app=AppCode.DMS,
+            apps=[an_app(result.organization)],
         )
 
         assert sees(person) == {"South"}
@@ -736,12 +732,15 @@ class TestTheEndpoints:
 
     def test_assign_users_takes_what_they_will_see(self, client, tree):
         result, _north, _delhi, _j, south, chennai = tree
-        person = member(result, email="a@acme.test", places=[])
+        person = joined(result.organization, "a@acme.test")
         client.force_authenticate(user=result.user)
 
         response = client.post(
             f"/api/v1/orgs/{result.organization.slug}/admin/territories/{south.pk}/people/",
-            {"app": "dms", "users": [str(person.pk)], "can_see": [str(chennai.pk)]},
+            {
+                "users": [str(person.pk)],
+                "apps": [an_app(result.organization, can_see=[chennai])],
+            },
             format="json",
         )
 

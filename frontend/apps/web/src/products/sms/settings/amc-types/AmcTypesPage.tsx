@@ -6,8 +6,9 @@
  * on it), and a type opening beside the list (`amc-types/<id>`). New and Edit
  * are their own page.
  *
- * FILED AT A TERRITORY (2026-12-08): a Territory column; a type made above this
- * person's places is listed (it is offered on their plans) and greyed in the ⋮.
+ * FILED AT A TERRITORY (2026-12-08), THE ORGANISATION'S SHARED OR NOT (R4): a
+ * Territory column and a "Shared" tag; from a territory a shared type is listed
+ * (it is offered on their plans) and greyed in the ⋮.
  *
  * Every organisation started with Comprehensive and Non-Comprehensive, at the
  * organisation.
@@ -32,7 +33,7 @@ import styles from "../../services/requests/Requests.module.css";
 import { PlusIcon } from "../../../../shared/components/icons";
 import type { AmcTypeRecord } from "./amcTypes";
 import { AmcTypePanel } from "./AmcTypePanel";
-import { amcTypesPath, coversPartsWord, madeAboveNote } from "./amcTypeWords";
+import { amcTypesPath, coversPartsWord, SHARED_NOTE } from "./amcTypeWords";
 import { useAmcTypes, useDeleteAmcType, useUpdateAmcType } from "./useAmcTypes";
 
 type Filter = "active" | "inactive" | "all";
@@ -78,8 +79,8 @@ export function AmcTypesPage() {
     );
 
   const menu = (type: AmcTypeRecord) => {
-    const inUse = type.plan_count > 0;
-    // A type made above this person's places is theirs to use, not to change.
+    const inUse = type.plan_count + type.sales_count > 0;
+    // A shared type is a territory's to use, not to change.
     const mayUpdate = canUpdate && type.editable;
     const mayDelete = canDelete && type.editable;
     return (
@@ -96,7 +97,7 @@ export function AmcTypesPage() {
             : { label: "Make active", disabled: !mayUpdate, onSelect: () => setActive(type, true) },
           {
             label: "Delete",
-            // A type a plan is on is made inactive, never deleted.
+            // A type in use is made inactive, never deleted.
             disabled: !mayDelete || inUse,
             onSelect: () => setDeleting(type),
           },
@@ -105,9 +106,9 @@ export function AmcTypesPage() {
           !canUpdate && !canDelete
             ? "You can view AMC types but not change them."
             : !type.editable
-              ? madeAboveNote(type.territory_name)
+              ? SHARED_NOTE
               : inUse
-                ? "AMC plans are on it, so it cannot be deleted; make it inactive instead."
+                ? "AMC plans, quotes or sales orders are on it, so it cannot be deleted; make it inactive instead."
                 : undefined
         }
       />
@@ -185,14 +186,17 @@ export function AmcTypesPage() {
                       >
                         <th scope="row">
                           <div className={listStyles.stack}>
-                            <Link
-                              to={`${basePath}/${type.id}`}
-                              className={listStyles.primary}
-                              aria-current={open ? "page" : undefined}
-                              onClick={(event) => event.stopPropagation()}
-                            >
-                              {type.name}
-                            </Link>
+                            <div className={listStyles.entity}>
+                              <Link
+                                to={`${basePath}/${type.id}`}
+                                className={listStyles.primary}
+                                aria-current={open ? "page" : undefined}
+                                onClick={(event) => event.stopPropagation()}
+                              >
+                                {type.name}
+                              </Link>
+                              {type.shared && <span className={listStyles.tag}>Shared</span>}
+                            </div>
                             {type.description && (
                               <span className={listStyles.sub}>{type.description}</span>
                             )}

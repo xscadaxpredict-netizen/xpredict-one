@@ -29,10 +29,10 @@ from shared.base_models import (
     BaseModel,
     OwnedRecord,
     PeopleScopedManager,
-    TerritoryScopedManager,
     TerritoryScopedModel,
     TerritoryScopeMissingError,
     allowed_territories,
+    item_place,
 )
 
 # ============================================================================
@@ -238,11 +238,52 @@ class Contact(TerritoryScopedModel):
 # BankAccount
 # ============================================================================
 
+def bank_accounts_at_q(territory_id, root_id) -> models.Q:
+    """
+    THE BANK ACCOUNTS OF ONE TERRITORY (R4, the owner 2026-12-19), as a filter:
+    its own and nobody else's -- nothing is shared, nothing comes from above or
+    below. The organisation's have no territory (NULL; `main` filed a few at
+    the root itself, which is the same place). Nowhere (None): none.
+    """
+    if territory_id is None:
+        return models.Q(pk__in=[])
+    if territory_id == root_id:
+        return models.Q(territory_id__isnull=True) | models.Q(territory_id=root_id)
+    return models.Q(territory_id=territory_id)
+
+
+class BankAccountManager(models.Manager):
+    """
+    WHICH BANK ACCOUNTS THE PERSON ASKING SEES (R4): the owner every one;
+    anybody else those of the territory they work at -- ticks never widen them.
+    """
+
+    def get_queryset(self):
+        allowed = allowed_territories.get()
+        if allowed is NOT_SET:
+            raise TerritoryScopeMissingError(
+                f"{self.model.__name__} was queried with no dealership scope decided."
+            )
+        qs = super().get_queryset()
+        place = item_place.get()
+        if place is NOT_SET:
+            # Nobody said where they work: only "everything, on purpose" reads.
+            if allowed is None:
+                return qs
+            raise TerritoryScopeMissingError(
+                f"{self.model.__name__} was queried with no work place decided (item_scope)."
+            )
+        if place is None or place.sees_everything:
+            return qs
+        return qs.filter(bank_accounts_at_q(place.territory_id, place.root_id))
+
+
 class BankAccount(BaseModel):
     """
-    Bank account shown on quotation PDFs.
-    If territory_id is NULL, it is an Organization HQ bank account.
-    If territory_id is set, it is a dealer-specific bank account.
+    A bank account printed on quotes and invoices, and paid into.
+
+    ITS TERRITORY'S ONLY (R4, the owner 2026-12-19): `territory_id` NULL is the
+    organisation's own. See `bank_accounts_at_q()`.
 
     Frontend ref: BankAccount interface — bank_name, account_no, ifsc_code.
     """
@@ -255,7 +296,7 @@ class BankAccount(BaseModel):
     is_default = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
 
-    objects = TerritoryScopedManager()
+    objects = BankAccountManager()
     all_territories = models.Manager()
 
     class Meta:
@@ -263,6 +304,22 @@ class BankAccount(BaseModel):
             models.Index(fields=["territory_id", "is_default"]),
             models.Index(fields=["territory_id", "is_active"]),
         ]
+
+    # DELETE TERRITORY takes these along (R4; `territory_records.py` finds every
+    # model with `moves_with_territory`). `to_id` None is the organisation.
+    moves_with_territory = True
+
+    @classmethod
+    def assert_may_move(cls, *, from_id, to_id) -> None:
+        """Any number of accounts may sit at one territory: nothing to refuse."""
+
+    @classmethod
+    def move_territory(cls, *, from_id, to_id) -> int:
+        """The target keeps its own default; the arriving ones stop being one."""
+        moving = cls.all_territories.filter(territory_id=from_id)
+        if cls.all_territories.filter(territory_id=to_id, is_default=True).exists():
+            moving.update(is_default=False)
+        return moving.update(territory_id=to_id)
 
     def __str__(self) -> str:
         return f"{self.bank_name} — {self.account_no}"
@@ -475,11 +532,34 @@ class ItemType(models.TextChoices):
 ITEM_UNITS = ("nos", "set", "kg", "litre", "metre", "hour", "visit", "year")
 
 
+def items_fitting_q(territory_id, root_id) -> models.Q:
+    """
+    THE ITEMS THAT FIT ONE TERRITORY (R3, the owner 2026-12-18), as a filter:
+    at the organisation (its root), the organisation's own (`territory_id`
+    NULL), shared or not; at a territory, its own and the organisation's
+    SHARED ones; nowhere (None), the shared ones only. Never another
+    territory's, above or below -- ticks do not widen items.
+    """
+    shared = models.Q(territory_id__isnull=True, shared=True)
+    if territory_id is None:
+        return shared
+    if territory_id == root_id:
+        return models.Q(territory_id__isnull=True)
+    return models.Q(territory_id=territory_id) | shared
+
+
+def item_fits(item, territory_id, root_id) -> bool:
+    """`items_fitting_q()` for one item already loaded."""
+    if item.territory_id is None:
+        return bool(item.shared) or territory_id == root_id
+    return territory_id is not None and item.territory_id == territory_id
+
+
 class ProductCatalogManager(models.Manager):
     """
-    Items' sharing default (2026-11-27), until the Sharing tab: the
-    organisation's items (territory_id NULL) for everyone, a territory's for
-    its part of the tree.
+    WHICH ITEMS THE PERSON ASKING SEES (R3, the owner 2026-12-18): the owner
+    every one; anybody else those that fit where they work
+    (`items_fitting_q()`) -- NOT the territory wall, which ticks widen.
     """
 
     def get_queryset(self):
@@ -492,9 +572,17 @@ class ProductCatalogManager(models.Manager):
                 f"{self.model.__name__} was queried with no dealership scope decided."
             )
         qs = super().get_queryset()
-        if allowed is None:
+        place = item_place.get()
+        if place is NOT_SET:
+            # Nobody said where they work: only "everything, on purpose" reads.
+            if allowed is None:
+                return qs
+            raise TerritoryScopeMissingError(
+                f"{self.model.__name__} was queried with no item place decided (item_scope)."
+            )
+        if place is None or place.sees_everything:
             return qs
-        return qs.filter(models.Q(territory_id__isnull=True) | models.Q(territory_id__in=allowed))
+        return qs.filter(items_fitting_q(place.territory_id, place.root_id))
 
 
 class ProductCatalog(BaseModel):
@@ -507,11 +595,16 @@ class ProductCatalog(BaseModel):
     each switched on or off -- at least one, a database check. Only a sellable
     item is offered on quotes. No category and no specs (`0028`).
 
-    Filed at the organisation (territory_id NULL: everyone sees it) or at a
-    territory (its part of the tree sees it).
+    Filed at the organisation (territory_id NULL) or at a territory (R3, the
+    owner 2026-12-18): a territory's item is seen and picked there only; the
+    organisation's at the organisation -- and everywhere when SHARED. See
+    `items_fitting_q()`.
     """
 
     territory_id = models.UUIDField(null=True, blank=True, db_index=True)
+    # "Shared with territories" (R3): only on the organisation's own items.
+    # Switching it off stops new picking; records already using it keep it.
+    shared = models.BooleanField(default=False)
 
     # ITEMS (the owner, 2026-11-27): this table IS the item list. Its own
     # code (optional; unique when given -- NULL when not, which MySQL lets
@@ -554,6 +647,34 @@ class ProductCatalog(BaseModel):
 
     objects = ProductCatalogManager()
     all_territories = models.Manager()
+
+    # DELETE TERRITORY takes these along (R4), as `BankAccount`.
+    moves_with_territory = True
+
+    @classmethod
+    def assert_may_move(cls, *, from_id, to_id) -> None:
+        """Item names are unique at a territory: refused, naming the item."""
+        from .exceptions import ItemNameClashAtTargetError
+
+        there = {
+            name.lower()
+            for name in cls.all_territories.filter(territory_id=to_id).values_list(
+                "name", flat=True
+            )
+        }
+        for name in cls.all_territories.filter(territory_id=from_id).values_list(
+            "name", flat=True
+        ):
+            if name.lower() in there:
+                raise ItemNameClashAtTargetError(
+                    f"The chosen territory already has an item named {name}. Rename one of "
+                    "them first, or choose another territory."
+                )
+
+    @classmethod
+    def move_territory(cls, *, from_id, to_id) -> int:
+        """They arrive unshared: the organisation shares an item on purpose."""
+        return cls.all_territories.filter(territory_id=from_id).update(territory_id=to_id)
 
     class Meta:
         indexes = [
@@ -610,11 +731,6 @@ class QuoteType(models.TextChoices):
 
     STANDARD = "STANDARD", "Standard"
     AMC = "AMC", "AMC"
-
-
-class AmcType(models.TextChoices):
-    COMPREHENSIVE = "COMPREHENSIVE", "Comprehensive"
-    NON_COMPREHENSIVE = "NON_COMPREHENSIVE", "Non-Comprehensive"
 
 
 class QuotationStatus(models.TextChoices):
@@ -725,12 +841,14 @@ class Quotation(TerritoryScopedModel, OwnedRecord):
         choices=QuoteType.choices,
         default=QuoteType.STANDARD,
     )
-    amc_type = models.CharField(
-        max_length=20,
-        choices=AmcType.choices,
-        blank=True,
-        default="",
-    )
+    # AN AMC QUOTE'S TYPE (Q123, the owner 2026-12-19): one of the
+    # organisation's own (Masters -> AMC Types; was a fixed Comprehensive /
+    # Non-Comprehensive). `amc_type` is its NAME AS THE QUOTE WAS SAVED, so
+    # renaming the type never changes a quote the customer holds. The id is a
+    # plain UUID: the types are another module's (`products.dms.amc_types`).
+    # NULL beside a name: written before, and no type has that name now.
+    amc_type = models.CharField(max_length=100, blank=True, default="")
+    amc_type_id = models.UUIDField(null=True, blank=True, db_index=True)
     service_interval = models.CharField(max_length=50, blank=True, default="")
 
     status = models.CharField(
@@ -1144,7 +1262,9 @@ class SalesOrder(TerritoryScopedModel, OwnedRecord):
     shipping_pincode = models.CharField(max_length=10, blank=True, default="")
 
     # AMC orders only.
-    amc_type = models.CharField(max_length=20, choices=AmcType.choices, blank=True, default="")
+    # The type's name as written, and which one it is -- as on `Quotation`.
+    amc_type = models.CharField(max_length=100, blank=True, default="")
+    amc_type_id = models.UUIDField(null=True, blank=True, db_index=True)
     service_interval = models.CharField(max_length=50, blank=True, default="")
     amc_start = models.DateField(null=True, blank=True)
     amc_end = models.DateField(null=True, blank=True)

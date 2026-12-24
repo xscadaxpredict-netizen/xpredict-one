@@ -24,7 +24,6 @@ import { usePageSearch } from "../../../stores/pageSearchStore";
 import { useShellContext } from "../../context";
 import { findApp } from "../../navigation";
 import type { Application } from "../api/applications";
-import { ApplicationActions } from "../components/ApplicationActions";
 import { ApplicationDetailPanel } from "../components/ApplicationDetailPanel";
 import { ListFilter } from "@xpredict/ui";
 import { useApplications } from "../hooks/useApplications";
@@ -106,9 +105,6 @@ export function ApplicationsScreen() {
                     <th scope="col">Owner</th>
                     <th scope="col" className={styles.number}>
                       Members
-                    </th>
-                    <th scope="col" className={styles.actions}>
-                      <span className={styles.visuallyHidden}>Actions</span>
                     </th>
                   </tr>
                 </thead>
@@ -210,15 +206,6 @@ function ApplicationRow({ app, href, isOpen, onOpen }: ApplicationRowProps) {
         )}
       </td>
       <td className={styles.number}>{app.members}</td>
-      {/*
-        STOPS CLICKS HERE. The ⋮ menu and the dialog it opens are portals,
-        and React still bubbles their clicks up the component tree -- so
-        without this, choosing "Assign users" or ticking a person in its
-        dialog also "clicked" the row and opened the app's panel.
-      */}
-      <td className={styles.actions} onClick={(event) => event.stopPropagation()}>
-        <ApplicationActions app={app} />
-      </td>
     </tr>
   );
 }

@@ -21,7 +21,6 @@ from __future__ import annotations
 import pytest
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
-from django.utils import timezone
 from rest_framework.test import APIClient
 
 from conftest import TEST_TENANT_ALIAS, a_dms_position
@@ -35,6 +34,7 @@ from core.organizations.models import (
     MembershipAppAccess,
     Organization,
     OrganizationStatus,
+    Territory,
 )
 from core.organizations.selectors import app_roles, invitable_roles
 from core.organizations.services import grant_app_access, sign_up
@@ -128,15 +128,18 @@ class TestDmsOwnerIsTheOwnersAlone:
             )
         assert not MembershipAppAccess.objects.filter(membership=asha).exists()
 
-    def test_assign_applications_refuses_it(self):
+    def test_placing_somebody_refuses_it(self):
+        """Apps are given by placing somebody (2026-12-22): here, at the organisation."""
         result = found()
         asha = newcomer(result)
         client = APIClient()
         client.force_authenticate(user=result.user)
+        root = Territory.objects.root_for(result.organization)
 
         response = client.post(
-            f"/api/v1/orgs/{result.organization.slug}/admin/users/{asha.id}/apps/",
+            f"/api/v1/orgs/{result.organization.slug}/admin/territories/{root.pk}/people/",
             {
+                "users": [str(asha.id)],
                 "apps": [
                     {
                         "app": "dms",
@@ -152,36 +155,29 @@ class TestDmsOwnerIsTheOwnersAlone:
         assert response.json()["code"] == "owner_role_not_given"
         assert not MembershipAppAccess.objects.filter(membership=asha).exists()
 
-    def test_assign_applications_refuses_it_for_a_pending_person_too(self):
+    def test_dms_add_user_refuses_it_for_a_pending_person_too(self):
         """An invitation's apps are written without the grant writer: the form's
         own check (`_resolve_grants`) is all that guards it until they accept."""
         result = found()
-        invitation = Invitation.objects.create(
-            organization=result.organization,
-            email="kiran@acme.test",
-            token="kiran-token",
-            expires_at=timezone.now() + timezone.timedelta(days=7),
-        )
         client = APIClient()
         client.force_authenticate(user=result.user)
 
         response = client.post(
-            f"/api/v1/orgs/{result.organization.slug}/admin/users/{invitation.id}/apps/",
+            f"/api/v1/orgs/{result.organization.slug}/dms/settings/users/",
             {
-                "apps": [
-                    {
-                        "app": "dms",
-                        "role": "dms.owner",
-                        "position": a_dms_position(result.organization),
-                    }
-                ]
+                "first_name": "Kiran",
+                "last_name": "R",
+                "email": "kiran@acme.test",
+                "role": "dms.owner",
+                "position": a_dms_position(result.organization),
             },
             format="json",
         )
 
         assert response.status_code == 409
         assert response.json()["code"] == "owner_role_not_given"
-        assert not InvitationAppGrant.objects.filter(invitation=invitation).exists()
+        assert not Invitation.objects.filter(email="kiran@acme.test").exists()
+        assert not InvitationAppGrant.objects.exists()
 
     def test_dms_admin_is_given_like_any_role(self):
         result = found()

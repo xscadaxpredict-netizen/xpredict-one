@@ -29,6 +29,7 @@ from products.dms.sales.models import (
     Quotation,
     QuoteType,
 )
+from products.dms.sales.tests.test_sales_order_flow import an_amc_type
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import NotFoundError
 
@@ -119,7 +120,9 @@ def _won_order(territory, cust, *, qty=5, quote_type=QuoteType.STANDARD):
                 }
             ],
             "selected_bank_id": None,
-            "amc_type": "COMPREHENSIVE" if quote_type == QuoteType.AMC else "",
+            "amc_type_id": (
+                an_amc_type(enq.territory_id).id if quote_type == QuoteType.AMC else None
+            ),
             "service_interval": "QUARTERLY" if quote_type == QuoteType.AMC else "",
         },
     )

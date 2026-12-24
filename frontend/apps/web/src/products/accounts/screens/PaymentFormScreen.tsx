@@ -65,7 +65,6 @@ export function PaymentFormScreen({
 
   const { data: customers = [] } = useCustomers();
   const { data: contacts = [] } = useContactPicker();
-  const { data: banks } = useBanks();
   const record = useRecordPayment();
 
   const selectedCustomer = customers.find((c) => c.id === companyId) ?? null;
@@ -83,6 +82,9 @@ export function PaymentFormScreen({
         },
     canQueryOpen,
   );
+
+  // R4: the money lands in an account of the invoice's territory.
+  const { data: banks } = useBanks(prefillInvoice?.territory_id ?? openInvoices?.[0]?.territory_id);
 
   // Pre-fill when opened from an invoice's "Record Payment" action.
   useEffect(() => {
@@ -107,9 +109,9 @@ export function PaymentFormScreen({
 
   // Default active bank account once banks load.
   useEffect(() => {
-    if (!bankAccountId && banks && banks.length > 0) {
+    if (banks && !banks.some((b) => b.id === bankAccountId)) {
       const def = banks.find((b) => b.is_default && b.is_active) ?? banks.find((b) => b.is_active);
-      if (def) setBankAccountId(def.id);
+      setBankAccountId(def?.id ?? "");
     }
   }, [banks, bankAccountId]);
 

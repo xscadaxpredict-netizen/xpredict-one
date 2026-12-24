@@ -15,7 +15,6 @@
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
 import {
-  assignApps,
   changeAppRole,
   fetchInviteLink,
   fetchUsers,
@@ -26,12 +25,10 @@ import {
   setUserStatus,
   unassignApp,
   updateUser,
-  type AppGrant,
   type NewInvitation,
   type UserDetails,
   type UserStatus,
 } from "../api/users";
-import { assignUsersToApp } from "../api/applications";
 import { applicationKeys } from "./useApplications";
 import { roleKeys } from "./useRoles";
 
@@ -128,21 +125,9 @@ export function useUpdateUser() {
   });
 }
 
-/**
- * Assign applications (C83). Besides a person, it changes who can open each
- * app, so the Applications page's counts and members reload too.
- */
-export function useAssignApps() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, variables: { userId: string; apps: AppGrant[] }) =>
-      assignApps(orgSlug, variables.userId, variables.apps),
-    invalidates: [...PEOPLE_CHANGED, applicationKeys.all()],
-  });
-}
-
 /*
  * THE APP TILE'S THREE ACTIONS (the owner, 2026-11-20). Each changes who can
- * open an app, like Assign applications, so the Applications page reloads too.
+ * open an app, so the Applications page reloads too.
  */
 const APP_CHANGED = [...PEOPLE_CHANGED, applicationKeys.all()];
 
@@ -177,28 +162,6 @@ export function useUnassignApp() {
   return useOrgMutation({
     mutationFn: (orgSlug, variables: { userId: string; app: string }) =>
       unassignApp(orgSlug, variables.userId, variables.app),
-    invalidates: APP_CHANGED,
-  });
-}
-
-/**
- * Applications -> an app -> Assign users. Here rather than in
- * `useApplications` because it changes people too, and `PEOPLE_CHANGED` lives
- * here (`useApplications` importing it back would be a cycle).
- */
-export function useAssignUsersToApp() {
-  return useOrgMutation({
-    mutationFn: (
-      orgSlug,
-      variables: { app: string; users: string[]; role: string; position?: string | null },
-    ) =>
-      assignUsersToApp(
-        orgSlug,
-        variables.app,
-        variables.users,
-        variables.role,
-        variables.position ?? null,
-      ),
     invalidates: APP_CHANGED,
   });
 }

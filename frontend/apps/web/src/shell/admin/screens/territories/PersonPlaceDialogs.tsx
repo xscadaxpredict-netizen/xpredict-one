@@ -75,8 +75,8 @@ export function RemovePersonDialog({ territory, app, person, open, onOpenChange 
             They stay in the organisation, holding no app.
           </Dialog.Description>
           <p className={confirm.alternative}>
-            To put them at another territory, remove them here, give them their apps, roles
-            and position again, then assign them there.
+            To put them at another territory, remove them here, then assign them there,
+            choosing their apps, roles and positions again.
           </p>
 
           {error && <FormBanner>{error}</FormBanner>}

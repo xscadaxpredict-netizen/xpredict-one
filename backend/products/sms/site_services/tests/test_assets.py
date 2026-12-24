@@ -22,11 +22,12 @@ from django.db import IntegrityError
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS
 from products.dms.sales import services as sales
+from products.dms.sales.exceptions import ItemNotForThisTerritoryError
 from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
 from products.sms.site_services import services
 from products.sms.site_services.exceptions import AssetSerialTakenError
 from products.sms.site_services.models import Asset, AssetStatus
-from shared.base_models import people_scope, territory_scope
+from shared.base_models import ItemPlace, item_scope, people_scope, territory_scope
 from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -50,7 +51,9 @@ def tenant():
 
 @pytest.fixture
 def world():
-    ro = ProductCatalog.all_territories.create(name="RO Plant 1000 LPH", item_type=ItemType.GOODS)
+    ro = ProductCatalog.all_territories.create(
+        shared=True, name="RO Plant 1000 LPH", item_type=ItemType.GOODS
+    )
     narang = Customer.all_territories.create(
         territory_id=HERE,
         created_by_user_id=ME,
@@ -117,6 +120,7 @@ class TestNewAsset:
 
     def test_a_service_item_is_not_a_machine(self, world):
         visit = ProductCatalog.all_territories.create(
+            shared=True,
             name="Service visit", item_type=ItemType.SERVICE, unit=""
         )
         with pytest.raises(InvalidInputError):
@@ -170,7 +174,8 @@ class TestSerialNumber:
             name="Theirs",
             serial_number="RO1K-0042",
         )
-        with territory_scope(frozenset({HERE})), people_scope(frozenset({ME})):
+        # Items: every one on purpose (R3) -- this is about serials, not items.
+        with territory_scope(frozenset({HERE})), people_scope(frozenset({ME})), item_scope(None):
             with pytest.raises(AssetSerialTakenError):
                 _asset(world, serial_number="RO1K-0042")
 
@@ -305,3 +310,24 @@ class TestContactPersonsAnAssetNames:
         _asset(world, customer_id=world["walk_in"].id)
         sales.update_customer(customer_id=world["walk_in"].id, actor_user_id=ME, contact_persons=[])
         assert not Contact.all_territories.filter(id=world["ravi"].id).exists()
+
+
+class TestTheItemFitsTheAsset:
+    """R3 (the owner, 2026-12-18): an asset is a copy of an item of its territory."""
+
+    def test_another_territorys_item_is_refused_even_for_the_owner(self, world):
+        theirs = ProductCatalog.all_territories.create(
+            territory_id=ELSEWHERE, name="Elsewhere RO", item_type=ItemType.GOODS
+        )
+        root = uuid.uuid4()
+        with item_scope(ItemPlace(root, root, sees_everything=True)):
+            with pytest.raises(ItemNotForThisTerritoryError):
+                _asset(world, item_id=theirs.id)
+
+    def test_its_own_territorys_item_is_taken(self, world):
+        ours = ProductCatalog.all_territories.create(
+            territory_id=HERE, name="Here RO", item_type=ItemType.GOODS
+        )
+        root = uuid.uuid4()
+        with item_scope(ItemPlace(root, root, sees_everything=True)):
+            assert _asset(world, item_id=ours.id).item_id == ours.id

@@ -84,11 +84,13 @@ export function DmsRoleFormScreen({ mode }: { mode: "new" | "edit" }) {
     const role = roles.data.find((r) => r.code === roleCode);
     const template = builder.data.templates.find((t) => t.code === roleCode);
     body =
-      !role || role.built_in || !template ? (
+      !role || role.built_in || !role.editable || !template ? (
         <p className={listStyles.missing}>
           {role?.built_in
             ? "Built-in roles cannot be changed."
-            : "This role does not exist, or was deleted."}
+            : role && !role.editable
+              ? "This role is not yours to change."
+              : "This role does not exist, or was deleted."}
         </p>
       ) : (
         <RoleForm

@@ -29,6 +29,7 @@ from products.sms.site_services.models import (
     WorkOrder,
     WorkOrderStatus,
 )
+from shared.base_models import ItemPlace, item_place
 
 
 class UnitPersonSerializer(serializers.Serializer):
@@ -285,6 +286,8 @@ class AmcTypeWriteSerializer(serializers.Serializer):
     description = serializers.CharField(max_length=255, required=False, allow_blank=True)
     covers_parts = serializers.BooleanField(required=False)
     is_active = serializers.BooleanField(required=False)
+    # R4: "Shared with territories", on an organisation type only.
+    shared = serializers.BooleanField(required=False)
     clauses = serializers.ListField(
         child=serializers.CharField(allow_blank=True), required=False, allow_null=True
     )
@@ -296,8 +299,8 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
     and how many plans are on it (a type in use is made inactive, not deleted).
 
     WHERE IT IS FILED (2026-12-08): `territory_id`, `territory_name` (the
-    organisation's name for the root) and `editable` -- False for a type above
-    this person's places, which they see and may not change.
+    organisation's name for the root), `shared`, and `editable` -- False for a
+    shared type from a territory, which uses it and may not change it (R4).
     """
 
     territory_name = serializers.SerializerMethodField()
@@ -305,6 +308,8 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
     clauses = serializers.SerializerMethodField()
     documents = serializers.SerializerMethodField()
     plan_count = serializers.IntegerField(read_only=True, default=0)
+    # Quotations and sales orders that name it (Q123): in use, like a plan.
+    sales_count = serializers.SerializerMethodField()
 
     class Meta:
         model = AmcPlanType
@@ -313,6 +318,7 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
             "territory_id",
             "territory_name",
             "editable",
+            "shared",
             "name",
             "description",
             "covers_parts",
@@ -320,6 +326,7 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
             "clauses",
             "documents",
             "plan_count",
+            "sales_count",
             "created_at",
             "updated_at",
         ]
@@ -328,13 +335,14 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
     def get_territory_name(self, obj: AmcPlanType) -> str:
         return territory_name(self, obj.territory_id)
 
-    def get_editable(self, obj: AmcPlanType) -> bool:
-        from shared.base_models import NOT_SET, allowed_territories
+    def get_sales_count(self, obj: AmcPlanType) -> int:
+        return sum(self.context.get("amc_type_use", {}).get(obj.id, (0, 0)))
 
-        allowed = allowed_territories.get()
-        if allowed is NOT_SET:
+    def get_editable(self, obj: AmcPlanType) -> bool:
+        place = item_place.get()
+        if not isinstance(place, ItemPlace):
             return False
-        return allowed is None or obj.territory_id in allowed
+        return place.sees_everything or obj.territory_id == place.territory_id
 
     def get_clauses(self, obj: AmcPlanType) -> list[dict]:
         return [{"id": str(c.id), "text": c.text} for c in obj.clauses.all()]

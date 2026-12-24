@@ -4,8 +4,11 @@
  * filter on the left and Add on the right, a table, a ⋮ per row.
  *
  * Was the first tab of "Load Master Data" (moved 2026-11-25, restyled the same
- * day). Owner only, like the rest of the gear; the add / edit dialog is the
- * old one, unchanged.
+ * day).
+ *
+ * EACH TERRITORY'S OWN (R4, the owner 2026-12-19): a person sees and changes
+ * the accounts of the territory they work at; the owner sees every one, so for
+ * them the list says whose each is.
  */
 
 import { useState } from "react";
@@ -22,7 +25,8 @@ import {
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import { useBanks, useDeleteBank } from "../sales/hooks/useEnquiries";
 import type { BankAccount } from "../sales/api/types";
-import { useDmsPermissions } from "../shared/hooks/useDmsPermissions";
+import { useAccess } from "../../../shell/access";
+import { useShellContext } from "../../../shell/context";
 import { BankAccountModal } from "./BankAccountModal";
 import { PlusIcon } from "../../../shared/components/icons";
 import styles from "./Masters.module.css";
@@ -32,7 +36,7 @@ type Filter = "all" | "org" | "dealer";
 const FILTERS = [
   { value: "all", label: "All accounts" },
   { value: "org", label: "Organisation" },
-  { value: "dealer", label: "Dealerships" },
+  { value: "dealer", label: "Territories" },
 ] as const;
 
 function isOrgBank(bank: BankAccount): boolean {
@@ -42,7 +46,12 @@ function isOrgBank(bank: BankAccount): boolean {
 export function BankAccountsPage() {
   const { data: banks, isPending, isError, error, refetch } = useBanks();
   const deleteBank = useDeleteBank();
-  const { canManageSettings } = useDmsPermissions();
+  const access = useAccess();
+  const canCreate = access.can("dms.bank_account.create");
+  const canUpdate = access.can("dms.bank_account.update");
+  const canDelete = access.can("dms.bank_account.delete");
+  const { membership } = useShellContext();
+  const showTerritory = membership.role === "owner";
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<Filter>("all");
   const [editing, setEditing] = useState<BankAccount | "new" | null>(null);
@@ -60,7 +69,9 @@ export function BankAccountsPage() {
       </div>
 
       <div className={listStyles.toolbar}>
-        <ListFilter id="bank-accounts-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        {showTerritory && (
+          <ListFilter id="bank-accounts-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        )}
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 account" : `${String(shown.length)} accounts`}
@@ -70,9 +81,9 @@ export function BankAccountsPage() {
         <button
           type="button"
           className={listStyles.primaryButton}
-          aria-disabled={canManageSettings ? undefined : "true"}
-          title={canManageSettings ? undefined : "You do not have permission to add bank accounts"}
-          onClick={() => canManageSettings && setEditing("new")}
+          aria-disabled={canCreate ? undefined : "true"}
+          title={canCreate ? undefined : "You do not have permission to add bank accounts"}
+          onClick={() => canCreate && setEditing("new")}
         >
           <PlusIcon />
           Add Bank Account
@@ -103,7 +114,7 @@ export function BankAccountsPage() {
                   <th scope="col">Account no.</th>
                   <th scope="col">IFSC</th>
                   <th scope="col">Branch</th>
-                  <th scope="col">Belongs to</th>
+                  {showTerritory && <th scope="col">Territory</th>}
                   <th scope="col" className={listStyles.actions}>
                     <span className={listStyles.visuallyHidden}>Actions</span>
                   </th>
@@ -121,18 +132,16 @@ export function BankAccountsPage() {
                     <td>{bank.account_no}</td>
                     <td>{bank.ifsc_code}</td>
                     <td>{bank.branch_name || <span className={listStyles.none}>—</span>}</td>
-                    <td>
-                      <Scope org={isOrgBank(bank)} />
-                    </td>
+                    {showTerritory && <td>{bank.territory_name}</td>}
                     <td className={listStyles.actions}>
                       <RowMenu
                         label={`More actions for ${bank.bank_name}`}
                         items={[
-                          { label: "Edit", disabled: !canManageSettings, onSelect: () => setEditing(bank) },
+                          { label: "Edit", disabled: !canUpdate, onSelect: () => setEditing(bank) },
                           {
                             label: "Delete",
                             danger: true,
-                            disabled: !canManageSettings,
+                            disabled: !canDelete,
                             onSelect: () => setDeleting(bank),
                           },
                         ]}
@@ -175,15 +184,6 @@ export function BankAccountsPage() {
         onCancel={() => setDeleting(null)}
       />
     </div>
-  );
-}
-
-/** "Organisation" or "Dealership": who a bank account or product belongs to. */
-export function Scope({ org }: { org: boolean }) {
-  return (
-    <span className={styles.scope} data-scope={org ? "org" : "dealer"}>
-      {org ? "Organisation" : "Dealership"}
-    </span>
   );
 }
 

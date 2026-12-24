@@ -30,7 +30,7 @@ import {
 import type { Membership } from "../../api/auth";
 import { useAccess } from "../../access";
 import { APP_CATALOG } from "../../navigation";
-import { adminRoleLabel } from "../administers";
+import { adminRoleLabel, whyNotActOn } from "../administers";
 import type { OrgUser, UserAppRole } from "../api/users";
 import {
   useInviteLink,
@@ -38,7 +38,6 @@ import {
   useSetAppStatus,
   useUnassignApp,
 } from "../hooks/useUsers";
-import { AssignAppsDialog } from "./AssignAppsDialog";
 import { ConfirmAppDialog } from "./ConfirmAppDialog";
 import { EditAppDialog } from "./EditAppDialog";
 import { describeProblem } from "./InviteLinkPanel";
@@ -289,22 +288,18 @@ function Invitation({ user }: { user: OrgUser }) {
 }
 
 /**
- * The Applications tab, Zoho's way: a "+" to give them another app, a dashed
- * rule, then a tile per app — its badge, name, their role in it, and
- * Edit | Disable | Unassign underneath.
+ * The Applications tab, Zoho's way: a tile per app — its badge, name, their
+ * role in it, and Edit | Disable | Unassign underneath.
  *
- * THE "+" ASSIGNS APPLICATIONS (C83): it opens the two-step dialog, for
- * whoever holds `admin.user.assign_app`. Not on the owner's panel -- they hold
- * every app by rule -- and not shown without the permission.
+ * NO "+" ANY MORE (the owner, 2026-12-22): apps are given by placing somebody
+ * in a territory (Territory Management -> People -> Assign users), so nobody
+ * can hold an app their territory does not run. The tab says where to go.
  *
  * EACH PRODUCT TILE'S Edit | Disable | Unassign WORK (the owner, 2026-11-20):
  * `TileActions`. The owner's tiles and the Admin panel tile keep them greyed.
  */
 function ApplicationsTab({ user }: { user: OrgUser }) {
   const name = displayName(user);
-  const access = useAccess();
-  const canAssign = user.role !== "owner" && access.can("admin.user.assign_app");
-  const [assigning, setAssigning] = useState(false);
   // A refusal from any tile's action, shown above the tiles.
   const [problem, setProblem] = useState<string | null>(null);
   const isOwner = user.role === "owner";
@@ -318,23 +313,13 @@ function ApplicationsTab({ user }: { user: OrgUser }) {
           {problem}
         </p>
       )}
+      {!isOwner && (
+        <p className={styles.note}>
+          Apps are given where somebody works: Security &amp; Controls → Territory Management → a
+          territory → People → Assign users.
+        </p>
+      )}
       <div className={styles.apps}>
-        {canAssign && (
-          <>
-            <button
-              type="button"
-              className={styles.addApp}
-              aria-label={`Assign applications to ${name}`}
-              title="Assign applications"
-              onClick={() => setAssigning(true)}
-            >
-              <PlusIcon />
-            </button>
-            <AssignAppsDialog user={user} open={assigning} onOpenChange={setAssigning} />
-          </>
-        )}
-        <span className={styles.rule} aria-hidden="true" />
-
         {empty ? (
           <p className={styles.note}>No apps yet. They cannot open anything.</p>
         ) : (
@@ -446,6 +431,11 @@ interface TileActionsProps {
  * on a disabled app, which needs no question -- a refusal from Enable shows
  * above the tiles. A pending person's apps open nothing yet, so there is
  * nothing to disable: that button stays greyed.
+ *
+ * ONLY PEOPLE UNDER YOU (the owner, 2026-12-23), as on the Admins tab: all three
+ * are greyed, with why, on your own tiles and on somebody whose Admin panel
+ * role is not below yours. To anybody under you, any role of the app may be
+ * given from here. The server refuses the same.
  */
 function TileActions({ user, grant, onProblem }: TileActionsProps) {
   const access = useAccess();
@@ -453,6 +443,7 @@ function TileActions({ user, grant, onProblem }: TileActionsProps) {
   const label = appName(grant.app);
   const isPending = user.status === "invited";
   const isDisabled = grant.status === "disabled";
+  const whyNot = whyNotActOn(user) ?? undefined;
 
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState<"disable" | "unassign" | null>(null);
@@ -460,9 +451,9 @@ function TileActions({ user, grant, onProblem }: TileActionsProps) {
   const { mutateAsync: unassign } = useUnassignApp();
 
   // The role in this app -- not `admin.user.update`, which is Edit user.
-  const canEdit = access.can("admin.user.edit_app");
-  const canToggle = access.can("admin.user.disable_app") && !isPending;
-  const canUnassign = access.can("admin.user.unassign_app");
+  const canEdit = access.can("admin.user.edit_app") && !whyNot;
+  const canToggle = access.can("admin.user.disable_app") && !isPending && !whyNot;
+  const canUnassign = access.can("admin.user.unassign_app") && !whyNot;
 
   async function run(action: () => Promise<unknown>) {
     onProblem(null);
@@ -479,13 +470,14 @@ function TileActions({ user, grant, onProblem }: TileActionsProps) {
         label="Edit"
         target={`${label} for ${name}`}
         allowed={canEdit}
+        why={whyNot}
         onPress={() => setEditing(true)}
       />
       <TileButton
         label={isDisabled ? "Enable" : "Disable"}
         target={`${label} for ${name}`}
         allowed={canToggle}
-        why={isPending ? "Not until they join" : undefined}
+        why={isPending ? "Not until they join" : whyNot}
         onPress={() =>
           isDisabled
             ? // Enabling gives back what they had: nothing to confirm.
@@ -497,6 +489,7 @@ function TileActions({ user, grant, onProblem }: TileActionsProps) {
         label="Unassign"
         target={`${label} for ${name}`}
         allowed={canUnassign}
+        why={whyNot}
         onPress={() => setConfirming("unassign")}
       />
 
@@ -562,10 +555,3 @@ function appInitials(key: string): string {
   return APP_CATALOG.find((app) => app.key === key)?.initials ?? key.slice(0, 2).toUpperCase();
 }
 
-function PlusIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-    </svg>
-  );
-}

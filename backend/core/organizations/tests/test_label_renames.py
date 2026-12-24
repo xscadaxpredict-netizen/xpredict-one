@@ -17,7 +17,11 @@ from django.db.migrations.recorder import MigrationRecorder
 from conftest import TEST_TENANT_ALIAS
 from core.organizations import tenancy
 
-pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS], transaction=True)
+# `serialized_rollback`: a transactional test empties the database after itself, and
+# without it the seeded apps and roles never come back for the tests that follow.
+pytestmark = pytest.mark.django_db(
+    databases=["default", TEST_TENANT_ALIAS], transaction=True, serialized_rollback=True
+)
 
 OLD, NEW = "zzoldapp", "zznewapp"
 

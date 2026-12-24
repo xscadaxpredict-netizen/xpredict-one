@@ -12,6 +12,11 @@ from __future__ import annotations
 
 from django.urls import include, path
 
+from core.organizations.api.geography_views import (
+    LocationDetailView,
+    LocationsView,
+    LocationTerritoriesView,
+)
 from core.organizations.api.position_views import (
     PositionDetailView,
     PositionPeopleView,
@@ -38,12 +43,12 @@ from core.organizations.api.views import (
     InviteLinkView,
     OrganizationProfileView,
     PanelRoleDetailView,
+    PanelRoleMoveView,
     PanelRolesView,
     ProvisioningView,
     ResendInvitationView,
     RoleBuilderView,
     UserAppStatusView,
-    UserAppsView,
     UserAppView,
     UserDetailView,
     UserStatusView,
@@ -90,6 +95,12 @@ urlpatterns = [
         PanelRoleDetailView.as_view(),
         name="panel-role-detail",
     ),
+    # Move up / Move down in the order (2026-12-23).
+    path(
+        "admin/panel-roles/<str:role_code>/move/",
+        PanelRoleMoveView.as_view(),
+        name="panel-role-move",
+    ),
     # New Role's grid: the section tree and the roles to copy from (C72 piece 5).
     path("admin/role-builder/", RoleBuilderView.as_view(), name="role-builder"),
     # The Admins tab (C78), on its own permission (C79).
@@ -107,9 +118,8 @@ urlpatterns = [
         ResendInvitationView.as_view(),
         name="user-resend-invitation",
     ),
-    # Assign applications (C83). BEFORE the <str:action> route, for the reason
-    # above: "apps" would otherwise reach the status view as a status.
-    path("admin/users/<str:user_id>/apps/", UserAppsView.as_view(), name="user-apps"),
+    # Assign applications (C83) is GONE (the owner, 2026-12-22): apps are
+    # given by placing somebody in a territory. `apps/` alone matches nothing.
     # "Can see records of" (T4), before the generic `<app>/<action>/`.
     path(
         "admin/users/<str:user_id>/apps/<str:app>/can-see/",
@@ -197,6 +207,15 @@ urlpatterns = [
     ),
     # Security & Controls -> Position (the owner, 2026-12-17; moved from DMS
     # settings): the organisation's one position chart.
+    # Security & Controls -> Geography (the owner, 2026-12-22): the organisation's
+    # map, to which every territory is assigned.
+    path("admin/geography/", LocationsView.as_view(), name="locations"),
+    path("admin/geography/<str:location_id>/", LocationDetailView.as_view(), name="location"),
+    path(
+        "admin/geography/<str:location_id>/territories/",
+        LocationTerritoriesView.as_view(),
+        name="location-territories",
+    ),
     path("admin/positions/", PositionsView.as_view(), name="positions"),
     path("admin/positions/<str:position_id>/", PositionDetailView.as_view(), name="position"),
     path(

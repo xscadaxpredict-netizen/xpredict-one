@@ -6,6 +6,7 @@
 
 import type {
   BankAccount,
+  NewBankAccount,
   Customer,
   Enquiry,
   NewEnquiry,
@@ -190,7 +191,7 @@ export async function updateEnquiry(
   });
 }
 
-/** Item presets and your company's details for a form: Accounts' own inside Accounts (2026-12-17). */
+/** Item presets, AMC types and your company's details for a form: Accounts' own inside Accounts (2026-12-17). */
 const formHelpersBase = (orgSlug: string) =>
   isAccountsRoute() ? `/api/v1/orgs/${orgSlug}/accounts` : `/api/v1/orgs/${orgSlug}/dms/sales`;
 
@@ -205,16 +206,43 @@ const customersBase = (orgSlug: string) => {
 const banksBase = (orgSlug: string) =>
   isAccountsRoute() ? `/api/v1/orgs/${orgSlug}/accounts/banks` : `/api/v1/orgs/${orgSlug}/dms/sales/banks`;
 
+/** What a form asks when its record's territory decides the list (R3, R4). */
+const atTerritory = (territory?: string | null) =>
+  territory ? `?territory=${encodeURIComponent(territory)}` : "";
+
+/**
+ * Bank accounts. `territory` (R4): that of the record being written -- only its
+ * own accounts; left out, every account the person may see.
+ */
 export async function fetchBanks(
   orgSlug: string,
+  territory?: string | null,
 ): Promise<BankAccount[]> {
-  return request<BankAccount[]>(`${banksBase(orgSlug)}/`);
+  return request<BankAccount[]>(`${banksBase(orgSlug)}/${atTerritory(territory)}`);
 }
 
+/**
+ * The AMC types an AMC quote or sales order filed at `territory` may name: its
+ * own active ones and the organisation's shared ones (2026-12-19).
+ */
+export async function fetchAmcTypesAt(
+  orgSlug: string,
+  territory: string,
+): Promise<{ id: string; name: string }[]> {
+  return request<{ id: string; name: string }[]>(
+    `${formHelpersBase(orgSlug)}/amc-types/${atTerritory(territory)}`,
+  );
+}
+
+/**
+ * The item picker. `territory` (R3): the territory of the record being edited --
+ * only the items that fit it; left out, every item the person may see.
+ */
 export async function fetchProductPresets(
   orgSlug: string,
+  territory?: string | null,
 ): Promise<ProductPreset[]> {
-  return request<ProductPreset[]>(`${formHelpersBase(orgSlug)}/products/`);
+  return request<ProductPreset[]>(`${formHelpersBase(orgSlug)}/products/${atTerritory(territory)}`);
 }
 
 
@@ -222,7 +250,7 @@ export async function fetchProductPresets(
 
 export async function createBank(
   orgSlug: string,
-  body: Partial<BankAccount>,
+  body: NewBankAccount,
 ): Promise<BankAccount> {
   return request<BankAccount>(`${banksBase(orgSlug)}/`, {
     method: "POST",

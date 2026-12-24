@@ -27,7 +27,7 @@ from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, a_customer
+from conftest import TEST_TENANT_ALIAS, a_customer, kind_under
 from core.accounts.models import User
 from core.api import home_for
 from core.billing.models import AppSubscription, SubscriptionStatus
@@ -99,15 +99,21 @@ def root(result):
     return Territory.objects.root_for(result.organization)
 
 
-def box(result, name, parent=None, kind=TerritoryKind.REGION, apps=()):
-    return add_territory(
+def box(result, name, parent=None, kind=None, apps=()):
+    kind = kind or kind_under(parent)
+    territory = add_territory(
         organization=result.organization,
         kind=kind,
         name=name,
         parent_id=parent.pk if parent else None,
         gstin="27AAPFU0939F1ZV" if kind == TerritoryKind.DEALER else "",
-        apps=list(apps),
     )
+    # Its apps after it is made: a new territory has no location until it is
+    # assigned one (2026-12-22) -- the conftest hook does that here.
+    for app in apps:
+        if not TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
+            switch_on_app(territory=territory, app=app)
+    return territory
 
 
 def runs(territory) -> set[str]:
@@ -156,19 +162,19 @@ class TestWhatRunsWhere:
     def test_a_new_territory_may_start_with_its_parent_s_apps(self):
         result = found()
         north = box(result, "North", apps=["dms"])
-        delhi = box(result, "Delhi Motors", north, TerritoryKind.DEALER, apps=["dms"])
+        delhi = box(result, "Delhi Motors", north, apps=["dms"])
         assert runs(north) == {"dms"}
         assert runs(delhi) == {"dms"}
 
-    def test_a_new_territory_may_not_start_with_an_app_its_parent_lacks(self):
+    def test_a_territory_may_not_run_an_app_its_parent_lacks(self):
         result = found()
         north = box(result, "North", apps=["dms"])
 
         with pytest.raises(AppNotRunByParentError) as refused:
-            box(result, "Delhi Motors", north, TerritoryKind.DEALER, apps=["dms", "crm"])
+            box(result, "Delhi Motors", north, apps=["dms", "crm"])
 
         assert "North" in refused.value.message
-        assert not Territory.objects.filter(name="Delhi Motors").exists()
+        assert "crm" not in runs(Territory.objects.get(name="Delhi Motors"))
 
     def test_nor_an_app_the_organisation_does_not_subscribe_to(self):
         result = found()
@@ -181,7 +187,7 @@ class TestSwitchOn:
     def test_nothing_passes_down_by_itself(self):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", north, TerritoryKind.DEALER)
+        delhi = box(result, "Delhi Motors", north)
 
         switch_on_app(territory=north, app="crm")
 
@@ -191,7 +197,7 @@ class TestSwitchOn:
     def test_only_an_app_its_parent_runs(self):
         result = found()
         north = box(result, "North", apps=["dms"])
-        delhi = box(result, "Delhi Motors", north, TerritoryKind.DEALER)
+        delhi = box(result, "Delhi Motors", north)
 
         with pytest.raises(AppNotRunByParentError):
             switch_on_app(territory=delhi, app="crm")
@@ -232,7 +238,7 @@ class TestSwitchOff:
     def test_refused_while_a_territory_below_runs_it_naming_it(self):
         result = found()
         north = box(result, "North", apps=["dms"])
-        box(result, "Delhi Motors", north, TerritoryKind.DEALER, apps=["dms"])
+        box(result, "Delhi Motors", north, apps=["dms"])
 
         with pytest.raises(AppRunsBelowError) as refused:
             switch_off_app(territory=north, app="dms")
@@ -286,7 +292,7 @@ class TestMoving:
         result = found()
         north = box(result, "North", apps=["dms", "crm"])
         south = box(result, "South", apps=["dms"])
-        delhi = box(result, "Delhi Motors", north, TerritoryKind.DEALER, apps=["crm"])
+        delhi = box(result, "Delhi Motors", north, apps=["crm"])
 
         with pytest.raises(MoveLosesAppError) as refused:
             edit_territory(territory=delhi, parent_id=south.pk)
@@ -299,7 +305,7 @@ class TestMoving:
         result = found()
         north = box(result, "North", apps=["dms"])
         south = box(result, "South", apps=["dms"])
-        delhi = box(result, "Delhi Motors", north, TerritoryKind.DEALER, apps=["dms"])
+        delhi = box(result, "Delhi Motors", north, apps=["dms"])
 
         edit_territory(territory=delhi, parent_id=south.pk)
 
@@ -309,7 +315,8 @@ class TestMoving:
     def test_under_the_organisation_any_subscribed_app_is_fine(self):
         result = found()
         north = box(result, "North", apps=["crm"])
-        delhi = box(result, "Delhi Motors", north, TerritoryKind.DEALER, apps=["crm"])
+        # A warehouse: it may sit under a dealer and under the organisation.
+        delhi = box(result, "Delhi Motors", north, kind=TerritoryKind.WAREHOUSE, apps=["crm"])
 
         edit_territory(territory=delhi, parent_id=None)
 
@@ -352,10 +359,10 @@ class TestUnsubscribing:
 
 class TestFiledOnlyWhereTheAppRuns:
     def test_a_requested_territory_that_does_not_run_the_app_is_ignored(self):
-        """`X-Unit-Id` naming a region below one's place that does not run DMS."""
+        """`X-Unit-Id` naming a branch below one's place that does not run DMS."""
         result = found()
         north = box(result, "North", apps=["dms"])
-        quiet = box(result, "Quiet Region", north)
+        quiet = box(result, "Quiet Branch", north, kind=TerritoryKind.BRANCH)
         person = member(result, email="a@acme.test", places=[north])
 
         home = home_for(
@@ -374,7 +381,7 @@ class TestTheSeed:
         """`organizations/0035`: every territory was DMS's, so DMS runs at each."""
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", north, TerritoryKind.DEALER)
+        delhi = box(result, "Delhi Motors", north)
         TerritoryApp.objects.all().delete()
 
         SEED.switch_on_dms_everywhere(django_apps, None)
@@ -453,18 +460,27 @@ class TestTheEndpoints:
         assert response.status_code == 403
         assert runs(north) == set()
 
-    def test_new_territory_takes_its_apps(self, client):
+    def test_new_territory_takes_no_apps_until_it_has_a_location(self, client):
         result = found()
         client.force_authenticate(user=result.user)
 
         response = client.post(
             f"/api/v1/orgs/{result.organization.slug}/admin/territories/",
-            {"kind": "region", "name": "North", "code": "NTH", "parent_id": None, "apps": ["dms"]},
+            {
+                "kind": "warehouse",
+                "name": "North",
+                "code": "NTH",
+                "parent_id": None,
+                "apps": ["dms"],
+            },
             format="json",
         )
 
-        assert response.status_code == 201, response.content
-        assert [a["code"] for a in response.json()["apps"]] == ["dms"]
+        # Since the geography tree (2026-12-22): a new territory has no location,
+        # so it starts running nothing -- located first, then switched on.
+        assert response.status_code == 409
+        assert response.json()["code"] == "territory_has_no_location"
+        assert not Territory.objects.filter(name="North").exists()
 
     def test_another_organisation_s_territory_is_not_found(self, client):
         ours = found()

@@ -15,7 +15,7 @@ import type * as rolesApi from "../admin/api/roles";
 import { createPanelRole, fetchPanelRoles, fetchRoleBuilder } from "../admin/api/roles";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { ADMIN_PANEL_TREE, appAccess, me, membership } from "./factories";
+import { ADMIN_PANEL_TREE, ROLE_ORDER, appAccess, me, membership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -112,6 +112,7 @@ const ROLE_ROWS: rolesApi.PanelRole[] = [
     built_in: true,
     users: 1,
     modified_by: null,
+    ...ROLE_ORDER,
     grantable: false,
     organisation_only: false,
   },
@@ -131,6 +132,7 @@ beforeEach(() => {
     built_in: false,
     users: 0,
     modified_by: "Anita Fernandes",
+    ...ROLE_ORDER,
     grantable: true,
     organisation_only: false,
   });

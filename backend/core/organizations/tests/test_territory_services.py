@@ -1,6 +1,6 @@
 """
 Arranging the territory tree (C72 piece 1): the placement rule, the services
-that create, rename and move territories, and the guards that stop a region
+that create, rename and move territories, and the guards that stop a warehouse
 being mistaken for a dealership before C72 piece 2 can place people at one.
 
 THE TENANCY TEST TO READ FIRST is `test_a_parent_in_another_organization_is_a_404`.
@@ -38,7 +38,7 @@ from core.organizations.services import (
     update_territory,
 )
 from core.permissions.models import AppCode
-from shared.exceptions import NotFoundError
+from shared.exceptions import InvalidInputError, NotFoundError
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
 
@@ -51,19 +51,19 @@ class DealershipRecord:
 
     home_kinds = (
         TerritoryKind.ORGANISATION,
-        TerritoryKind.REGION,
         TerritoryKind.DEALER,
         TerritoryKind.BRANCH,
     )
     home_follows = None
 
-ORG, REGION, DEALER, BRANCH, WAREHOUSE = (
+ORG, DEALER, BRANCH, WAREHOUSE = (
     TerritoryKind.ORGANISATION,
-    TerritoryKind.REGION,
     TerritoryKind.DEALER,
     TerritoryKind.BRANCH,
     TerritoryKind.WAREHOUSE,
 )
+# No kind any more (the owner, 2026-12-22: the map is the geography tree's).
+REGION = "region"
 
 
 def found(name="Apex Motors", email="owner@apex.test", code="CODE-APEX"):
@@ -81,18 +81,17 @@ def fresh(territory: Territory) -> Territory:
 
 
 class TestThePlacementRule:
-    """C72's version-1 tree, as a table. ORG is "directly under the organisation"."""
+    """
+    C72's tree, as a table. ORG is "directly under the organisation". No
+    region since 2026-12-22; every other rule as it was.
+    """
 
     @pytest.mark.parametrize(
         ("kind", "parent_kind"),
         [
-            (REGION, ORG),
-            (REGION, REGION),
             (DEALER, ORG),
-            (DEALER, REGION),
             (BRANCH, DEALER),
             (WAREHOUSE, ORG),
-            (WAREHOUSE, REGION),
             (WAREHOUSE, DEALER),
             (WAREHOUSE, BRANCH),
         ],
@@ -103,27 +102,36 @@ class TestThePlacementRule:
     @pytest.mark.parametrize(
         ("kind", "parent_kind"),
         [
-            (REGION, DEALER),
-            (REGION, BRANCH),
-            (REGION, WAREHOUSE),
             (DEALER, DEALER),  # no sub-dealers until Q57 says so
             (DEALER, BRANCH),
             (DEALER, WAREHOUSE),
             (BRANCH, ORG),
-            (BRANCH, REGION),
             (BRANCH, BRANCH),
             (BRANCH, WAREHOUSE),
             (WAREHOUSE, WAREHOUSE),
             # Nothing is ever placed AS an organisation: there is one, and
             # sign-up made it.
             (ORG, ORG),
-            (ORG, REGION),
             (ORG, DEALER),
         ],
     )
     def test_refused(self, kind, parent_kind):
         with pytest.raises(TerritoryPlacementError):
             assert_placement_allowed(kind, Territory(kind=parent_kind))
+
+    @pytest.mark.parametrize("parent_kind", [ORG, DEALER, BRANCH])
+    def test_a_region_is_no_kind_at_all(self, parent_kind):
+        """Bad input (422), not a placement (409) -- and never a KeyError."""
+        with pytest.raises(InvalidInputError):
+            assert_placement_allowed(REGION, Territory(kind=parent_kind))
+
+    def test_new_territory_refuses_a_region_and_saves_nothing(self):
+        org = found().organization
+
+        with pytest.raises(InvalidInputError):
+            add_territory(organization=org, kind=REGION, name="North")
+
+        assert not Territory.objects.filter(name="North").exists()
 
 
 class TestTheRoot:
@@ -137,7 +145,7 @@ class TestTheRoot:
     def test_the_root_cannot_be_moved(self):
         result = found()
         root = Territory.objects.root_for(result.organization)
-        north = add_territory(organization=result.organization, kind=REGION, name="North")
+        north = add_dealer(organization=result.organization, name="North")
 
         with pytest.raises(TerritoryIsTheOrganisationError):
             move_territory(territory=root, parent_id=north.pk)
@@ -154,24 +162,26 @@ class TestTheRoot:
     def test_no_parent_means_directly_under_the_organisation(self):
         org = found().organization
 
-        north = add_territory(organization=org, kind=REGION, name="North")
+        north = add_territory(organization=org, kind=WAREHOUSE, name="North")
 
         assert fresh(north).depth == 2
         assert fresh(north).path.startswith(Territory.objects.root_for(org).path)
 
 
 class TestCreating:
-    def test_a_region_a_dealer_in_it_and_a_branch_in_that(self):
+    def test_a_dealer_a_branch_in_it_and_a_warehouse_in_that(self):
         org = found().organization
 
-        north = add_territory(organization=org, kind=REGION, name="North")
-        delhi = add_dealer(organization=org, name="Delhi Motors", parent_id=north.pk)
+        delhi = add_dealer(organization=org, name="Delhi Motors")
         branch = add_territory(
             organization=org, kind=BRANCH, name="Karol Bagh", parent_id=delhi.pk
         )
+        store = add_territory(
+            organization=org, kind=WAREHOUSE, name="Karol Bagh Store", parent_id=branch.pk
+        )
 
-        assert fresh(delhi).path.startswith(fresh(north).path)
-        assert fresh(branch).depth == 4
+        assert fresh(branch).path.startswith(fresh(delhi).path)
+        assert fresh(store).depth == 4
         assert Territory.objects.find_problems() == ([], [], [], [], [])
 
     def test_a_branch_directly_under_the_organisation_is_refused(self):
@@ -192,26 +202,26 @@ class TestCreating:
     def test_a_parent_in_another_organization_is_a_404(self):
         apex = found().organization
         bharat = found("Bharat Auto", "owner@bharat.test", "CODE-BHARAT").organization
-        theirs = add_territory(organization=bharat, kind=REGION, name="West")
+        theirs = add_dealer(organization=bharat, name="West")
 
         with pytest.raises(NotFoundError):
-            add_dealer(organization=apex, name="Pune Wheels", parent_id=theirs.pk)
+            add_territory(organization=apex, kind=BRANCH, name="Pune Wheels", parent_id=theirs.pk)
 
         assert not Territory.objects.filter(name="Pune Wheels").exists()
 
     def test_one_name_per_organization_across_every_kind(self):
-        """A region and a dealership both called "Chennai" read identically in every picker."""
+        """A warehouse and a dealership both called "Chennai" read identically in every picker."""
         org = found().organization
         add_dealer(organization=org, name="Chennai")
 
         with pytest.raises(TerritoryNameTakenError):
-            add_territory(organization=org, kind=REGION, name="Chennai")
+            add_territory(organization=org, kind=WAREHOUSE, name="Chennai")
 
 
 class TestRenamingAndMoving:
     def test_rename(self):
         org = found().organization
-        north = add_territory(organization=org, kind=REGION, name="North")
+        north = add_territory(organization=org, kind=WAREHOUSE, name="North")
 
         update_territory(territory=north, name="North India")
 
@@ -220,50 +230,52 @@ class TestRenamingAndMoving:
     def test_rename_cannot_take_another_territorys_name(self):
         org = found().organization
         add_dealer(organization=org, name="Delhi Motors")
-        north = add_territory(organization=org, kind=REGION, name="North")
+        north = add_territory(organization=org, kind=WAREHOUSE, name="North")
 
         with pytest.raises(TerritoryNameTakenError):
             update_territory(territory=north, name="Delhi Motors")
 
-    def test_an_existing_dealership_moves_into_a_new_region_with_its_branches(self):
-        """
-        The first thing every organisation will do: every dealership sits
-        directly under the organisation (`0014`), and regions are drawn around
-        them afterwards.
-        """
+    def test_a_warehouse_moves_into_a_dealer(self):
         org = found().organization
         delhi = add_dealer(organization=org, name="Delhi Motors")
-        add_territory(organization=org, kind=BRANCH, name="Karol Bagh", parent_id=delhi.pk)
-        north = add_territory(organization=org, kind=REGION, name="North")
+        store = add_territory(organization=org, kind=WAREHOUSE, name="Central Store")
 
-        moved = move_territory(territory=fresh(delhi), parent_id=north.pk)
+        moved = move_territory(territory=fresh(store), parent_id=delhi.pk)
 
-        assert moved.pk == delhi.pk  # the id every membership and record points at
+        assert moved.pk == store.pk  # the id every membership and record points at
         assert moved.depth == 3
-        assert Territory.objects.get(name="Karol Bagh").path.startswith(fresh(north).path)
+        assert moved.path.startswith(fresh(delhi).path)
         assert Territory.objects.find_problems() == ([], [], [], [], [])
 
     def test_and_back_out_to_directly_under_the_organisation(self):
         org = found().organization
-        north = add_territory(organization=org, kind=REGION, name="North")
-        delhi = add_dealer(organization=org, name="Delhi Motors", parent_id=north.pk)
+        delhi = add_dealer(organization=org, name="Delhi Motors")
+        store = add_territory(
+            organization=org, kind=WAREHOUSE, name="Central Store", parent_id=delhi.pk
+        )
 
-        moved = move_territory(territory=fresh(delhi), parent_id=None)
+        moved = move_territory(territory=fresh(store), parent_id=None)
 
         assert moved.depth == 2
         assert moved.path.startswith(Territory.objects.root_for(org).path)
-        assert fresh(north).numchild == 0
+        assert fresh(delhi).numchild == 0
         assert Territory.objects.find_problems() == ([], [], [], [], [])
 
     def test_a_territory_cannot_move_inside_itself(self):
+        """
+        Without regions no kind may sit under its own kind, so the placement
+        rule refuses this first; `TerritoryMoveIntoItselfError` stays behind it
+        for the day kinds nest again (sub-dealers, Q57).
+        """
         org = found().organization
-        north = add_territory(organization=org, kind=REGION, name="North")
-        punjab = add_territory(organization=org, kind=REGION, name="Punjab", parent_id=north.pk)
+        north = add_dealer(organization=org, name="North")
+        punjab = add_territory(organization=org, kind=BRANCH, name="Punjab", parent_id=north.pk)
 
-        with pytest.raises(TerritoryMoveIntoItselfError):
+        with pytest.raises((TerritoryPlacementError, TerritoryMoveIntoItselfError)):
             move_territory(territory=fresh(north), parent_id=punjab.pk)
-        with pytest.raises(TerritoryMoveIntoItselfError):
+        with pytest.raises((TerritoryPlacementError, TerritoryMoveIntoItselfError)):
             move_territory(territory=fresh(north), parent_id=north.pk)
+        assert fresh(north).depth == 2
 
     def test_a_move_must_still_obey_the_placement_rule(self):
         org = found().organization
@@ -276,32 +288,32 @@ class TestRenamingAndMoving:
     def test_a_move_into_another_organizations_tree_is_a_404(self):
         apex = found().organization
         bharat = found("Bharat Auto", "owner@bharat.test", "CODE-BHARAT").organization
-        delhi = add_dealer(organization=apex, name="Delhi Motors")
-        theirs = add_territory(organization=bharat, kind=REGION, name="West")
+        store = add_territory(organization=apex, kind=WAREHOUSE, name="Central Store")
+        theirs = add_dealer(organization=bharat, name="West")
 
         with pytest.raises(NotFoundError):
-            move_territory(territory=fresh(delhi), parent_id=theirs.pk)
+            move_territory(territory=fresh(store), parent_id=theirs.pk)
 
-        assert fresh(delhi).depth == 2
+        assert fresh(store).depth == 2
 
 
-class TestARegionIsNeverTakenForADealership:
+class TestAnotherKindIsNeverTakenForADealership:
     """
-    Until C72 piece 2 a person is placed at a dealership or at nothing, and
-    everything that says "dealership" means kind = dealer. Each of these was a
-    plain `filter(organization=...)` before regions existed.
+    Everything that says "dealership" means kind = dealer. Each of these was a
+    plain `filter(organization=...)` once; regions were the case that showed
+    it, and warehouses show it now.
     """
 
-    def test_the_launcher_counts_dealerships_not_regions(self):
+    def test_the_launcher_counts_dealerships_not_warehouses(self):
         result = found()
-        north = add_territory(organization=result.organization, kind=REGION, name="North")
-        add_dealer(organization=result.organization, name="Delhi Motors", parent_id=north.pk)
+        add_territory(organization=result.organization, kind=WAREHOUSE, name="North Store")
+        add_dealer(organization=result.organization, name="Delhi Motors")
 
         assert _summary(AppCode.DMS, result.membership) == "1 dealership"
 
-    def test_a_person_cannot_be_placed_at_a_region(self):
+    def test_a_person_cannot_be_placed_at_a_warehouse(self):
         result = found()
-        north = add_territory(organization=result.organization, kind=REGION, name="North")
+        north = add_territory(organization=result.organization, kind=WAREHOUSE, name="North")
 
         invitation = invite_person(
             actor=result.membership,
@@ -325,23 +337,16 @@ class TestARegionIsNeverTakenForADealership:
                 apps=[{"app": "dms", "role": "dms.manager"}],
             )
 
-    def test_a_dms_request_may_file_at_a_region_or_the_root_but_never_a_warehouse(self):
+    def test_a_dms_request_may_file_at_a_dealer_or_the_root_but_never_a_warehouse(self):
         """
-        CHANGED IN C72 PIECE 3 STEP 2 (the owner, 2026-11-13). This test used
-        to pin "a region is never a record's home". A region is now the
-        "regional pool" -- an enquiry no dealership has been chosen for yet,
-        seen at the region and above -- and the root the "head-office pool",
-        so `X-Unit-Id` naming either is honoured. A warehouse is still never a
-        DMS record's home (it is for stock): the header is ignored and the
-        request falls back as if it named nothing -- to the owner's own place,
-        the root (the head office), since the merge of `main` (2026-11-23); it
-        used to be the first dealership.
+        The root is the "head-office pool", so `X-Unit-Id` naming it or a
+        dealer is honoured (the regional pool went with regions, 2026-12-22).
+        A warehouse is never a DMS record's home (it is for stock): the header
+        is ignored and the request falls back as if it named nothing -- to the
+        owner's own place, the root (the head office).
         """
         result = found()
-        north = add_territory(organization=result.organization, kind=REGION, name="North")
-        delhi = add_dealer(
-            organization=result.organization, name="Delhi Motors", parent_id=north.pk
-        )
+        north = add_dealer(organization=result.organization, name="North Motors")
         store = add_territory(
             organization=result.organization, kind=WAREHOUSE, name="Store", parent_id=north.pk
         )
@@ -359,4 +364,3 @@ class TestARegionIsNeverTakenForADealership:
         assert filed_at(north) == north.pk
         assert filed_at(root) == root.pk
         assert filed_at(store) == root.pk
-        assert delhi  # still there: never chosen by default any more

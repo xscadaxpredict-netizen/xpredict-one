@@ -30,7 +30,7 @@ from __future__ import annotations
 import pytest
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, an_app, joined, kind_under
 from core.accounts.models import User
 from core.billing.models import AppSubscription
 from core.organizations.exceptions import (
@@ -44,6 +44,7 @@ from core.organizations.models import (
     Membership,
     MembershipAppViewTerritory,
     Territory,
+    TerritoryApp,
     TerritoryKind,
 )
 from core.organizations.selectors import administers_within
@@ -82,15 +83,21 @@ TERRITORY_ADMIN = [
 ]
 
 
-def box(org, name, parent=None, kind=TerritoryKind.REGION, apps=("dms",)):
-    return add_territory(
+def box(org, name, parent=None, kind=None, apps=("dms",)):
+    kind = kind or kind_under(parent)
+    territory = add_territory(
         organization=org,
         kind=kind,
         name=name,
         parent_id=parent.pk if parent else None,
         gstin=GSTIN if kind == TerritoryKind.DEALER else "",
-        apps=list(apps),
     )
+    # Its apps after it is made: a new territory has no location until it is
+    # assigned one (2026-12-22) -- the conftest hook does that here.
+    for app in apps:
+        if not TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
+            switch_on_app(territory=territory, app=app)
+    return territory
 
 
 def at(org, email, place):
@@ -123,8 +130,8 @@ class Acme:
         self.root = Territory.objects.root_for(self.org)
         self.north = box(self.org, "North")
         self.south = box(self.org, "South", apps=("dms", "admin"))
-        self.dealer1 = box(self.org, "Dealer-01", self.south, TerritoryKind.DEALER)
-        self.dealer2 = box(self.org, "Dealer-02", self.south, TerritoryKind.DEALER)
+        self.dealer1 = box(self.org, "Dealer-01", self.south)
+        self.dealer2 = box(self.org, "Dealer-02", self.south)
         self.role = create_admin_role(
             actor=self.owner,
             organization=self.org,
@@ -280,11 +287,34 @@ class TestReach:
         assert [row["email"] for row in rows] == ["ravi@acme.test"]
 
 
+def a_lower_role(acme):
+    """Below the Territory admin role: a new role starts last (2026-12-23)."""
+    return create_admin_role(
+        actor=acme.owner,
+        organization=acme.org,
+        name="People viewer",
+        description="",
+        permissions=["admin.user.view"],
+    )
+
+
 class TestPeers:
-    def test_he_may_make_somebody_at_his_territory_an_admin(self, acme):
+    def test_never_his_own_role(self, acme):
+        """Only roles below his own (the owner, 2026-12-23)."""
         response = acme.client_for(acme.ravi).post(
             acme.url("admins/"),
             {"users": [str(acme.meena.pk)], "role": acme.role.code},
+            format="json",
+        )
+
+        assert response.status_code == 403
+        assert response.json()["code"] == "role_not_below_yours"
+
+    def test_he_may_make_somebody_at_his_territory_a_lower_admin(self, acme):
+        role = a_lower_role(acme)
+        response = acme.client_for(acme.ravi).post(
+            acme.url("admins/"),
+            {"users": [str(acme.meena.pk)], "role": role.code},
             format="json",
         )
 
@@ -306,7 +336,7 @@ class TestPeers:
 
     def test_an_admin_below_him_is_his_to_change(self, acme):
         switch_on_app(territory=acme.dealer1, app=AppCode.ADMIN)
-        acme.make_admin(acme.kumar)
+        acme.make_admin(acme.kumar, a_lower_role(acme))
 
         unassign_admin_role(
             actor=acme.fresh(acme.ravi), organization=acme.org, person_id=acme.kumar.pk
@@ -343,7 +373,7 @@ class TestTerritoryManagement:
         response = acme.client_for(acme.ravi).post(
             acme.url("territories/"),
             {
-                "kind": "branch",
+                "kind": "warehouse",
                 "name": "Adyar",
                 "code": "ADY",
                 "parent_id": str(acme.dealer1.pk),
@@ -450,4 +480,66 @@ class TestTheScreensAreTold:
             "admin.position.create",
             "admin.position.update",
             "admin.position.delete",
+            # The geography tree (`permissions/0052`, 2026-12-22).
+            "admin.geography.view",
+            "admin.geography.create",
+            "admin.geography.update",
+            "admin.geography.delete",
+            "admin.geography.assign_territories",
         }
+
+
+class TestPlacingPeople:
+    """
+    Assign users gives apps (the owner, 2026-12-22): a territory admin who may
+    place people and give apps does both only inside his reach (TB1).
+    """
+
+    @pytest.fixture
+    def lata(self, acme):
+        role = create_admin_role(
+            actor=acme.owner,
+            organization=acme.org,
+            name="Territory placer",
+            description="",
+            permissions=[*TERRITORY_ADMIN, "admin.user.assign_app"],
+        )
+        lata = at(acme.org, "lata@acme.test", acme.south)
+        acme.make_admin(lata, role)
+        set_can_see(
+            actor=acme.owner,
+            organization=acme.org,
+            person_id=lata.pk,
+            app=AppCode.ADMIN,
+            territory_ids=[acme.dealer1.pk],
+        )
+        return lata
+
+    def _place(self, acme, actor, people):
+        return acme.client_for(actor).post(
+            acme.url(f"territories/{acme.dealer1.pk}/people/"),
+            {"users": [str(p.pk) for p in people], "apps": [an_app(acme.org)]},
+            format="json",
+        )
+
+    def test_candidates_are_his_reach(self, acme, lata):
+        newcomer = joined(acme.org, "new@acme.test")
+
+        rows = (
+            acme.client_for(lata)
+            .get(acme.url(f"territories/{acme.dealer1.pk}/people/candidates/"))
+            .json()
+        )
+
+        emails = {row["email"] for row in rows}
+        assert "meena@acme.test" in emails
+        # Outside his reach: Dealer-02, North, and somebody seated nowhere.
+        assert not emails & {"suresh@acme.test", "arjun@acme.test", newcomer.user.email}
+
+    def test_somebody_outside_his_reach_does_not_exist_for_him(self, acme, lata):
+        newcomer = joined(acme.org, "new@acme.test")
+
+        outside = self._place(acme, lata, [newcomer])
+
+        assert outside.status_code == 404
+        assert not newcomer.grants.exists()

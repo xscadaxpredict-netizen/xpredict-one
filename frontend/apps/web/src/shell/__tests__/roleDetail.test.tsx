@@ -20,11 +20,12 @@ import {
   deletePanelRole,
   fetchPanelRoles,
   fetchRoleBuilder,
+  movePanelRole,
   updatePanelRole,
 } from "../admin/api/roles";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { ADMIN_PANEL_TREE, appAccess, me, membership } from "./factories";
+import { ADMIN_PANEL_TREE, ROLE_ORDER, appAccess, me, membership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -38,6 +39,7 @@ vi.mock("../admin/api/roles", async (importOriginal) => ({
   fetchRoleBuilder: vi.fn(),
   updatePanelRole: vi.fn(),
   deletePanelRole: vi.fn(),
+  movePanelRole: vi.fn(),
 }));
 
 vi.mock("../admin/api/admins", async (importOriginal) => ({
@@ -72,6 +74,7 @@ const OWNER: rolesApi.PanelRole = {
   built_in: true,
   users: 1,
   modified_by: null,
+  ...ROLE_ORDER,
   grantable: false,
   organisation_only: false,
 };
@@ -82,6 +85,7 @@ const ORG_ADMIN: rolesApi.PanelRole = {
   built_in: true,
   users: 1,
   modified_by: null,
+  ...ROLE_ORDER,
   grantable: true,
   organisation_only: true,
 };
@@ -92,6 +96,7 @@ const CUSTOM: rolesApi.PanelRole = {
   built_in: false,
   users: 0,
   modified_by: "Anita Fernandes",
+  ...ROLE_ORDER,
   grantable: true,
   organisation_only: false,
 };
@@ -159,14 +164,19 @@ async function openRole(code: string, name: string) {
 }
 
 describe("the custom role's ⋮ on its row", () => {
-  it("offers Edit and Delete -- no Clone -- greyed without update and delete", async () => {
+  it("offers Edit, Move and Delete -- no Clone -- greyed without update and delete", async () => {
     renderRoute({ path: ROLES, children: withAdmin });
 
     const row = await screen.findByRole("row", { name: /AU Admin/ });
     const menu = await openMenu(within(row).getByRole("button", { name: "More actions for AU Admin" }));
 
     const items = within(menu).getAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(["Edit Role", "Delete Role"]);
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Edit Role",
+      "Move up",
+      "Move down",
+      "Delete Role",
+    ]);
     for (const item of items) expect(item).toHaveAttribute("aria-disabled", "true");
   });
 
@@ -221,7 +231,7 @@ describe("a role opened beside the list", () => {
     );
   });
 
-  it("has a ⋮ for a custom role: Assign Users, Edit, Delete -- greyed without the rights", async () => {
+  it("has a ⋮ for a custom role: Assign Users, Edit, Move, Delete -- greyed without the rights", async () => {
     const panel = await openRole("admin.custom_abc", "AU Admin");
 
     const menu = await openMenu(
@@ -232,6 +242,8 @@ describe("a role opened beside the list", () => {
     expect(items.map((item) => item.textContent)).toEqual([
       "Assign Users",
       "Edit Role",
+      "Move up",
+      "Move down",
       "Delete Role",
     ]);
     for (const item of items) expect(item).toHaveAttribute("aria-disabled", "true");
@@ -418,5 +430,106 @@ describe("Edit Role and Delete Role", () => {
       "AU Admin is held by 2 people (1 pending).",
     );
     expect(screen.getByRole("dialog", { name: "Delete AU Admin" })).toBeInTheDocument();
+  });
+});
+
+it("greys Move without the right to edit roles, wherever the role stands", async () => {
+  mockPanelRoles.mockResolvedValue([
+    OWNER,
+    ORG_ADMIN,
+    { ...CUSTOM, can_move_up: true, can_move_down: true },
+  ]);
+  const panel = await openRole("admin.custom_abc", "AU Admin");
+
+  const menu = await openMenu(
+    within(panel).getByRole("button", { name: "More actions for AU Admin" }),
+  );
+
+  expect(item(menu, "Move up")).toHaveAttribute("aria-disabled", "true");
+  expect(item(menu, "Move down")).toHaveAttribute("aria-disabled", "true");
+});
+
+describe("the order (the owner, 2026-12-23)", () => {
+  beforeEach(mayChangeRoles);
+
+  const HELPDESK: rolesApi.PanelRole = {
+    ...CUSTOM,
+    code: "admin.custom_help",
+    name: "Helpdesk",
+    order: 3,
+    can_move_up: true,
+  };
+
+  async function menuOf(name: string) {
+    const row = await screen.findByRole("row", { name: new RegExp(name) });
+    return openMenu(within(row).getByRole("button", { name: `More actions for ${name}` }));
+  }
+
+  it("Move up sends the role up, and the list is read again", async () => {
+    mockPanelRoles.mockResolvedValue([OWNER, ORG_ADMIN, CUSTOM, HELPDESK]);
+    vi.mocked(movePanelRole).mockResolvedValue([]);
+    renderRoute({ path: ROLES, children: withAdmin });
+    const menu = await menuOf("Helpdesk");
+    // Last in the list: nowhere lower to go.
+    expect(item(menu, "Move down")).toHaveAttribute("aria-disabled", "true");
+
+    mockPanelRoles.mockResolvedValue([OWNER, ORG_ADMIN, HELPDESK, CUSTOM]);
+    fireEvent.click(item(menu, "Move up"));
+
+    await waitFor(() =>
+      expect(movePanelRole).toHaveBeenCalledWith("acme-motors", "admin.custom_help", "up"),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("rowheader").map((cell) => within(cell).getByRole("link").textContent),
+      ).toEqual(["Organization Owner", "Organization Admin", "Helpdesk", "AU Admin"]),
+    );
+  });
+
+  it("says why when a role could not be moved", async () => {
+    mockPanelRoles.mockResolvedValue([OWNER, ORG_ADMIN, CUSTOM, HELPDESK]);
+    vi.mocked(movePanelRole).mockRejectedValue(
+      new ApiError({
+        type: "about:blank",
+        title: "Forbidden",
+        status: 403,
+        detail: "A role cannot move above your own.",
+        code: "role_not_below_yours",
+        trace_id: "t-1",
+      }),
+    );
+    renderRoute({ path: ROLES, children: withAdmin });
+
+    fireEvent.click(item(await menuOf("Helpdesk"), "Move up"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("A role cannot move above your own.");
+  });
+
+  it("greys everything on a role not below yours, saying why", async () => {
+    mockPanelRoles.mockResolvedValue([
+      OWNER,
+      ORG_ADMIN,
+      { ...CUSTOM, below_yours: false, editable: false, grantable: false },
+    ]);
+    const panel = await openRole("admin.custom_abc", "AU Admin");
+
+    const menu = await openMenu(
+      within(panel).getByRole("button", { name: "More actions for AU Admin" }),
+    );
+
+    for (const entry of within(menu).getAllByRole("menuitem")) {
+      expect(entry).toHaveAttribute("aria-disabled", "true");
+    }
+    expect(menu).toHaveTextContent("You can give and change only roles below your own.");
+  });
+
+  it("will not edit a role not below yours, even by its address", async () => {
+    mockPanelRoles.mockResolvedValue([OWNER, ORG_ADMIN, { ...CUSTOM, editable: false }]);
+    renderRoute({ path: `${ROLES}/admin.custom_abc/edit`, children: withAdmin });
+
+    expect(
+      await screen.findByText("You can change only a role below your own."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 });

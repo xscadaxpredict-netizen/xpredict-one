@@ -218,11 +218,39 @@ def _root():
     return Territory.objects.get(is_root=True)
 
 
+def _at_the_root(name, *, shared):
+    """One of the organisation's types, made directly; its id."""
+    from config.routers import current_tenant_db
+    from products.sms.site_services.models import AmcPlanType
+
+    token = current_tenant_db.set(TEST_TENANT_ALIAS)
+    try:
+        return AmcPlanType.all_territories.create(
+            territory_id=_root().id, name=name, shared=shared
+        ).id
+    finally:
+        current_tenant_db.reset(token)
+
+
+def _owner(types):
+    """The organisation's owner -- made here when the fixture has none."""
+    from core.accounts.models import User
+    from core.organizations.models import Membership
+
+    org = _root().organization
+    held = Membership.objects.filter(organization=org, is_owner=True).first()
+    if held:
+        return held.user
+    user = User.objects.create_user(email="owner@amc-types.test", password="x")
+    Membership.objects.create(user=user, organization=org, is_owner=True)
+    return user
+
+
 class TestFiledAtATerritory:
     """
-    THE OWNER, 2026-12-08: a type is filed at a territory and offered there and
-    below. A dealership's people see their own types and those above them (the
-    organisation's), never a sibling dealership's; they change only their own.
+    R4 (the owner, 2026-12-19): a dealership's people see their own types and
+    the organisation's SHARED ones, never a sibling's nor an unshared one; they
+    change only their own. The owner sees, files and changes any.
     """
 
     def test_a_dealerships_type_is_its_own(self, types):
@@ -242,6 +270,39 @@ class TestFiledAtATerritory:
         assert _as(types["planner_b"]).patch(url, {"name": "x"}, format="json").status_code == 404
         # ...and may make their own "Gold": names are unique per territory.
         assert _new_type(types, user=types["planner_b"]).status_code == 201
+
+    def test_an_unshared_organisation_type_does_not_exist_here(self, types):
+        hidden = _at_the_root("Head office only", shared=False)
+        rows = _as(types["planner_a"]).get(f"{types['types']}/").json()
+        assert "Head office only" not in {row["name"] for row in rows}
+        one = f"{types['types']}/{hidden}/"
+        assert _as(types["planner_a"]).get(one).status_code == 404
+        # The plan form agrees, and so does its save.
+        assert _make(types, plan_type_id=hidden).status_code == 422
+
+    def test_a_tick_does_not_widen_types(self, types):
+        from core.organizations.models import MembershipAppAccess
+
+        _new_type(types, user=types["planner_b"], name="Dealer B plan")
+        grant = MembershipAppAccess.objects.get(
+            membership__user=types["planner_a"], app_id=AppCode.DMS
+        )
+        grant.view_territories.create(territory=_dealer("Dealer B"))
+        rows = _as(types["planner_a"]).get(f"{types['types']}/").json()
+        assert "Dealer B plan" not in {row["name"] for row in rows}
+
+    def test_the_owner_files_anywhere_and_shares_the_organisations(self, types):
+        owner = _owner(types)
+        places = _as(owner).get(f"{types['types']}/choices/territory/").json()
+        assert {p["name"] for p in places} >= {"Dealer A", "Dealer B"}
+        at_b = _new_type(types, user=owner, territory_id=str(_dealer("Dealer B").id))
+        assert at_b.status_code == 201, at_b.json()
+        assert (at_b.json()["territory_name"], at_b.json()["editable"]) == ("Dealer B", True)
+        ours = _new_type(types, user=owner, name="Platinum", shared=True)
+        assert ours.json()["territory_id"] == str(_root().id)
+        assert ours.json()["shared"] is True
+        rows = _as(types["planner_a"]).get(f"{types['types']}/").json()
+        assert "Platinum" in {row["name"] for row in rows}
 
     def test_the_organisations_types_are_seen_below_and_not_changed_there(self, types):
         rows = {
@@ -274,7 +335,7 @@ class TestFiledAtATerritory:
         offered = _as(planner).get(f"{types['types']}/choices/territory/").json()
         assert [place["name"] for place in offered] == ["Dealer A"]
 
-    def test_the_plan_form_offers_the_plans_territory_and_above(self, types):
+    def test_the_plan_form_offers_the_plans_own_and_the_shared(self, types):
         _new_type(types, name="Dealer A plan")
         _new_type(types, user=types["planner_b"], name="Dealer B plan")
         offered = {

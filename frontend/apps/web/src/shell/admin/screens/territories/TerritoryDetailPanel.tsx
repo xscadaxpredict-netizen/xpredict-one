@@ -143,6 +143,17 @@ export function TerritoryDetailPanel({ node, tree, onClose }: TerritoryDetailPan
                   <Value text={node.parent?.territory.name} />
                 </Fact>
               )}
+              <Fact icon={<MapPinIcon size={18} />} label="Location">
+                {territory.location ? (
+                  <span>{territory.location.name}</span>
+                ) : (
+                  <span className={styles.note}>
+                    {territory.is_root
+                      ? "Not set yet. Assign it to a location in Geography."
+                      : "Not set yet. Until it has one, no app is switched on and nobody is placed here. Assign it in Geography."}
+                  </span>
+                )}
+              </Fact>
               <Fact icon={<HashIcon size={18} />} label="Code">
                 <Value text={territory.code} />
               </Fact>

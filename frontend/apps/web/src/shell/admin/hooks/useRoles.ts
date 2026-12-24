@@ -14,6 +14,7 @@ import {
   fetchPanelRoles,
   fetchRoleBuilder,
   fetchRoles,
+  movePanelRole,
   type NewPanelRole,
   updatePanelRole,
 } from "../api/roles";
@@ -86,6 +87,15 @@ export function useUpdatePanelRole() {
   return useOrgMutation({
     mutationFn: (orgSlug, { code, body }: { code: string; body: NewPanelRole }) =>
       updatePanelRole(orgSlug, code, body),
+    invalidates: [roleKeys.panel(), roleKeys.builder(), roleKeys.all()],
+  });
+}
+
+/** Move up / Move down (2026-12-23). The order changes everywhere roles are listed. */
+export function useMovePanelRole() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, { code, direction }: { code: string; direction: "up" | "down" }) =>
+      movePanelRole(orgSlug, code, direction),
     invalidates: [roleKeys.panel(), roleKeys.builder(), roleKeys.all()],
   });
 }

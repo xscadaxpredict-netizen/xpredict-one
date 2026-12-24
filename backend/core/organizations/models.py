@@ -44,10 +44,13 @@ class TerritoryKind(models.TextChoices):
     from the organisation, so there is one copy and nothing to drift.
 
     Which kind may sit under which is one rule in `services.py`, not here.
+
+    NO REGION (the owner, 2026-12-22): the territory tree is the BUSINESS --
+    dealers, branches, warehouses; dividing the map is the geography tree's
+    (Q152). `organizations/0044` refused to run while a region existed.
     """
 
     ORGANISATION = "organisation", "Organisation"
-    REGION = "region", "Region"
     DEALER = "dealer", "Dealer"
     BRANCH = "branch", "Branch"
     WAREHOUSE = "warehouse", "Warehouse"
@@ -172,6 +175,35 @@ class TerritoryManager(_RootedTreeManager):
 #: THE TOP OF EVERY CHART IS THE OWNER POSITION (the owner, 2026-11-27): made
 #: with the chart, like the territory tree's organisation box.
 OWNER_POSITION_NAME = "Owner"
+
+#: THE TOP OF THE MAP READS "ALL LOCATIONS" (the owner, 2026-12-23): it showed the
+#: organisation's name, which is not a place. Shown, never stored.
+TOP_LOCATION_NAME = "All locations"
+
+
+class LocationManager(_RootedTreeManager):
+    """
+    The geography tree's manager (the owner, 2026-12-22): ONE PER
+    ORGANISATION, shaped like `PositionManager`. `root_for(organization)` is
+    the top, made on first use; it reads "All locations", stores no name, and
+    is never a place a territory is assigned to. `create()` adds a location
+    directly under the top. Sorted by `path`, not by name.
+    """
+
+    def root_for(self, organization):
+        """The organisation's top of the map."""
+        return self._locked_root(
+            organization,
+            lambda: self.filter(organization=organization, is_root=True),
+            {"organization": organization, "name": "", "is_root": True},
+        )
+
+    def of(self, organization):
+        """The organisation's map -- what every geography question asks."""
+        return self.filter(organization=organization)
+
+    def create(self, **kwargs):
+        return self.add_child(self.root_for(kwargs["organization"]), kwargs)
 
 
 class PositionManager(_RootedTreeManager):
@@ -368,10 +400,88 @@ class ActivationCode(BaseModel):
         state = "spent" if self.spent_at else "unspent"
         return f"{self.label or self.pk} ({state})"
 
+class Location(MP_Node, BaseModel):
+    """
+    One place on the organisation's GEOGRAPHY TREE (the owner, 2026-12-22): a
+    free tree the organisation draws itself -- "India" > "Karnataka" >
+    "Bangalore", or "North Zone" -- any names, any depth.
+
+    IT LABELS TERRITORIES AND NOTHING ELSE. Every territory belongs to one
+    location (`Territory.location`); records, people, apps and "Can see
+    records of" stay on territories, and the pickers list territories
+    sectioned by location so they can be given by place. A territory with no
+    location gets no apps and no users (services).
+
+    Shaped like `Position`: django-treebeard, one tree per organisation, a top
+    made on first use that reads "All locations" and is never a territory's
+    location. Managed in the Admin panel -> Security & Controls ->
+    Geography (`admin.geography.*`, organisation-only). Every query filters by
+    `organization` -- all roots share one path sequence.
+    """
+
+    # Five characters per level, as the territory tree (see `Territory.steplen`).
+    steplen = 5
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="locations"
+    )
+    name = models.CharField(max_length=200)
+    is_root = models.BooleanField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="True for the map's top (the organisation), NULL otherwise. Never set by hand.",
+    )
+    """True or NULL, never False: MySQL has no partial unique index (C39)."""
+
+    objects = LocationManager()
+
+    class Meta:
+        # Overridden by the manager, which sorts by `path` (see `Territory`).
+        ordering = ["name"]
+        constraints = [
+            # EXACTLY ONE TOP PER ORGANISATION; `root_for()` makes it.
+            models.UniqueConstraint(
+                fields=["organization", "is_root"], name="location_one_root_per_org"
+            ),
+            # THE ROOT IS AT THE TOP AND NOTHING ELSE IS -- `is_root__isnull`
+            # first, as on `Position` (a CHECK on a NULL passes in MySQL).
+            models.CheckConstraint(
+                condition=(
+                    models.Q(is_root__isnull=False, is_root=True, depth=1)
+                    | models.Q(is_root__isnull=True, depth__gte=2)
+                ),
+                name="location_root_is_the_top",
+            ),
+            # One "Delhi" per organisation, case-insensitively (the collation).
+            models.UniqueConstraint(
+                fields=["organization", "name"], name="location_unique_org_name"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.display_name
+
+    @property
+    def display_name(self) -> str:
+        """Its name -- the top reads "All locations"."""
+        return self.name or (TOP_LOCATION_NAME if self.is_root else "")
+
+    def save(self, *args, **kwargs) -> None:
+        """REFUSE A LOCATION WITH NO PLACE ON THE MAP -- the territory tree's rule."""
+        if not self.path:
+            raise ValueError(
+                "A Location needs a place on the map: create it with "
+                "Location.objects.create() (directly under the top) or "
+                "Location.objects.add_child(parent, {...})."
+            )
+        super().save(*args, **kwargs)
+
+
 class Territory(MP_Node, BaseModel):
     """
-    One box in the organisation's territory tree (C72): a region, a dealer, a
-    branch or a warehouse.
+    One box in the organisation's territory tree (C72): a dealer, a branch or a
+    warehouse (no regions since 2026-12-22).
 
     A TREE SINCE 2026-11-06, reversing C29. Built on django-treebeard's
     materialised path (Q56): every box stores `path`, its position from the
@@ -403,7 +513,7 @@ class Territory(MP_Node, BaseModel):
     rather than being assumed everywhere.
 
     THE DEALER-ONLY COLUMNS -- code, GSTIN, PAN, contact and address -- stay on
-    every kind and are simply blank on a region. One table rather than one per
+    every kind and may be blank on a warehouse. One table rather than one per
     kind is the point of C72's single tree; a warehouse may well want an
     address too.
     """
@@ -461,6 +571,22 @@ class Territory(MP_Node, BaseModel):
 
     status = models.CharField(max_length=20, choices=UnitStatus.choices, default=UnitStatus.ACTIVE)
 
+    location = models.ForeignKey(
+        Location,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="territories",
+    )
+    """
+    WHERE IT IS ON THE MAP (the owner, 2026-12-22): one location, assigned
+    from the geography screen (assigning it elsewhere moves it). Empty until
+    then -- and while empty, no app is switched on and nobody is placed here
+    (the organisation's own box apart). A label: it filters nothing.
+    PROTECT: a location is deleted only with no territory at it (services
+    refuse first, by name).
+    """
+
     is_root = models.BooleanField(
         null=True,
         blank=True,
@@ -500,7 +626,7 @@ class Territory(MP_Node, BaseModel):
             ),
             # THE ROOT IS THE ORGANISATION, AT THE TOP, AND NOTHING ELSE IS.
             # A root that is not kind `organisation`, an `organisation` box
-            # below the top, or a region left at the top level beside the root
+            # below the top, or a dealer left at the top level beside the root
             # are all refused by the database, not just by the services.
             models.CheckConstraint(
                 condition=(

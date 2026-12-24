@@ -116,6 +116,12 @@ urlpatterns = [
         sv.AccountsContactPickerView.as_view(),
         name="accounts-contact-picker",
     ),
+    # The AMC types a sales order may name (Q123).
+    path(
+        "amc-types/",
+        sv.AccountsAmcTypeChoicesView.as_view(),
+        name="accounts-amc-type-choices",
+    ),
     path("banks/", sv.AccountsBankAccountListView.as_view(), name="accounts-banks"),
     path("banks/<uuid:pk>/", sv.AccountsBankAccountDetailView.as_view(), name="accounts-bank"),
     path("commissions/", sv.AccountsAgentCommissionListView.as_view(), name="accounts-commissions"),

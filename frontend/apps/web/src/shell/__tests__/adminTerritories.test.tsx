@@ -33,7 +33,10 @@ import type * as territoriesApi from "../../../../../packages/api-client/src/ter
 import AdminRoutes from "../admin/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import type * as applicationsApi from "../admin/api/applications";
+import { fetchRoles } from "../admin/api/roles";
+import type * as rolesApi from "../admin/api/roles";
+import { me, ownerMembership, roleCatalogue } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -61,6 +64,18 @@ vi.mock("../../../../../packages/api-client/src/territories/api", async (importO
   switchOffApp: vi.fn(),
 }));
 
+// Assign users gives apps (2026-12-22): its roles and positions.
+vi.mock("../admin/api/roles", async (importOriginal) => ({
+  ...(await importOriginal<typeof rolesApi>()),
+  fetchRoles: vi.fn(),
+}));
+vi.mock("../admin/api/applications", async (importOriginal) => ({
+  ...(await importOriginal<typeof applicationsApi>()),
+  fetchApplicationPositions: vi.fn(() =>
+    Promise.resolve([{ id: "p-tech", name: "Technician", reports_to: "Owner" }]),
+  ),
+}));
+
 vi.mock("../hooks/useNotifications", () => ({
   useNotifications: () => ({
     notifications: [],
@@ -72,6 +87,7 @@ vi.mock("../hooks/useNotifications", () => ({
 }));
 
 const mockFetchMe = vi.mocked(fetchMe);
+const mockFetchRoles = vi.mocked(fetchRoles);
 const mockFetchTerritories = vi.mocked(fetchTerritories);
 const mockCreateTerritory = vi.mocked(createTerritory);
 const mockUpdateTerritory = vi.mocked(updateTerritory);
@@ -118,7 +134,7 @@ function realOwner() {
 function box(overrides: Partial<DmsTerritory>): DmsTerritory {
   return {
     id: "x",
-    kind: "region",
+    kind: "dealer",
     name: "",
     parent_id: "root",
     is_root: false,
@@ -134,6 +150,8 @@ function box(overrides: Partial<DmsTerritory>): DmsTerritory {
     postal_code: "",
     people_count: 0,
     apps: [{ code: "dms", name: "DMS" }],
+    // Every territory here is on the map (the geography tree, 2026-12-22).
+    location: { id: "loc-1", name: "Test Location" },
     ...overrides,
   };
 }
@@ -143,7 +161,10 @@ function treeWith(id: string, apps: DmsTerritory["apps"]): DmsTerritory[] {
   return TREE.map((territory) => (territory.id === id ? { ...territory, apps } : territory));
 }
 
-/** In tree order, as the server sends it. */
+/**
+ * In tree order, as the server sends it. No regions since 2026-12-22: North
+ * and South are dealers, Delhi and Jaipur their branches, Noida a warehouse.
+ */
 const TREE: DmsTerritory[] = [
   box({
     id: "root",
@@ -162,7 +183,7 @@ const TREE: DmsTerritory[] = [
   box({ id: "north", name: "North", people_count: 1 }),
   box({
     id: "delhi",
-    kind: "dealer",
+    kind: "branch",
     name: "Delhi Motors",
     parent_id: "north",
     code: "DLM",
@@ -171,10 +192,10 @@ const TREE: DmsTerritory[] = [
     city: "New Delhi",
     people_count: 3,
   }),
-  box({ id: "noida", kind: "branch", name: "Noida", parent_id: "delhi", people_count: 2 }),
+  box({ id: "noida", kind: "warehouse", name: "Noida", parent_id: "delhi", people_count: 2 }),
   box({
     id: "jaipur",
-    kind: "dealer",
+    kind: "branch",
     name: "Jaipur Motors",
     parent_id: "north",
     status: "disabled",
@@ -195,6 +216,7 @@ beforeEach(() => {
   useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
   mockFetchMe.mockResolvedValue(me({ memberships: [realOwner()] }));
   mockFetchTerritories.mockResolvedValue(TREE);
+  mockFetchRoles.mockResolvedValue(roleCatalogue());
   mockFetchPeople.mockReset();
   mockAssignPeople.mockReset();
   mockRemovePerson.mockReset();
@@ -205,7 +227,7 @@ beforeEach(() => {
 
 /** A box: its accessible name starts with its kind, which the fold button's does not. */
 function boxPattern(name: string) {
-  return new RegExp(`^(Organisation|Region|Dealer|Branch|Warehouse) ${name}`);
+  return new RegExp(`^(Organisation|Dealer|Branch|Warehouse) ${name}`);
 }
 
 function boxNamed(name: string) {
@@ -225,7 +247,7 @@ describe("the tree", () => {
     expect(screen.getByRole("heading", { name: "Territory Management" })).toBeInTheDocument();
     expect(boxNamed("Acme Motors")).toHaveTextContent("Organisation");
     expect(boxNamed("Acme Motors")).toHaveTextContent("5 below · 6 people");
-    expect(boxNamed("North")).toHaveTextContent("Region");
+    expect(boxNamed("North")).toHaveTextContent("Dealer");
     expect(boxNamed("North")).toHaveTextContent("3 below · 6 people");
     expect(boxNamed("Delhi Motors")).toHaveTextContent("1 below · 5 people");
     expect(boxNamed("Noida")).toHaveTextContent("2 people");
@@ -289,7 +311,7 @@ describe("a box's panel", () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`${PAGE}/delhi`));
     const panel = await screen.findByRole("complementary", { name: "Delhi Motors" });
-    expect(within(panel).getByText("Dealer · in North")).toBeInTheDocument();
+    expect(within(panel).getByText("Branch · in North")).toBeInTheDocument();
     expect(within(panel).getByText(GSTIN)).toBeInTheDocument();
     expect(within(panel).getByText("DLM")).toBeInTheDocument();
     expect(within(panel).getByText("New Delhi")).toBeInTheDocument();
@@ -382,19 +404,23 @@ describe("New Territory", () => {
   it("offers only the places the kind may sit", async () => {
     await openNew();
 
-    // A dealer: the organisation or a region.
-    expect(parentOptions()).toEqual([
-      "Acme Motors (Organisation)",
-      "North (Region)",
-      "South (Region)",
-    ]);
+    // A dealer: the organisation only (no regions since 2026-12-22).
+    expect(parentOptions()).toEqual(["Acme Motors (Organisation)"]);
 
     fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "branch" } });
 
-    // A branch: inside a dealer only -- the closed one says so.
+    // A branch: inside a dealer only.
+    expect(parentOptions()).toEqual(["North (Dealer)", "South (Dealer)"]);
+
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
+
+    // A warehouse: the organisation, a dealer or a branch -- the closed one says so.
     expect(parentOptions()).toEqual([
-      "Delhi Motors (Dealer)",
-      "Jaipur Motors (Dealer, closed)",
+      "Acme Motors (Organisation)",
+      "North (Dealer)",
+      "Delhi Motors (Branch)",
+      "Jaipur Motors (Branch, closed)",
+      "South (Dealer)",
     ]);
   });
 
@@ -418,12 +444,12 @@ describe("New Territory", () => {
 
   it("saves and opens the new box beside the tree", async () => {
     mockCreateTerritory.mockResolvedValue(
-      box({ id: "chd", kind: "dealer", name: "Chandigarh Auto", parent_id: "north" }),
+      box({ id: "chd", kind: "dealer", name: "Chandigarh Auto", parent_id: "root" }),
     );
     const { router } = await openNew();
 
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: " Chandigarh Auto " } });
-    fireEvent.change(screen.getByLabelText(/Parent territory/), { target: { value: "north" } });
+    fireEvent.change(screen.getByLabelText(/Parent territory/), { target: { value: "root" } });
     fireEvent.change(screen.getByLabelText(/Code/), { target: { value: "CHA" } });
     fireEvent.change(screen.getByLabelText(/GSTIN/), { target: { value: GSTIN } });
     fireEvent.change(screen.getByLabelText("City"), { target: { value: "Chandigarh" } });
@@ -432,7 +458,7 @@ describe("New Territory", () => {
     await waitFor(() =>
       expect(mockCreateTerritory).toHaveBeenCalledWith("acme-motors", {
         kind: "dealer",
-        parent_id: "north",
+        parent_id: "root",
         name: "Chandigarh Auto",
         code: "CHA",
         gstin: GSTIN,
@@ -449,35 +475,29 @@ describe("New Territory", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`${PAGE}/chd`));
   });
 
-  it("offers its parent's apps, none ticked, and keeps only those the parent runs", async () => {
-    mockCreateTerritory.mockResolvedValue(box({ id: "east", name: "East" }));
+  it("takes no apps: a new territory has no location yet (2026-12-22)", async () => {
+    mockCreateTerritory.mockResolvedValue(box({ id: "east", name: "East", location: null }));
     await openNew();
-    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "East" } });
     fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "EST" } });
 
-    // Under the organisation: every app it subscribes to, nothing ticked.
-    expect(screen.getByRole("checkbox", { name: "CRM" })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "DMS" })).not.toBeChecked();
-    fireEvent.click(screen.getByRole("checkbox", { name: "CRM" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "DMS" }));
-
-    // North runs DMS only: CRM is no longer offered, and not sent.
-    fireEvent.change(screen.getByLabelText(/Parent territory/), { target: { value: "north" } });
-    expect(screen.queryByRole("checkbox", { name: "CRM" })).not.toBeInTheDocument();
+    // No app ticks; it says where apps are switched on instead.
+    expect(screen.queryByRole("checkbox", { name: "DMS" })).not.toBeInTheDocument();
+    expect(screen.getByText(/assign it to one\s+in Geography after saving/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
       expect(mockCreateTerritory).toHaveBeenCalledWith(
         "acme-motors",
-        expect.objectContaining({ parent_id: "north", apps: ["dms"] }),
+        expect.objectContaining({ apps: [] }),
       ),
     );
   });
 
   it("needs a code, since every number filed there carries it", async () => {
     await openNew();
-    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "East" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -500,7 +520,7 @@ describe("New Territory", () => {
       }),
     );
     await openNew();
-    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "East" } });
     fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "EST" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -520,7 +540,7 @@ describe("New Territory", () => {
       }),
     );
     await openNew();
-    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "region" } });
+    fireEvent.change(screen.getByLabelText(/Kind/), { target: { value: "warehouse" } });
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: "North" } });
     fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "NTH" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -567,12 +587,12 @@ describe("Edit territory", () => {
     renderRoute({ path: `${PAGE}/delhi/edit`, children: screens });
     const parent = await screen.findByLabelText(/Parent territory/);
 
-    // A dealer's parent: the organisation or a region -- not Delhi or Noida.
+    // A branch's parent: a dealer -- never Delhi itself or what is under it.
     expect(
       within(parent)
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["Acme Motors (Organisation)", "North (Region)", "South (Region)"]);
+    ).toEqual(["North (Dealer)", "South (Dealer)"]);
     expect(screen.getByText(/Changing it moves Delhi Motors and everything under it/)).toBeInTheDocument();
 
     fireEvent.change(parent, { target: { value: "south" } });
@@ -593,9 +613,9 @@ describe("Edit territory", () => {
     const parent = await screen.findByLabelText(/Parent territory/);
 
     expect(
-      within(parent).getByRole("option", { name: "South (Region) — doesn't run DMS" }),
+      within(parent).getByRole("option", { name: "South (Dealer) — doesn't run DMS" }),
     ).toBeDisabled();
-    expect(within(parent).getByRole("option", { name: "North (Region)" })).toBeEnabled();
+    expect(within(parent).getByRole("option", { name: "North (Dealer)" })).toBeEnabled();
   });
 
   it("does not edit the organisation itself", async () => {
@@ -623,6 +643,8 @@ function personAt(overrides: Partial<TerritoryPerson>): TerritoryPerson {
     places: [],
     apps_not_run_here: [],
     apps: ["DMS"],
+    held_apps: [],
+    why_not: null,
     ...overrides,
   };
 }
@@ -639,20 +661,18 @@ const AT_DELHI: TerritoryPerson[] = [
   }),
 ];
 
-/** Who Assign users may place: the server's own list (holders, not here yet). */
+/** Who Assign users may seat and give apps to: the server's own list (2026-12-22). */
 const CANDIDATES: TerritoryPerson[] = [
-  personAt({
-    id: "arjun",
-    first_name: "Arjun",
-    last_name: "Kumar",
-    role: { code: "dms.technician", name: "Technician" },
-  }),
+  personAt({ id: "arjun", first_name: "Arjun", last_name: "Kumar", role: null, apps: [] }),
   personAt({
     id: "meera",
     first_name: "Meera",
     last_name: "Iyer",
-    role: { code: "dms.technician", name: "Technician" },
+    role: null,
+    apps: ["DMS"],
+    held_apps: ["dms"],
     other_places: ["Jaipur Motors"],
+    places: [{ id: "jaipur", name: "Jaipur Motors" }],
   }),
 ];
 
@@ -731,7 +751,20 @@ describe("a territory's People tab", () => {
     expect(mockFetchPeople).not.toHaveBeenCalled();
   });
 
-  it("assigns people who hold the app, from the server's own list", async () => {
+  it("never offers yourself: somebody else gives you apps (2026-12-23)", async () => {
+    mockFetchCandidates.mockResolvedValue([{ ...CANDIDATES[0]!, email: me().email }]);
+    const { panel } = await openPeople();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "+ Assign users" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign users" });
+
+    expect(await within(dialog).findByRole("checkbox", { name: /Arjun Kumar/ })).toBeDisabled();
+    expect(
+      within(dialog).getByText("This is you — somebody else gives you apps"),
+    ).toBeInTheDocument();
+  });
+
+  it("seats people and gives them apps, from the server's own list (2026-12-22)", async () => {
     mockFetchCandidates.mockResolvedValue(CANDIDATES);
     mockAssignPeople.mockResolvedValue(AT_DELHI);
     const { panel } = await openPeople();
@@ -740,40 +773,133 @@ describe("a territory's People tab", () => {
     const dialog = await screen.findByRole("dialog", { name: "Assign users" });
     await within(dialog).findByText("Arjun Kumar");
 
-    expect(mockFetchCandidates).toHaveBeenCalledWith("acme-motors", "delhi", "dms");
-    // No role field, no "current place" choice.
-    expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
+    // Not one app's holders any more: everybody who has joined.
+    expect(mockFetchCandidates).toHaveBeenCalledWith("acme-motors", "delhi");
+    expect(within(dialog).getByText("No apps yet")).toBeInTheDocument();
     // One territory per person (2026-12-15): somebody working elsewhere is
     // greyed, saying where -- removed there first.
     expect(
-      within(dialog).getByText(/Technician · works at Jaipur Motors — remove them there first/),
+      within(dialog).getByText(/Works at Jaipur Motors — remove them there first/),
     ).toBeInTheDocument();
     expect(within(dialog).getByRole("checkbox", { name: /Meera Iyer/ })).toBeDisabled();
 
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Arjun Kumar/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
 
-    // Step 2 (T4b): what they can see -- Delhi, their new place, locked, and
-    // only what is under it (2026-12-15).
-    const list = within(dialog).getByRole("list", { name: "Can see records of" });
-    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeDisabled();
-    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeChecked();
+    // Step 2: Delhi's apps -- never the Admin panel. Ticking opens the role
+    // and position; Done brings the list back with the app ticked.
+    const apps = within(dialog).getByRole("list", { name: "Apps of Delhi Motors" });
+    expect(within(apps).getAllByRole("checkbox").map((box) => box.closest("label")?.textContent))
+      .toEqual(["DMDMSNot chosen"]);
+    fireEvent.click(within(apps).getByRole("checkbox", { name: /DMS/ }));
+    fireEvent.change(await within(dialog).findByRole("combobox", { name: /role/i }), {
+      target: { value: "dms.technician" },
+    });
+    fireEvent.change(await within(dialog).findByRole("combobox", { name: /position/i }), {
+      target: { value: "p-tech" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
     expect(
-      within(list)
+      within(within(dialog).getByRole("list", { name: "Apps of Delhi Motors" })).getByRole(
+        "checkbox",
+        { name: /DMS/ },
+      ),
+    ).toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+
+    // Step 3 (T4b): what they can see in DMS -- Delhi, their new place,
+    // locked, and only what is under it (2026-12-15).
+    const list = within(dialog).getByRole("group", { name: "Can see DMS records of" });
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeDisabled();
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeChecked();
+    expect(
+      within(within(list).getByRole("list", { name: "Territories in Test Location" }))
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
-    ).toEqual(["Delhi Motors (Dealer)Their place", "Noida (Branch)"]);
+    ).toEqual(["Delhi Motors (Branch)Their place", "Noida (Warehouse)"]);
     fireEvent.click(within(list).getByRole("checkbox", { name: /^Noida/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Assign (1)" }));
 
     await waitFor(() =>
-      expect(mockAssignPeople).toHaveBeenCalledWith(
-        "acme-motors",
-        "delhi",
-        "dms",
-        ["arjun"],
-        ["noida"],
-      ),
+      expect(mockAssignPeople).toHaveBeenCalledWith("acme-motors", "delhi", "dms", ["arjun"], [
+        { app: "dms", role: "dms.technician", position: "p-tech", can_see: ["noida"] },
+      ]),
+    );
+  });
+
+  it("greys an app somebody chosen already holds, and adds the rest", async () => {
+    mockFetchCandidates.mockResolvedValue([
+      personAt({
+        id: "ravi",
+        first_name: "Ravi",
+        last_name: "Sharma",
+        apps: ["DMS"],
+        held_apps: ["dms"],
+        places: [{ id: "root", name: "Acme Motors" }],
+      }),
+    ]);
+    mockFetchPeople.mockResolvedValue([]);
+    const { panel } = await openTab("root", "Acme Motors", /People/);
+
+    fireEvent.click(await within(panel).findByRole("button", { name: "+ Assign users" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign users" });
+    expect(await within(dialog).findByText("Works here · holds DMS")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Ravi Sharma/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+
+    const apps = within(dialog).getByRole("list", { name: "Apps of Acme Motors" });
+    // The organisation's apps, never the Admin panel (Assign Admin's).
+    expect(within(apps).queryByRole("checkbox", { name: /Admin panel/ })).not.toBeInTheDocument();
+    expect(within(apps).getByRole("checkbox", { name: /DMS/ })).toBeDisabled();
+    expect(within(apps).getByText("Ravi Sharma already holds it")).toBeInTheDocument();
+    expect(within(apps).getByRole("checkbox", { name: /CRM/ })).toBeEnabled();
+    // Nothing chosen yet: nothing to send.
+    expect(within(dialog).getByRole("button", { name: "Assign (1)" })).toBeDisabled();
+  });
+
+  it("seats somebody who holds apps but works nowhere with what they hold", async () => {
+    mockFetchCandidates.mockResolvedValue([
+      personAt({ id: "asha", first_name: "Asha", last_name: "Nair", held_apps: ["dms"] }),
+    ]);
+    mockAssignPeople.mockResolvedValue(AT_DELHI);
+    const { panel } = await openPeople();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "+ Assign users" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign users" });
+    expect(await within(dialog).findByText("Holds DMS · not placed yet")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Asha Nair/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Assign (1)" }));
+
+    await waitFor(() =>
+      expect(mockAssignPeople).toHaveBeenCalledWith("acme-motors", "delhi", "dms", ["asha"], []),
+    );
+  });
+
+  it("is greyed without admin.user.assign_app: placing gives apps", async () => {
+    const owner = realOwner();
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          {
+            ...owner,
+            apps: owner.apps.map((app) =>
+              app.key === "admin"
+                ? {
+                    ...app,
+                    permissions: app.permissions.filter((code) => code !== "admin.user.assign_app"),
+                  }
+                : app,
+            ),
+          },
+        ],
+      }),
+    );
+    const { panel } = await openPeople();
+
+    expect(within(panel).getByRole("button", { name: "+ Assign users" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
     );
   });
 
@@ -795,22 +921,22 @@ describe("a territory's People tab", () => {
 
     await rowAction("Priya Mehta", "Edit what they can see");
     const dialog = await screen.findByRole("dialog", { name: "What Priya Mehta can see" });
-    const list = within(dialog).getByRole("list", { name: "Priya Mehta can see records of" });
+    const list = within(dialog).getByRole("group", { name: "Priya Mehta can see records of" });
 
     // Never beside their territory (Jaipur, South) nor above it (North, Acme).
     expect(
-      within(list)
+      within(within(list).getByRole("list", { name: "Territories in Test Location" }))
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
-    ).toEqual(["Delhi Motors (Dealer)Their place", "Noida (Branch)"]);
-    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Dealer\)/ })).toBeDisabled();
+    ).toEqual(["Delhi Motors (Branch)Their place", "Noida (Warehouse)"]);
+    expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeDisabled();
     expect(within(list).getByRole("checkbox", { name: /^Noida/ })).toBeChecked();
 
     // "and everything under it" on their own place ticks what is under it now.
     fireEvent.click(within(list).getByRole("checkbox", { name: /^Noida/ }));
     fireEvent.click(
       within(list).getByRole("button", {
-        name: "Tick Delhi Motors (Dealer) and everything under it",
+        name: "Tick Delhi Motors (Branch) and everything under it",
       }),
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -835,19 +961,83 @@ describe("a territory's People tab", () => {
 
     await rowAction("Priya Mehta", "Edit what they can see");
     const dialog = await screen.findByRole("dialog", { name: "What Priya Mehta can see" });
-    const list = within(dialog).getByRole("list", { name: "Priya Mehta can see records of" });
+    const list = within(dialog).getByRole("group", { name: "Priya Mehta can see records of" });
 
     expect(
-      within(list)
+      within(within(list).getByRole("list", { name: "Territories in Test Location" }))
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
     ).toEqual([
-      "North (Region)Their place",
-      "Delhi Motors (Dealer)",
-      "Noida (Branch)",
-      "Jaipur Motors (Dealer, closed)— doesn't run DMS",
+      "North (Dealer)Their place",
+      "Delhi Motors (Branch)",
+      "Noida (Warehouse)",
+      "Jaipur Motors (Branch, closed)— doesn't run DMS",
     ]);
     expect(within(list).getByRole("checkbox", { name: /^Jaipur/ })).toBeDisabled();
+  });
+
+  it("sections the territories by location, and ticks a whole location at once (2026-12-22)", async () => {
+    mockSetCanSee.mockResolvedValue({ can_see: [] });
+    // Tree order under North: North (Test Location), Delhi (none), Noida and
+    // Jaipur (Goa; Jaipur does not run DMS).
+    mockFetchTerritories.mockResolvedValue(
+      TREE.map((t) =>
+        t.id === "delhi"
+          ? { ...t, location: null }
+          : t.id === "noida"
+            ? { ...t, location: { id: "goa", name: "Goa" } }
+            : t.id === "jaipur"
+              ? { ...t, location: { id: "goa", name: "Goa" }, apps: [] }
+              : t,
+      ),
+    );
+    mockFetchPeople.mockResolvedValue([
+      personAt({
+        id: "priya",
+        first_name: "Priya",
+        last_name: "Mehta",
+        places: [{ id: "north", name: "North" }],
+      }),
+    ]);
+    const { panel } = await openTab("north", "North", /People/);
+    await within(panel).findByText("Priya Mehta");
+
+    await rowAction("Priya Mehta", "Edit what they can see");
+    const dialog = await screen.findByRole("dialog", { name: "What Priya Mehta can see" });
+    const list = within(dialog).getByRole("group", { name: "Priya Mehta can see records of" });
+
+    // In the order the rows first meet each location -- but no location LAST,
+    // though Delhi comes before Noida in the tree.
+    expect(
+      within(list)
+        .getAllByRole("region")
+        .map((section) => section.getAttribute("aria-label")),
+    ).toEqual(["Test Location", "Goa", "No location"]);
+
+    // Test Location holds only their place: nothing to tick.
+    expect(
+      within(list).getByRole("checkbox", { name: "Tick everything in Test Location" }),
+    ).toBeDisabled();
+
+    // Goa: Noida may be ticked, Jaipur may not -- ticking Goa leaves Jaipur alone.
+    const goa = within(list).getByRole("checkbox", { name: "Tick everything in Goa" });
+    expect(within(within(list).getByRole("region", { name: "Goa" })).getByText("0 of 1"))
+      .toBeInTheDocument();
+    fireEvent.click(goa);
+    expect(within(list).getByRole("checkbox", { name: /^Noida/ })).toBeChecked();
+    expect(within(list).getByRole("checkbox", { name: /^Jaipur/ })).not.toBeChecked();
+    expect(goa).toBeChecked();
+    // Ticked again, the whole location comes off.
+    fireEvent.click(goa);
+    expect(within(list).getByRole("checkbox", { name: /^Noida/ })).not.toBeChecked();
+
+    fireEvent.click(within(list).getByRole("checkbox", { name: "Tick everything in No location" }));
+    expect(within(list).getByRole("checkbox", { name: /^Delhi Motors/ })).toBeChecked();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mockSetCanSee).toHaveBeenCalledWith("acme-motors", "priya", "dms", ["delhi"]),
+    );
   });
 
   it("lets go of a tick from before the rule when saving (beside their territory)", async () => {
@@ -933,7 +1123,7 @@ describe("a territory's People tab", () => {
     // No Move (2026-12-15): elsewhere is remove, give again, then assign.
     expect(
       within(dialog).getByText(
-        "To put them at another territory, remove them here, give them their apps, roles and position again, then assign them there.",
+        "To put them at another territory, remove them here, then assign them there, choosing their apps, roles and positions again.",
       ),
     ).toBeInTheDocument();
 
@@ -961,9 +1151,8 @@ describe("a territory's People tab", () => {
     await within(dialog).findByText("Kiran Rao");
 
     // One territory per person, holding only apps it runs (2026-12-16).
-    expect(within(dialog).getByText(/holds Inventory, which doesn't run here/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Holds Inventory, which doesn't run here/)).toBeInTheDocument();
     expect(within(dialog).getByRole("checkbox", { name: /Kiran Rao/ })).toBeDisabled();
-    expect(within(dialog).getByText(/where they work in every app they hold/)).toBeInTheDocument();
   });
 
   it("says removing takes every app they hold, with its role and position", async () => {
@@ -1013,6 +1202,29 @@ describe("a territory's People tab", () => {
     expect(
       within(menu).getByText(/Admin panel role at the organisation.*unassign it/),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["not_below", "You cannot remove them. Their role is not below your role."],
+    ["more_than_you", "You cannot remove them. Their role is more than you hold."],
+    ["self", "You cannot remove yourself. Ask somebody above you."],
+  ] as const)("greys Remove for somebody not under you, with why: %s", async (why_not, words) => {
+    mockFetchPeople.mockResolvedValue([
+      personAt({ id: "ravi", first_name: "Ravi", last_name: "Sharma", why_not }),
+    ]);
+    const { panel } = await openTab("delhi", "Delhi Motors", /People/);
+    await within(panel).findByText("Ravi Sharma");
+
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions for Ravi Sharma" }), {
+      key: "Enter",
+    });
+    const menu = await screen.findByRole("menu");
+
+    expect(within(menu).getByRole("menuitem", { name: "Remove from territory" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(within(menu).getByText(words)).toBeInTheDocument();
   });
 
   it("has no Move: one territory per person", async () => {
@@ -1068,6 +1280,39 @@ describe("a territory's Apps tab", () => {
     const button = within(panel).getByRole("button", { name: "+ Assign app" });
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveAttribute("title", "Every app North runs already runs here");
+  });
+
+  it("greys Assign app and Assign users at a territory with no location (2026-12-22)", async () => {
+    mockFetchTerritories.mockResolvedValue(
+      TREE.map((t) => (t.id === "delhi" ? { ...t, location: null } : t)),
+    );
+    mockFetchPeople.mockResolvedValue([]);
+    const { panel } = await openTab("delhi", "Delhi Motors", /Apps/);
+    const why = "Delhi Motors has no location yet. Assign it to one in Geography first";
+
+    const assignApp = within(panel).getByRole("button", { name: "+ Assign app" });
+    expect(assignApp).toHaveAttribute("aria-disabled", "true");
+    expect(assignApp).toHaveAttribute("title", why);
+
+    fireEvent.click(within(panel).getByRole("tab", { name: /People/ }));
+    const assignUsers = await within(panel).findByRole("button", { name: "+ Assign users" });
+    expect(assignUsers).toHaveAttribute("aria-disabled", "true");
+    expect(assignUsers).toHaveAttribute("title", why);
+  });
+
+  it("names its location in Basic Info", async () => {
+    const { panel } = await openTab("delhi", "Delhi Motors", /Basic Info/);
+    expect(within(panel).getByText("Test Location")).toBeInTheDocument();
+  });
+
+  it("says what is held up while it has no location", async () => {
+    mockFetchTerritories.mockResolvedValue(
+      TREE.map((t) => (t.id === "delhi" ? { ...t, location: null } : t)),
+    );
+    const { panel } = await openTab("delhi", "Delhi Motors", /Basic Info/);
+    expect(
+      within(panel).getByText(/no app is switched on and nobody is placed here/),
+    ).toBeInTheDocument();
   });
 
   it("asks before removing an app, and shows the server's refusal", async () => {
@@ -1133,9 +1378,9 @@ describe("Delete territory", () => {
     // Nothing chosen yet: nothing to confirm.
     expect(within(dialog).getByRole("button", { name: "Delete" })).toBeDisabled();
     // Anywhere but itself; no dashes -- greyed where its people's and records' apps do not run.
-    expect(within(dialog).getByRole("option", { name: "Delhi Motors (Dealer)" })).toBeEnabled();
+    expect(within(dialog).getByRole("option", { name: "Delhi Motors (Branch)" })).toBeEnabled();
     expect(
-      within(dialog).getByRole("option", { name: "South (Region) — doesn't run DMS" }),
+      within(dialog).getByRole("option", { name: "South (Dealer) — doesn't run DMS" }),
     ).toBeDisabled();
     expect(within(dialog).queryByRole("option", { name: /^Noida/ })).not.toBeInTheDocument();
 
@@ -1246,7 +1491,7 @@ describe("the Admin panel's people on a territory (TB2)", () => {
 
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Edit whose people they manage" }));
     const dialog = await screen.findByRole("dialog", { name: "Whose people Ravi Sharma manages" });
-    const list = within(dialog).getByRole("list", { name: "Ravi Sharma can manage people of" });
+    const list = within(dialog).getByRole("group", { name: "Ravi Sharma can manage people of" });
 
     // People, not records: Delhi does not run the Admin panel and is still tickable.
     expect(within(list).getByRole("checkbox", { name: /Delhi Motors/ })).toBeEnabled();

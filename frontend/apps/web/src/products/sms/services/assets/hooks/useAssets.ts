@@ -28,10 +28,10 @@ export function useAssets() {
   return useOrgQuery({ key: assetKeys.list(), queryFn: (orgSlug) => fetchAssets(orgSlug) });
 }
 
-export function useItemChoices(search: string) {
+export function useItemChoices(search: string, territory?: string | null) {
   return useOrgQuery({
-    key: assetKeys.choices("item", search.trim()),
-    queryFn: (orgSlug) => fetchItemChoices(orgSlug, search.trim()),
+    key: [...assetKeys.choices("item", search.trim()), territory ?? "all"] as const,
+    queryFn: (orgSlug) => fetchItemChoices(orgSlug, search.trim(), territory),
     placeholderData: keepPreviousData,
   });
 }

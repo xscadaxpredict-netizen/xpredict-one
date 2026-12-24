@@ -16,6 +16,7 @@ import {
   updateRootCode,
   updateTerritory,
   type NewTerritory,
+  type PlacedApp,
   type TerritoryDetails,
 } from "./api";
 
@@ -23,8 +24,7 @@ export const territoryKeys = {
   all: () => ["territories"] as const,
   people: (territoryId: string, app: string) =>
     ["territories", territoryId, "people", app] as const,
-  candidates: (territoryId: string, app: string) =>
-    ["territories", territoryId, "candidates", app] as const,
+  candidates: (territoryId: string) => ["territories", territoryId, "candidates"] as const,
   deletePreview: (territoryId: string) => ["territories", territoryId, "delete-preview"] as const,
   /** DMS settings -> Users' own list: its Territory column follows every place change. */
   dmsUsers: () => ["dms", "settings", "users"] as const,
@@ -37,19 +37,21 @@ export const territoryKeys = {
  */
 const TERRITORIES_CHANGED = [territoryKeys.all(), territoryKeys.dmsUsers()];
 
-/** Who Assign users may place here in `app`: its holders, not placed here yet. */
-export function useTerritoryCandidates(territoryId: string, app: string) {
+/** Who Assign users may seat here and give apps to (2026-12-22). */
+export function useTerritoryCandidates(territoryId: string) {
   return useOrgQuery({
-    key: territoryKeys.candidates(territoryId, app),
-    queryFn: (orgSlug) => fetchTerritoryCandidates(orgSlug, territoryId, app),
+    key: territoryKeys.candidates(territoryId),
+    queryFn: (orgSlug) => fetchTerritoryCandidates(orgSlug, territoryId),
   });
 }
 
 /** The organisation's whole territory tree, in tree order. */
-export function useTerritories() {
+export function useTerritories(options: { enabled?: boolean } = {}) {
   return useOrgQuery({
     key: territoryKeys.all(),
     queryFn: (orgSlug) => fetchTerritories(orgSlug),
+    // Off for whoever may not read the tree (R3: only the owner's New Item asks).
+    enabled: options.enabled ?? true,
   });
 }
 
@@ -122,21 +124,19 @@ export function useTerritoryPeople(territoryId: string, app: string) {
   });
 }
 
-/** Assign users: add this territory to where each works in `app`. */
-export function useAssignPeople() {
+/**
+ * Assign users: seat them here and give them apps (2026-12-22). `alsoStale` is
+ * what else the caller's screens show of people and apps -- the Admin panel's
+ * Users and Applications lists live in the web app, not here.
+ */
+export function useAssignPeople(alsoStale: readonly (readonly unknown[])[] = []) {
   return useOrgMutation({
     mutationFn: (
       orgSlug,
-      variables: { territoryId: string; app: string; users: string[]; canSee?: string[] },
+      variables: { territoryId: string; app: string; users: string[]; apps: PlacedApp[] },
     ) =>
-      assignPeople(
-        orgSlug,
-        variables.territoryId,
-        variables.app,
-        variables.users,
-        variables.canSee ?? [],
-      ),
-    invalidates: TERRITORIES_CHANGED,
+      assignPeople(orgSlug, variables.territoryId, variables.app, variables.users, variables.apps),
+    invalidates: [...TERRITORIES_CHANGED, ...alsoStale],
   });
 }
 

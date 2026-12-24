@@ -78,6 +78,7 @@ def sm(world):  # noqa: F811
         city="Hosur",
     )
     cleaning = ProductCatalog.all_territories.create(
+        shared=True,
         name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
     )
     plan = _plan(world, [world["peenya_ro"].id, hosur.id])

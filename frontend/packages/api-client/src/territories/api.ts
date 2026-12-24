@@ -11,8 +11,10 @@
  */
 
 import { request } from "../request";
+import type { WhyNot } from "../roles";
 
-export type TerritoryKind = "organisation" | "region" | "dealer" | "branch" | "warehouse";
+/** No "region" since 2026-12-22: the map is the geography tree's (Q152). */
+export type TerritoryKind = "organisation" | "dealer" | "branch" | "warehouse";
 
 /** A kind New Territory may create -- never a second organisation. */
 export type NewTerritoryKind = Exclude<TerritoryKind, "organisation">;
@@ -48,6 +50,17 @@ export interface Territory {
    * app it subscribes to; any other box only what is switched on there.
    */
   apps: TerritoryApp[];
+  /**
+   * Where it is on the map (the geography tree, 2026-12-22), or null. With
+   * none, no app is switched on here and nobody is placed here -- the
+   * organisation's own box apart.
+   */
+  location: { id: string; name: string } | null;
+}
+
+/** May apps be switched on and people placed here? Not without a location (2026-12-22). */
+export function hasLocation(territory: Pick<Territory, "is_root" | "location">): boolean {
+  return territory.is_root || territory.location !== null;
 }
 
 /** One app that runs at a territory (T3). */
@@ -81,34 +94,31 @@ export interface NewTerritory extends TerritoryDetails {
 
 export const KIND_LABEL: Record<TerritoryKind, string> = {
   organisation: "Organisation",
-  region: "Region",
   dealer: "Dealer",
   branch: "Branch",
   warehouse: "Warehouse",
 };
 
 /** The kinds New Territory offers, in the order the owner names them. */
-export const NEW_KINDS: NewTerritoryKind[] = ["region", "dealer", "branch", "warehouse"];
+export const NEW_KINDS: NewTerritoryKind[] = ["dealer", "branch", "warehouse"];
 
 /**
  * WHAT MAY SIT UNDER WHAT -- `_ALLOWED_PARENTS` in
- * `backend/core/organizations/services.py`, which is the rule. Regions may
- * nest; a dealer sits under the organisation or a region; a branch only in a
- * dealer; a warehouse anywhere but under another warehouse.
+ * `backend/core/organizations/services.py`, which is the rule. A dealer sits
+ * under the organisation; a branch only in a dealer; a warehouse anywhere but
+ * under another warehouse. No regions (2026-12-22).
  */
 export const ALLOWED_PARENTS: Record<NewTerritoryKind, TerritoryKind[]> = {
-  region: ["organisation", "region"],
-  dealer: ["organisation", "region"],
+  dealer: ["organisation"],
   branch: ["dealer"],
-  warehouse: ["organisation", "region", "dealer", "branch"],
+  warehouse: ["organisation", "dealer", "branch"],
 };
 
 /** Said under the "Parent territory" box, so a short list is not a mystery. */
 export const PARENT_HINT: Record<NewTerritoryKind, string> = {
-  region: "A region's parent is the organisation or another region.",
-  dealer: "A dealer's parent is the organisation or a region.",
+  dealer: "A dealer's parent is the organisation.",
   branch: "A branch's parent is a dealer.",
-  warehouse: "A warehouse's parent is the organisation, a region, a dealer or a branch.",
+  warehouse: "A warehouse's parent is the organisation, a dealer or a branch.",
 };
 
 export async function fetchTerritories(orgSlug: string): Promise<Territory[]> {
@@ -228,6 +238,27 @@ export interface TerritoryPerson {
   apps_not_run_here: string[];
   /** Every app they hold, by name: placing and removing move all of them (2026-12-16). */
   apps: string[];
+  /**
+   * Assign users only: the apps they hold BY CODE, so the dialog can grey an
+   * app somebody already has (2026-12-22: placing gives apps). Empty elsewhere.
+   */
+  held_apps: string[];
+  /**
+   * The People tab: why YOU may not remove them, or null (the owner,
+   * 2026-12-23): only people under your Admin panel role. Null elsewhere.
+   */
+  why_not: WhyNot | null;
+}
+
+/**
+ * One app given by placing somebody (the owner, 2026-12-22): its role, its
+ * position (every app but the Admin panel) and "Can see records of" (T4).
+ */
+export interface PlacedApp {
+  app: string;
+  role: string;
+  position: string | null;
+  can_see: string[];
 }
 
 function peopleUrl(orgSlug: string, territoryId: string, rest = ""): string {
@@ -243,31 +274,32 @@ export async function fetchTerritoryPeople(
 }
 
 /**
- * Who Assign users may place here in `app`: everybody who has joined and holds
- * it, not placed here yet. `other_places` is everywhere they work in it now.
+ * Who Assign users may seat here and give apps to (2026-12-22): everybody who
+ * has joined but the owner -- no longer one app's holders. `other_places` and
+ * `apps_not_run_here` say why somebody is greyed; `held_apps` what they hold.
  */
 export async function fetchTerritoryCandidates(
   orgSlug: string,
   territoryId: string,
-  app: string,
 ): Promise<TerritoryPerson[]> {
-  return request<TerritoryPerson[]>(`${peopleUrl(orgSlug, territoryId, "candidates/")}?app=${app}`);
+  return request<TerritoryPerson[]>(peopleUrl(orgSlug, territoryId, "candidates/"));
 }
 
 /**
- * Assign users: ADD this territory to where each works in `app`, and ADD
- * `canSee` to what each may see beside it (T4). Answers with the list.
+ * Assign users -- THE ONE DOOR THROUGH WHICH APPS ARE GIVEN (the owner,
+ * 2026-12-22): each person is seated here and given `apps`, all or nothing.
+ * Answers with the people here in `app` (the People tab's).
  */
 export async function assignPeople(
   orgSlug: string,
   territoryId: string,
   app: string,
   users: string[],
-  canSee: string[] = [],
+  apps: PlacedApp[],
 ): Promise<TerritoryPerson[]> {
-  return request<TerritoryPerson[]>(peopleUrl(orgSlug, territoryId), {
+  return request<TerritoryPerson[]>(`${peopleUrl(orgSlug, territoryId)}?app=${app}`, {
     method: "POST",
-    body: JSON.stringify({ app, users, can_see: canSee }),
+    body: JSON.stringify({ users, apps }),
   });
 }
 

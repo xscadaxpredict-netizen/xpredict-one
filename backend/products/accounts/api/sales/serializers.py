@@ -44,6 +44,7 @@ class BankAccountReadSerializer(serializers.ModelSerializer):
     unit_id = serializers.UUIDField(source="territory_id", read_only=True, allow_null=True)
     is_org_bank = serializers.BooleanField(read_only=True)
     ownership = serializers.SerializerMethodField()
+    territory_name = serializers.SerializerMethodField()
 
     class Meta:
         model = BankAccount
@@ -58,8 +59,16 @@ class BankAccountReadSerializer(serializers.ModelSerializer):
             "is_active",
             "is_org_bank",
             "ownership",
+            # R4: whose it is, for the owner's list.
+            "territory_name",
         ]
         read_only_fields = fields
+
+    def get_territory_name(self, obj) -> str:
+        # The view passes the names (control plane), as for items.
+        return self.context.get("territory_names", {}).get(
+            obj.territory_id, self.context.get("organisation_name", "")
+        )
 
     def get_ownership(self, obj) -> str:
         return "ORGANIZATION" if obj.territory_id is None else "DEALER"
@@ -70,6 +79,8 @@ class BankAccountWriteSerializer(serializers.Serializer):
     account_no = serializers.CharField(max_length=30)
     ifsc_code = serializers.CharField(max_length=15)
     branch_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    # R4: the OWNER's to choose on a new one (the root: the organisation's).
+    territory = serializers.UUIDField(required=False, allow_null=True)
     is_default = serializers.BooleanField(required=False, default=False)
     is_active = serializers.BooleanField(required=False, default=True)
 
@@ -198,6 +209,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "shipping_pincode",
             "payment_terms",
             "amc_type",
+            "amc_type_id",
             "service_interval",
             "amc_start",
             "amc_end",
@@ -279,9 +291,8 @@ class SalesOrderWriteSerializer(serializers.Serializer):
     billing_address = serializers.CharField(required=False, allow_blank=True)
     shipping_address = serializers.CharField(required=False, allow_blank=True)
     shipping_pincode = serializers.CharField(max_length=10, required=False, allow_blank=True)
-    amc_type = serializers.ChoiceField(
-        choices=["", "COMPREHENSIVE", "NON_COMPREHENSIVE"], required=False
-    )
+    # Which of the organisation's AMC types (Q123); its name is the server's.
+    amc_type_id = serializers.UUIDField(required=False, allow_null=True)
     service_interval = serializers.CharField(max_length=50, required=False, allow_blank=True)
     amc_start = serializers.DateField(required=False, allow_null=True)
     amc_end = serializers.DateField(required=False, allow_null=True)
@@ -405,6 +416,8 @@ class InvoiceReadSerializer(serializers.ModelSerializer):
             "balance_due",
             "credits_applied",
             "return_status",
+            # R4: whose bank accounts the invoice and payment forms offer.
+            "territory_id",
             "bank_account_id",
             "bank",
             "terms",

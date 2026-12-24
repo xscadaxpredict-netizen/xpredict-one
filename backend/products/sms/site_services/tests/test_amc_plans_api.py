@@ -72,7 +72,9 @@ def world():
     }
 
     def rows():
-        ro = ProductCatalog.all_territories.create(name="RO Plant", item_type=ItemType.GOODS)
+        ro = ProductCatalog.all_territories.create(
+            shared=True, name="RO Plant", item_type=ItemType.GOODS
+        )
         mine = people["planner_a"].id
         narang = Customer.all_territories.create(
             territory_id=dealer_a.id, created_by_user_id=mine, name="Narang Plastics"

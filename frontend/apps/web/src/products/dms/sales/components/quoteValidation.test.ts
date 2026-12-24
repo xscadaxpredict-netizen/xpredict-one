@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fieldLabel, validateQuote, type QuoteDraft } from "./quoteValidation";
 
 const OK: QuoteDraft = {
-  enquiryId: "e1", customerId: "", title: "Quotation", quoteNo: "QT-1", isAmc: false, serviceInterval: "",
+  enquiryId: "e1", customerId: "", title: "Quotation", quoteNo: "QT-1", isAmc: false, serviceInterval: "", hasAmcType: false,
   fromName: "Sirish Motors", fromAddress: "Bengaluru", fromPhone: "234567890", fromEmail: "dsf@gmail.com",
   toName: "Dell technologies", toAddress: "Neelasandra", toPhone: "6363902388", toEmail: "",
   bankId: "b1", bankCount: 1, items: [{ description: "Machine", quantity: 1, base_price: 700000 }],
@@ -27,6 +27,14 @@ describe("validateQuote", () => {
     const e = validateQuote({ ...OK, items: [OK.items[0]!, { description: " ", quantity: 0, base_price: 5 }] });
     expect(e["items.1.description"]).toMatch(/Line 2/);
     expect(e["items.1.quantity"]).toMatch(/Line 2/);
+  });
+
+  it("needs an AMC type on an AMC quote only", () => {
+    expect(validateQuote({ ...OK, isAmc: true, serviceInterval: "3 Months" })).toEqual({
+      amc_type_id: "Choose the AMC type.",
+    });
+    const named = { ...OK, isAmc: true, serviceInterval: "3 Months", hasAmcType: true };
+    expect(validateQuote(named)).toEqual({});
   });
 
   it("requires the mandatory fields", () => {

@@ -160,10 +160,12 @@ class TestPermissions:
         # Somebody with no AMC type permission at all does not see the master.
         assert _as(types["keeper_a"]).get(f"{types['types']}/").status_code == 403
 
-    def test_no_built_in_role_holds_them(self, types):
+    def test_dms_owner_and_dms_admin_alone_hold_them(self, types):
+        """The two roles DMS ships hold everything in DMS (2026-12-17)."""
         for role in Role.objects.filter(app_id=AppCode.DMS, organization_id__isnull=True):
-            held = set(role.permissions.values_list("code", flat=True))
-            assert not held & set(TYPE_PERMISSIONS), role.code
+            held = set(role.permissions.values_list("code", flat=True)) & set(TYPE_PERMISSIONS)
+            wanted = set(TYPE_PERMISSIONS) if role.code in ("dms.owner", "dms.admin") else set()
+            assert held == wanted, role.code
 
 
 def _dealer(name):

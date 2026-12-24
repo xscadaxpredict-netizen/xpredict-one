@@ -164,7 +164,11 @@ def test_tenant_modules_are_product_prefixed():
         if len(parts) < 3:  # a product with no submodules yet
             continue
         product, module = parts[1], parts[2]
-        config = apps.get_app_config(f"{product}_{module}")
+        # Services moved into SMS and took its name: `sms_services` (2026-12-17).
+        label = {"sms_site_services": "sms_services"}.get(
+            f"{product}_{module}", f"{product}_{module}"
+        )
+        config = apps.get_app_config(label)
         assert config.name == dotted
 
 

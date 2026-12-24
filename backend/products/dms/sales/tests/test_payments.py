@@ -36,7 +36,7 @@ from products.dms.sales.models import (
     QuoteType,
     SalesOrderStatus,
 )
-from shared.base_models import people_scope, territory_scope
+from shared.base_models import ItemPlace, item_scope, people_scope, territory_scope
 from shared.exceptions import InvalidInputError, NotFoundError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -361,3 +361,43 @@ class TestRecordAndVoidPayments:
                     deposit_kind=DepositKind.CASH,
                     allocations=[{"invoice_id": inv.id, "amount": inv.total}],
                 )
+
+
+class TestTheAccountMoneyLandsIn:
+    """R4 (2026-12-19): the payment's own territory's, or its invoice's -- nobody else's."""
+
+    def _pay(self, org, invoice, filed_at, account):
+        root = Territory.objects.root_for(org)
+        with item_scope(ItemPlace(territory_id=root.pk, root_id=root.pk, sees_everything=True)):
+            return services.record_payment(
+                actor_user_id=ACTOR,
+                territory_id=filed_at.pk,
+                amount=invoice.total,
+                bank_account_id=account.id,
+                allocations=[{"invoice_id": invoice.id, "amount": invoice.total}],
+            )
+
+    def _account(self, territory, name):
+        return BankAccount.all_territories.create(
+            territory_id=territory.pk, bank_name=name, account_no="1", ifsc_code="I"
+        )
+
+    def test_the_invoices_territorys_though_filed_elsewhere(self, org, delhi, mumbai, bank):
+        invoice = _standalone_invoice(delhi, _company(delhi))
+        payment = self._pay(org, invoice, mumbai, bank)
+        assert (payment.territory_id, payment.bank_account_id) == (mumbai.pk, bank.pk)
+
+    def test_where_it_is_filed(self, org, delhi, mumbai):
+        invoice = _standalone_invoice(delhi, _company(delhi))
+        account = self._account(mumbai, "Mumbai bank")
+        assert self._pay(org, invoice, mumbai, account).bank_account_id == account.pk
+
+    def test_a_third_territorys_is_refused(self, org, delhi, mumbai):
+        invoice = _standalone_invoice(delhi, _company(delhi))
+        pune = Territory.objects.create(
+            organization=org, name="Pune", code="PUN", gstin=MAHARASHTRA_GSTIN
+        )
+        with pytest.raises(InvalidInputError):
+            self._pay(org, invoice, mumbai, self._account(pune, "Pune bank"))
+        invoice.refresh_from_db()
+        assert invoice.status != InvoiceStatus.PAID

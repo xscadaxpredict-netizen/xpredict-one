@@ -19,7 +19,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, a_customer
+from conftest import TEST_TENANT_ALIAS, a_customer, kind_under
 from core.accounts.models import User
 from core.organizations.models import (
     ActivationCode,
@@ -79,7 +79,8 @@ def root(result, app=AppCode.DMS):
     return Territory.objects.root_for(result.organization)
 
 
-def box(result, name, kind=TerritoryKind.REGION, parent=None):
+def box(result, name, kind=None, parent=None):
+    kind = kind or kind_under(parent)
     return add_territory(
         organization=result.organization,
         kind=kind,
@@ -146,7 +147,7 @@ class TestDelete:
         result = found()
         north = box(result, "North")
         south = box(result, "South")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        delhi = box(result, "Delhi Motors", None, north)
         moved = enquiries_at(delhi, 3)
         stays = enquiries_at(south)[0]
         ravi = member(result, email="ravi@acme.test", places=[delhi])
@@ -175,7 +176,7 @@ class TestDelete:
     def test_the_preview_counts_what_would_move(self, client):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        delhi = box(result, "Delhi Motors", None, north)
         enquiries_at(north, 2)
         member(result, email="a@acme.test", places=[north])
 
@@ -200,7 +201,7 @@ class TestRefusedBeforeAnythingMoves:
     def test_while_territories_sit_under_it(self, client):
         result = found()
         north = box(result, "North")
-        box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        box(result, "Delhi Motors", None, north)
         enquiry = enquiries_at(north)[0]
 
         response = delete(client, result, north, transfer_to=root(result))
@@ -271,7 +272,7 @@ class TestRefusedBeforeAnythingMoves:
             email="boss@other.test",
             password="correct horse battery staple",
         )
-        their_box = add_territory(organization=theirs.organization, kind="region", name="Theirs")
+        their_box = add_territory(organization=theirs.organization, kind="warehouse", name="Theirs")
 
         to_theirs = delete(client, ours, north, transfer_to=their_box)
         theirs_under_us = as_owner(client, ours).delete(

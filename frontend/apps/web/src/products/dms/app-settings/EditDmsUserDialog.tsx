@@ -5,6 +5,10 @@
  * EVERY DMS ROLE IS OFFERED (`users/<id>/roles/`; the owner, 2026-11-24: only
  * app roles -- a role says WHAT, the territory WHERE).
  *
+ * ONLY A ROLE BELOW YOUR OWN (the owner, 2026-12-23): the others are greyed,
+ * saying why; the role they hold now stays choosable. ON YOUR OWN ROW only the
+ * name is yours: role and position are shown, not changed.
+ *
  * TERRITORY IS SHOWN, NOT CHANGED (the owner, 2026-12-15): a person works at
  * one territory at most, given and taken only on the territory's People tab in
  * the Admin panel (Remove, then Assign users) -- so Edit cannot move anybody.
@@ -21,7 +25,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { asProblem, buildTree, sightRows, useTerritories } from "@xpredict/api-client";
+import { asProblem, buildTree, sightRows, useTerritories, whyNotGiven } from "@xpredict/api-client";
 
 import { TerritoryTickList } from "@xpredict/ui";
 
@@ -111,7 +115,9 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
       await update({
         userId: user.id,
         // What they can see goes with the save -- for somebody who has joined.
-        body: isPending
+        // Your own save changes your name only: the rest goes back as it is.
+        body:
+          isPending || user.is_you
           ? values
           : {
               ...values,
@@ -139,7 +145,9 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
       <div className={styles.header}>
         <Dialog.Title className={styles.title}>Edit user</Dialog.Title>
         <Dialog.Description className={styles.description}>
-          Their basic information, their role and position in DMS, and what they can see.
+          {user.is_you
+            ? "Your name. Your role, position and what you can see are changed by somebody above you."
+            : "Their basic information, their role and position in DMS, and what they can see."}
         </Dialog.Description>
       </div>
 
@@ -178,53 +186,66 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
               : "This is how they sign in, so it cannot be changed here."}
           </p>
 
-          <div className={pickerStyles.field}>
-            <label className={pickerStyles.label} htmlFor="dms-edit-role">
-              Role in DMS
-            </label>
-            {/*
-              THE FORM'S SELECT EXISTS ONLY ONCE THE ROLES DO. Swapping its
-              options under it (current role first, then the full list) made the
-              browser fall back to the FIRST option while the form still held the
-              saved one -- the screen showed one role and Save would have sent
-              another. Mounted with its options, it starts on the saved role.
-            */}
-            {roles ? (
-              <select
-                id="dms-edit-role"
-                className={pickerStyles.select}
-                aria-invalid={errors.role ? true : undefined}
-                aria-describedby={errors.role ? "dms-edit-role-error" : undefined}
-                {...register("role")}
-              >
-                {!roles.some((role) => role.code === user.role?.code) && (
-                  <option value="">Select a role…</option>
+          {user.is_you ? (
+            <>
+              <TextField label="Role in DMS" readOnly value={user.role?.name ?? "—"} />
+              <TextField label="Position" readOnly value={user.position?.name ?? "—"} />
+            </>
+          ) : (
+            <>
+              <div className={pickerStyles.field}>
+                <label className={pickerStyles.label} htmlFor="dms-edit-role">
+                  Role in DMS
+                </label>
+                {/*
+                  THE FORM'S SELECT EXISTS ONLY ONCE THE ROLES DO. Swapping its
+                  options under it (current role first, then the full list) made the
+                  browser fall back to the FIRST option while the form still held the
+                  saved one -- the screen showed one role and Save would have sent
+                  another. Mounted with its options, it starts on the saved role.
+                */}
+                {roles ? (
+                  <select
+                    id="dms-edit-role"
+                    className={pickerStyles.select}
+                    aria-invalid={errors.role ? true : undefined}
+                    aria-describedby={errors.role ? "dms-edit-role-error" : undefined}
+                    {...register("role")}
+                  >
+                    {!roles.some((role) => role.code === user.role?.code) && (
+                      <option value="">Select a role…</option>
+                    )}
+                    {roles.map((role) => {
+                      // The role they hold now stays choosable, so the select shows it.
+                      const offered = role.grantable || role.code === user.role?.code;
+                      return (
+                        <option key={role.code} value={role.code} disabled={!offered}>
+                          {offered ? role.name : `${role.name} — ${whyNotGiven(role) ?? ""}`}
+                        </option>
+                      );
+                    })}
+                  </select>
+                ) : (
+                  <select id="dms-edit-role" className={pickerStyles.select} disabled>
+                    <option>{rolesFailed ? "Could not load roles" : "Loading roles…"}</option>
+                  </select>
                 )}
-                {roles.map((role) => (
-                  <option key={role.code} value={role.code}>
-                    {role.name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <select id="dms-edit-role" className={pickerStyles.select} disabled>
-                <option>{rolesFailed ? "Could not load roles" : "Loading roles…"}</option>
-              </select>
-            )}
-            {errors.role && (
-              <p id="dms-edit-role-error" className={pickerStyles.note} role="alert">
-                {errors.role.message}
-              </p>
-            )}
-            {chosen && <p className={pickerStyles.hint}>{chosen.summary}</p>}
-          </div>
+                {errors.role && (
+                  <p id="dms-edit-role-error" className={pickerStyles.note} role="alert">
+                    {errors.role.message}
+                  </p>
+                )}
+                {chosen && <p className={pickerStyles.hint}>{chosen.summary}</p>}
+              </div>
 
-          <PositionSelect
-            id="dms-edit-position"
-            registration={register("position")}
-            error={errors.position?.message}
-            current={user.position?.id}
-          />
+              <PositionSelect
+                id="dms-edit-position"
+                registration={register("position")}
+                error={errors.position?.message}
+                current={user.position?.id}
+              />
+            </>
+          )}
 
           <TextField
             label="Territory"
@@ -242,7 +263,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
             Changed in the Admin panel: Territory Management → the territory's People tab.
           </p>
 
-          {!isPending && territories && (
+          {!isPending && !user.is_you && territories && (
             <div className={pickerStyles.field}>
               <span className={pickerStyles.label}>Can see records of</span>
               <TerritoryTickList

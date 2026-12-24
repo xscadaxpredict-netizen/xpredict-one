@@ -61,6 +61,11 @@ from core.organizations.exceptions import (
     InvitationNeedsSignInError,
     InvitationTerritoryGoneError,
     InvitationWrongAccountError,
+    LocationHasChildrenError,
+    LocationHasTerritoriesError,
+    LocationIsTheTopError,
+    LocationMoveIntoItselfError,
+    LocationNameTakenError,
     MoveLosesAppError,
     NotAnAdminError,
     NotAnInvitationError,
@@ -69,6 +74,7 @@ from core.organizations.exceptions import (
     OrganisationOnlyRoleError,
     OrganizationNameUnusableError,
     OwnAdminRoleError,
+    OwnAppAccessError,
     OwnerHoldsEveryAppError,
     OwnerProtectedError,
     OwnerRoleNotGivenError,
@@ -84,10 +90,12 @@ from core.organizations.exceptions import (
     PositionMoveIntoItselfError,
     PositionNameTakenError,
     RoleBeyondOwnAccessError,
+    RoleCannotMoveError,
     RoleHasNoTerritoryError,
     RoleInUseError,
     RoleNameClashAtTargetError,
     RoleNameTakenError,
+    RoleNotBelowYoursError,
     RoleNotForThisTerritoryError,
     RoleNotInAppError,
     RoleScopeMismatchError,
@@ -98,6 +106,7 @@ from core.organizations.exceptions import (
     TerritoryCodeTakenError,
     TerritoryGstinRequiredError,
     TerritoryHasChildrenError,
+    TerritoryHasNoLocationError,
     TerritoryIsTheOrganisationError,
     TerritoryMoveIntoItselfError,
     TerritoryNameTakenError,
@@ -109,6 +118,7 @@ from core.organizations.models import (
     ActivationCode,
     Invitation,
     InvitationAppGrant,
+    Location,
     Membership,
     MembershipAppAccess,
     MembershipAppRole,
@@ -124,6 +134,10 @@ from core.organizations.models import (
     UnitStatus,
 )
 from core.organizations.selectors import (
+    ACT_MORE_THAN_YOU,
+    ACT_NOT_BELOW,
+    ACT_PEER,
+    ACT_SELF,
     GRANTS_PREFETCH,
     ORGANISATION_ADMIN_ROLE,
     active_admin_grant,
@@ -133,18 +147,26 @@ from core.organizations.selectors import (
     apps_running_at,
     can_manage,
     can_manage_person,
+    is_below_own_role,
+    is_peer_admin,
     is_territory_admin,
     may_edit_role,
     permissions_for,
     reach,
+    role_rank,
     roles_seen_q,
     root_id_of,
     runs_at,
     territories_seen_by,
+    why_not_act_on,
     works_at,
 )
 from core.organizations.tasks import schedule_provisioning
-from core.organizations.territory_records import count_territory_records, record_apps
+from core.organizations.territory_records import (
+    count_territory_records,
+    count_territory_settings,
+    record_apps,
+)
 from core.permissions.models import (
     OWNER_ROLE_CODES,
     TERRITORY_ROLE_APPS,
@@ -488,21 +510,21 @@ def _subscribe_and_grant(
 # creating one, moving one -- asks `assert_placement_allowed`, so the rule
 # cannot be honoured by one door and forgotten by another.
 #
-# Version 1, the owner's tree from C72: regions may nest; a dealer sits under
-# the organisation or in a region; a branch only inside a dealer; a warehouse
-# anywhere. No dealer inside a dealer until Q57 says sub-dealers exist. Nothing
-# is ever placed AS an organisation: there is one, and sign-up made it.
+# The owner's tree from C72, WITHOUT REGIONS since 2026-12-22 (the map is the
+# geography tree's, Q152; every other rule held as it was): a dealer sits under
+# the organisation; a branch only inside a dealer; a warehouse under the
+# organisation, a dealer or a branch. No dealer inside a dealer until Q57 says
+# sub-dealers exist. Nothing is ever placed AS an organisation: there is one,
+# and sign-up made it.
 # ---------------------------------------------------------------------------
 
 _ALLOWED_PARENTS: dict[str, frozenset[str]] = {
     TerritoryKind.ORGANISATION: frozenset(),
-    TerritoryKind.REGION: frozenset({TerritoryKind.ORGANISATION, TerritoryKind.REGION}),
-    TerritoryKind.DEALER: frozenset({TerritoryKind.ORGANISATION, TerritoryKind.REGION}),
+    TerritoryKind.DEALER: frozenset({TerritoryKind.ORGANISATION}),
     TerritoryKind.BRANCH: frozenset({TerritoryKind.DEALER}),
     TerritoryKind.WAREHOUSE: frozenset(
         {
             TerritoryKind.ORGANISATION,
-            TerritoryKind.REGION,
             TerritoryKind.DEALER,
             TerritoryKind.BRANCH,
         }
@@ -559,7 +581,17 @@ def _assert_ticks_within_reach(actor: Membership, territory_ids) -> None:
 
 
 def assert_placement_allowed(kind: str, parent: Territory) -> None:
-    """Refuse a territory of this kind under this parent (C72). 409."""
+    """
+    Refuse a territory of this kind under this parent (C72). 409. A kind that
+    does not exist -- "region" since 2026-12-22 -- is bad input (422), never a
+    KeyError.
+    """
+    if kind not in _ALLOWED_PARENTS:
+        raise InvalidInputError(
+            field_errors=[
+                FieldError(field="kind", code="invalid", detail="No territory is of that kind.")
+            ]
+        )
     if parent.kind not in _ALLOWED_PARENTS[kind]:
         raise TerritoryPlacementError
 
@@ -742,7 +774,7 @@ def add_territory(
     actor: Membership | None = None,
 ) -> Territory:
     """
-    New Territory: a region, dealer, branch or warehouse in DMS's tree, under
+    New Territory: a dealer, branch or warehouse in the tree, under
     a parent its kind may sit in (`parent_id` None = the organisation).
 
     `actor` (TB1): a territory admin adds only under a territory they see, and
@@ -761,6 +793,10 @@ def add_territory(
     _assert_territory_code_free(organization, code)
     _assert_gstin_if_dealer(kind, gstin)
     wanted = list(dict.fromkeys(apps or []))
+    if wanted:
+        # A new territory has no location yet (it is assigned one in
+        # Geography), so it starts running nothing (the owner, 2026-12-22).
+        raise TerritoryHasNoLocationError(territory=(name or "").strip() or "A new territory")
     _assert_parent_runs(parent, wanted)
 
     territory = _add_territory(
@@ -1016,6 +1052,7 @@ def switch_on_app(*, territory: Territory, app: str, actor_id: uuid.UUID | None 
     _assert_not_the_root(territory)
     if not App.objects.filter(code=app).exists():
         raise not_found("App")
+    assert_has_location(territory)
     parent = Territory.objects.select_for_update().get(pk=_parent_of(territory).pk)
     if TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
         raise AppAlreadyRunsHereError
@@ -1179,7 +1216,12 @@ def apps_in_use_at(territory: Territory) -> set[str]:
     must run every one; its dialog greys the territories that do not.
     """
     needed = {grant.app_id for grant in _people_at(territory)}
-    needed |= {app for app in record_apps() if count_territory_records(territory.pk, app=app)}
+    needed |= {
+        app
+        for app in record_apps()
+        if count_territory_records(territory.pk, app=app)
+        or count_territory_settings(territory.pk, app=app)
+    }
     return needed
 
 
@@ -1247,6 +1289,144 @@ def _resolve_reports_to(organization: Organization, reports_to_id) -> Position:
     except (Position.DoesNotExist, DjangoValidationError, ValueError):
         # Another organisation's position is one the caller cannot see (C49).
         raise not_found("Position") from None
+
+
+# ---------------------------------------------------------------------------
+# THE GEOGRAPHY TREE (the owner, 2026-12-22): the organisation's free map, to
+# which every territory is assigned -- a label, nothing is filtered by it.
+# Shaped like the position chart below: the top reads "All locations" and is
+# never a place; Edit renames and moves (no separate Move); Delete is refused
+# while locations sit under it or territories are assigned to it. Managed in
+# the Admin panel -> Security & Controls -> Geography (organisation-only).
+# ---------------------------------------------------------------------------
+
+_LOCATION_PARENT_UNCHANGED = object()
+
+
+def assert_has_location(territory: Territory) -> None:
+    """
+    NO LOCATION, NO APPS AND NO PEOPLE (the owner, 2026-12-22): switching an
+    app on, placing somebody and inviting somebody to a territory all ask it.
+    The organisation's own box is never held up -- its first admin is placed
+    there before anybody has drawn a map.
+    """
+    if not territory.is_root and territory.location_id is None:
+        raise TerritoryHasNoLocationError(territory=territory.display_name)
+
+
+def _resolve_location_parent(organization: Organization, parent_id) -> Location:
+    """The location to sit under: the top when None, else one on this organisation's map."""
+    if parent_id is None:
+        return Location.objects.root_for(organization)
+    try:
+        return Location.objects.of(organization).get(id=parent_id)
+    except (Location.DoesNotExist, DjangoValidationError, ValueError):
+        raise not_found("Location") from None
+
+
+def _clean_location_name(name: str) -> str:
+    name = (name or "").strip()
+    if not name:
+        raise InvalidInputError(
+            field_errors=[FieldError(field="name", code="required", detail="Name the location.")]
+        )
+    return name
+
+
+def _assert_location_name_free(
+    organization: Organization, name: str, excluding: uuid.UUID | None = None
+) -> None:
+    existing = Location.objects.of(organization).filter(name__iexact=name)
+    if excluding is not None:
+        existing = existing.exclude(pk=excluding)
+    if existing.exists():
+        raise LocationNameTakenError
+
+
+@transaction.atomic
+def add_location(
+    *, organization: Organization, name: str, parent_id: uuid.UUID | None = None
+) -> Location:
+    """New Location under `parent_id` (None = the top of the map)."""
+    name = _clean_location_name(name)
+    parent = _resolve_location_parent(organization, parent_id)
+    _assert_location_name_free(organization, name)
+    return Location.objects.add_child(parent, {"organization": organization, "name": name})
+
+
+@transaction.atomic
+def edit_location(
+    *, location: Location, name: str | None = None, parent_id=_LOCATION_PARENT_UNCHANGED
+) -> Location:
+    """
+    Edit Location: its name AND where it sits, in one save -- moving it takes
+    everything under it along, and the territories assigned keep it. Never the
+    top; never under itself. `parent_id` None is the top; left out, it stays.
+    """
+    if location.is_root:
+        raise LocationIsTheTopError
+    organization = location.organization
+    if name is not None:
+        location.name = _clean_location_name(name)
+        _assert_location_name_free(organization, location.name, excluding=location.pk)
+    location.save()
+
+    if parent_id is not _LOCATION_PARENT_UNCHANGED:
+        parent = _resolve_location_parent(organization, parent_id)
+        # Under itself or anything under it: treebeard refuses the move, and
+        # that refusal is the rule (an explicit copy was revert-checked and
+        # could not fail, 2026-12-22).
+        if parent.path != location.path[: -Location.steplen]:
+            try:
+                Location.objects.move(location, parent, "last-child")
+            except InvalidMoveToDescendant:
+                raise LocationMoveIntoItselfError from None
+    return Location.objects.get(pk=location.pk)
+
+
+@transaction.atomic
+def delete_location(*, location: Location) -> None:
+    """
+    Delete Location: refused while locations sit under it, and while
+    territories are assigned to it (the owner, 2026-12-22) -- by name, before
+    the PROTECT foreign key could fire. Never the top.
+    """
+    if location.is_root:
+        raise LocationIsTheTopError
+    below = Location.objects.filter(
+        organization_id=location.organization_id,
+        path__startswith=location.path,
+        depth=location.depth + 1,
+    ).exists()
+    if below:
+        raise LocationHasChildrenError
+    territories = Territory.objects.filter(location=location).count()
+    if territories:
+        raise LocationHasTerritoriesError(territories=territories)
+    Location.objects.filter(pk=location.pk).delete()
+
+
+@transaction.atomic
+def assign_territories_to_location(
+    *, organization: Organization, location: Location, territory_ids: list[uuid.UUID]
+) -> None:
+    """
+    A location's "+ Assign territories" (the owner, 2026-12-22): each territory
+    is now AT this location -- ONE location per territory, so one that sat
+    elsewhere MOVES here. Never the top of the map. Another organisation's
+    territory is 404, all or nothing.
+    """
+    if location.is_root:
+        raise LocationIsTheTopError
+    wanted = list(dict.fromkeys(territory_ids))
+    if not wanted:
+        raise InvalidInputError(
+            field_errors=[
+                FieldError(field="territories", code="required", detail="Choose a territory.")
+            ]
+        )
+    territories = _territories_of(organization, wanted)
+    Territory.objects.filter(pk__in=[t.pk for t in territories]).update(location=location)
 
 
 def _assert_not_the_top(position: Position) -> None:
@@ -1879,15 +2059,31 @@ def _assert_can_manage_person(actor: Membership, person: Membership | Invitation
     """
     if not can_manage_person(actor, person):
         raise not_found("User")
-    if (
-        isinstance(person, Membership)
-        and person.pk != actor.pk
-        and is_territory_admin(actor)
-        and active_admin_grant(person) is not None
-        and person_territory(person) is not None
-        and person_territory(person) == person_territory(actor)
-    ):
+    if isinstance(person, Membership) and is_peer_admin(actor, person):
         raise PeerAdminError(person_id=str(person.pk))
+
+
+def _assert_under_you(actor: Membership, person: Membership | Invitation) -> None:
+    """
+    FROM THE ADMIN PANEL, only people under the actor's Admin panel role (the
+    owner, 2026-12-23): never themselves, never an equal or higher role, never
+    the owner, never a role holding more than theirs. `why_not_act_on()` decides.
+    Inside an app the same question is `_assert_role_below_yours()`, asked of
+    that app's own roles.
+    """
+    reason = why_not_act_on(actor)(person)
+    if reason is None:
+        return
+    raise {
+        ACT_SELF: OwnAppAccessError(),
+        ACT_PEER: PeerAdminError(person_id=str(person.pk)),
+        ACT_NOT_BELOW: RoleNotBelowYoursError(
+            "Their role is not below yours, so you cannot change them."
+        ),
+        ACT_MORE_THAN_YOU: RoleBeyondOwnAccessError(
+            "Their role grants more than you hold, so you cannot change them."
+        ),
+    }[reason]
 
 
 def _assert_grants_are_legal(
@@ -2102,6 +2298,7 @@ def update_person_details(
     first_name: str,
     last_name: str,
     email: str,
+    inside_app: bool = False,
 ) -> Membership | Invitation:
     """
     Edit in the Admin panel (the owner, 2026-11-20): somebody's BASIC
@@ -2115,9 +2312,14 @@ def update_person_details(
 
     The address follows C25: a member's is how they sign in and is refused if
     changed; a pending person's may still be corrected.
+
+    ONLY PEOPLE UNDER THE ACTOR (2026-12-23) -- and their own name, which
+    grants nothing. `inside_app` (an app's own Edit) has asked its own order.
     """
     person = find_person(organization, person_id)
     _assert_can_manage_person(actor, person)
+    if not inside_app and person.pk != actor.pk:
+        _assert_under_you(actor, person)
 
     if isinstance(person, Invitation):
         if email.lower() != person.email.lower():
@@ -2331,6 +2533,7 @@ def invite_to_app(
     place = None
     if territory is not None:
         [place] = _territories_of(organization, [territory])
+        assert_has_location(place)
         _assert_app_runs_at(app, [place])
     elif administers_within(actor) is not None:
         raise InvalidInputError(
@@ -2368,8 +2571,10 @@ def assign_apps(
     apps: list[dict],
 ) -> Membership | Invitation:
     """
-    Give a person one or more apps, each with its role (the owner, 2026-11-20:
-    Admin panel -> Users -> a person -> Applications -> Assign applications).
+    Give a person one or more apps, each with its role. Since 2026-12-22 only
+    an app's own Add User (`invite_to_app()`) calls it: Admin panel -> Users ->
+    Assign applications and Applications -> Assign users are gone, and a
+    joined person gets apps by being placed (`assign_to_territory()`).
 
     ADDS, NEVER REPLACES. An app the person already has is refused
     (`AppAlreadyHeldError`): changing a role is that app's own Edit.
@@ -2430,6 +2635,8 @@ def assign_apps(
     where_id = where.pk if is_member and where else (None if is_member else person.territory_id)
     for _app, role in grants:
         _assert_role_offered(actor, organization, role, where_id)
+        # Inside an app: only below the giver's own (2026-12-23).
+        _assert_may_give_role(actor, role)
     for app, role in grants:
         if is_member:
             grant_app_access(
@@ -2445,43 +2652,6 @@ def assign_apps(
                 invitation=person, app_id=app, role=role, position=positions.get(app)
             )
     return person
-
-
-@transaction.atomic
-def assign_users_to_app(
-    *,
-    actor: Membership,
-    organization: Organization,
-    app: str,
-    person_ids: list[uuid.UUID],
-    role: str,
-    position: uuid.UUID | None = None,
-) -> None:
-    """
-    Applications -> an app -> Assign users (the owner, 2026-11-20): give one app
-    to several people, all with the same role.
-
-    THE SAME ACT AS ASSIGN APPLICATIONS, seen from the app's side, so it is
-    `assign_apps()` once per person -- every rule there holds here: bought,
-    organisation-level role, C27, not the owner, not an app they already hold,
-    and only people the actor may manage (else 404).
-
-    ALL OR NOTHING: one transaction around them all, so one person who cannot
-    be given the app means nobody is.
-    """
-    if len(set(person_ids)) != len(person_ids):
-        raise InvalidInputError(
-            field_errors=[
-                FieldError(field="users", code="duplicate", detail="Name each person once.")
-            ]
-        )
-    for person_id in person_ids:
-        assign_apps(
-            actor=actor,
-            organization=organization,
-            person_id=person_id,
-            apps=[{"app": app, "role": role, "position": position}],
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -2513,6 +2683,33 @@ def _person_for_app_action(
     return person
 
 
+def _assert_role_below_yours(
+    actor: Membership, person: Membership | Invitation, app: str
+) -> None:
+    """
+    INSIDE AN APP, somebody edits, switches off or removes only people whose
+    role there is BELOW their own (the owner, 2026-12-23) -- never themselves,
+    never an equal. A pending person's link too: whoever holds it can join AS
+    them, with their role. The Admin panel's app tile does not ask this.
+    """
+    if actor.is_owner:
+        return
+    if person.pk == actor.pk:
+        raise OwnAppAccessError
+    if isinstance(person, Invitation):
+        held = person.app_grants.filter(app_id=app).select_related("role").first()
+    else:
+        held = (
+            MembershipAppRole.objects.filter(
+                app_access__membership=person, app_access__app_id=app
+            )
+            .select_related("role")
+            .first()
+        )
+    if held is not None and not is_below_own_role(actor, held.role):
+        raise RoleNotBelowYoursError("Their role is not below yours, so you cannot change them.")
+
+
 def _held_grant(membership: Membership, app: str) -> MembershipAppAccess:
     """Their grant for `app`, disabled or not -- 404 if they hold none."""
     try:
@@ -2530,6 +2727,7 @@ def change_app_role(
     app: str,
     role: str,
     position: uuid.UUID | None = None,
+    inside_app: bool = False,
 ) -> Membership | Invitation:
     """
     The app tile's Edit: change the role somebody holds in one app -- and
@@ -2542,8 +2740,17 @@ def change_app_role(
     THE ROLE AND THE POSITION ONLY. Their places in the app stay as they are. In DMS any role
     fits any place (2026-11-24: only app roles); an app without territories
     keeps its organisation-level roles. A disabled grant stays disabled.
+
+    WHICH ROLES (the owner, 2026-12-23): from the Admin panel ANY role of the
+    app, to somebody UNDER the actor (`_assert_under_you()`); `inside_app` (the
+    app's own Edit) a new role only below the actor's own -- the one they hold
+    now may stay.
     """
     person = _person_for_app_action(actor, organization, person_id, app)
+    if person.pk == actor.pk:
+        raise OwnAppAccessError
+    if not inside_app:
+        _assert_under_you(actor, person)
     [(_, new_role)] = _resolve_grants(organization, [{"app": app, "role": role}])
 
     if isinstance(person, Invitation):
@@ -2557,6 +2764,8 @@ def change_app_role(
         _assert_role_offered(
             actor, organization, new_role, person.territory_id, held_role_id=pending.role_id
         )
+        if inside_app and new_role.pk != pending.role_id:
+            _assert_may_give_role(actor, new_role)
         pending.role = new_role
         pending.position = new_position
         pending.save(update_fields=["role", "position", "updated_at"])
@@ -2570,13 +2779,16 @@ def change_app_role(
     # organisation-wide -- DMS takes any of its roles; the others have only
     # organisation-level roles.
     _assert_grants_are_legal(organization, None, [(app, new_role)])
+    held_role_id = grant.roles.values_list("role_id", flat=True).first()
     _assert_role_offered(
         actor,
         organization,
         new_role,
         places[0].pk if places else None,
-        held_role_id=grant.roles.values_list("role_id", flat=True).first(),
+        held_role_id=held_role_id,
     )
+    if inside_app and new_role.pk != held_role_id:
+        _assert_may_give_role(actor, new_role)
     grant_app_access(
         membership=person,
         app=app,
@@ -2596,6 +2808,7 @@ def set_app_status(
     person_id: uuid.UUID,
     app: str,
     status: str,
+    inside_app: bool = False,
 ) -> Membership:
     """
     The app tile's Disable, or Enable to undo it.
@@ -2606,8 +2819,15 @@ def set_app_status(
     are placed, so the same admins still manage them.
 
     Members only: a pending person's apps open nothing yet (`AppNotYetInUseError`).
+
+    `inside_app` (DMS settings): only somebody whose role is below the actor's.
+    From the Admin panel: only somebody under the actor (`_assert_under_you()`).
     """
     person = _person_for_app_action(actor, organization, person_id, app)
+    if inside_app:
+        _assert_role_below_yours(actor, person, app)
+    else:
+        _assert_under_you(actor, person)
     if isinstance(person, Invitation):
         raise AppNotYetInUseError
 
@@ -2626,13 +2846,19 @@ def unassign_app(
     organization: Organization,
     person_id: uuid.UUID,
     app: str,
+    inside_app: bool = False,
 ) -> Membership | Invitation:
     """
     The app tile's Unassign: take one app away. Its role and places go with it
     (`revoke_app_access`). A person may be left with no app at all (C73
     retired). For a pending person, the app comes off their invitation.
+
+    From the Admin panel only somebody under the actor (`_assert_under_you()`);
+    `inside_app` (the app's own Delete) has asked its own order.
     """
     person = _person_for_app_action(actor, organization, person_id, app)
+    if not inside_app:
+        _assert_under_you(actor, person)
 
     if isinstance(person, Invitation):
         deleted, _ = person.app_grants.filter(app_id=app).delete()
@@ -2704,24 +2930,33 @@ def assign_to_territory(
     organization: Organization,
     territory: Territory,
     person_ids: list[uuid.UUID],
-    app: str,
-    can_see: list[uuid.UUID] | None = None,
+    apps: list[dict] | None = None,
 ) -> None:
     """
-    A territory's Assign users: this territory becomes where each person works
-    -- IN EVERY APP THEY HOLD (the owner, 2026-12-16). Their roles stay. `app`
-    is the app the People tab lists (they must hold it) and the one `can_see`
-    ticks. ALL OR NOTHING: one person who cannot be placed (pending, already
-    here, already placed elsewhere, holding an app that does not run here)
-    assigns nobody.
+    A territory's Assign users -- THE ONE DOOR THROUGH WHICH APPS ARE GIVEN
+    (the owner, 2026-12-22: "when we place a user in a territory it will ask
+    for the app to choose"). Each person is seated HERE and given `apps`, each
+    `{app, role, position, can_see}`, in one transaction, ALL OR NOTHING.
+    Giving and placing used to be separate acts on separate screens, so
+    somebody could hold an app their territory did not run; here only an app
+    THIS territory runs can be chosen, so that cannot be built.
 
-    ONE TERRITORY PER PERSON (the owner, 2026-12-15/16): somebody already
-    working at another territory -- the organisation included -- is refused,
-    naming it: remove them there first. There is no Move.
-
-    `can_see` (T4): the territories under this one each of them may also see
-    (`_write_ticks()` refuses anything beside or above it). This territory is
-    seen by rule; ticking it is harmless and not stored.
+    - The apps: running here (the grant writer's rule), bought, never the Admin
+      panel (Assign Admin's) nor an owner role; each role one the giver sees
+      that fits THIS territory (R2), each position required but the Admin
+      panel's (2026-12-17); `can_see` (T4) ticks under this territory.
+    - The people: joined (pending people join first -- the owner,
+      2026-12-22 (b)), never the owner, only people the actor may manage
+      (else 404), and holding none of the apps already (changing a role is
+      the app tile's Edit).
+    - ONE TERRITORY PER PERSON (2026-12-15/16): somebody working elsewhere --
+      the organisation included -- is refused, naming it. Somebody already
+      HERE is given more apps (the owner, 2026-12-22 (2)); with none chosen
+      there is nothing to do (`AlreadyInTerritoryError`).
+    - Somebody holding apps but seated nowhere (older data, (c)) keeps them,
+      refused while one does not run here (`_place_person`), and gains those
+      chosen. With no app chosen they are seated with what they hold;
+      somebody holding nothing must be given one.
     """
     wanted = list(dict.fromkeys(person_ids))
     if not wanted:
@@ -2729,22 +2964,79 @@ def assign_to_territory(
             field_errors=[FieldError(field="users", code="required", detail="Choose somebody.")]
         )
     assert_sees_territory(actor, territory)
-    _assert_ticks_within_reach(actor, can_see or [])
+    assert_has_location(territory)
+
+    apps = list(apps or [])
+    grants = _resolve_grants(organization, apps)
+    requested = [app for app, _role in grants]
+    if len(set(requested)) != len(requested):
+        raise InvalidInputError(
+            field_errors=[FieldError(field="apps", code="duplicate", detail="Name each app once.")]
+        )
+    _assert_grants_are_legal(organization, None, grants)
+    positions = {
+        entry["app"]: _resolve_position(organization, entry["app"], entry.get("position"))
+        for entry in apps
+    }
+    # RUNNING HERE is `grant_app_access()`'s own rule (`_assert_app_runs_at`),
+    # checked where every grant is written -- a copy here was revert-checked
+    # and could not fail (2026-12-22).
+    for _app, role in grants:
+        _assert_role_offered(actor, organization, role, territory.pk)
+    for entry in apps:
+        _assert_ticks_within_reach(actor, entry.get("can_see") or [])
+
     for person_id in wanted:
-        person, grant = _places_grant(actor, organization, person_id, app)
+        person = find_person(organization, person_id)
+        _assert_can_manage_person(actor, person)
+        if isinstance(person, Invitation):
+            raise PendingPersonCannotBePlacedError
+        if person.is_owner:
+            raise OwnerHoldsEveryAppError
+        # Any role, to OTHER people (the owner, 2026-12-23).
+        if requested and person.pk == actor.pk:
+            raise OwnAppAccessError
+        # Where they work first: "remove them there" says more than any app.
         current = person_territory(person)
-        if current is not None and current.pk == territory.pk:
-            raise AlreadyInTerritoryError
-        if current is not None:
+        if current is not None and current.pk != territory.pk:
             raise AlreadyPlacedError(
                 f"{_person_name(person)} works at {current.display_name}. "
                 "Remove them there first.",
                 person_id=str(person.pk),
                 territory_id=str(current.pk),
             )
-        _place_person(person, territory, actor.user_id)
-        if can_see:
-            _write_ticks(actor, organization, grant, can_see)
+        held = set(person.grants.values_list("app_id", flat=True))
+        if held & set(requested):
+            raise AppAlreadyHeldError
+        if not requested and not held:
+            raise InvalidInputError(
+                field_errors=[
+                    FieldError(field="apps", code="required", detail="Choose an app.")
+                ]
+            )
+        if current is not None and not requested:
+            raise AlreadyInTerritoryError
+        if current is None:
+            # What they already hold comes here first -- refused, naming it,
+            # while one of those apps does not run here.
+            _place_person(person, territory, actor.user_id)
+        for app, role in grants:
+            grant_app_access(
+                membership=person,
+                app=app,
+                role=role,
+                territories=[territory],
+                actor_id=actor.user_id,
+                position=positions.get(app),
+            )
+        for entry in apps:
+            if entry.get("can_see"):
+                _write_ticks(
+                    actor,
+                    organization,
+                    _held_grant(person, entry["app"]),
+                    [uuid.UUID(str(t)) for t in entry["can_see"]],
+                )
 
 
 @transaction.atomic
@@ -2765,12 +3057,17 @@ def remove_from_territory(
     left holding a territory's role somewhere else. 404 if they do not work
     here; refused for somebody holding an Admin panel role for the whole
     organisation (`AdminSitsAtTheRootError`) -- unassign it first.
+
+    ONLY SOMEBODY UNDER THE ACTOR, never themselves (the owner, 2026-12-23,
+    Q156; `_assert_under_you()`): it takes their Admin panel role too, so
+    without this it was a way round the role order.
     """
     assert_sees_territory(actor, territory)
     person, _grant = _places_grant(actor, organization, person_id, app)
     current = person_territory(person)
     if current is None or current.pk != territory.pk:
         raise not_found("User")
+    _assert_under_you(actor, person)
     admin = person.grants.filter(app_id=AppCode.ADMIN).first()
     admin_role = admin.roles.select_related("role").first().role if admin else None
     if admin_role is not None and organisation_only_in(admin_role):
@@ -2869,6 +3166,23 @@ def set_can_see(
     return person
 
 
+def _assert_own_access_unchanged(
+    grant: MembershipAppAccess,
+    role: str,
+    position: uuid.UUID | None,
+    can_see: list[uuid.UUID] | None,
+) -> None:
+    """One's own Edit sends the whole form: everything but the name must be as it is."""
+    held = grant.roles.values_list("role__code", flat=True).first()
+    ticked = set(grant.view_territories.values_list("territory_id", flat=True))
+    if (
+        role != held
+        or position != grant.position_id
+        or (can_see is not None and set(can_see) != ticked)
+    ):
+        raise OwnAppAccessError
+
+
 @transaction.atomic
 def update_app_user(
     *,
@@ -2894,14 +3208,22 @@ def update_app_user(
     are placed). Never the owner, who holds every app by rule
     (`OwnerHoldsEveryAppError`); 404 for somebody not holding the app.
 
+    ONLY SOMEBODY WHOSE ROLE IS BELOW THE ACTOR'S, given only a role below it
+    (the owner, 2026-12-23). On their own row somebody corrects their name:
+    their role, position and what they can see are changed by somebody above.
+
     NOT WHERE THEY WORK (the owner, 2026-12-15): a person's territory is given
     and taken on the territory's People tab only, so Edit cannot move anybody.
     """
     person = _person_for_app_action(actor, organization, person_id, app)
-    if isinstance(person, Membership):
-        _held_grant(person, app)
-    elif not person.app_grants.filter(app_id=app).exists():
+    grant = _held_grant(person, app) if isinstance(person, Membership) else None
+    if grant is None and not person.app_grants.filter(app_id=app).exists():
         raise not_found("App")
+    is_self = person.pk == actor.pk
+    if is_self:
+        _assert_own_access_unchanged(grant, role, position, can_see)
+    else:
+        _assert_role_below_yours(actor, person, app)
 
     update_person_details(
         actor=actor,
@@ -2910,7 +3232,10 @@ def update_app_user(
         first_name=first_name,
         last_name=last_name,
         email=email,
+        inside_app=True,
     )
+    if is_self:
+        return person
     # The role AND the position (step 5): changing somebody's position is
     # this Edit (the owner, 2026-11-27).
     person = change_app_role(
@@ -2920,6 +3245,7 @@ def update_app_user(
         app=app,
         role=role,
         position=position,
+        inside_app=True,
     )
     # WHAT THEY CAN SEE (T4), when the form sends it -- exactly these ticks.
     if can_see is not None:
@@ -2951,7 +3277,12 @@ def remove_from_app(
     empty invitation would sit in the Admin panel's Users as a person nobody
     meant to add. One holding another app keeps their invitation.
     """
-    person = unassign_app(actor=actor, organization=organization, person_id=person_id, app=app)
+    _assert_role_below_yours(
+        actor, _person_for_app_action(actor, organization, person_id, app), app
+    )
+    person = unassign_app(
+        actor=actor, organization=organization, person_id=person_id, app=app, inside_app=True
+    )
     if isinstance(person, Invitation) and not person.app_grants.exists():
         person.delete()
 
@@ -2978,6 +3309,8 @@ def remove_person(*, actor: Membership, organization: Organization, person_id: u
         # owner has nobody who could appoint one (C14), and a request does not
         # have to come from our menu.
         raise OwnerProtectedError
+    # Only people under the actor, never themselves (the owner, 2026-12-23; Q68).
+    _assert_under_you(actor, person)
 
     person.delete()
 
@@ -3008,6 +3341,8 @@ def set_person_status(
         # An organization whose owner is switched off has nobody who could
         # switch them back on.
         raise OwnerProtectedError
+    # Only people under the actor, never themselves (the owner, 2026-12-23; Q68).
+    _assert_under_you(actor, person)
 
     person.status = status
     person.save(update_fields=["status"])
@@ -3059,8 +3394,10 @@ def invitation_for_link(
     message they sent thirty seconds ago.
     """
     invitation = _pending_invitation(actor=actor, organization=organization, person_id=person_id)
-    if app is not None and not invitation.app_grants.filter(app_id=app).exists():
-        raise not_found("User")
+    if app is not None:
+        if not invitation.app_grants.filter(app_id=app).exists():
+            raise not_found("User")
+        _assert_role_below_yours(actor, invitation, app)
     return invitation
 
 
@@ -3086,8 +3423,10 @@ def resend_invitation(
     """
     person = _pending_invitation(actor=actor, organization=organization, person_id=person_id)
     # An app's own Users page resends only invitations into that app (2026-12-16).
-    if app is not None and not person.app_grants.filter(app_id=app).exists():
-        raise not_found("User")
+    if app is not None:
+        if not person.app_grants.filter(app_id=app).exists():
+            raise not_found("User")
+        _assert_role_below_yours(actor, person, app)
 
     person.token = secrets.token_urlsafe(INVITATION_TOKEN_BYTES)
     person.expires_at = timezone.now() + INVITATION_LIFETIME
@@ -3384,9 +3723,69 @@ def update_admin_role(
     )
 
 
-def delete_admin_role(*, organization: Organization, code: str) -> None:
+def delete_admin_role(*, actor: Membership, organization: Organization, code: str) -> None:
     """Delete Role on the Admin panel: `delete_app_role()` for the Admin panel."""
-    delete_app_role(organization=organization, app=AppCode.ADMIN, code=code)
+    delete_app_role(actor=actor, organization=organization, app=AppCode.ADMIN, code=code)
+
+
+@transaction.atomic
+def move_app_role(
+    *, actor: Membership, organization: Organization, app: str, code: str, up: bool
+) -> None:
+    """
+    MOVE UP / MOVE DOWN (the owner, 2026-12-23), in the Admin panel and in DMS:
+    one of the organisation's own roles goes to the other side of its neighbour
+    in the order. Whoever holds a role may give, change and move only those
+    below it, so:
+
+    - the role must be below the actor's own (`_own_app_role()`, 403);
+    - it never passes a role that is not -- the actor's own (403), or anybody
+      could raise a role over themselves;
+    - the built-in roles stay first: they are not in this list.
+
+    THE NEIGHBOUR IS THE NEXT ROLE THE ACTOR SEES (R2): one order for the whole
+    organisation, but a territory's people do not see another territory's
+    roles. The moved role passes any between, whose own order never changes.
+
+    Every role is numbered 1, 2, 3 again, so roles made before there was an
+    order (all 100) get their own place on the first move. The rows are LOCKED:
+    two people moving at once swap one after the other.
+    """
+    # Locked before anything else reads them, and ordered FROM the locked rows:
+    # a plain read could still see the order as it was before the other move.
+    roles = sorted(
+        Role.objects.select_for_update()
+        .filter(organization_id=organization.id, app_id=app)
+        .order_by("pk"),
+        key=role_rank,
+    )
+    role = _own_app_role(organization, app, code, actor)
+    seen = roles
+    if app in TERRITORY_ROLE_APPS:
+        visible = set(
+            Role.objects.filter(roles_seen_q(actor, organization), pk__in=[r.pk for r in roles])
+            .values_list("pk", flat=True)
+        )
+        seen = [r for r in roles if r.pk in visible]
+    at = seen.index(role)
+    to = at - 1 if up else at + 1
+    if not 0 <= to < len(seen):
+        raise RoleCannotMoveError
+    neighbour = seen[to]
+    if not is_below_own_role(actor, neighbour):
+        raise RoleNotBelowYoursError("A role cannot move above your own.")
+    roles.remove(role)
+    roles.insert(roles.index(neighbour) + (0 if up else 1), role)
+    for place, other in enumerate(roles, start=1):
+        if other.display_order != place:
+            other.display_order = place
+            other.save(update_fields=["display_order", "updated_at"])
+
+
+#: A NEW ROLE STARTS LAST (the owner, 2026-12-23): above nobody until somebody
+#: moves it up. Moving numbers an app's roles 1, 2, 3, so this is after
+#: them all; several new ones share it, the oldest first.
+_NEW_ROLE_ORDER = 30_000
 
 
 @transaction.atomic
@@ -3433,7 +3832,7 @@ def create_app_role(
         organization_id=organization.id,
         territory_id=home,
         shared=shared,
-        display_order=100,
+        display_order=_NEW_ROLE_ORDER,
         created_by_user_id=actor.user_id,
         updated_by_user_id=actor.user_id,
     )
@@ -3608,15 +4007,19 @@ def _own_app_role(
     R2 (a territory app, `actor` required): a role the actor may not see is
     not found (404); one they see but may not change -- the organisation's
     shared role, seen from a territory -- is 403 (`SharedRoleReadOnlyError`).
+
+    EVERY APP: only a role BELOW the actor's own is theirs to edit, delete or
+    move (the owner, 2026-12-23), or somebody could widen the very role they
+    hold.
     """
     if code == "owner":
         raise BuiltInRoleUnchangeableError
     roles = roles_for_organization(organization.id).select_for_update().filter(
         app_id=app, code=code
     )
+    if actor is None:
+        raise ValueError(f"Changing a {app} role needs the actor.")
     if app in TERRITORY_ROLE_APPS:
-        if actor is None:
-            raise ValueError(f"Changing a {app} role needs the actor (R2).")
         roles = roles.filter(roles_seen_q(actor, organization))
     role = roles.first()
     if role is None:
@@ -3625,6 +4028,8 @@ def _own_app_role(
         raise BuiltInRoleUnchangeableError
     if app in TERRITORY_ROLE_APPS and not may_edit_role(actor, role):
         raise SharedRoleReadOnlyError
+    if not is_below_own_role(actor, role):
+        raise RoleNotBelowYoursError("You can only change a role below your own.")
     return role
 
 
@@ -3810,6 +4215,29 @@ def _checked_app_role(
 # ---------------------------------------------------------------------------
 
 
+def _assert_may_give_role(actor: Membership, role: Role) -> None:
+    """
+    GIVING A ROLE, from Assign Admin and Manage Roles, and INSIDE an app (DMS
+    settings -> Add User, Edit). Not from the Admin panel's Assign users and app
+    tile: whoever may use those gives any app role to other people (the owner,
+    2026-12-23), never to themselves.
+
+    1. BELOW THE GIVER'S OWN (the owner, 2026-12-23) -- never an equal one;
+    2. NEVER BEYOND THEIR OWN ACCESS (2026-11-23): a role may sit low in the
+       order and still hold something strong, so its permissions are asked too.
+
+    The owner is above every role and holds everything.
+    """
+    if actor.is_owner:
+        return
+    if not is_below_own_role(actor, role):
+        raise RoleNotBelowYoursError
+    if not {p.code for p in role.permissions.all()} <= permissions_for(actor):
+        raise RoleBeyondOwnAccessError(
+            "You cannot give a role with permissions you do not hold yourself."
+        )
+
+
 @transaction.atomic
 def assign_admin_role(
     *,
@@ -3829,10 +4257,9 @@ def assign_admin_role(
     - looked up through `roles_for_organization()`, Admin panel roles only:
       another organisation's role, a DMS role, "owner" or a made-up code is not
       found (404);
-    - NEVER BEYOND THE GIVER'S OWN ACCESS (the owner chose (b), 2026-11-23):
-      anybody with `admin.admin.assign_admin` may give any Admin panel role --
-      Organization Admin included -- that grants nothing they do not hold
-      themselves (403). The owner holds everything by rule.
+    - BELOW THE GIVER'S OWN, AND NEVER BEYOND THEIR ACCESS (403,
+      `_assert_may_give_role()`): so only the owner makes an Organization
+      Admin.
 
     EACH PERSON, refused with the reason (409) unless they are:
     - somebody the actor may manage (404 otherwise, as everywhere);
@@ -3862,12 +4289,7 @@ def assign_admin_role(
     )
     if role is None:
         raise not_found("Role")
-    if not actor.is_owner and not (
-        {p.code for p in role.permissions.all()} <= permissions_for(actor)
-    ):
-        raise RoleBeyondOwnAccessError(
-            "You cannot give a role with permissions you do not hold yourself."
-        )
+    _assert_may_give_role(actor, role)
 
     root = Territory.objects.root_for(organization)
     for person_id in person_ids:
@@ -3916,10 +4338,10 @@ def _admin_to_act_on(
     - somebody holding no Admin panel role (use Assign Admin): 409;
     - THE ACTOR THEMSELVES (the owner's choice, 2026-11-23): 409 -- taking
       your own role away locks you out with no way back;
-    - somebody whose CURRENT role grants more than the actor holds (the
-      owner's choice): 403 -- "never beyond your own access" applied to the
-      person acted on, or an "Application Admin" with `unassign_admin` could
-      strip a full Organization Admin. The owner may act on anybody.
+    - somebody whose CURRENT role is not below the actor's (the owner,
+      2026-12-23), or grants more than the actor holds (2026-11-23): 403 -- or
+      an "Application Admin" with `unassign_admin` could strip a full
+      Organization Admin. The owner may act on anybody.
     """
     person = find_person(organization, person_id)
     _assert_can_manage_person(actor, person)
@@ -3932,12 +4354,7 @@ def _admin_to_act_on(
         raise NotAnAdminError
     if person.pk == actor.pk:
         raise OwnAdminRoleError
-    if not actor.is_owner and not (
-        {p.code for p in current.permissions.all()} <= permissions_for(actor)
-    ):
-        raise RoleBeyondOwnAccessError(
-            "Their role grants more than you hold, so you cannot change it."
-        )
+    _assert_under_you(actor, person)
     return person, current
 
 
@@ -3953,7 +4370,7 @@ def change_admin_role(
     Manage Roles: replace the Admin panel role somebody holds (one per person,
     C89) -- every `_admin_to_act_on()` refusal, then the new role the same way
     Assign Admin checks it: an Admin panel role of this organisation's (404
-    otherwise) that grants nothing beyond the actor's access (403). Their grant
+    otherwise), below the actor's own and within their access (403). Their grant
     stays at the root; the role row records who changed it (Q71).
     """
     person, _current = _admin_to_act_on(actor, organization, person_id)
@@ -3966,12 +4383,7 @@ def change_admin_role(
     )
     if role is None:
         raise not_found("Role")
-    if not actor.is_owner and not (
-        {p.code for p in role.permissions.all()} <= permissions_for(actor)
-    ):
-        raise RoleBeyondOwnAccessError(
-            "You cannot give a role with permissions you do not hold yourself."
-        )
+    _assert_may_give_role(actor, role)
 
     # Where they work, as Assign Admin (TB1): the new role must fit there.
     where = person_territory(person)

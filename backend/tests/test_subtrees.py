@@ -11,12 +11,12 @@ Administration (who manages whom) still covers the subtree.
 The tree every test here builds, one organisation:
 
     Apex Motors (root)
-    ├── North (region)
-    │   ├── Delhi Motors (dealer)
-    │   │   └── Delhi East (branch)
-    │   └── Jaipur Auto (dealer)
-    └── South (region)
-        └── Chennai Cars (dealer)
+    ├── North (dealer)                 -- a region until regions went (2026-12-22)
+    │   ├── Delhi Motors (branch)
+    │   │   └── Delhi East (warehouse)
+    │   └── Jaipur Auto (branch)
+    └── South (dealer)
+        └── Chennai Cars (branch)
 
 Three things change, and each has a class below:
 
@@ -94,12 +94,13 @@ def build_tree(organization) -> SimpleNamespace:
             code=code_for(name),
         )
 
-    north = add(TerritoryKind.REGION, "North")
-    delhi = add(TerritoryKind.DEALER, "Delhi Motors", north)
-    delhi_east = add(TerritoryKind.BRANCH, "Delhi East", delhi)
-    jaipur = add(TerritoryKind.DEALER, "Jaipur Auto", north)
-    south = add(TerritoryKind.REGION, "South")
-    chennai = add(TerritoryKind.DEALER, "Chennai Cars", south)
+    # No regions since 2026-12-22: the same shape one kind lower.
+    north = add(TerritoryKind.DEALER, "North")
+    delhi = add(TerritoryKind.BRANCH, "Delhi Motors", north)
+    delhi_east = add(TerritoryKind.WAREHOUSE, "Delhi East", delhi)
+    jaipur = add(TerritoryKind.BRANCH, "Jaipur Auto", north)
+    south = add(TerritoryKind.DEALER, "South")
+    chennai = add(TerritoryKind.BRANCH, "Chennai Cars", south)
     return SimpleNamespace(
         root=Territory.objects.root_for(organization),
         north=north,
@@ -278,9 +279,9 @@ class TestFilingANewRecord:
         result = found(tenant=True)
         t = build_tree(result.organization)
 
-        home = self.create(result, self.rep(result, "e@apex.test", [t.delhi_east]))
+        home = self.create(result, self.rep(result, "e@apex.test", [t.delhi]))
 
-        assert home == t.delhi_east.pk
+        assert home == t.delhi.pk
 
     def test_a_dealership_person_files_at_their_dealership(self, tenant_db):
         result = found(tenant=True)

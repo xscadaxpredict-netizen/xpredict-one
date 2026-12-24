@@ -8,9 +8,10 @@
  * `ALLOWED_PARENTS`), code; then GSTIN (a dealer needs one), PAN (taken from
  * the GSTIN unless typed), contact and address.
  *
- * New also picks its APPS (T3, the owner 2026-12-14): tick boxes of the
- * parent's apps, NONE ticked -- it runs only what is chosen; changing the
- * parent keeps only the ticks the new parent runs.
+ * New picks NO APPS any more (the geography tree, 2026-12-22): a new territory
+ * has no location until it is assigned one in Geography, and with no location
+ * no app is switched on. The order is: create it, assign its location, then
+ * switch its apps on in its Apps tab.
  *
  * Edit: the same, but the kind is SHOWN, not changed; a new parent moves it
  * (2026-11-24). A parent that does not run all of its apps is GREYED, saying
@@ -94,7 +95,7 @@ export function TerritoryFormScreen({ mode }: TerritoryFormScreenProps) {
                 ? node
                   ? whereItIs(node)
                   : " "
-                : "Add a region, dealer, branch or warehouse to your territory tree."}
+                : "Add a dealer, branch or warehouse to your territory tree."}
             </p>
           </div>
         </div>
@@ -195,8 +196,6 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
     return asked && tree.byId.has(asked) ? asked : (tree.root?.territory.id ?? "");
   });
   // The PAN follows the GSTIN until somebody types in it (the Dealers form's rule).
-  // New Territory's apps (T3): only those its parent runs count.
-  const [apps, setApps] = useState<string[]>([]);
   const [panOverridden, setPanOverridden] = useState(
     () => values.pan !== "" && values.pan !== extractPan(normaliseIdentifier(values.gstin)),
   );
@@ -208,8 +207,6 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
 
   const theKind = editing ? editing.territory.kind : kind;
   const isDealer = theKind === "dealer";
-  const parentApps = tree.byId.get(parentId)?.territory.apps ?? [];
-  const chosenApps = apps.filter((code) => parentApps.some((app) => app.code === code));
   // Edit: a new parent must run every app this territory runs (the server refuses otherwise).
   const ownApps = editing ? editing.territory.apps.map((app) => app.code) : [];
 
@@ -309,7 +306,7 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
         });
         void navigate(backPath);
       } else {
-        const created = await create({ ...details, kind, parent_id: parentId, apps: chosenApps });
+        const created = await create({ ...details, kind, parent_id: parentId, apps: [] });
         // Straight to the new box, open beside the tree.
         void navigate(`${treePath}/${created.id}`);
       }
@@ -451,34 +448,10 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
               </Field>
 
               {!editing && (
-                <Field
-                  id="territory-apps"
-                  label="Apps"
-                  hint={
-                    parentApps.length > 0
-                      ? `Only apps ${tree.byId.get(parentId)?.territory.name ?? "its parent"} runs. None ticked: it runs nothing until an app is assigned in its Apps tab.`
-                      : `${tree.byId.get(parentId)?.territory.name ?? "Its parent"} runs no app yet, so this one can run none.`
-                  }
-                >
-                  <div id="territory-apps" className={styles.appChoices} role="group">
-                    {parentApps.map((app) => (
-                      <label key={app.code} className={styles.appChoice}>
-                        <input
-                          type="checkbox"
-                          checked={chosenApps.includes(app.code)}
-                          onChange={(event) =>
-                            setApps((current) =>
-                              event.target.checked
-                                ? [...current, app.code]
-                                : current.filter((code) => code !== app.code),
-                            )
-                          }
-                        />
-                        {app.name}
-                      </label>
-                    ))}
-                  </div>
-                </Field>
+                <p className={styles.hint}>
+                  Apps are switched on in its Apps tab, once it has a location: assign it to one
+                  in Geography after saving.
+                </p>
               )}
             </div>
           </section>

@@ -40,6 +40,8 @@ class ProductPresetReadSerializer(serializers.ModelSerializer):
             "is_purchasable",
             "cost_price",
             "purchase_description",
+            # R3: the organisation shares it with every territory.
+            "shared",
         ]
         read_only_fields = fields
 

@@ -87,13 +87,15 @@ export function EditRoleScreen() {
 
   const role = roles.data.find((r) => r.code === roleCode);
   const template = builder.data.templates.find((t) => t.code === roleCode);
-  if (!role || role.built_in || !template) {
+  if (!role || role.built_in || !role.editable || !template) {
     return (
       <div className={styles.page}>
         <p className={styles.note}>
           {role?.built_in
             ? "Built-in roles cannot be changed."
-            : "This role does not exist, or was deleted."}
+            : role && !role.editable
+              ? "You can change only a role below your own."
+              : "This role does not exist, or was deleted."}
         </p>
       </div>
     );

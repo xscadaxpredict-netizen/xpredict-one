@@ -17,7 +17,6 @@ from core.organizations.models import TerritoryKind
 
 DEALERSHIP_RECORD: tuple[str, ...] = (
     TerritoryKind.ORGANISATION,  # the head-office pool (the owner, 2026-11-13)
-    TerritoryKind.REGION,  # the regional pool: no dealership chosen yet
     TerritoryKind.DEALER,
     TerritoryKind.BRANCH,
 )

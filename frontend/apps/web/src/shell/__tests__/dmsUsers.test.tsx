@@ -51,7 +51,7 @@ vi.mock("../../products/dms/app-settings/api", () => ({
       required: false,
       territories: [
         { id: "t-org", name: "Acme Motors", kind: "organisation", depth: 0 },
-        { id: "t-south", name: "South Region", kind: "region", depth: 1 },
+        { id: "t-south", name: "South Region", kind: "dealer", depth: 1 },
       ],
     }),
   ),
@@ -161,7 +161,7 @@ function realOwner() {
 }
 
 /** Built-in roles (no territory, R2): they fit anywhere, so every picker offers them. */
-const BUILT_IN = { territory_id: null, shared: false };
+const BUILT_IN = { territory_id: null, shared: false, grantable: true, below_yours: true };
 
 const ROLES = [
   { code: "dms.group_operations", name: "Group operations", summary: "Runs every dealership.", ...BUILT_IN },
@@ -190,6 +190,8 @@ function person(overrides: Partial<AppUser>): AppUser {
     status: "active",
     access_status: "active",
     position: null,
+    below_yours: true,
+    is_you: false,
     ...overrides,
   };
 }
@@ -201,6 +203,7 @@ const PEOPLE: AppUser[] = [
     last_name: "Rao",
     email: "asha@acme.test",
     is_owner: true,
+    below_yours: false,
     role: null,
     access_status: null,
   }),
@@ -345,7 +348,7 @@ describe("Add User", () => {
     });
     const dialog = await openDialog();
     await within(dialog).findByRole("option", { name: "Fleet viewer" });
-    await within(dialog).findByRole("option", { name: "South Region (Region)" });
+    await within(dialog).findByRole("option", { name: "South Region (Dealer)" });
 
     fill(dialog);
     fireEvent.change(within(dialog).getByLabelText("Territory"), { target: { value: "t-south" } });
@@ -362,7 +365,7 @@ describe("Add User", () => {
   it("makes somebody narrower than the organisation choose one (TC1)", async () => {
     vi.mocked(fetchInviteTerritories).mockResolvedValueOnce({
       required: true,
-      territories: [{ id: "t-south", name: "South Region", kind: "region", depth: 0 }],
+      territories: [{ id: "t-south", name: "South Region", kind: "dealer", depth: 0 }],
     });
     const dialog = await openDialog();
     await within(dialog).findByRole("option", { name: "Select a territory…" });
@@ -408,14 +411,14 @@ describe("Add User", () => {
   it("narrows the roles to the territory chosen, and clears one that no longer fits (R2)", async () => {
     mockFetchInviteRoles.mockResolvedValue([
       ...ROLES,
-      { code: "dms.c_shared", name: "Field Sales", summary: "Shared.", territory_id: "t-org", shared: true },
-      { code: "dms.c_org", name: "Head Office Desk", summary: "Org.", territory_id: "t-org", shared: false },
-      { code: "dms.c_south", name: "South Lead", summary: "South.", territory_id: "t-south", shared: false },
+      { code: "dms.c_shared", name: "Field Sales", summary: "Shared.", territory_id: "t-org", shared: true, grantable: true, below_yours: true },
+      { code: "dms.c_org", name: "Head Office Desk", summary: "Org.", territory_id: "t-org", shared: false, grantable: true, below_yours: true },
+      { code: "dms.c_south", name: "South Lead", summary: "South.", territory_id: "t-south", shared: false, grantable: true, below_yours: true },
     ]);
     const dialog = await openDialog();
     const picker = within(dialog).getByLabelText("Role in DMS");
     await within(dialog).findByRole("option", { name: "Field Sales" });
-    await within(dialog).findByRole("option", { name: "South Region (Region)" });
+    await within(dialog).findByRole("option", { name: "South Region (Dealer)" });
     const offered = () =>
       within(picker)
         .getAllByRole("option")
@@ -438,6 +441,21 @@ describe("Add User", () => {
     expect(mockInviteDmsUser).not.toHaveBeenCalled();
   });
 
+  it("greys the roles you may not give, saying why (2026-12-23)", async () => {
+    mockFetchInviteRoles.mockResolvedValue([
+      { ...ROLES[0]!, name: "DMS Admin", grantable: false, below_yours: false },
+      { ...ROLES[1]!, code: "dms.c_strong", name: "Strong", grantable: false },
+      ROLES[1]!,
+    ]);
+    const dialog = await openDialog();
+
+    expect(
+      await within(dialog).findByRole("option", { name: "DMS Admin — not below your role" }),
+    ).toBeDisabled();
+    expect(within(dialog).getByRole("option", { name: "Strong — more than you hold" })).toBeDisabled();
+    expect(within(dialog).getByRole("option", { name: "Fleet viewer" })).toBeEnabled();
+  });
+
   it("sends the person and the role, never the app, then shows the link", async () => {
     mockInviteDmsUser.mockResolvedValue({
       id: "inv-priya",
@@ -452,6 +470,8 @@ describe("Add User", () => {
       status: "pending",
       access_status: null,
       position: null,
+      below_yours: true,
+      is_you: false,
     });
     const dialog = await openDialog();
     await within(dialog).findByRole("option", { name: "Fleet viewer" });
@@ -613,6 +633,56 @@ describe("a row's ⋮", () => {
     expect(item(menu, "Deactivate")).toHaveAttribute("aria-disabled", "true");
     expect(item(menu, "Edit")).not.toHaveAttribute("aria-disabled");
     expect(item(menu, "Delete")).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("greys out everybody whose role is not below yours, and says why (2026-12-23)", async () => {
+    mockFetchDmsUsers.mockResolvedValue([PEOPLE[0]!, { ...PEOPLE[1]!, below_yours: false }]);
+    renderRoute({ path: PAGE, children: screens });
+    await screen.findByText("Asha Rao");
+
+    const menu = await openMenu("Nishanth K");
+
+    for (const label of ["Edit", "Deactivate", "Delete"]) {
+      expect(item(menu, label)).toHaveAttribute("aria-disabled", "true");
+    }
+    expect(menu).toHaveTextContent("Their role is not below yours, so you cannot change them.");
+  });
+
+  it("leaves you only Edit on your own row, for your name (2026-12-23)", async () => {
+    const you = { ...PEOPLE[1]!, below_yours: false, is_you: true };
+    mockFetchDmsUsers.mockResolvedValue([PEOPLE[0]!, you]);
+    mockFetchPersonRoles.mockResolvedValue(ROLES);
+    mockUpdateDmsUser.mockResolvedValue(you);
+    renderRoute({ path: PAGE, children: screens });
+    await screen.findByText("Asha Rao");
+
+    const menu = await openMenu("Nishanth K");
+    for (const label of ["Deactivate", "Delete"]) {
+      expect(item(menu, label)).toHaveAttribute("aria-disabled", "true");
+    }
+    expect(menu).toHaveTextContent("Only your name is yours to change here.");
+    fireEvent.click(item(menu, "Edit"));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Role in DMS")).toHaveValue("Sales representative");
+    expect(within(dialog).queryByText("Can see records of")).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText(/First name/), { target: { value: "Nish" } });
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeEnabled(),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+
+    // The rest goes back exactly as it is; what they see is not sent at all.
+    await waitFor(() =>
+      expect(mockUpdateDmsUser).toHaveBeenCalledWith("acme-motors", "nish", {
+        first_name: "Nish",
+        last_name: "K",
+        email: "nish@acme.test",
+        role: "dms.sales_representative",
+        position: "p-exec",
+      }),
+    );
   });
 
   it("greys out each act this person may not do", async () => {
@@ -879,6 +949,19 @@ describe("Edit", () => {
     );
   });
 
+  it("offers only roles you may give, and the one they hold (2026-12-23)", async () => {
+    mockFetchPersonRoles.mockResolvedValue([
+      { ...DEALER_ROLES[0]!, grantable: false, below_yours: false },
+      { ...DEALER_ROLES[1]!, code: "dms.sales_representative", name: "Sales representative", grantable: false },
+    ]);
+    const dialog = await openEdit();
+
+    expect(
+      await within(dialog).findByRole("option", { name: "Manager — not below your role" }),
+    ).toBeDisabled();
+    expect(within(dialog).getByRole("option", { name: "Sales representative" })).toBeEnabled();
+  });
+
   it("lets a pending person's address be corrected", async () => {
     mockFetchPersonRoles.mockResolvedValue(ROLES);
     const dialog = await openEdit("Priya M");
@@ -903,6 +986,18 @@ describe("a pending person's link (2026-12-16)", () => {
     await waitFor(() =>
       expect(vi.mocked(resendDmsInvitation)).toHaveBeenCalledWith("acme-motors", "inv"),
     );
+  });
+
+  it("is greyed for somebody whose role is not below yours: the link joins as them", async () => {
+    mockFetchDmsUsers.mockResolvedValue([PEOPLE[0]!, { ...PEOPLE[3]!, below_yours: false }]);
+    renderRoute({ path: `${PAGE}/inv`, children: screens });
+    const panel = await screen.findByRole("complementary", { name: "Priya M" });
+
+    for (const button of within(panel).getAllByRole("button", { name: /link|resend/i })) {
+      expect(
+        button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true",
+      ).toBe(true);
+    }
   });
 
   it("is not offered for somebody who has joined", async () => {

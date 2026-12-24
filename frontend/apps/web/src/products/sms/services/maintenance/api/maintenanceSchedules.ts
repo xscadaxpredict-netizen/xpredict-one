@@ -265,6 +265,11 @@ export function fetchMaintenanceOwnerChoices(
   );
 }
 
-export function fetchMaintenanceItemChoices(orgSlug: string): Promise<ProductPreset[]> {
-  return request<ProductPreset[]>(`${base(orgSlug)}/choices/item/`);
+export function fetchMaintenanceItemChoices(
+  orgSlug: string,
+  territory?: string | null,
+): Promise<ProductPreset[]> {
+  // R3: only items that fit the schedule's territory.
+  const query = territory ? `?territory=${encodeURIComponent(territory)}` : "";
+  return request<ProductPreset[]>(`${base(orgSlug)}/choices/item/${query}`);
 }

@@ -12,7 +12,6 @@ import type {
   Customer,
   QuotationItem,
   QuoteType,
-  AmcType,
   QuoteValidityDays,
 } from "../api/types";
 import {
@@ -24,6 +23,7 @@ import {
   useQuotations,
   useSaveQuotation,
 } from "../hooks/useEnquiries";
+import { AmcTypeSelect } from "./AmcTypeSelect";
 import { CustomerPicker } from "./CustomerPicker";
 import { CustomerFormDialog } from "./CustomerFormDialog";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
@@ -75,8 +75,6 @@ export function QuoteForm({
   // Always open: it is a page now. Kept as a name so the effects below read as before.
   const open = true;
   const { data: enquiries } = useEnquiries();
-  const { data: banks, isLoading: banksLoading } = useBanks();
-  const { data: products } = useProductPresets();
   const { data: dealerProfile, isLoading: profileLoading } = useDealerProfile();
   const saveQuote = useSaveQuotation();
   const { DialogComponent } = useDialog();
@@ -96,11 +94,20 @@ export function QuoteForm({
   /** No enquiry: the customer, its contact person and the reference are picked here. */
   const withoutEnquiry = !selectedEnquiryId;
   const owner = useOwnerPick("sales", existingQuote?.owner, existingQuote?.territory_id ?? currentEnquiry?.territory_id);
+  // R4: and only that territory's bank accounts -- with no enquiry, the
+  // customer's territory is where the quote goes.
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const homeTerritory =
+    existingQuote?.territory_id ?? currentEnquiry?.territory_id ?? customer?.territory_id;
+  const { data: banks, isLoading: banksLoading } = useBanks(homeTerritory);
+  // R3: only items that fit the territory the quote is (or will be) filed at.
+  const { data: products } = useProductPresets(
+    existingQuote?.territory_id ?? currentEnquiry?.territory_id,
+  );
 
   // ---- The customer of a quote with no enquiry ----
   const { data: customers, isFetching: customersRefreshing } = useCustomers();
   const canAddCustomer = useAccess().can("dms.customer.create");
-  const [customer, setCustomer] = useState<Customer | null>(null);
   const [customerTyped, setCustomerTyped] = useState("");
   const [contactId, setContactId] = useState("");
   const [contactTyped, setContactTyped] = useState("");
@@ -130,7 +137,11 @@ export function QuoteForm({
     existingQuote && !allowedTypes.includes(existingQuote.type)
       ? [existingQuote.type, ...allowedTypes]
       : allowedTypes;
-  const [amcType, setAmcType] = useState<AmcType>("COMPREHENSIVE");
+  const [amcTypeId, setAmcTypeId] = useState("");
+  /** What the saved quote says: it may keep a type that is no longer offered. */
+  const keptAmcType = existingQuote?.amc_type
+    ? { id: existingQuote.amc_type_id ?? null, name: existingQuote.amc_type }
+    : undefined;
   const [serviceInterval, setServiceInterval] = useState("3 Months");
   
   const [title, setTitle] = useState("");
@@ -310,7 +321,7 @@ export function QuoteForm({
     if (existingQuoteId) {
       if (!existingQuote) return; // still loading
         setQuoteType(existingQuote.type);
-      if (existingQuote.amc_type) setAmcType(existingQuote.amc_type);
+      setAmcTypeId(existingQuote.amc_type_id ?? "");
       if (existingQuote.service_interval) setServiceInterval(existingQuote.service_interval);
       
       setTitle(existingQuote.title);
@@ -367,6 +378,20 @@ export function QuoteForm({
     initialisedRef.current = true;
   }, [open, existingQuoteId, existingQuote, currentEnquiry, selectedEnquiryId, banks, banksLoading, dealerProfile, profileLoading, defaultType]);
 
+  // Picking a customer of another territory changes the accounts on offer: one
+  // that is no longer among them gives way to the new territory's default.
+  useEffect(() => {
+    if (!initialisedRef.current || existingQuoteId || !banks) return;
+    if (banks.some((b) => b.id === bankId)) return;
+    setBankId((banks.find((b) => b.is_default) ?? banks[0])?.id ?? "");
+  }, [banks, bankId, existingQuoteId]);
+
+  /** The account already on the quote stays on offer, whatever happened to it since. */
+  const keptBank =
+    existingQuote?.bank && !banks?.some((b) => b.id === existingQuote.selected_bank_id)
+      ? { id: existingQuote.selected_bank_id, ...existingQuote.bank }
+      : null;
+
   // ---- Calculations ----
   const { taxable: taxableTotal, grand: grandTotal } = lineTotals(items);
   const commissionAmount = commissionType === "PERCENTAGE"
@@ -389,6 +414,7 @@ export function QuoteForm({
     enquiryId: selectedEnquiryId || "",
     customerId: withoutEnquiry ? customer?.id ?? "" : "",
     title, quoteNo, isAmc: quoteType === "AMC", serviceInterval: serviceInterval || "",
+    hasAmcType: Boolean(amcTypeId || keptAmcType),
     fromName, fromAddress, fromPhone, fromEmail,
     toName, toAddress, toPhone, toEmail,
     bankId: bankId || "", bankCount: banks?.length ?? 0,
@@ -429,7 +455,7 @@ export function QuoteForm({
           quote_no: quoteNo,
           validity_days: validityDays,
           type: quoteType,
-          amc_type: quoteType === "AMC" ? amcType : undefined,
+          amc_type_id: quoteType === "AMC" ? amcTypeId || null : null,
           service_interval: quoteType === "AMC" ? serviceInterval : "",
           // "Save as Draft" or "Save and Send"; a sent quote stays sent (the server's rule).
           status: submitStatusRef.current,
@@ -645,16 +671,19 @@ export function QuoteForm({
             {quoteType === "AMC" && (
               <>
                 <div className={styles.field}>
-                  <label className={styles.label} htmlFor="quote-amc-type">AMC Type</label>
-                  <select
+                  <label className={styles.label} htmlFor="quote-amc-type">
+                    AMC Type <span style={{ color: "red" }}>*</span>
+                  </label>
+                  <AmcTypeSelect
+                    {...inv("amc_type_id")}
                     id="quote-amc-type"
                     className={styles.select}
-                    value={amcType}
-                    onChange={(e) => setAmcType(e.target.value as AmcType)}
-                  >
-                    <option value="COMPREHENSIVE">Comprehensive</option>
-                    <option value="NON_COMPREHENSIVE">Non-Comprehensive</option>
-                  </select>
+                    territory={homeTerritory}
+                    value={amcTypeId}
+                    onChange={setAmcTypeId}
+                    kept={keptAmcType}
+                  />
+                  {msg("amc_type_id")}
                 </div>
                 <div className={styles.field}>
                   <label className={styles.label} htmlFor="quote-service-interval">
@@ -772,6 +801,11 @@ export function QuoteForm({
                   onChange={(e) => setBankId(e.target.value)}
                 >
                   <option value="" disabled>Select a bank...</option>
+                  {keptBank && (
+                    <option value={keptBank.id}>
+                      {keptBank.bank_name} - {keptBank.account_no}
+                    </option>
+                  )}
                   {banks?.map((b) => (
                     <option key={b.id} value={b.id}>
                       {b.bank_name} - {b.account_no} {b.is_default ? "(Default)" : ""}
@@ -781,7 +815,7 @@ export function QuoteForm({
                 {msg("selected_bank_id")}
                 {banks && banks.length === 0 && (
                   <p style={{ fontSize: "0.8rem", color: "var(--color-warning-text, #d97706)", marginTop: "4px" }}>
-                    No bank account found. Please add a bank account under Configuration &gt; Bank Accounts.
+                    This territory has no bank account yet. Add one in DMS settings &gt; Masters &gt; Bank Accounts.
                   </p>
                 )}
               </div>

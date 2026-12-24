@@ -25,11 +25,10 @@ from core.organizations.api.serializers import (
     ApplicationSerializer,
     AppRoleSerializer,
     AssignAdminSerializer,
-    AssignAppsSerializer,
-    AssignUsersSerializer,
     ChangeAdminRoleSerializer,
     InviteLinkSerializer,
     InviteSerializer,
+    MoveRoleSerializer,
     NewPanelRoleSerializer,
     OrganizationProfileSerializer,
     OrgUserSerializer,
@@ -51,8 +50,6 @@ from core.organizations.selectors import (
 )
 from core.organizations.services import (
     assign_admin_role,
-    assign_apps,
-    assign_users_to_app,
     change_admin_role,
     change_app_role,
     create_admin_role,
@@ -60,6 +57,7 @@ from core.organizations.services import (
     invitation_for_link,
     invitation_link,
     invite_person,
+    move_app_role,
     remove_person,
     resend_invitation,
     set_app_status,
@@ -69,6 +67,7 @@ from core.organizations.services import (
     update_admin_role,
     update_person_details,
 )
+from core.permissions.models import AppCode
 from shared.exceptions import not_found
 
 
@@ -192,33 +191,6 @@ class UserDetailView(OrgScopedAPIView):
         people = org_users(self.organization, self.membership)
         person = next(p for p in people if str(p.id) == str(person_id))
         return OrgUserSerializer(person).data
-
-
-class UserAppsView(OrgScopedAPIView):
-    """
-    Assign applications to a person (C83): `POST {"apps": [{"app", "role"}]}`.
-    All or nothing; answers with the person's row as the Users list shows it.
-
-    A write-only view: its floor is the page's view plus the act (C81).
-    """
-
-    # The page's view, then the act (C79 rule 5, C81).
-    required_permissions: ClassVar[list[str]] = ["admin.user.view", "admin.user.assign_app"]
-
-    def post(self, request: Request, org_slug: str, user_id: str) -> Response:
-        payload = AssignAppsSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-
-        assign_apps(
-            actor=self.membership,
-            organization=self.organization,
-            person_id=user_id,
-            apps=payload.validated_data["apps"],
-        )
-
-        people = org_users(self.organization, self.membership)
-        person = next(p for p in people if str(p.id) == str(user_id))
-        return Response(OrgUserSerializer(person).data)
 
 
 class UserAppView(OrgScopedAPIView):
@@ -603,8 +575,34 @@ class PanelRoleDetailView(OrgScopedAPIView):
 
     def delete(self, request: Request, org_slug: str, role_code: str) -> Response:
         """Delete Role: refused (409) while anybody holds it."""
-        delete_admin_role(organization=self.organization, code=role_code)
+        delete_admin_role(
+            actor=self.membership, organization=self.organization, code=role_code
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PanelRoleMoveView(OrgScopedAPIView):
+    """
+    Move up / Move down (the owner, 2026-12-23): `POST {"direction": "up" |
+    "down"}` swaps the role with its neighbour in the order. Changing a role is
+    `admin.role.update`, with the Roles tab's view beside it (C81). Answers
+    with the whole list, since two rows changed.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.role.view", "admin.role.update"]
+
+    def post(self, request: Request, org_slug: str, role_code: str) -> Response:
+        payload = MoveRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        move_app_role(
+            actor=self.membership,
+            organization=self.organization,
+            app=AppCode.ADMIN,
+            code=role_code,
+            up=payload.validated_data["direction"] == "up",
+        )
+        rows = admin_panel_roles(self.organization, self.membership)
+        return Response(PanelRoleSerializer(rows, many=True).data)
 
 
 class RoleBuilderView(OrgScopedAPIView):
@@ -634,33 +632,18 @@ class ApplicationMembersView(OrgScopedAPIView):
     """
 
     required_permissions: ClassVar[list[str]] = ["admin.application.view"]
-    # A VIEW THAT READS AND WRITES NAMES EVERY WRITE (C81). Reading the
-    # members is the Members tab's own permission; assigning people is the
-    # same act as Assign applications, so it is the same permission -- and
-    # the Users list's view, since the dialog picks from it.
+    # Reading the members is the Members tab's own permission. ASSIGN USERS
+    # IS GONE (the owner, 2026-12-22, reversing C87): apps are given by
+    # placing somebody in a territory, so there is no POST here any more.
     method_permissions: ClassVar[dict[str, list[str]]] = {
         "GET": ["admin.application.view_users"],
-        "POST": ["admin.user.view", "admin.user.assign_app"],
     }
 
     def get(self, request: Request, org_slug: str, app_code: str) -> Response:
         people = application_members(self.organization, app_code, self.membership)
         return Response(ApplicationMemberSerializer(people, many=True).data)
 
-    def post(self, request: Request, org_slug: str, app_code: str) -> Response:
-        """Assign users: `{"users": [ids], "role": code}`, all or nothing."""
-        payload = AssignUsersSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
 
-        assign_users_to_app(
-            actor=self.membership,
-            organization=self.organization,
-            app=app_code,
-            person_ids=payload.validated_data["users"],
-            role=payload.validated_data["role"],
-            position=payload.validated_data["position"],
-        )
-        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ApplicationPositionsView(OrgScopedAPIView):

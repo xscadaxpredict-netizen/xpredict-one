@@ -13,13 +13,14 @@
  *            Never the owner, nor anybody already an admin -- changing a role
  *            is the admin row's Manage Roles.
  *   Role *   Organization Admin and the organisation's own roles. One that
- *            grants more than the viewer holds is greyed (`grantable`).
+ *            is not below the viewer's own, or grants more than they hold, is
+ *            greyed (`grantable`), saying which.
  *
  * Assign is one request, all or nothing. NONE OF THIS IS SECURITY: the server
  * applies every rule again and says which one refused.
  */
 
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, whyNotGiven } from "@xpredict/api-client";
 import { ErrorState } from "@xpredict/ui";
 import { useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -171,7 +172,7 @@ export function AssignAdminScreen() {
                 </option>
                 {offered.map((r) => (
                   <option key={r.code} value={r.code} disabled={!r.grantable}>
-                    {r.grantable ? r.name : `${r.name} — more than you hold`}
+                    {r.grantable ? r.name : `${r.name} — ${whyNotGiven(r) ?? ""}`}
                   </option>
                 ))}
               </select>

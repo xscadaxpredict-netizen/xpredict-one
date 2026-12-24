@@ -22,6 +22,8 @@ export interface QuoteDraft {
   quoteNo: string;
   isAmc: boolean;
   serviceInterval: string;
+  /** An AMC type picked, or the wording a quote already has. */
+  hasAmcType: boolean;
   fromName: string;
   fromAddress: string;
   fromPhone: string;
@@ -48,6 +50,7 @@ export function validateQuote(q: QuoteDraft): FieldErrors {
   if (blank(q.enquiryId) && blank(q.customerId)) e.customer = "Choose the customer this quote is for.";
   if (blank(q.title)) e.title = "Enter a quote title.";
   // The quote number is assigned by the server, so it is never the user's to fill.
+  if (q.isAmc && !q.hasAmcType) e.amc_type_id = "Choose the AMC type.";
   if (q.isAmc && blank(q.serviceInterval)) e.service_interval = "Choose how often the AMC visits happen.";
 
   if (blank(q.fromName)) e["from_details.company_name"] = "Enter your company name.";
@@ -98,7 +101,7 @@ const LABELS: Record<string, string> = {
   title: "Quote title",
   quote_no: "Quote number",
   type: "Quote type",
-  amc_type: "AMC type",
+  amc_type_id: "AMC type",
   service_interval: "Service interval",
   selected_bank_id: "Bank account",
   terms: "Terms & conditions",

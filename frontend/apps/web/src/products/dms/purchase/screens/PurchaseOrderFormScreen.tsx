@@ -89,7 +89,8 @@ export function PurchaseOrderFormScreen({
   const { data: existing } = usePurchaseOrder(poId);
   // ITS OWNER (2b-2b): the maker unless named; somebody who can see its territory.
   const owner = useOwnerPick("purchase", existing?.owner, existing?.territory_id);
-  const { data: products } = useProductPresets();
+  // R3: only items that fit the purchase order's territory.
+  const { data: products } = useProductPresets(existing?.territory_id);
   const { data: dealer } = useDealerProfile();
   const createPO = useCreatePurchaseOrder();
   const updatePO = useUpdatePurchaseOrder();

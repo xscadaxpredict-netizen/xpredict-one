@@ -1,11 +1,12 @@
 /**
  * Server state for Masters -> AMC Types. A type's name, clauses and documents
- * show on AMC plans and on the plan form's type list, so a write refreshes
- * those too.
+ * show on AMC plans and on the plan, quote and sales order forms' type lists, so
+ * a write refreshes those too.
  */
 
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
+import { salesKeys } from "../../../dms/sales/api/keys";
 import { amcPlanKeys } from "../../services/amc-plans/hooks/useAmcPlans";
 import {
   createAmcType,
@@ -23,7 +24,12 @@ export const amcTypeKeys = {
   places: () => ["sms", "amc-types", "places"] as const,
 };
 
-const AFTER_A_WRITE = [amcTypeKeys.list(), amcPlanKeys.list(), amcPlanKeys.choices("type")];
+const AFTER_A_WRITE = [
+  amcTypeKeys.list(),
+  amcPlanKeys.list(),
+  amcPlanKeys.choices("type"),
+  salesKeys.amcTypes(),
+];
 
 export function useAmcTypes() {
   return useOrgQuery({ key: amcTypeKeys.list(), queryFn: (orgSlug) => fetchAmcTypes(orgSlug) });

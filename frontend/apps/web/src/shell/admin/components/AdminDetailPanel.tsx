@@ -14,6 +14,7 @@
  * necessarily allowed Applications (C79).
  */
 
+import { whyNotGiven } from "@xpredict/api-client";
 import { DetailPanel } from "@xpredict/ui";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -43,8 +44,8 @@ import { initials } from "./UserTable";
  *                 keep every other app.
  *
  * GREYED, WITH WHY: on YOUR OWN row (it would lock you out -- the owner's
- * choice), and on somebody whose current role is more than you hold (it is not
- * `grantable` for you -- the owner's choice), and -- for a territory admin --
+ * choice), and on somebody whose current role is not below yours (the owner,
+ * 2026-12-23) or is more than you hold (it is not `grantable` for you), and -- for a territory admin --
  * on another admin at their own territory (TB1: peers are changed from above).
  * THE OWNER HAS NO ⋮ at all:
  * ownership is not an admin role that can be managed or taken away (C14).
@@ -81,7 +82,8 @@ export function AdminActions({ admin }: { admin: Admin }) {
   const isPeer =
     membership.territory_admin && !isSelf && theirs?.id === membership.territory?.id;
   // Their current role within what you hold? Unknown until the roles load.
-  const yours = roles.data?.find((r) => r.code === admin.admin_role.code)?.grantable ?? false;
+  const theirRole = roles.data?.find((r) => r.code === admin.admin_role.code);
+  const yours = theirRole?.grantable ?? false;
   const canManage =
     !isSelf && !isPeer && yours && seesRoles && access.can("admin.admin.assign_admin");
   const canUnassign =
@@ -108,7 +110,7 @@ export function AdminActions({ admin }: { admin: Admin }) {
               : mayAct && !seesRoles
               ? "Managing admins needs the Roles tab's view too."
               : roles.data && !yours
-                ? "Their role is more than you hold."
+                ? `Their role is ${(theirRole && whyNotGiven(theirRole)) ?? "not yours to change"}.`
                 : undefined
         }
       />

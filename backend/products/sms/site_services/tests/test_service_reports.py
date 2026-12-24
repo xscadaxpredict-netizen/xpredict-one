@@ -171,6 +171,7 @@ class TestTheLines:
             )
         )
         membrane = ProductCatalog.all_territories.create(
+            shared=True,
             name="Membrane", item_type=ItemType.GOODS, base_price=1
         )
         kept = report.items.get(item_name="Membrane cleaning")
@@ -202,6 +203,7 @@ class TestTheLines:
                 report_id=report.id, actor_user_id=ME, items=[{"quantity": 1}]
             )
         retired = ProductCatalog.all_territories.create(
+            shared=True,
             name="Old kit", item_type=ItemType.GOODS, base_price=1, is_active=False
         )
         with pytest.raises(InvalidInputError, match="no longer exists"):

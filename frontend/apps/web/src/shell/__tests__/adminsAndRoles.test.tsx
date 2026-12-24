@@ -20,7 +20,7 @@ import { fetchPanelRoles } from "../admin/api/roles";
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import { renderRoute } from "./harness";
-import { appAccess, me, membership, ownerMembership, panelRoleFor } from "./factories";
+import { ROLE_ORDER, appAccess, me, membership, ownerMembership, panelRoleFor } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -109,6 +109,7 @@ const ROLES: PanelRole[] = [
     built_in: true,
     users: 1,
     modified_by: null,
+    ...ROLE_ORDER,
     grantable: false,
     organisation_only: false,
   },
@@ -119,6 +120,7 @@ const ROLES: PanelRole[] = [
     built_in: true,
     users: 1,
     modified_by: null,
+    ...ROLE_ORDER,
     grantable: true,
     organisation_only: false,
   },
@@ -534,6 +536,7 @@ const APP_ADMIN_ROLE: PanelRole = {
   built_in: false,
   users: 0,
   modified_by: "Asha Rao",
+  ...ROLE_ORDER,
   grantable: true,
   organisation_only: false,
 };
@@ -592,6 +595,23 @@ describe("Manage Roles and Unassign", () => {
 
     expect(await within(menu).findByText("Their role is more than you hold.")).toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "Unassign" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("are greyed on somebody whose role is not below yours", async () => {
+    mockFetchPanelRoles.mockResolvedValue([
+      ROLES[0]!,
+      { ...ROLES[1]!, grantable: false, below_yours: false },
+      APP_ADMIN_ROLE,
+    ]);
+    renderRoute({ path: BASE, children: withAdmin });
+
+    const menu = await adminMenu("Ravi Kumar");
+
+    expect(await within(menu).findByText("Their role is not below your role.")).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Manage Roles" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
@@ -708,6 +728,7 @@ function orgUser(id: string, first: string, territory: { id: string; name: strin
     territory,
     territory_apps: ["admin", "dms"],
     territory_is_root: false,
+    why_not: null,
   };
 }
 

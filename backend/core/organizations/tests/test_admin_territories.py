@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, kind_under
 from core.accounts.models import User
 from core.organizations.exceptions import (
     TerritoryAlreadyClosedError,
@@ -76,8 +76,9 @@ def root(result, app=AppCode.DMS):
     return Territory.objects.root_for(result.organization)
 
 
-def box(result, name, kind=TerritoryKind.REGION, parent=None, **details):
+def box(result, name, kind=None, parent=None, **details):
     """A territory in DMS's tree, straight through the service."""
+    kind = kind or kind_under(parent)
     return add_territory(
         organization=result.organization,
         kind=kind,
@@ -179,13 +180,15 @@ class TestTheTree:
             "postal_code",
             "people_count",
             "apps",
+            # Where it is on the map (the geography tree, 2026-12-22).
+            "location",
         }
 
     def test_tree_order_each_box_after_its_parent(self, client):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
-        box(result, "Noida", TerritoryKind.BRANCH, delhi)
+        delhi = box(result, "Delhi Motors", None, north)
+        box(result, "Noida", None, delhi)
         box(result, "South")
 
         body = tree(client, result)
@@ -201,7 +204,7 @@ class TestTheTree:
     def test_people_count_is_the_people_placed_at_the_box(self, client):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        delhi = box(result, "Delhi Motors", None, north)
         member(result, email="a@acme.test", place=delhi)
         member(result, email="b@acme.test", place=delhi)
 
@@ -239,7 +242,7 @@ class TestTheTree:
         """T3: the organisation runs what it subscribes to; a box what is switched on."""
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        delhi = box(result, "Delhi Motors", None, north)
         switch_on_app(territory=north, app=AppCode.DMS)
 
         apps = {row["name"]: [a["code"] for a in row["apps"]] for row in tree(client, result)}
@@ -420,19 +423,18 @@ class TestNewTerritory:
     @pytest.mark.parametrize(
         ("kind", "parent_kind"),
         [
-            ("region", "region"),
-            ("dealer", "region"),
+            ("dealer", "root"),
             ("branch", "dealer"),
+            ("warehouse", "root"),
             ("warehouse", "branch"),
             ("warehouse", "dealer"),
         ],
     )
     def test_each_kind_under_a_parent_it_may_sit_in(self, client, kind, parent_kind):
         result = found()
-        region = box(result, "North")
-        dealer = box(result, "Delhi Motors", TerritoryKind.DEALER, region)
-        branch = box(result, "Noida", TerritoryKind.BRANCH, dealer)
-        parent = {"region": region, "dealer": dealer, "branch": branch}[parent_kind]
+        dealer = box(result, "Delhi Motors", TerritoryKind.DEALER)
+        branch = box(result, "Noida", None, dealer)
+        parent = {"root": root(result), "dealer": dealer, "branch": branch}[parent_kind]
 
         response = as_owner(client, result).post(
             url(result),
@@ -445,13 +447,13 @@ class TestNewTerritory:
 
     @pytest.mark.parametrize(
         ("kind", "parent_kind"),
-        [("branch", "region"), ("branch", "root"), ("dealer", "dealer"), ("region", "dealer")],
+        [("branch", "root"), ("dealer", "dealer"), ("dealer", "branch"), ("branch", "branch")],
     )
     def test_a_parent_the_kind_may_not_sit_in_is_refused(self, client, kind, parent_kind):
         result = found()
-        region = box(result, "North")
-        dealer = box(result, "Delhi Motors", TerritoryKind.DEALER, region)
-        parent = {"region": region, "dealer": dealer, "root": root(result)}[parent_kind]
+        dealer = box(result, "Delhi Motors", TerritoryKind.DEALER)
+        branch = box(result, "Noida", None, dealer)
+        parent = {"branch": branch, "dealer": dealer, "root": root(result)}[parent_kind]
 
         response = as_owner(client, result).post(
             url(result),
@@ -481,16 +483,28 @@ class TestNewTerritory:
         assert [e["field"] for e in response.json()["errors"]] == ["gstin"]
         assert not Territory.objects.filter(name="Delhi Motors").exists()
 
-    def test_a_region_needs_no_gstin(self, client):
+    def test_a_warehouse_needs_no_gstin(self, client):
+        result = found()
+
+        response = as_owner(client, result).post(
+            url(result), a_new(kind="warehouse", name="North", gstin="", code="NEW"), format="json"
+        )
+
+        assert response.status_code == 201, response.content
+        assert response.json()["gstin"] == ""
+        assert response.json()["pan"] == ""
+
+    def test_a_region_is_no_kind_any_more(self, client):
+        """The owner, 2026-12-22: the map is the geography tree's (Q152)."""
         result = found()
 
         response = as_owner(client, result).post(
             url(result), a_new(kind="region", name="North", gstin="", code="NEW"), format="json"
         )
 
-        assert response.status_code == 201, response.content
-        assert response.json()["gstin"] == ""
-        assert response.json()["pan"] == ""
+        assert response.status_code == 422
+        assert [e["field"] for e in response.json()["errors"]] == ["kind"]
+        assert not Territory.objects.filter(name="North").exists()
 
     def test_a_bad_gstin_is_refused(self, client):
         result = found()
@@ -564,7 +578,7 @@ class TestEdit:
     def test_changes_the_details_and_nothing_else(self, client):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north, code="DLM")
+        delhi = box(result, "Delhi Motors", None, north, code="DLM")
 
         response = as_owner(client, result).put(
             url(result, f"{delhi.pk}/"),
@@ -578,7 +592,7 @@ class TestEdit:
         assert body["code"] == "DLX"
         assert body["pan"] == OTHER_GSTIN_PAN
         assert body["city"] == "Noida"
-        assert body["kind"] == "dealer"
+        assert body["kind"] == "branch"  # unchanged: a branch under its dealer
         assert body["parent_id"] == str(north.pk)
         assert body["status"] == "active"
 
@@ -601,8 +615,8 @@ class TestEdit:
         result = found()
         north = box(result, "North")
         south = box(result, "South")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
-        noida = box(result, "Noida", TerritoryKind.BRANCH, delhi)
+        delhi = box(result, "Delhi Motors", None, north)
+        noida = box(result, "Noida", None, delhi)
 
         response = as_owner(client, result).put(
             url(result, f"{delhi.pk}/"),
@@ -622,7 +636,8 @@ class TestEdit:
     def test_null_is_the_organisation_and_left_out_keeps_the_parent(self, client):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        # A warehouse: the one kind that may sit under a dealer AND the organisation.
+        delhi = box(result, "Delhi Motors", TerritoryKind.WAREHOUSE, north)
         owner = as_owner(client, result)
 
         kept = owner.put(url(result, f"{delhi.pk}/"), an_edit(), format="json")
@@ -651,18 +666,22 @@ class TestEdit:
         assert delhi.name == "Delhi Motors"
 
     def test_never_inside_itself(self, client):
+        """No kind sits under its own since regions went: the placement rule refuses first."""
         result = found()
         north = box(result, "North")
-        inner = box(result, "Inner", TerritoryKind.REGION, north)
+        inner = box(result, "Inner", None, north)
 
         response = as_owner(client, result).put(
             url(result, f"{north.pk}/"),
-            {**an_edit(name="North", gstin="", code="NEW"), "parent_id": str(inner.pk)},
+            {**an_edit(name="North", code="NEW"), "parent_id": str(inner.pk)},
             format="json",
         )
 
         assert response.status_code == 409
-        assert response.json()["code"] == "territory_move_into_itself"
+        assert response.json()["code"] in {
+            "territory_move_into_itself",
+            "territory_placement_not_allowed",
+        }
 
     def test_a_parent_in_another_organisation_is_not_found_and_nothing_is_saved(self, client):
         ours = found()
@@ -683,7 +702,7 @@ class TestEdit:
         result = found()
         north = box(result, "North")
         south = box(result, "South")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        delhi = box(result, "Delhi Motors", None, north)
         person = Membership.objects.create(
             user=User.objects.create_user(email="p@acme.test", password="x"),
             organization=result.organization,
@@ -811,7 +830,7 @@ class TestCloseAndReopen:
     def test_what_is_under_it_stays_open(self, client):
         result = found()
         north = box(result, "North")
-        delhi = box(result, "Delhi Motors", TerritoryKind.DEALER, north)
+        delhi = box(result, "Delhi Motors", None, north)
 
         as_owner(client, result).post(url(result, f"{north.pk}/close/"))
 

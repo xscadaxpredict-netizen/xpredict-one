@@ -86,6 +86,8 @@ export function ItemsScreen({
   const canCreate = sms || access.can("dms.item.create");
   const canUpdate = sms || access.can("dms.item.update");
   const canDeactivate = sms || access.can("dms.item.deactivate");
+  // The owner sees every territory's items, so says whose each is (R3).
+  const showTerritory = membership.role === "owner";
 
   const { data: items, isPending, isError, error, refetch } = useItems();
   // The TOPBAR's box searches this page ("Search items", `NavItem.search`).
@@ -139,19 +141,21 @@ export function ItemsScreen({
       items={[
         {
           label: "Edit",
-          disabled: !canUpdate,
+          disabled: !canUpdate || !item.editable,
           onSelect: () => openForm(item.id),
         },
         {
           label: item.is_active ? "Mark inactive" : "Mark active",
-          disabled: !canDeactivate,
+          disabled: !canDeactivate || !item.editable,
           onSelect: () => toggleActive(item),
         },
       ]}
       note={
-        canUpdate || canDeactivate
-          ? undefined
-          : "You can view items but not change them."
+        !item.editable
+          ? "Shared by the organisation: you can use it, not change it."
+          : canUpdate || canDeactivate
+            ? undefined
+            : "You can view items but not change them."
       }
     />
   );
@@ -217,6 +221,7 @@ export function ItemsScreen({
                 <thead>
                   <tr>
                     <th scope="col">Item</th>
+                    {showTerritory && <th scope="col">Territory</th>}
                     <th scope="col">Type</th>
                     <th scope="col">Unit</th>
                     <th scope="col" className={styles.numeric}>
@@ -240,6 +245,7 @@ export function ItemsScreen({
                       isOpen={item.id === selected?.id}
                       onSelect={() => void navigate(`${basePath}/${item.id}`)}
                       menu={menu(item)}
+                      showTerritory={showTerritory}
                     />
                   ))}
                 </tbody>
@@ -300,9 +306,11 @@ function ItemRow({
   isOpen,
   onSelect,
   menu,
+  showTerritory,
 }: {
   item: Item;
   basePath: string;
+  showTerritory: boolean;
   isOpen: boolean;
   onSelect: () => void;
   menu: ReactNode;
@@ -315,18 +323,22 @@ function ItemRow({
       onClick={onSelect}
     >
       <th scope="row">
-        <div className={listStyles.stack}>
-          <Link
-            to={`${basePath}/${item.id}`}
-            className={listStyles.primary}
-            aria-current={isOpen ? "page" : undefined}
-            onClick={(event) => event.stopPropagation()}
-          >
-            {name}
-          </Link>
-          <span className={listStyles.sub}>{item.item_code || "No code"}</span>
+        <div className={listStyles.entity}>
+          <div className={listStyles.stack}>
+            <Link
+              to={`${basePath}/${item.id}`}
+              className={listStyles.primary}
+              aria-current={isOpen ? "page" : undefined}
+              onClick={(event) => event.stopPropagation()}
+            >
+              {name}
+            </Link>
+            <span className={listStyles.sub}>{item.item_code || "No code"}</span>
+          </div>
+          {item.shared && <span className={listStyles.tag}>Shared</span>}
         </div>
       </th>
+      {showTerritory && <td>{item.territory_name}</td>}
       <td>{ITEM_TYPE_LABEL[item.item_type]}</td>
       <td>{item.unit || "—"}</td>
       {/* A price only for the side it is on (sales / purchase information). */}

@@ -36,6 +36,7 @@ vi.mock("../api/auth", async (importOriginal) => ({
 
 const ENQUIRY: Enquiry = {
   id: "e1",
+  territory_id: "root",
   enquiry_no: "ENQ/HO/26-27/0007",
   customer_id: "c1",
   customer_name: "Acme Foods",
@@ -69,6 +70,7 @@ vi.mock("../../products/dms/sales/api/enquiries", async (importOriginal) => ({
   // Every quote of those enquiries, as `quotations/` sends them (2026-12-09).
   fetchQuotations: vi.fn(() => Promise.resolve(quotesOf([ENQUIRY]))),
   fetchBanks: vi.fn(() => Promise.resolve([])),
+  fetchAmcTypesAt: vi.fn(() => Promise.resolve([])),
   fetchProductPresets: vi.fn(() => Promise.resolve([])),
   fetchDealerProfile: vi.fn(() => Promise.resolve(null)),
   // The customer picker of a quote with no enquiry (2026-12-02).
@@ -173,7 +175,7 @@ describe("the quote form, opened from an enquiry", () => {
       target: { value: "AMC" },
     });
     expect(within(details).getByLabelText("Reference")).toHaveValue("ENQ/HO/26-27/0007");
-    expect(await within(details).findByText("AMC Type")).toBeInTheDocument();
+    expect(await within(details).findByLabelText(/^AMC Type/)).toBeInTheDocument();
   });
 
   it("says To (Customer), and plain GSTIN / PAN on both sides (2026-12-02)", async () => {
@@ -188,6 +190,31 @@ describe("the quote form, opened from an enquiry", () => {
     expect(screen.getAllByText("GSTIN")).toHaveLength(2);
     expect(screen.getAllByText("PAN")).toHaveLength(2);
     expect(screen.queryByText(/Our GSTIN|Our PAN|Customer GSTIN|Customer PAN/)).not.toBeInTheDocument();
+  });
+
+  it("offers the bank accounts of the enquiry's territory, its default chosen (R4)", async () => {
+    vi.mocked(fetchEnquiries).mockResolvedValue([{ ...ENQUIRY, territory_id: "t-north" }]);
+    vi.mocked(fetchBanks).mockImplementation((_org, territory) =>
+      Promise.resolve(
+        territory === "t-north"
+          ? [
+              { id: "n1", bank_name: "North One", account_no: "1", ifsc_code: "I" },
+              { id: "n2", bank_name: "North Two", account_no: "2", ifsc_code: "I", is_default: true },
+            ]
+          : [{ id: "ho", bank_name: "Head Office", account_no: "9", ifsc_code: "I", is_default: true }],
+      ),
+    );
+    renderRoute({
+      path: `/acme-motors/dms/sales/quotations/new?enquiry=e1&back=${BACK}`,
+      children: screens,
+    });
+
+    const option = await screen.findByRole("option", { name: /North Two/ });
+    const picker = option.closest("select")!;
+    await waitFor(() => expect(picker).toHaveValue("n2"));
+    expect(screen.queryByRole("option", { name: /Head Office/ })).not.toBeInTheDocument();
+    vi.mocked(fetchEnquiries).mockImplementation(() => Promise.resolve([ENQUIRY]));
+    vi.mocked(fetchBanks).mockImplementation(() => Promise.resolve([]));
   });
 
   it("goes back to the enquiry on Cancel", async () => {
@@ -225,20 +252,20 @@ describe("Standard or AMC; an enquiry's quote is made on the enquiry (the owner,
     await waitFor(() => expect(within(details).getByRole("combobox", { name: "Quote Type" })).toBeEnabled());
 
     // A Standard quote has no AMC fields at all (2026-12-02; they were greyed).
-    expect(within(details).queryByLabelText("AMC Type")).not.toBeInTheDocument();
+    expect(within(details).queryByLabelText(/^AMC Type/)).not.toBeInTheDocument();
     expect(within(details).queryByLabelText(/Service Interval/)).not.toBeInTheDocument();
 
     fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
       target: { value: "AMC" },
     });
-    expect(within(details).getByLabelText("AMC Type")).toBeEnabled();
+    expect(within(details).getByLabelText(/^AMC Type/)).toBeEnabled();
     expect(within(details).getByLabelText(/Service Interval/)).toBeEnabled();
 
     // And gone again when switched back.
     fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
       target: { value: "STANDARD" },
     });
-    expect(within(details).queryByLabelText("AMC Type")).not.toBeInTheDocument();
+    expect(within(details).queryByLabelText(/^AMC Type/)).not.toBeInTheDocument();
     fireEvent.change(within(details).getByRole("combobox", { name: "Quote Type" }), {
       target: { value: "AMC" },
     });

@@ -41,6 +41,7 @@ from .models import (
     SalesOrder,
     SalesStatusChange,
     TechnoCommercialDocument,
+    bank_accounts_at_q,
 )
 
 if TYPE_CHECKING:
@@ -81,7 +82,8 @@ def list_enquiries() -> QuerySet[Enquiry]:
         Prefetch("followups", queryset=Followup.objects.order_by("-created_at")),
         Prefetch(
             "quotations",
-            queryset=Quotation.objects.prefetch_related("items", "sales_orders")
+            queryset=Quotation.objects.select_related("bank_account")
+            .prefetch_related("items", "sales_orders")
             .order_by("-created_at"),
         ),
         Prefetch("sales_orders", queryset=SalesOrder.objects.order_by("-created_at")),
@@ -143,7 +145,14 @@ def list_quotations() -> QuerySet[Quotation]:
     """
     return (
         Quotation.objects.filter(visible_quotes_q())
-        .select_related("enquiry", "enquiry__customer", "enquiry__contact", "customer", "contact")
+        .select_related(
+            "enquiry",
+            "enquiry__customer",
+            "enquiry__contact",
+            "customer",
+            "contact",
+            "bank_account",
+        )
         .prefetch_related(
             "items", "sales_orders", "payouts__attachments", "enquiry__customer__contacts"
         )
@@ -389,24 +398,21 @@ def confirmed_amc_quotes(*, site_id: uuid.UUID) -> QuerySet[Quotation]:
     )
 
 
-def list_banks(
-    *, is_org_admin: bool = False, territory_id: uuid.UUID | str | None = None
-) -> QuerySet[BankAccount]:
+def list_banks() -> QuerySet[BankAccount]:
+    """The active bank accounts the person may see (`BankAccountManager`), defaults first."""
+    return BankAccount.objects.filter(is_active=True).order_by("-is_default", "bank_name")
+
+
+def list_banks_at(*, territory_id, root_id) -> QuerySet[BankAccount]:
     """
-    Bank accounts.
-    If org_admin: by default returns Organization HQ bank accounts (territory_id IS NULL),
-    or a specific unit if requested.
-    If dealer: strictly returns that dealer's local bank accounts.
+    The active accounts of ONE territory, for a form writing a record filed
+    there (R4). The caller checks the person may write there: a regional
+    manager quoting for a ticked dealer prints the DEALER's account, though
+    Masters -> Bank Accounts never lists it for them.
     """
-    if is_org_admin:
-        if territory_id:
-            return BankAccount.all_territories.filter(
-                territory_id=territory_id, is_active=True
-            ).order_by("-is_default")
-        return BankAccount.all_territories.filter(
-            territory_id__isnull=True, is_active=True
-        ).order_by("-is_default")
-    return BankAccount.objects.filter(is_active=True).order_by("-is_default")
+    return BankAccount.all_territories.filter(
+        bank_accounts_at_q(territory_id, root_id), is_active=True
+    ).order_by("-is_default", "bank_name")
 
 
 def list_products() -> QuerySet[ProductCatalog]:

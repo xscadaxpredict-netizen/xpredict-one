@@ -735,6 +735,15 @@ export const APP_CATALOG: AppDefinition[] = [
             section: "position",
             search: "positions",
           },
+          // The organisation's map, to which every territory is assigned (the
+          // owner, 2026-12-22). Organisation-only.
+          {
+            label: "Geography",
+            path: "geography",
+            icon: "map-pin",
+            section: "geography",
+            search: "locations",
+          },
         ],
       },
     ],

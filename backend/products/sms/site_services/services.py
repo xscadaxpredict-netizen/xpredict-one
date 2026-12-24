@@ -21,6 +21,7 @@ from core.organizations.selectors import (
     dms_people_seeing_territory,
     dms_place_within,
 )
+from products.dms.amc_types import amc_type_for_record, root_above
 from products.dms.numbering import next_number
 from products.dms.owners import OWNER_FIELD, set_owner
 from products.dms.sales.models import (
@@ -31,9 +32,12 @@ from products.dms.sales.models import (
     ProductCatalog,
     quote_today,
 )
+from products.dms.sales.services import amc_type_use, assert_item_fits, assert_lines_fit
 from shared.base_models import (
     NOT_SET,
+    ItemPlace,
     closed_territories,
+    item_place,
     people_scope,
     territory_scope,
     visible_people,
@@ -85,7 +89,6 @@ from .models import (
     WorkOrderLineType,
     WorkOrderStatus,
 )
-from .selectors import territory_and_above
 
 logger = logging.getLogger(__name__)
 
@@ -121,13 +124,17 @@ def _get_asset(asset_id: uuid.UUID | str) -> Asset:
     return asset
 
 
-def _asset_item(item_id: uuid.UUID | str | None) -> ProductCatalog:
-    """The item an asset is a copy of: required, a GOODS item, still active."""
+def _asset_item(item_id: uuid.UUID | str | None, territory_id) -> ProductCatalog:
+    """
+    The item an asset is a copy of: required, a GOODS item, still active -- and
+    one that fits the asset's territory (R3).
+    """
     if not item_id:
         raise InvalidInputError(message="Choose the item this asset is.")
     item = ProductCatalog.objects.filter(id=item_id).first()
     if item is None:
         raise not_found("Item")
+    assert_item_fits(item, territory_id)
     if item.item_type != ItemType.GOODS:
         raise InvalidInputError(
             message=f"{item.name} is a service. An asset is a machine: choose a goods item."
@@ -237,7 +244,7 @@ def create_asset(
     customer, contact = _asset_party(customer_id, contact_id)
     asset = Asset(
         territory_id=territory_id,
-        item=_asset_item(item_id),
+        item=_asset_item(item_id, territory_id),
         customer=customer,
         contact=contact,
         serial_number=_asset_serial(serial_number),
@@ -264,7 +271,7 @@ def update_asset(*, asset_id: uuid.UUID, actor_user_id: uuid.UUID, **fields) -> 
     if "item_id" in fields:
         item_id = fields.pop("item_id")
         if str(item_id) != str(asset.item_id):
-            asset.item = _asset_item(item_id)
+            asset.item = _asset_item(item_id, asset.territory_id)
     if "customer_id" in fields or "contact_id" in fields:
         asset.customer, asset.contact = _asset_party(
             fields.pop("customer_id", asset.customer_id),
@@ -762,13 +769,22 @@ def _write_work_order_items(work_order: WorkOrder, items, actor_user_id) -> None
     existing = {str(line.id): line for line in WorkOrderItem.all_territories.filter(
         work_order=work_order
     )}
+    # R3: an item new to this work order fits its territory; lines keep theirs.
+    assert_lines_fit(
+        [item.get("product_id") for item in items or ()],
+        work_order.territory_id,
+        kept={line.product_id for line in existing.values()},
+    )
     kept: set[str] = set()
     for index, item in enumerate(items or ()):
         if not item.get("product_id"):
             raise InvalidInputError(
                 message=f"Line {index + 1}: pick an item, or add it as a new item."
             )
-        product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+        # Checked above or already on the work order (R3): read as it is.
+        product = ProductCatalog.all_territories.filter(
+            id=item["product_id"], is_active=True
+        ).first()
         if product is None:
             raise InvalidInputError(
                 message=f"Line {index + 1}: that item no longer exists. Pick it again.",
@@ -1810,6 +1826,12 @@ def _write_report_items(report: AppointmentReport, items, actor_user_id) -> None
         str(line.id): line
         for line in AppointmentReportItem.all_territories.filter(report=report)
     }
+    # R3: an item new to this report fits its territory; lines keep theirs.
+    assert_lines_fit(
+        [item.get("product_id") for item in items or ()],
+        report.territory_id,
+        kept={line.product_id for line in existing.values()},
+    )
     rows = []
     for index, item in enumerate(items or (), start=1):
         quantity = int(item.get("quantity") or 0)
@@ -1817,7 +1839,9 @@ def _write_report_items(report: AppointmentReport, items, actor_user_id) -> None
             raise InvalidInputError(message=f"Line {index}: the quantity is at least 1.")
         note = (item.get("description") or "").strip()[:500]
         if item.get("product_id"):
-            product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+            product = ProductCatalog.all_territories.filter(
+                id=item["product_id"], is_active=True
+            ).first()
             if product is None:
                 raise InvalidInputError(
                     message=f"Line {index}: that item no longer exists. Pick it again."
@@ -2401,23 +2425,14 @@ def _set_amc_type(plan: AmcPlan, plan_type_id) -> bool:
     picked; a plan may keep an inactive one it already has. Says whether it
     changed (a new type brings its clauses unless clauses are sent).
 
-    ONLY A TYPE FILED AT THE PLAN'S TERRITORY OR ABOVE IT (2026-12-08): a
-    sibling dealership's type looks like one that does not exist.
+    ONLY A TYPE THAT FITS THE PLAN'S TERRITORY (R4): its own, or one the
+    organisation shares. Any other looks like one that does not exist.
     """
     if not plan_type_id:
         raise InvalidInputError(message="Choose the AMC type.")
     if plan.plan_type_id and str(plan.plan_type_id) == str(plan_type_id):
         return False
-    plan_type = (
-        AmcPlanType.all_territories.filter(
-            id=plan_type_id, territory_id__in=territory_and_above(plan.territory_id)
-        ).first()
-    )
-    if plan_type is None:
-        raise InvalidInputError(message="That AMC type no longer exists. Pick it again.")
-    if not plan_type.is_active:
-        raise InvalidInputError(message=f"The AMC type {plan_type.name} is inactive.")
-    plan.plan_type = plan_type
+    plan.plan_type = amc_type_for_record(plan_type_id, plan.territory_id)
     return True
 
 
@@ -2622,33 +2637,59 @@ def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
 
 def _get_amc_type(type_id: uuid.UUID | str) -> AmcPlanType:
     """
-    A type this person may CHANGE: one filed inside their area (`objects`).
-    A type above their places is read-only to them, and looks missing here.
+    A type this person may CHANGE (R4): one filed where they work; the owner,
+    any. A shared one is read-only elsewhere, and looks missing here.
     """
-    plan_type = AmcPlanType.objects.filter(id=type_id).first()
+    types = AmcPlanType.objects.all()
+    place = item_place.get()
+    if isinstance(place, ItemPlace) and not place.sees_everything:
+        types = AmcPlanType.all_territories.filter(territory_id=place.territory_id)
+    plan_type = types.filter(id=type_id).first()
     if plan_type is None:
         raise not_found("AMC type")
     return plan_type
 
 
 def _set_amc_type_fields(plan_type: AmcPlanType, fields: dict) -> None:
-    """Name (required, unique at its territory, case ignored), description, covers parts."""
+    """
+    Name (required), description, covers parts, shared (R4: only on the
+    organisation's own). NAMES, ignoring case, as items: unique at a territory;
+    a territory's type never takes a SHARED organisation type's name; and one
+    is not shared under a name a territory uses.
+    """
     if "name" in fields:
         plan_type.name = (fields["name"] or "").strip()[:100]
     if "description" in fields:
         plan_type.description = (fields["description"] or "").strip()[:255]
     if "covers_parts" in fields:
         plan_type.covers_parts = bool(fields["covers_parts"])
+    if "shared" in fields:
+        plan_type.shared = bool(fields["shared"])
     if not plan_type.name:
         raise InvalidInputError(message="Give the AMC type a name.")
-    taken = AmcPlanType.all_territories.filter(
-        territory_id=plan_type.territory_id, name__iexact=plan_type.name
-    ).exclude(id=plan_type.id)
-    if taken.exists():
-        raise ConflictError(
-            code="amc_type_name_taken",
-            message=f"There is already an AMC type called {plan_type.name} at this territory.",
+    root_id = root_above(plan_type.territory_id)
+    at_the_root = plan_type.territory_id == root_id
+    if plan_type.shared and not at_the_root:
+        raise InvalidInputError(
+            message="Only the organisation's AMC types can be shared with territories."
         )
+    same_name = AmcPlanType.all_territories.filter(name__iexact=plan_type.name).exclude(
+        id=plan_type.id
+    )
+    refusal = None
+    if same_name.filter(territory_id=plan_type.territory_id).exists():
+        refusal = f"There is already an AMC type called {plan_type.name} at this territory."
+    elif not at_the_root and same_name.filter(territory_id=root_id, shared=True).exists():
+        refusal = (
+            f"The organisation shares an AMC type called {plan_type.name}: use that one."
+        )
+    elif at_the_root and plan_type.shared and same_name.exists():
+        refusal = (
+            f"A territory already has an AMC type called {plan_type.name}, so it cannot be "
+            "shared under that name."
+        )
+    if refusal:
+        raise ConflictError(code="amc_type_name_taken", message=refusal)
 
 
 def _write_type_clauses(plan_type: AmcPlanType, clauses: list[str], actor_user_id) -> None:
@@ -2667,7 +2708,7 @@ def create_amc_type(
     """
     NEW AMC TYPE (the owner, 2026-12-07): a name, a description, whether it
     covers parts, and its clauses in order. Documents are added to it after.
-    FILED AT `territory_id` (2026-12-08) -- offered there and below, fixed.
+    FILED AT `territory_id`, fixed; `shared` offers it everywhere (R4).
     """
     plan_type = AmcPlanType(territory_id=territory_id, created_by_user_id=actor_user_id)
     _set_amc_type_fields(plan_type, fields)
@@ -2699,15 +2740,23 @@ def update_amc_type(
 @tenant_atomic
 def delete_amc_type(*, type_id: uuid.UUID | str) -> None:
     """
-    Delete a type made by mistake -- refused while ANY plan is on it (every
-    territory's, seen or not): make it inactive instead.
+    Delete a type made by mistake -- refused while ANY plan, quotation or sales
+    order is on it (every territory's, seen or not): make it inactive instead.
     """
     plan_type = _get_amc_type(type_id)
-    in_use = AmcPlan.all_territories.filter(plan_type=plan_type).count()
-    if in_use:
+    quotes, orders = amc_type_use().get(plan_type.id, (0, 0))
+    used = [
+        (AmcPlan.all_territories.filter(plan_type=plan_type).count(), "AMC plan"),
+        (quotes, "quotation"),
+        (orders, "sales order"),
+    ]
+    parts = [f"{count} {what}{'s' if count != 1 else ''}" for count, what in used if count]
+    if parts:
+        listed = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
+        verb = "is" if sum(count for count, _ in used) == 1 else "are"
         raise ConflictError(
             code="amc_type_in_use",
-            message=f"{in_use} AMC plan{'s are' if in_use != 1 else ' is'} on {plan_type.name}, "
+            message=f"{listed} {verb} on {plan_type.name}, "
             "so it cannot be deleted. Make it inactive instead.",
         )
     for document in plan_type.documents.all():
@@ -2906,11 +2955,23 @@ def _write_schedule_items(schedule: MaintenanceSchedule, items, actor_user_id) -
     takes (HSN and unit default to the item's, tax to 18%). The base price is
     the catalogue's: not kept here, locked when each work order is made.
     """
+    # R3: an item new to this schedule fits its territory; lines keep theirs.
+    assert_lines_fit(
+        [item.get("product_id") for item in items or ()],
+        schedule.territory_id,
+        kept=set(
+            MaintenanceScheduleItem.all_territories.filter(schedule=schedule).values_list(
+                "product_id", flat=True
+            )
+        ),
+    )
     rows = []
     for index, item in enumerate(items or ()):
         if not item.get("product_id"):
             raise InvalidInputError(message=f"Line {index + 1}: pick an item.")
-        product = ProductCatalog.objects.filter(id=item["product_id"], is_active=True).first()
+        product = ProductCatalog.all_territories.filter(
+            id=item["product_id"], is_active=True
+        ).first()
         if product is None:
             raise InvalidInputError(
                 message=f"Line {index + 1}: that item no longer exists. Pick it again."

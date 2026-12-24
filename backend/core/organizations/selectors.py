@@ -30,6 +30,7 @@ from core.organizations.models import (
     GrantStatus,
     Invitation,
     InvitationAppGrant,
+    Location,
     Membership,
     MembershipAppAccess,
     MembershipAppRole,
@@ -161,55 +162,6 @@ def with_subtrees(
         .filter(below)
         .values_list("id", flat=True)
     )
-
-
-def with_ancestors(
-    organization_id: uuid.UUID, territories: list[Territory]
-) -> frozenset[uuid.UUID]:
-    """
-    These territories AND EVERY BOX ABOVE THEM, up to the root, as ids --
-    `with_subtrees()` turned upside down, for things a territory INHERITS
-    from above (an AMC type made at the organisation or a region is offered
-    at every dealership under it, 2026-12-08).
-
-    ONE QUERY: a box's ancestors are the boxes whose path is a PREFIX of its
-    own, one step (`Territory.steplen` characters) per level. Filtered by
-    organisation, always (see `with_subtrees()`). None in, nothing out.
-    """
-    if not territories:
-        return frozenset()
-    step = Territory.steplen
-    prefixes = {
-        territory.path[: step * level]
-        for territory in territories
-        for level in range(1, len(territory.path) // step + 1)
-    }
-    return frozenset(
-        Territory.objects.filter(organization_id=organization_id, path__in=prefixes)
-        .values_list("id", flat=True)
-    )
-
-
-def resolve_territories_with_ancestors(
-    membership: Membership, app: str
-) -> frozenset[uuid.UUID] | None:
-    """
-    WHAT A PERSON SEES OF RECORDS THAT ARE INHERITED DOWN THE TREE: their area
-    (`resolve_allowed_territories()`: their places and ticks, T4) AND
-    every box above their places -- so a dealership's people see the types
-    made at their dealership, their region and the organisation, but never a
-    sibling dealership's (the owner, 2026-12-08, AMC types).
-
-    `None` means everything (the owner), exactly as in
-    `resolve_allowed_territories()`; no grant is an empty set.
-    """
-    allowed = resolve_allowed_territories(membership, app)
-    if allowed is None:
-        return None
-    if not allowed:
-        return allowed
-    above = with_ancestors(membership.organization_id, placements_for(membership, app))
-    return allowed | above
 
 
 def resolve_visible_people(membership: Membership, app: str) -> frozenset[uuid.UUID] | None:
@@ -423,6 +375,132 @@ def active_admin_grant(membership: Membership) -> MembershipAppAccess | None:
         ),
         None,
     )
+
+
+def role_rank(role: Role) -> tuple:
+    """
+    WHERE A ROLE STANDS IN ITS APP (the owner, 2026-12-23; the Admin panel's and
+    DMS's): the smaller, the higher. The built-ins first (Organization Admin;
+    DMS Owner, DMS Admin), then the organisation's own in the order Move up /
+    Move down keeps (`display_order`); the oldest first where two share a
+    number, so no two roles are ever equal. ONE ORDER PER ORGANISATION, a
+    territory's own DMS roles among the organisation's.
+    """
+    if role.is_built_in:
+        return (0, role.display_order, role.code)
+    return (1, role.display_order, role.created_at, str(role.pk))
+
+
+def ordered_own_roles(organization: Organization, app: str) -> list[Role]:
+    """The organisation's OWN roles for one app, highest first (permissions prefetched)."""
+    roles = Role.objects.filter(
+        organization_id=organization.id, app_id=app
+    ).prefetch_related("permissions")
+    return sorted(roles, key=role_rank)
+
+
+def roles_below(membership: Membership, app: str):
+    """
+    A test for one app's roles: is this role BELOW the one this person holds
+    there -- never equal (the owner, 2026-12-23)? Every role is below the
+    owner; somebody with no role in the app, or whose access to it is switched
+    off, is above nothing. Their own role is read once, so a list asks this once.
+    """
+    if membership.is_owner:
+        return lambda role: True
+    own = next(
+        (
+            held.role
+            for grant in membership.grants.all()
+            if grant.app_id == app and grant.status == GrantStatus.ACTIVE
+            for held in grant.roles.all()
+        ),
+        None,
+    )
+    if own is None:
+        return lambda role: False
+    mine = role_rank(own)
+    return lambda role: role_rank(role) > mine
+
+
+def is_below_own_role(membership: Membership, role: Role) -> bool:
+    """`roles_below()` for one role, in that role's own app."""
+    return roles_below(membership, role.app_id)(role)
+
+
+# Why somebody may not act on a person from the Admin panel (`why_not_act_on()`).
+ACT_SELF = "self"
+ACT_PEER = "peer"
+ACT_NOT_BELOW = "not_below"
+ACT_MORE_THAN_YOU = "more_than_you"
+
+
+def _sits_at(membership: Membership) -> uuid.UUID | None:
+    """The one territory somebody works at, from their (prefetched) grants."""
+    return next(
+        (place.territory_id for g in membership.grants.all() for place in g.territories.all()),
+        None,
+    )
+
+
+def is_peer_admin(actor: Membership, person: Membership) -> bool:
+    """
+    PEERS (TB1, Q140): another admin at a territory admin's OWN territory --
+    changed only from above, whatever their roles' order.
+    """
+    return (
+        person.pk != actor.pk
+        and is_territory_admin(actor)
+        and active_admin_grant(person) is not None
+        and _sits_at(person) is not None
+        and _sits_at(person) == _sits_at(actor)
+    )
+
+
+def why_not_act_on(actor: Membership):
+    """
+    THE ADMIN PANEL'S RULE FOR PEOPLE (the owner, 2026-12-23): the Users page's
+    Edit, Deactivate and Delete, the Applications tab's Edit, Disable and
+    Unassign, and Manage Roles / Unassign on the Admins tab reach only somebody
+    whose Admin panel role is BELOW the actor's own. Returns a test giving the
+    reason not, or None when they may:
+
+    - `self`: their own row (each act decides what that means);
+    - `peer`: `is_peer_admin()`;
+    - `not_below`: an equal or higher Admin panel role, and the owner;
+    - `more_than_you`: a lower role holding something the actor does not.
+
+    Somebody with NO Admin panel role is under everybody who has one. The owner
+    may act on anybody. A switched-off Admin panel role still counts for the
+    person holding it: it can be switched back on.
+
+    The service refuses by this and the Users list greys by it, so the two
+    cannot disagree. The actor is read once, so a list asks this once.
+    """
+    if actor.is_owner:
+        return lambda person: None
+    below = roles_below(actor, AppCode.ADMIN)
+    mine = permissions_for(actor)
+
+    def reason(person: Membership | Invitation) -> str | None:
+        if isinstance(person, Invitation):
+            return None  # pending: no Admin panel role before they join (C83)
+        if person.pk == actor.pk:
+            return ACT_SELF
+        if person.is_owner:
+            return ACT_NOT_BELOW
+        if is_peer_admin(actor, person):
+            return ACT_PEER
+        role = admin_panel_role(person)
+        if role is None:
+            return None
+        if not below(role):
+            return ACT_NOT_BELOW
+        if not {p.code for p in role.permissions.all()} <= mine:
+            return ACT_MORE_THAN_YOU
+        return None
+
+    return reason
 
 
 def is_territory_admin(membership: Membership) -> bool:
@@ -1200,7 +1278,7 @@ def territory_tree(
     )
     territories = list(
         Territory.objects.of(organization)
-        .select_related("organization")
+        .select_related("organization", "location")
         .annotate(people_count=Coalesce(Subquery(people, output_field=IntegerField()), Value(0)))
         .order_by("path")
     )
@@ -1257,6 +1335,16 @@ class TerritoryPersonData:
     """
     Every app they hold, by name ("Admin panel" included) -- placing and
     removing move all of them (2026-12-16), and the screens say which.
+    """
+    held_apps: list[str] = field(default_factory=list)
+    """
+    Assign users only: the same apps BY CODE, so the dialog can grey the ones
+    they hold already (the owner, 2026-12-22: placing gives apps).
+    """
+    why_not: str | None = None
+    """
+    The People tab only: why the viewer may not remove them
+    (`why_not_act_on()`, 2026-12-23), or None.
     """
 
 
@@ -1323,25 +1411,36 @@ def _by_name(people: list[TerritoryPersonData]) -> list[TerritoryPersonData]:
 
 
 def territory_people(
-    organization: Organization, territory: Territory, app: str
+    organization: Organization,
+    territory: Territory,
+    app: str,
+    viewer: Membership | None = None,
 ) -> list[TerritoryPersonData]:
     """
     The people placed AT this territory in `app` -- not under it -- by name
     (T3: the People tab is per app). Only people who have joined: an
     invitation sits nowhere (C83). The owner is never listed: they are
-    everywhere by rule and placed nowhere.
+    everywhere by rule and placed nowhere. `viewer` is who is looking: each row
+    says why they may not remove that person (`why_not`).
     """
     grants = list(
         _grants_with_places(
             app_id=app, membership__organization=organization, territories__territory=territory
         )
     )
-    held = _held_apps([grant.membership_id for grant in grants])
+    ids = [grant.membership_id for grant in grants]
+    held = _held_apps(ids)
+    blocked: dict[uuid.UUID, str | None] = {}
+    if viewer is not None:
+        why_not = why_not_act_on(viewer)
+        people = Membership.objects.filter(pk__in=ids).prefetch_related(*GRANTS_PREFETCH)
+        blocked = {person.pk: why_not(person) for person in people}
     return _by_name(
         [
             replace(
                 _territory_person(grant, territory),
                 apps=_app_words(held.get(grant.membership_id, set())),
+                why_not=blocked.get(grant.membership_id),
             )
             for grant in grants
         ]
@@ -1367,47 +1466,62 @@ def _app_words(codes) -> list[str]:
 def territory_candidates(
     organization: Organization,
     territory: Territory,
-    app: str,
     viewer: Membership | None = None,
 ) -> list[TerritoryPersonData]:
     """
-    Who Assign users may place here in `app` (T3): everybody who has joined and
-    holds the app, but is not placed here yet -- `other_places` is everywhere
-    they work in it now. The owner is never offered (placed nowhere, by rule).
+    Who Assign users may seat here and give apps to (the owner, 2026-12-22):
+    everybody who has joined, never the owner (everywhere by rule), and -- for
+    a territory admin -- only the people in their reach (TB1; somebody seated
+    nowhere is reached from the organisation only).
 
-    ONE TERRITORY PER PERSON, THE SAME IN EVERY APP (2026-12-15/16): the
-    screen greys anybody with `other_places` (the organisation counts -- it is
-    a place like any other now) and anybody with `apps_not_run_here`, the apps
-    they hold that this territory does not run.
+    Not for one app any more: placing GIVES the apps. Somebody already here is
+    offered while this territory runs an app they do not hold yet (the Admin
+    panel apart -- Assign Admin's); anybody else is offered with what the
+    screen greys them for: `other_places` (they work elsewhere -- remove them
+    there first) and `apps_not_run_here` (apps they hold that do not run here).
+    `apps` is everything they hold; `places` where they sit.
     """
-    grants = list(
-        _grants_with_places(
-            app_id=app,
-            membership__organization=organization,
-            membership__status=MembershipStatus.ACTIVE,
-        ).exclude(territories__territory=territory)
+    members = list(
+        Membership.objects.filter(organization=organization, status=MembershipStatus.ACTIVE)
+        .exclude(is_owner=True)
+        .select_related("user")
+        .prefetch_related(*GRANTS_PREFETCH)
     )
-    # A territory admin is offered only the people in their reach (TB1).
     scope = administers_within(viewer) if viewer is not None else None
     if scope is not None:
-        inside = {
-            m.pk
-            for m in Membership.objects.filter(
-                pk__in=[grant.membership_id for grant in grants]
-            ).prefetch_related(*GRANTS_PREFETCH)
-            if _person_inside(scope, m)
-        }
-        grants = [grant for grant in grants if grant.membership_id in inside]
+        members = [m for m in members if _person_inside(scope, m)]
     running = apps_running_at(territory)
-    held = _held_apps([grant.membership_id for grant in grants])
+    givable = running - {AppCode.ADMIN}
     people = []
-    for grant in grants:
-        theirs = held.get(grant.membership_id, set())
+    for person in members:
+        grants = list(person.grants.all())
+        held = {grant.app_id for grant in grants}
+        seats = {
+            placed.territory.pk: placed.territory
+            for grant in grants
+            for placed in grant.territories.all()
+        }
+        if territory.pk in seats and not (givable - held):
+            continue
+        user = person.user
         people.append(
-            replace(
-                _territory_person(grant, territory),
-                apps_not_run_here=_app_words(theirs - running),
-                apps=_app_words(theirs),
+            TerritoryPersonData(
+                id=person.pk,
+                first_name=user.first_name,
+                last_name=user.last_name,
+                email=user.email,
+                role=None,
+                other_places=sorted(
+                    seat.display_name for pk, seat in seats.items() if pk != territory.pk
+                ),
+                access_status="active",
+                places=sorted(
+                    (PlaceData(seat.pk, seat.display_name) for seat in seats.values()),
+                    key=lambda place: place.name,
+                ),
+                apps_not_run_here=_app_words(held - running),
+                apps=_app_words(held),
+                held_apps=sorted(held),
             )
         )
     return _by_name(people)
@@ -1455,6 +1569,54 @@ def position_chart(organization: Organization) -> list[Position]:
             # THE OWNER HOLDS THE OWNER POSITION, by rule -- no grant row.
             position.people_count = 1
     return positions
+
+
+# ---------------------------------------------------------------------------
+# THE GEOGRAPHY TREE (the owner, 2026-12-22): the organisation's map, shaped
+# like the position chart above. A label on territories; nothing filters by it.
+# ---------------------------------------------------------------------------
+
+
+def location_tree(organization: Organization) -> list[Location]:
+    """
+    The organisation's whole map in tree order, the top first, each location
+    with `parent_id` and `territory_count` -- the territories assigned AT it.
+    The top is always there (`root_for()` makes it on first use) and reads
+    "All locations".
+    """
+    Location.objects.root_for(organization)
+    locations = list(
+        Location.objects.of(organization)
+        .annotate(territory_count=Count("territories", distinct=True))
+        .order_by("path")
+    )
+    ids_by_path = {location.path: location.pk for location in locations}
+    for location in locations:
+        parent_path = location.path[: -Location.steplen]
+        location.parent_id = ids_by_path.get(parent_path) if parent_path else None
+    return locations
+
+
+def location_territories(organization: Organization, location: Location) -> list[Territory]:
+    """
+    The territories assigned AT this location (not below it), by name, each
+    with `parent_name` -- the territory it sits under, so two branches of one
+    name are told apart.
+    """
+    territories = list(
+        Territory.objects.of(organization)
+        .filter(location=location)
+        .select_related("organization")
+        .order_by("name")
+    )
+    names = dict(Territory.objects.of(organization).values_list("path", "name"))
+    root_path = Territory.objects.root_for(organization).path
+    for territory in territories:
+        parent_path = territory.path[: -Territory.steplen]
+        territory.parent_name = (
+            organization.name if parent_path == root_path else names.get(parent_path, "")
+        )
+    return territories
 
 
 @dataclass(frozen=True)
@@ -1696,6 +1858,12 @@ class OrgUserData:
     Admin panel role holding anything organisation-only.
     """
 
+    why_not: str | None = None
+    """
+    Why the viewer may not act on them -- `self`, `peer`, `not_below`, `more_than_you`
+    (`why_not_act_on()`) -- or None. What the list and the panel grey by.
+    """
+
 
 def org_users(organization: Organization, viewer: Membership) -> list[OrgUserData]:
     """
@@ -1732,7 +1900,8 @@ def org_users(organization: Organization, viewer: Membership) -> list[OrgUserDat
     members = [m for m in memberships if _person_inside(scope, m)]
 
     running: dict[uuid.UUID, list[str]] = {}
-    people = [_membership_row(m, running) for m in members] + [
+    why_not = why_not_act_on(viewer)
+    people = [replace(_membership_row(m, running), why_not=why_not(m)) for m in members] + [
         _invitation_row(i) for i in invitations
     ]
 
@@ -2256,6 +2425,12 @@ class AppUserData:
     can_see: list[PlaceData] = field(default_factory=list)
     """The territories ticked for them in this app (T4), beside their places."""
 
+    below_yours: bool = False
+    """Their role is below THE VIEWER's in this app, so theirs to change (2026-12-23)."""
+
+    is_you: bool = False
+    """The viewer's own row: only their name is theirs to change."""
+
 
 APP_USER_ACTIVE = "active"
 APP_USER_INACTIVE = "inactive"
@@ -2340,6 +2515,7 @@ def app_users(
         grants = grants.filter(membership_id__in=inside)
         invitation_grants = invitation_grants.filter(invitation__territory_id__in=scope)
 
+    below = _below(viewer, app_code)
     people: list[AppUserData] = []
     for grant in grants:
         membership = grant.membership
@@ -2370,6 +2546,8 @@ def app_users(
                 access_status=str(grant.status),
                 created_at=membership.created_at,
                 can_see=_ticks(grant),
+                below_yours=held is None or below(held.role),
+                is_you=viewer is not None and membership.pk == viewer.pk,
             )
         )
     for invitation_grant in invitation_grants:
@@ -2394,6 +2572,7 @@ def app_users(
                 status=APP_USER_PENDING,
                 access_status=None,
                 created_at=invitation.created_at,
+                below_yours=below(invitation_grant.role),
             )
         )
 
@@ -2552,16 +2731,28 @@ class InvitableRoleData:
     # it, so a form can narrow the list to the territory it is placing at.
     territory_id: uuid.UUID | None = None
     shared: bool = False
+    # Whether THE VIEWER may give it (below their own role, nothing they do not
+    # hold; 2026-12-23), and whether it is below theirs -- which says why not.
+    grantable: bool = False
+    below_yours: bool = False
 
 
-def _invitable(role: Role) -> InvitableRoleData:
-    return InvitableRoleData(
-        code=role.code,
-        name=role.name,
-        summary=role.summary,
-        territory_id=role.territory_id,
-        shared=role.shared,
-    )
+def _offered(roles, viewer: Membership, app: str) -> list[InvitableRoleData]:
+    """An app's own pickers: highest first, each saying whether the viewer may give it."""
+    may_give = _may_give(viewer, app)
+    below = roles_below(viewer, app)
+    return [
+        InvitableRoleData(
+            code=role.code,
+            name=role.name,
+            summary=role.summary,
+            territory_id=role.territory_id,
+            shared=role.shared,
+            grantable=may_give(role),
+            below_yours=below(role),
+        )
+        for role in sorted(roles.prefetch_related("permissions"), key=role_rank)
+    ]
 
 
 def invitable_roles(
@@ -2579,7 +2770,8 @@ def invitable_roles(
     picker never offers a role the save would refuse.
 
     R2: only the roles `viewer` may see; given `territory_id` (None: placed
-    nowhere), only those somebody placed there may hold.
+    nowhere), only those somebody placed there may hold. One they may not give
+    is still listed, saying so (`grantable`; the owner, 2026-12-23).
     """
     roles = (
         roles_for_organization(organization.id)
@@ -2593,8 +2785,7 @@ def invitable_roles(
     # offers every role -- the territory, assigned later, says where.
     if not App.objects.filter(code=app_code, unit_aware=True).exists():
         roles = roles.filter(level=RoleLevel.ORG)
-    roles = roles.order_by("display_order", "name")
-    return [_invitable(r) for r in roles]
+    return _offered(roles, viewer, app_code)
 
 
 def roles_for_app_person(
@@ -2662,8 +2853,7 @@ def roles_for_app_person(
     # Every role in an app that uses territories (2026-11-24); else the level.
     if not App.objects.filter(code=app_code, unit_aware=True).exists():
         roles = roles.filter(level=level)
-    roles = roles.order_by("display_order", "name")
-    return [_invitable(r) for r in roles]
+    return _offered(roles, viewer, app_code)
 
 
 def _as_uuid(value) -> uuid.UUID | None:
@@ -2731,6 +2921,13 @@ class PanelRoleData:
     territory_name: str | None = None
     shared: bool = False
     editable: bool = False
+    # THE ORDER (the Admin panel's and DMS's roles, 2026-12-23): 1 is the
+    # highest, None for the owner's row, which is above every role; whether it is below the viewer's
+    # own; and which way the viewer may move it.
+    order: int | None = None
+    below_yours: bool = False
+    can_move_up: bool = False
+    can_move_down: bool = False
 
 
 def admin_panel_roles(
@@ -2739,8 +2936,8 @@ def admin_panel_roles(
     """
     The Admin panel's roles, as its Roles tab lists them (the owner,
     2026-11-18): Organization Owner, Organization Admin, then the
-    organisation's own (C88). App roles (DMS's) are not here -- they belong to
-    each app's own settings, which are not built yet (C78).
+    organisation's own (C88) -- HIGHEST FIRST (the owner, 2026-12-23). App
+    roles (DMS's) are not here -- they belong to each app's own settings (C78).
 
     ORGANIZATION OWNER IS NOT A `Role` ROW. The owner holds everything by rule
     (C72 step 2c), so its row is written here. ORGANIZATION ADMIN IS the
@@ -2764,7 +2961,8 @@ def admin_panel_roles(
     org_admin = Role.objects.prefetch_related("permissions").get(
         app_id=AppCode.ADMIN, code=ORGANISATION_ADMIN_ROLE
     )
-    may_give = _may_give(viewer)
+    may_give = _may_give(viewer, AppCode.ADMIN)
+    below = _below(viewer, AppCode.ADMIN)
 
     return [
         PanelRoleData(
@@ -2785,37 +2983,42 @@ def admin_panel_roles(
             modified_by=None,
             grantable=may_give(org_admin),
             organisation_only=any(p.organisation_only for p in org_admin.permissions.all()),
+            order=1,
+            below_yours=below(org_admin),
         ),
-        *_custom_panel_roles(organization, may_give),
+        *_custom_panel_roles(organization, may_give, below),
     ]
 
 
-def _may_give(viewer: Membership | None):
+def _below(viewer: Membership | None, app: str):
+    """`roles_below()` for this viewer; False for nobody in particular."""
+    return roles_below(viewer, app) if viewer is not None else lambda role: False
+
+
+def _may_give(viewer: Membership | None, app: str):
     """
-    Whether `viewer` may give a role in Assign Admin: never beyond their own
-    access (the owner chose (b), 2026-11-23) -- the owner may give any. The
-    same rule `assign_admin_role()` enforces; this only greys the picker.
-    Prefetch the roles' `permissions`.
+    Whether `viewer` may give a role of `app` -- in Assign Admin, or inside DMS:
+    BELOW THEIR OWN (the owner, 2026-12-23) and never beyond their own access
+    (2026-11-23) -- the owner may give any. The same two rules
+    `_assert_may_give_role()` enforces; this only greys the picker. Prefetch
+    the roles' `permissions`.
     """
     if viewer is None:
         return lambda role: False
     if viewer.is_owner:
         return lambda role: True
     held = permissions_for(viewer)
-    return lambda role: {p.code for p in role.permissions.all()} <= held
+    below = roles_below(viewer, app)
+    return lambda role: below(role) and {p.code for p in role.permissions.all()} <= held
 
 
-def _custom_panel_roles(organization: Organization, may_give) -> list[PanelRoleData]:
+def _custom_panel_roles(organization: Organization, may_give, below) -> list[PanelRoleData]:
     """
     The organisation's OWN Admin panel roles (the role builder, C72 piece 5),
-    after the built-ins, oldest first. Users counts the members holding one;
+    after the built-ins, highest first. Users counts the members holding one;
     Modified By is whoever last saved it.
     """
-    roles = list(
-        Role.objects.filter(organization_id=organization.id, app_id=AppCode.ADMIN)
-        .prefetch_related("permissions")
-        .order_by("created_at", "name")
-    )
+    roles = ordered_own_roles(organization, AppCode.ADMIN)
     if not roles:
         return []
 
@@ -2838,9 +3041,14 @@ def _custom_panel_roles(organization: Organization, may_give) -> list[PanelRoleD
             modified_by=editors.get(role.updated_by_user_id or role.created_by_user_id),
             grantable=may_give(role),
             organisation_only=any(p.organisation_only for p in role.permissions.all()),
-            editable=True,
+            editable=below(role),
+            order=index + 2,  # Organization Admin is 1
+            below_yours=below(role),
+            # Past a role that is not below the viewer's own -- theirs -- never.
+            can_move_up=below(role) and index > 0 and below(roles[index - 1]),
+            can_move_down=below(role) and index < len(roles) - 1,
         )
-        for role in roles
+        for index, role in enumerate(roles)
     ]
 
 
@@ -2850,7 +3058,8 @@ def app_roles(organization: Organization, app: str, viewer: Membership) -> list[
     Roles, 2026-11-28, "like the Admin panel"): the OWNER (a rule, not a role
     row -- they hold every one of the app's permissions), the app's BUILT-IN
     roles (Xpredict's, shared by every organisation, read-only), then THIS
-    organisation's own, oldest first.
+    organisation's own -- HIGHEST FIRST (the owner, 2026-12-23), numbered as
+    the viewer sees them.
 
     USERS COUNTS THIS ORGANISATION'S PEOPLE ONLY -- a built-in role is shared,
     its holders are not: members holding it (any status) and pending
@@ -2859,12 +3068,28 @@ def app_roles(organization: Organization, app: str, viewer: Membership) -> list[
     R2: only the roles `viewer` may see (`roles_seen_q()`), each with its
     territory, whether it is shared and whether the viewer may edit it.
     """
-    roles = list(
+    roles = sorted(
         roles_for_organization(organization.id)
         .filter(app_id=app)
         .filter(roles_seen_q(viewer, organization))
-        .order_by("organization_id", "display_order", "created_at", "name")
+        .prefetch_related("permissions"),
+        key=role_rank,
     )
+    may_give = _may_give(viewer, app)
+    below = roles_below(viewer, app)
+    own = [role for role in roles if not role.is_built_in]
+    orders = {
+        role.pk: place
+        for place, role in enumerate((r for r in roles if r.code not in OWNER_ROLE_CODES), 1)
+    }
+
+    def moves(role: Role) -> tuple[bool, bool]:
+        """Up and down among the roles the viewer sees, never past their own."""
+        if role.is_built_in or not (may_edit_role(viewer, role) and below(role)):
+            return False, False
+        at = own.index(role)
+        return at > 0 and below(own[at - 1]), at < len(own) - 1
+
     places = _territory_names(organization, roles)
     members = dict(
         MembershipAppRole.objects.filter(
@@ -2921,7 +3146,12 @@ def app_roles(organization: Organization, app: str, viewer: Membership) -> list[
                 territory_id=role.territory_id,
                 territory_name=places.get(role.territory_id),
                 shared=role.shared,
-                editable=may_edit_role(viewer, role),
+                grantable=role.code not in OWNER_ROLE_CODES and may_give(role),
+                editable=may_edit_role(viewer, role) and below(role),
+                order=orders.get(role.pk),
+                below_yours=role.code not in OWNER_ROLE_CODES and below(role),
+                can_move_up=moves(role)[0],
+                can_move_down=moves(role)[1],
             )
             for role in roles
         ),

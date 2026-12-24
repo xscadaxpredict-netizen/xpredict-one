@@ -283,6 +283,7 @@ function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => v
                             <LineItemPicker
                               line={line}
                               index={index}
+                              territory={report?.territory_id}
                               disabled={!allowed}
                               onPick={(item) =>
                                 setLine(line.key, {
@@ -368,16 +369,19 @@ function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => v
 function LineItemPicker({
   line,
   index,
+  territory,
   disabled,
   onPick,
 }: {
   line: LineDraft;
   index: number;
+  /** R3: the report's territory -- only items that fit it. */
+  territory?: string | null;
   disabled: boolean;
   onPick: (item: ProductPreset) => void;
 }) {
   const [typed, setTyped] = useState(line.item_name);
-  const { data: items } = useReportItemChoices(line.product_id ? "" : typed);
+  const { data: items } = useReportItemChoices(line.product_id ? "" : typed, territory);
   return (
     <SearchPicker
       items={items}

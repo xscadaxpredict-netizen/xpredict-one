@@ -19,6 +19,7 @@ from core.api import TenantAPIView
 from core.organizations.models import Territory
 from core.permissions.models import AppCode
 from products.accounts import services as accounts_services
+from products.dms.item_places import at_the_organisation, filing_place
 from products.dms.owners import territory_of, with_checked_owner
 from products.dms.purchase import selectors as purchase_selectors
 from products.dms.purchase import services as purchase_services
@@ -36,7 +37,6 @@ from products.dms.sales.api.serializers import (
     ItemStatusSerializer,
     ItemWriteSerializer,
 )
-from products.dms.sales.models import Customer
 from shared.exceptions import ConflictError
 
 
@@ -78,11 +78,14 @@ class _EcommerceItemView(EcommerceBaseView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
 
     def organisation_level(self, request: Request) -> bool:
-        root = Territory.objects.root_for(self.organization)
-        return request.territory_id is not None and str(request.territory_id) == str(root.pk)
+        return at_the_organisation(request)
 
     def item_context(self, request: Request, items) -> dict:
-        return {"request": request, **self.territory_context(items)}
+        return {
+            "request": request,
+            "organisation_level": self.organisation_level(request),
+            **self.territory_context(items),
+        }
 
     def respond(self, request: Request, item_id, *, status_code=status.HTTP_200_OK) -> Response:
         item = sales_selectors.get_item(item_id=item_id)
@@ -106,9 +109,10 @@ class EcommerceItemListCreateView(_EcommerceItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("remove_image", None)
-        territory_id = None if self.organisation_level(request) else self.home_for(Customer)
         item = sales_services.create_item(
-            territory_id=territory_id, actor_user_id=request.user.id, **data
+            territory_id=filing_place(self, request, data.pop("territory", None), what="an item"),
+            actor_user_id=request.user.id,
+            **data,
         )
         return self.respond(request, item.id, status_code=status.HTTP_201_CREATED)
 
@@ -120,11 +124,13 @@ class EcommerceItemDetailView(_EcommerceItemView):
     def patch(self, request: Request, org_slug: str, pk) -> Response:
         payload = ItemWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        data.pop("territory", None)  # fixed once made (R3)
         sales_services.update_item(
             item_id=pk,
             actor_user_id=request.user.id,
             organisation_level=self.organisation_level(request),
-            **payload.validated_data,
+            **data,
         )
         return self.respond(request, pk)
 

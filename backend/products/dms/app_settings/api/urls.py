@@ -6,6 +6,7 @@ from .views import (
     DmsPositionChoicesView,
     DmsRoleBuilderView,
     DmsRoleDetailView,
+    DmsRoleMoveView,
     DmsRolesView,
     DmsUserDetailView,
     DmsUserInviteLinkView,
@@ -49,6 +50,9 @@ urlpatterns = [
     # Users & Roles -> Roles (2026-11-28): DMS's own role builder.
     path("roles/", DmsRolesView.as_view(), name="dms-settings-roles"),
     path("roles/<str:role_code>/", DmsRoleDetailView.as_view(), name="dms-settings-role"),
+    path(
+        "roles/<str:role_code>/move/", DmsRoleMoveView.as_view(), name="dms-settings-role-move"
+    ),
     path("role-builder/", DmsRoleBuilderView.as_view(), name="dms-settings-role-builder"),
     # The positions Add User / Edit may give (position chart step 5).
     path(

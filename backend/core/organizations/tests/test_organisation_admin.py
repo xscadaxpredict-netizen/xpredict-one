@@ -107,7 +107,8 @@ class TestTheRole:
         # final list (0018, C79) added thirteen; the app tile's Edit (0019,
         # `admin.user.edit_app`) one more; Territory Management's five (0045, T2b) 28;
         # its Assign people (0046, T3) 29; Position's four (0048) 33.
-        assert role.permissions.count() == 33
+        # Geography's five (0052) 38.
+        assert role.permissions.count() == 38
 
 
 class TestEveryWriterKeepsItInStep:

@@ -8,10 +8,10 @@
  *   PATCH sales/items/<id>/         Edit Item (dms.item.update)
  *   POST  sales/items/<id>/status/  {active} (dms.item.deactivate)
  *
- * Who sees an item is the territory tree plus Items' sharing default (the
- * organisation's items for everyone, a territory's for its part of the tree),
- * fixed on the server until the Sharing tab makes it editable. The quote form
- * keeps reading active items from `sales/products/`.
+ * WHO SEES AN ITEM (R3, the owner 2026-12-18): the owner every one; at the
+ * organisation, the organisation's own; at a territory, its own and the
+ * organisation's SHARED ones. The quote form keeps reading active items from
+ * `sales/products/` (narrowed to a record's territory with `?territory=`).
  */
 
 import { request } from "../../../../shared/api/request";
@@ -34,8 +34,12 @@ export interface Item extends ProductPreset {
   reorder_point: string | null;
   /** The opening stock until stock movements are decided; null when untracked. */
   stock_on_hand: string | null;
-  /** Where it is filed: the organisation's name for a company-wide item. */
+  /** Where it is filed: the organisation's name for an organisation item. */
   territory_name: string;
+  /** R3: the organisation shares it with every territory. */
+  shared: boolean;
+  /** R3: whether YOU may change it -- a shared item is read-only from a territory. */
+  editable: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -49,6 +53,10 @@ export interface ItemInput {
   hsn: string;
   /** A new image, or null to keep the one it has. */
   image: File | null;
+  /** R3: shared with every territory -- an organisation item only. */
+  shared?: boolean;
+  /** R3, New Item only, the owner's to choose: where it is filed (null: the organisation). */
+  territory?: string | null;
   remove_image?: boolean;
   is_sellable: boolean;
   /** The selling price. */

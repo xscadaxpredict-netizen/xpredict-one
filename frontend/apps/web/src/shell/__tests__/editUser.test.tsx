@@ -57,6 +57,7 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     territory: null,
     territory_apps: [],
     territory_is_root: false,
+    why_not: null,
     ...overrides,
   };
 }

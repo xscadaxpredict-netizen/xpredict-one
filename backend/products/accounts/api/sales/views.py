@@ -42,6 +42,8 @@ from products.accounts.api.sales.serializers import (
     StatusChangeSerializer,
 )
 from products.accounts.api.views import AccountsBaseView
+from products.dms.amc_types import offered_amc_types
+from products.dms.item_places import filing_place, item_root, record_territory
 from products.dms.owners import territory_of, with_checked_owner
 from products.dms.sales import selectors as sales_selectors
 from products.dms.sales import services as sales_services
@@ -290,32 +292,51 @@ class AccountsSalesOrderSiteChoicesView(AccountsBaseView):
         return Response(SiteChoiceSerializer(sites, many=True).data)
 
 
-class AccountsBankAccountListView(AccountsBaseView):
-    # Read by the quote form's bank picker as well as Masters -> Bank Accounts,
-    # so reading stays on the enquiry's view (like the item picker).
+class _AccountsBankAccountView(AccountsBaseView):
+    """Bank Accounts: each territory's own (R4, the owner 2026-12-19), as DMS's."""
+
+    def out(self, banks, *, many: bool = False):
+        rows = list(banks) if many else [banks]
+        data = BankAccountReadSerializer(rows, many=True, context=self.territory_context(rows)).data
+        return data if many else data[0]
+
+
+class AccountsBankAccountListView(_AccountsBankAccountView):
+    """
+    GET: the accounts of the territory the person works at (the owner: every
+    one). `?territory=<id>`: those of the territory a record is filed at, for
+    the invoice, payment and sales order forms. POST: a new one; `territory` is
+    the owner's to choose.
+    """
+
     required_permissions: ClassVar[list[str]] = []
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        is_org_admin = bool(self.is_org_admin)
-        unit_id_param = request.query_params.get("territory_id")
-        banks = sales_selectors.list_banks(is_org_admin=is_org_admin, territory_id=unit_id_param)
-        return Response(BankAccountReadSerializer(banks, many=True).data)
+        asked = request.query_params.get("territory")
+        if asked:
+            banks = sales_selectors.list_banks_at(
+                territory_id=record_territory(self.organization, asked), root_id=item_root()
+            )
+        else:
+            banks = sales_selectors.list_banks()
+        return Response(self.out(banks, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = BankAccountWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        is_org_admin = bool(self.is_org_admin)
-        territory_id = None if is_org_admin else request.territory_id
+        data = dict(payload.validated_data)
         bank = sales_services.create_bank_account(
-            territory_id=territory_id,
+            territory_id=filing_place(
+                self, request, data.pop("territory", None), what="a bank account"
+            ),
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **data,
         )
-        return Response(BankAccountReadSerializer(bank).data, status=status.HTTP_201_CREATED)
+        return Response(self.out(bank), status=status.HTTP_201_CREATED)
 
 
-class AccountsBankAccountDetailView(AccountsBaseView):
+class AccountsBankAccountDetailView(_AccountsBankAccountView):
     required_permissions: ClassVar[list[str]] = []
     method_permissions: ClassVar[dict[str, list[str]]] = {
         "PATCH": [],
@@ -325,24 +346,33 @@ class AccountsBankAccountDetailView(AccountsBaseView):
     def patch(self, request: Request, org_slug: str, pk: str) -> Response:
         payload = BankAccountWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
-        is_org_admin = bool(self.is_org_admin)
+        data = dict(payload.validated_data)
+        data.pop("territory", None)  # fixed once made
         bank = sales_services.update_bank_account(
-            bank_id=pk,
-            actor_user_id=request.user.id,
-            request_unit_id=request.territory_id,
-            is_org_admin=is_org_admin,
-            **payload.validated_data,
+            bank_id=pk, actor_user_id=request.user.id, **data
         )
-        return Response(BankAccountReadSerializer(bank).data)
+        return Response(self.out(bank))
 
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:
-        is_org_admin = bool(self.is_org_admin)
-        sales_services.delete_bank_account(
-            bank_id=pk,
-            request_unit_id=request.territory_id,
-            is_org_admin=is_org_admin,
-        )
+        sales_services.delete_bank_account(bank_id=pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AccountsAmcTypeChoicesView(AccountsBaseView):
+    """
+    The AMC types an AMC sales order may name (Q123, the owner 2026-12-19):
+    `?territory=<id>`, the territory the order is filed at -- its own active
+    types and the organisation's shared ones. No territory: none.
+    """
+
+    required_permissions: ClassVar[list[str]] = []
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        asked = request.query_params.get("territory")
+        if not asked:
+            return Response([])
+        types = offered_amc_types(record_territory(self.organization, asked))
+        return Response([{"id": str(t.id), "name": t.name} for t in types])
 
 
 class AccountsAgentCommissionListView(AccountsBaseView):

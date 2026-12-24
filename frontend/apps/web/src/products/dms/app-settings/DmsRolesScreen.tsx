@@ -5,9 +5,13 @@
  *   Filter     All roles, Built-in roles (the Owner and Xpredict's eight,
  *              read-only), Custom roles (this organisation's own).
  *   New Role   its own page (`roles/new`), for `dms.role.create`.
- *   Table      Role Name (summary under it), Users (this organisation's
+ *   Order      HIGHEST FIRST (the owner, 2026-12-23), as the Admin panel's:
+ *              somebody gives and changes only roles below their own. A new
+ *              role starts last; the ⋮ moves it (`dms.role.update`).
+ *   Table      Order, Role Name (summary under it), Users (this organisation's
  *              people holding it, pending included), Modified By ("—" for a
- *              built-in), and a ⋮ on a custom role: Edit Role, Delete Role.
+ *              built-in), and a ⋮ on a custom role: Edit Role, Move up,
+ *              Move down, Delete Role.
  *
  * The topbar's box searches it by role name. A custom role is given to people
  * in Users -> Add User / Edit, which offer it with the built-in ones.
@@ -31,9 +35,9 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useSettingsAccess } from "./settingsAccess";
 import { useShellContext } from "../../../shell/context";
 import { usePageSearch } from "../../../stores/pageSearchStore";
-import { DmsRoleActions, DmsRolePanel } from "./DmsRolePanel";
+import { DmsRoleActions, DmsRolePanel, type MoveDmsRole } from "./DmsRolePanel";
 import { roleInitials, type DmsRole } from "./roles";
-import { useDmsRoles } from "./useDmsRoles";
+import { useDmsRoles, useMoveDmsRole } from "./useDmsRoles";
 
 type RoleFilter = "all" | "built_in" | "custom";
 
@@ -59,6 +63,10 @@ export function DmsRolesScreen() {
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<RoleFilter>("all");
   const canCreate = access.can("dms.role.create");
+  const { mutate: move, error: moveError } = useMoveDmsRole();
+  const onMove: MoveDmsRole = (role, direction) =>
+    // Refused means the order here is out of date: read it again.
+    move({ code: role.code, direction }, { onError: () => void refetch() });
   // The owner sees every territory's roles, so says whose each is (R2).
   const showTerritory = membership.role === "owner";
 
@@ -81,6 +89,9 @@ export function DmsRolesScreen() {
             {shown.length === 1 ? "1 role" : `${String(shown.length)} roles`}
           </span>
         )}
+        <span className={listStyles.count}>
+          Highest first. People give only roles below their own.
+        </span>
         <span className={listStyles.spacer} />
         <button
           type="button"
@@ -101,7 +112,7 @@ export function DmsRolesScreen() {
           {isPending && (
             <TableSkeleton
               label="roles"
-              columns={showTerritory ? [360, 160, 120, 160] : [360, 120, 160]}
+              columns={showTerritory ? [60, 360, 160, 120, 160] : [60, 360, 120, 160]}
               rows={4}
             />
           )}
@@ -115,11 +126,20 @@ export function DmsRolesScreen() {
             />
           )}
 
+          {moveError && (
+            <p className={listStyles.missing} role="alert">
+              {asProblem(moveError).detail}
+            </p>
+          )}
+
           {shown && (
             <div className={listStyles.tableWrap}>
               <table className={listStyles.table}>
                 <thead>
                   <tr>
+                    <th scope="col" className={listStyles.order}>
+                      Order
+                    </th>
                     <th scope="col">Role Name</th>
                     {showTerritory && <th scope="col">Territory</th>}
                     <th scope="col" className={listStyles.number}>
@@ -140,6 +160,7 @@ export function DmsRolesScreen() {
                       showTerritory={showTerritory}
                       isOpen={role.code === selected?.code}
                       onOpen={() => void navigate(`${basePath}/${role.code}`)}
+                      onMove={onMove}
                     />
                   ))}
                 </tbody>
@@ -175,6 +196,7 @@ export function DmsRolesScreen() {
               key={selected.code}
               role={selected}
               onClose={() => void navigate(basePath)}
+              onMove={onMove}
             />
           </div>
         )}
@@ -189,12 +211,16 @@ interface RoleRowProps {
   showTerritory: boolean;
   isOpen: boolean;
   onOpen: () => void;
+  onMove: MoveDmsRole;
 }
 
 /** One role: the whole row opens it; the name is a real link for the keyboard. */
-function RoleRow({ role, href, showTerritory, isOpen, onOpen }: RoleRowProps) {
+function RoleRow({ role, href, showTerritory, isOpen, onOpen, onMove }: RoleRowProps) {
   return (
     <tr className={listStyles.row} data-open={isOpen || undefined} onClick={onOpen}>
+      <td className={listStyles.order}>
+        {role.order ?? <span className={listStyles.none}>—</span>}
+      </td>
       <th scope="row">
         <div className={listStyles.entity}>
           <span className={listStyles.badge} aria-hidden="true">
@@ -223,7 +249,7 @@ function RoleRow({ role, href, showTerritory, isOpen, onOpen }: RoleRowProps) {
       <td>{role.modified_by ?? <span className={listStyles.none}>—</span>}</td>
       {/* Stops clicks from the ⋮ menu (a portal) reaching the row. */}
       <td className={listStyles.actions} onClick={(event) => event.stopPropagation()}>
-        <DmsRoleActions role={role} />
+        <DmsRoleActions role={role} onMove={onMove} />
       </td>
     </tr>
   );

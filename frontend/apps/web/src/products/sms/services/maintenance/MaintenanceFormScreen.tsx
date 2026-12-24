@@ -152,7 +152,7 @@ function MaintenanceForm({
   const [assetTyped, setAssetTyped] = useState(existing?.asset.name ?? "");
   const { data: assetChoices } = useMaintenanceAssetChoices(existing ? null : (plan?.id ?? null));
 
-  const { data: itemChoices } = useMaintenanceItemChoices();
+  const { data: itemChoices } = useMaintenanceItemChoices(existing?.territory_id);
 
   // WHO THE DAILY RUN MAKES EACH VISIT IN THE NAME OF (2026-12-08): somebody
   // who can see the plan's territory. Whoever saves it, unless changed.

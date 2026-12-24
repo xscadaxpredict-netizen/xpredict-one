@@ -25,7 +25,6 @@ import { formPageStyles as page } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
 import type {
-  AmcType,
   Customer,
   QuotationItem,
   QuoteType,
@@ -42,6 +41,7 @@ import { PartyCards } from "../components/PartyCards";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { safeBack } from "../quoteFormPath";
 import { formatAddress } from "../components/salesWords";
+import { AmcTypeSelect } from "../components/AmcTypeSelect";
 import { CustomerPicker } from "../components/CustomerPicker";
 import { CustomerFormDialog } from "../components/CustomerFormDialog";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
@@ -71,7 +71,7 @@ function fieldsOf(order: SalesOrder): Fields {
     billing_address: order.billing_address,
     shipping_address: order.shipping_address,
     shipping_pincode: order.shipping_pincode,
-    amc_type: order.amc_type,
+    amc_type_id: order.amc_type_id,
     service_interval: order.service_interval,
     amc_start: order.amc_start,
     amc_end: order.amc_end,
@@ -108,7 +108,7 @@ const NEW_FIELDS: Fields = {
   billing_address: "",
   shipping_address: "",
   shipping_pincode: "",
-  amc_type: "COMPREHENSIVE",
+  amc_type_id: null,
   service_interval: "",
   amc_start: null,
   amc_end: null,
@@ -188,7 +188,8 @@ function OrderForm({
   const save = useUpdateSalesOrder();
   const create = useCreateSalesOrder();
   const saving = save.isPending || create.isPending;
-  const { data: products } = useProductPresets();
+  // R3: only items that fit the order's territory.
+  const { data: products } = useProductPresets(order?.territory_id);
   const { data: customers, isFetching: customersRefreshing } = useCustomers();
 
   const [orderType, setOrderType] = useState<QuoteType>(order?.type ?? "STANDARD");
@@ -313,6 +314,10 @@ function OrderForm({
       lines.some((l) => (!l.product_id && !l.description.trim()) || l.quantity < 1)
     ) {
       setError("Every line needs an item or a description, and a quantity of at least 1.");
+      return;
+    }
+    if (amc && !fields.amc_type_id && !order?.amc_type) {
+      setError("Choose the AMC type.");
       return;
     }
     if (amc && fields.amc_start && fields.amc_end && fields.amc_end < fields.amc_start) {
@@ -515,17 +520,18 @@ function OrderForm({
               {date("amc_end", "Contract ends")}
               <div className={page.field}>
                 <label className={page.label} htmlFor="so-amc_type">
-                  AMC type
+                  AMC type<span className={page.required}>*</span>
                 </label>
-                <select
+                <AmcTypeSelect
                   id="so-amc_type"
                   className={page.select}
-                  value={fields.amc_type}
-                  onChange={(e) => set("amc_type", e.target.value as AmcType)}
-                >
-                  <option value="COMPREHENSIVE">Comprehensive</option>
-                  <option value="NON_COMPREHENSIVE">Non-Comprehensive</option>
-                </select>
+                  territory={order?.territory_id ?? customer?.territory_id}
+                  value={fields.amc_type_id ?? ""}
+                  onChange={(typeId) => set("amc_type_id", typeId || null)}
+                  kept={
+                    order?.amc_type ? { id: order.amc_type_id, name: order.amc_type } : undefined
+                  }
+                />
               </div>
               {text("service_interval", "Service interval")}
             </div>

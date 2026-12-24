@@ -23,7 +23,7 @@ import pytest
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.organizations.exceptions import InvitationTerritoryGoneError
-from core.organizations.models import Invitation, Membership, TerritoryKind
+from core.organizations.models import Invitation, Membership
 from core.organizations.services import (
     accept_invitation,
     close_territory,
@@ -36,7 +36,7 @@ from core.organizations.services import (
     set_can_see,
 )
 from core.organizations.tests.test_territory_admins import Acme, at, box
-from core.permissions.models import AppCode
+from core.permissions.models import AppCode, Role
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import NotFoundError
 
@@ -67,6 +67,24 @@ def acme():
     return acme
 
 
+def a_lower_role(acme) -> Role:
+    """
+    What these inviters give: a role BELOW their own (the owner, 2026-12-23) --
+    made at the first invite, so after theirs, and shared so it fits anywhere.
+    """
+    return Role.objects.filter(
+        organization_id=acme.org.id, name="Newcomer"
+    ).first() or create_app_role(
+        actor=acme.owner,
+        organization=acme.org,
+        app=AppCode.DMS,
+        name="Newcomer",
+        description="",
+        permissions=["dms.user.view"],
+        shared=True,
+    )
+
+
 def invite(acme, actor, *, email="new@acme.test", territory=None):
     return acme.client_for(actor).post(
         f"/api/v1/orgs/{acme.org.slug}/dms/settings/users/",
@@ -74,7 +92,7 @@ def invite(acme, actor, *, email="new@acme.test", territory=None):
             "first_name": "New",
             "last_name": "Person",
             "email": email,
-            "role": "dms.manager",
+            "role": a_lower_role(acme).code,
             "position": str(a_dms_position(acme.org)),
             "territory": str(territory.pk) if territory else None,
         },
@@ -125,7 +143,7 @@ class TestInvitingWithATerritory:
         assert Invitation.objects.get(email="new@acme.test").territory is None
 
     def test_a_territory_not_running_dms_is_refused_naming_it(self, acme):
-        quiet = box(acme.org, "Quiet Dealer", acme.south, TerritoryKind.DEALER, apps=())
+        quiet = box(acme.org, "Quiet Dealer", acme.south, apps=())
         set_can_see(
             actor=acme.owner,
             organization=acme.org,
@@ -218,7 +236,7 @@ class TestADmsOnlyInviter:
         )
 
     def test_and_what_is_ticked_for_him_in_dms(self, acme):
-        branch = box(acme.org, "Adyar", acme.dealer1, TerritoryKind.BRANCH)
+        branch = box(acme.org, "Adyar", acme.dealer1)
         kumar = may_add_users(acme, acme.kumar, acme.dealer1)
         set_can_see(
             actor=acme.owner,
@@ -232,7 +250,7 @@ class TestADmsOnlyInviter:
         assert invite(acme, fresh, territory=branch).status_code == 201
 
     def test_but_not_a_territory_under_his_that_is_not_ticked(self, acme):
-        branch = box(acme.org, "Adyar", acme.dealer1, TerritoryKind.BRANCH)
+        branch = box(acme.org, "Adyar", acme.dealer1)
         kumar = may_add_users(acme, acme.kumar, acme.dealer1)
 
         assert invite(acme, kumar, territory=branch).status_code == 404

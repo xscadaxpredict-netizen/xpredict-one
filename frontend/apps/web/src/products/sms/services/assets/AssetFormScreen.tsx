@@ -170,7 +170,7 @@ function AssetForm({
   const [customerTyped, setCustomerTyped] = useState(existing?.customer?.name ?? "");
   const [contact, setContact] = useState<Named | null>(existing?.contact ?? null);
   const [contactTyped, setContactTyped] = useState(existing?.contact?.name ?? "");
-  const { data: items } = useItemChoices(item ? "" : itemTyped);
+  const { data: items } = useItemChoices(item ? "" : itemTyped, existing?.territory_id);
   const { data: customers } = useCustomerChoices(customer ? "" : customerTyped);
   const { data: contacts } = useContactChoices(contact ? "" : contactTyped);
 

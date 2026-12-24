@@ -30,6 +30,7 @@ from products.dms.sales.tests.test_sales_order_flow import (
     ACTOR,
     FY,
     LINE,
+    an_amc_type,
     delhi,  # noqa: F401 -- a fixture
     fresh,
     new_enquiry,
@@ -132,7 +133,7 @@ class TestItsLife:
         order = direct(
             a_customer(delhi.pk),
             order_type=QuoteType.AMC,
-            amc_type="COMPREHENSIVE",
+            amc_type_id=an_amc_type(delhi.pk).id,
             service_interval="3 Months",
             amc_start=datetime.date(2027, 1, 1),
             amc_end=datetime.date(2027, 12, 31),
@@ -266,7 +267,9 @@ class TestNoDraftStep:
 
     def test_an_amc_still_waits_for_its_confirm(self, delhi):  # noqa: F811
         customer = a_customer(delhi.pk, name="AMC Buyer")
-        order = direct(customer, order_type=QuoteType.AMC, confirm=True)
+        order = direct(
+            customer, order_type=QuoteType.AMC, confirm=True, amc_type_id=an_amc_type(delhi.pk).id
+        )
         assert order.status == SalesOrderStatus.DRAFT
 
     def test_without_confirm_it_is_a_draft(self, delhi):  # noqa: F811

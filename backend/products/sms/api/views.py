@@ -23,14 +23,19 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from config.private_files import private_file_response
-from core.api import TenantAPIView, home_for
+from core.api import TenantAPIView
 from core.organizations.models import Organization, Territory
 from core.organizations.selectors import (
     dms_people_for_territory,
     dms_people_seeing_territory,
-    resolve_territories_with_ancestors,
 )
 from core.permissions.models import AppCode
+from products.dms.item_places import (
+    at_the_organisation,
+    filing_place,
+    item_root,
+    picker_fit,
+)
 from products.dms.owners import owner_choices, territory_of, with_checked_owner
 from products.dms.sales import selectors as sales_selectors
 from products.dms.sales import services as sales_services
@@ -90,7 +95,6 @@ from products.sms.site_services import selectors, services
 from products.sms.site_services.models import (
     AmcPlan,
     AmcPlanStatus,
-    AmcPlanType,
     AppointmentReport,
     Asset,
     MaintenanceScheduleStatus,
@@ -99,7 +103,6 @@ from products.sms.site_services.models import (
     WorkOrder,
 )
 from shared.base_models import (
-    allowed_territories,
     closed_territories,
     people_scope,
     territory_scope,
@@ -230,6 +233,9 @@ class SmsAssetChoicesView(SmsAPIView):
             if choose is selectors.request_asset_choices
             else {}
         )
+        if kind == "item":
+            # R3: `?territory=<id>` -- only items that fit a record filed there.
+            narrowed["fits"] = picker_fit(self.organization, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -360,6 +366,9 @@ class SmsRequestChoicesView(SmsAPIView):
             if choose is selectors.request_asset_choices
             else {}
         )
+        if kind == "item":
+            # R3: `?territory=<id>` -- only items that fit a record filed there.
+            narrowed["fits"] = picker_fit(self.organization, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -520,6 +529,9 @@ class SmsWorkOrderChoicesView(SmsAPIView):
             if choose is selectors.request_asset_choices
             else {}
         )
+        if kind == "item":
+            # R3: `?territory=<id>` -- only items that fit a record filed there.
+            narrowed["fits"] = picker_fit(self.organization, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -530,7 +542,8 @@ def _plan_out(request: Request, record):
 
 
 def _type_out(request: Request, record, many: bool = False):
-    return AmcTypeRecordSerializer(record, many=many, context={"request": request}).data
+    context = {"request": request, "amc_type_use": sales_services.amc_type_use()}
+    return AmcTypeRecordSerializer(record, many=many, context=context).data
 
 
 class SmsAmcPlanListView(SmsAPIView):
@@ -665,7 +678,8 @@ class SmsAmcPlanChoicesView(SmsAPIView):
 
     def _types_for_plan(self, request: Request):
         """
-        ACTIVE types filed at the plan's territory or above it (2026-12-08):
+        ACTIVE types that fit the plan's territory (R4: its own and the
+        organisation's shared ones):
         an existing plan's (`plan_id`, Edit), else where a new plan from this
         person is filed (`home_for`). Nowhere to file: none.
         """
@@ -683,32 +697,15 @@ class SmsAmcPlanChoicesView(SmsAPIView):
 
 
 class _SmsAmcTypeView(SmsAPIView):
-    def seen(self) -> frozenset | None:
-        return resolve_territories_with_ancestors(self.membership, self.app_code)
+    """FILED AT A TERRITORY, THE ORGANISATION'S SHARED OR NOT (R4, 2026-12-19): a
+    person sees the types of the place they work at and the shared ones, and
+    changes only the former; the owner sees and changes all."""
 
     def record(self, pk):
-        record = selectors.get_amc_type(type_id=pk, territories=self.seen())
+        record = selectors.get_amc_type(type_id=pk)
         if not record:
             raise NotFound("AMC type not found.")
         return record
-
-    def new_type_home(self, wanted):
-        """
-        Where a NEW type is filed: the territory the form chose, if it is a
-        place this person may file a type at -- anything else is a 404, as a
-        territory they cannot see must be. Nothing chosen: their own place
-        (the root for the owner).
-        """
-        home = home_for(
-            AmcPlanType,
-            membership=self.membership,
-            organization=self.organization,
-            requested=str(wanted) if wanted else None,
-            app=self.app_code,
-        )
-        if wanted and home != wanted:
-            raise NotFound("Territory not found.")
-        return home
 
 
 class SmsAmcTypeListView(_SmsAmcTypeView):
@@ -721,14 +718,19 @@ class SmsAmcTypeListView(_SmsAmcTypeView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        rows = selectors.list_amc_types(territories=self.seen())
+        rows = selectors.list_amc_types(fits=selectors.visible_amc_types_q())
         return Response(_type_out(request, rows, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = AmcTypeWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
-        territory_id = self.new_type_home(data.pop("territory_id", None))
+        # As a new item (`filing_place()`): the owner chooses, anybody else's goes
+        # where they work; a type of the organisation's is filed at the root.
+        territory_id = (
+            filing_place(self, request, data.pop("territory_id", None), what="an AMC type")
+            or item_root()
+        )
         made = services.create_amc_type(
             territory_id=territory_id, actor_user_id=request.user.id, **data
         )
@@ -924,6 +926,8 @@ class SmsMaintenanceScheduleChoicesView(SmsAPIView):
         narrowed = (
             {narrowed_by: request.query_params.get(narrowed_by) or None} if narrowed_by else {}
         )
+        if kind == "item":
+            narrowed["fits"] = picker_fit(self.organization, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -1190,7 +1194,8 @@ class SmsAppointmentReportItemChoicesView(SmsAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         rows = selectors.work_order_item_choices(
-            search=request.query_params.get("search", "").strip()
+            search=request.query_params.get("search", "").strip(),
+            fits=picker_fit(self.organization, request),
         )
         return Response(ProductPresetReadSerializer(rows, many=True).data)
 
@@ -1565,8 +1570,7 @@ class _SmsItemView(SmsAPIView):
     def organisation_level(self, request: Request) -> bool:
         # Filing at the top of DMS's tree is being organisation-level (the
         # owner, an organisation admin, anyone placed at the root).
-        root = Territory.objects.root_for(self.organization)
-        return request.territory_id is not None and str(request.territory_id) == str(root.pk)
+        return at_the_organisation(request)
 
     def item_context(self, request: Request, items) -> dict:
         ids = {item.territory_id for item in items if item.territory_id}
@@ -1579,6 +1583,7 @@ class _SmsItemView(SmsAPIView):
             "request": request,
             "territory_names": names,
             "organisation_name": self.organization.name,
+            "organisation_level": self.organisation_level(request),
         }
 
     def respond(self, request: Request, item_id, *, status_code=status.HTTP_200_OK) -> Response:
@@ -1609,17 +1614,10 @@ class SmsItemListCreateView(_SmsItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("remove_image", None)
-        if self.organisation_level(request):
-            territory_id = None  # the organisation's: company-wide, Public: Read
-        elif request.territory_id is not None:
-            territory_id = request.territory_id  # the person's own place: Private
-        else:
-            raise ConflictError(
-                code="no_home",
-                message="You have no territory in DMS yet, so there is nowhere to file an item.",
-            )
         item = sales_services.create_item(
-            territory_id=territory_id, actor_user_id=request.user.id, **data
+            territory_id=filing_place(self, request, data.pop("territory", None), what="an item"),
+            actor_user_id=request.user.id,
+            **data,
         )
         return self.respond(request, item.id, status_code=status.HTTP_201_CREATED)
 
@@ -1636,11 +1634,13 @@ class SmsItemDetailView(_SmsItemView):
     def patch(self, request: Request, org_slug: str, pk) -> Response:
         payload = ItemWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        data.pop("territory", None)  # fixed once made (R3)
         sales_services.update_item(
             item_id=pk,
             actor_user_id=request.user.id,
             organisation_level=self.organisation_level(request),
-            **payload.validated_data,
+            **data,
         )
         return self.respond(request, pk)
 
@@ -1743,7 +1743,7 @@ class SmsAmcTypeTerritoryChoicesView(SmsAPIView):
         places = selectors.amc_type_homes(
             organization=self.organization,
             app=self.app_code,
-            allowed=allowed_territories.get(),
+            allowed=None if self.membership.is_owner else frozenset({request.territory_id}),
         )
         return Response(
             [

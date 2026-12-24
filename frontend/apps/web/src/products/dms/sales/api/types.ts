@@ -223,7 +223,6 @@ export type QuoteType = "STANDARD" | "AMC";
 /** REVISED (2026-11-30): a newer version replaced it; kept as it was sent. */
 export type QuotationStatus = "DRAFT" | "SENT" | "CONFIRMED" | "REJECTED" | "REVISED";
 /** A PRODUCT's kind (unchanged): a machine, a spare part, or an AMC plan. */
-export type AmcType = "COMPREHENSIVE" | "NON_COMPREHENSIVE";
 
 
 /** A work order line is work done or a thing supplied (2026-12-03). */
@@ -298,7 +297,10 @@ export interface Quotation {
   amount: number;
   date: string;
   type: QuoteType;
-  amc_type?: AmcType | null;
+  /** The AMC type's name as the quote was saved; "" on a standard quote. */
+  amc_type?: string;
+  /** Which of the organisation's types; null beside a name written before them. */
+  amc_type_id?: string | null;
   service_interval?: string | null;
   status: QuotationStatus;
   /** When it was started (the list sorts by it). */
@@ -322,6 +324,7 @@ export interface Quotation {
   is_expired?: boolean;
   from_details: AddressDetails;
   to_details: AddressDetails;
+  bank?: BankDetails | null;
   selected_bank_id: string;
   items: QuotationItem[];
   terms: string;
@@ -354,7 +357,8 @@ export interface NewQuotation {
   quote_no: string;
   validity_days: QuoteValidityDays;
   type: QuoteType;
-  amc_type?: AmcType | null;
+  /** One of the organisation's AMC types; its name is the server's to copy. */
+  amc_type_id?: string | null;
   service_interval?: string | null;
   /** "Save as Draft" or "Save and Send"; the server decides the rest. */
   status: "DRAFT" | "SENT";
@@ -421,9 +425,15 @@ export interface BankAccount {
   branch_name?: string;
   is_default?: boolean;
   is_active?: boolean;
+  /** R4: whose it is, for the owner's list. */
+  territory_name?: string;
 }
 
-export type NewBankAccount = Omit<BankAccount, "id">;
+/** `territory`: the owner's to choose on a new one; left out, the organisation's. */
+export type NewBankAccount = Omit<BankAccount, "id" | "territory_name"> & { territory?: string };
+
+/** An account as a document prints it (R4: its reader may not see the account itself). */
+export type BankDetails = Pick<BankAccount, "bank_name" | "account_no" | "ifsc_code" | "branch_name">;
 
 // ---- Items (the quote form's item picker reads these) -----------------------
 
@@ -539,7 +549,9 @@ export interface SalesOrder {
   billing_address: string;
   shipping_address: string;
   shipping_pincode: string;
-  amc_type: AmcType | "";
+  /** As on a quote: the type's name when saved, and which type it is. */
+  amc_type: string;
+  amc_type_id: string | null;
   service_interval: string;
   amc_start: string | null;
   amc_end: string | null;
@@ -589,6 +601,8 @@ export interface InvoiceItem {
 
 export interface Invoice {
   id: string;
+  /** Where it is filed: its accounts are that territory's (R4). */
+  territory_id?: string;
   /** IN/DLM/2627/0001. Blank on the review page's preview, before Create. */
   invoice_no: string;
   status: InvoiceStatus;
@@ -721,7 +735,7 @@ export type SalesOrderUpdate = Partial<
     | "billing_address"
     | "shipping_address"
     | "shipping_pincode"
-    | "amc_type"
+    | "amc_type_id"
     | "service_interval"
     | "amc_start"
     | "amc_end"

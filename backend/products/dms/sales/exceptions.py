@@ -175,3 +175,35 @@ class PackageCodeNotThreeError(ConflictError):
                 "Territory Management, then try again."
             )
         )
+
+
+# --- R3: items belong to a territory (the owner, 2026-12-18) -----------------
+
+
+class ItemNameTakenError(ConflictError):
+    """
+    New / Edit Item: the name is used by another item of the same territory (the
+    organisation counts as one), by a SHARED organisation item (use that one),
+    or -- sharing an organisation item -- by a territory's item.
+    """
+
+    code = "item_name_taken"
+    message = "Another item already has that name."
+
+
+class ItemNameClashAtTargetError(ConflictError):
+    """Delete territory: an item going to the target has the name of one already there (R4)."""
+
+    code = "item_name_clash_at_target"
+    message = "The chosen territory already has an item of the same name."
+
+
+class ItemNotForThisTerritoryError(ConflictError):
+    """
+    A line picks an item that does not fit the record's territory: another
+    territory's, or the organisation's unshared item away from the organisation.
+    Lines already on the record keep their item.
+    """
+
+    code = "item_not_for_this_territory"
+    message = "That item is not one of this territory's items."

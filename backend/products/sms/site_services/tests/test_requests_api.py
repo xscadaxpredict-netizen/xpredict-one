@@ -130,6 +130,7 @@ def world():
 
     def rows():
         ro = ProductCatalog.all_territories.create(
+            shared=True,
             name="RO Plant 1000 LPH", item_type=ItemType.GOODS
         )
         narang = Customer.all_territories.create(

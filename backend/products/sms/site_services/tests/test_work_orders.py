@@ -14,11 +14,13 @@ work order is deleted; a request or asset with a work order is not deleted.
 from __future__ import annotations
 
 import datetime
+import uuid
 from decimal import Decimal
 
 import pytest
 
 from conftest import TEST_TENANT_ALIAS
+from products.dms.sales.exceptions import ItemNotForThisTerritoryError
 from products.dms.sales.models import ItemType, ProductCatalog
 from products.sms.site_services import services
 from products.sms.site_services.models import (
@@ -35,7 +37,7 @@ from products.sms.site_services.tests.test_requests import (  # noqa: F401 -- fi
     tenant,
     world,
 )
-from shared.base_models import people_scope
+from shared.base_models import ItemPlace, item_scope, people_scope
 from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -93,9 +95,11 @@ class TestDirect:
 
 def _catalogue():
     cartridge = ProductCatalog.all_territories.create(
+        shared=True,
         name="Filter cartridge", item_type=ItemType.GOODS, base_price=Decimal("450")
     )
     cleaning = ProductCatalog.all_territories.create(
+        shared=True,
         name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
     )
     return cartridge, cleaning
@@ -230,6 +234,7 @@ class TestConvertThroughTheForm:
             world, asset_ids=[world["peenya_ro"].id], contact_id=world["priya"].id
         )
         cleaning = ProductCatalog.all_territories.create(
+            shared=True,
             name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
         )
         work_order = self._convert(
@@ -339,6 +344,7 @@ class TestStatus:
         parts_only = _direct(world)
         assert _move(parts_only, WorkOrderStatus.COMPLETED).status == WorkOrderStatus.COMPLETED
         cleaning = ProductCatalog.all_territories.create(
+            shared=True,
             name="Membrane cleaning", item_type=ItemType.SERVICE, base_price=Decimal("2000")
         )
         with_service = _direct(world, items=[{"product_id": cleaning.id, "quantity": 1}])
@@ -405,3 +411,25 @@ class TestDates:
         )
         service_request.refresh_from_db()
         assert _convert(service_request).due_date == datetime.date(2020, 1, 1)
+
+
+class TestItemsFitTheWorkOrder:
+    """R3 (the owner, 2026-12-18): a work order line takes only an item of its territory."""
+
+    def test_another_territorys_item_is_refused_even_for_the_owner(self, world):  # noqa: F811
+        theirs = ProductCatalog.all_territories.create(
+            territory_id=uuid.uuid4(), name="Elsewhere kit", item_type=ItemType.GOODS, base_price=1
+        )
+        root = uuid.uuid4()
+        with item_scope(ItemPlace(root, root, sees_everything=True)):
+            with pytest.raises(ItemNotForThisTerritoryError):
+                _direct(world, items=[{"product_id": theirs.id, "quantity": 1}])
+
+    def test_its_own_territorys_item_is_taken(self, world):  # noqa: F811
+        ours = ProductCatalog.all_territories.create(
+            territory_id=world["here"].id, name="Here kit", item_type=ItemType.GOODS, base_price=1
+        )
+        root = uuid.uuid4()
+        with item_scope(ItemPlace(root, root, sees_everything=True)):
+            work_order = _direct(world, items=[{"product_id": ours.id, "quantity": 1}])
+        assert work_order.items.get().product_id == ours.id

@@ -88,9 +88,16 @@ def held(code) -> set[str]:
     return set(Role.objects.get(code=code).permissions.values_list("code", flat=True))
 
 
-def holder_of(result, permissions, email="actor@acme.test", code="dms.test_holder") -> Membership:
-    """Somebody holding exactly `permissions`, through an organisation-wide role."""
-    role = Role.objects.create(code=code, name=code, app_id=AppCode.DMS, level="org", summary=".")
+def holder_of(result, permissions, email="actor@acme.test", code="admin.test_holder") -> Membership:
+    """Somebody holding exactly `permissions`, through an Admin panel role made before any other."""
+    role = Role.objects.create(
+        code=code,
+        name=code,
+        app_id=AppCode.ADMIN,
+        level="org",
+        summary=".",
+        organization_id=result.organization.id,
+    )
     for permission in permissions:
         RolePermission.objects.create(
             role=role, permission=Permission.objects.get(code=permission)
@@ -99,7 +106,7 @@ def holder_of(result, permissions, email="actor@acme.test", code="dms.test_holde
     membership = Membership.objects.create(user=user, organization=result.organization)
     grant_app_access(
         membership=membership,
-        app=AppCode.DMS,
+        app=AppCode.ADMIN,
         role=role,
         territories=[Territory.objects.root_for(result.organization)],
     )
@@ -172,6 +179,12 @@ class TestEditing:
             "territory_name": None,
             "shared": False,
             "editable": True,
+            # The order (2026-12-23): after Organization Admin, the owner's to
+            # change, and alone in the list, so it cannot move.
+            "order": 2,
+            "below_yours": True,
+            "can_move_up": False,
+            "can_move_down": False,
         }
         assert held(code) == {"admin.user.view", "admin.user.update"}
 

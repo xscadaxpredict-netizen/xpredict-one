@@ -19,7 +19,7 @@
  * the backend settles on.
  */
 
-import { request } from "@xpredict/api-client";
+import { request, type WhyNot } from "@xpredict/api-client";
 
 import type { AdminRole } from "../../api/auth";
 
@@ -130,6 +130,13 @@ export interface OrgUser {
    * Admin panel role holding anything organisation-only.
    */
   territory_is_root: boolean;
+
+  /**
+   * Why YOU may not act on them, or null (the owner, 2026-12-23): only people
+   * whose Admin panel role is below yours -- somebody holding none is. The
+   * fact; `whyNotActOn()` has the words. The server refuses by the same rule.
+   */
+  why_not: WhyNot | null;
 }
 
 /**
@@ -208,21 +215,6 @@ export async function setUserStatus( orgSlug: string, userId: string, status: Ex
 export async function resendInvitation(orgSlug: string, userId: string): Promise<void> {
   await request<void>(`/api/v1/orgs/${orgSlug}/admin/users/${userId}/resend-invitation/`, {
     method: "POST",
-  });
-}
-
-/**
- * Assign applications to a person (C83): one or more apps, each with its role.
- * All or nothing; adds, never replaces. Answers with the person's row.
- */
-export async function assignApps(
-  orgSlug: string,
-  userId: string,
-  apps: AppGrant[],
-): Promise<OrgUser> {
-  return request<OrgUser>(`/api/v1/orgs/${orgSlug}/admin/users/${userId}/apps/`, {
-    method: "POST",
-    body: JSON.stringify({ apps }),
   });
 }
 

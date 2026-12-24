@@ -141,6 +141,9 @@ class CustomerSerializer(serializers.ModelSerializer):
             "shipping_address",
             "contacts",
             "created_at",
+            # Where a direct quote or order for them will be filed: the form asks
+            # for that territory's bank accounts (R4) and AMC types (Q123).
+            "territory_id",
         ]
         read_only_fields = fields
 
@@ -176,7 +179,6 @@ class CustomerRecordSerializer(CustomerSerializer):
             "order_count",
             "territory_name",
             "owner",
-            "territory_id",
         ]
 
     def get_territory_name(self, obj: Customer) -> str:
@@ -301,12 +303,27 @@ class QuotationItemReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+def bank_details(bank: BankAccount | None) -> dict | None:
+    """The account as a document prints it, for whoever may see the document."""
+    if bank is None:
+        return None
+    return {
+        "bank_name": bank.bank_name,
+        "account_no": bank.account_no,
+        "ifsc_code": bank.ifsc_code,
+        "branch_name": bank.branch_name,
+    }
+
+
 class QuotationReadSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     items = QuotationItemReadSerializer(many=True)
     from_details = serializers.SerializerMethodField()
     to_details = serializers.SerializerMethodField()
     selected_bank_id = serializers.CharField(source="bank_account_id")
+    # R4: the quote carries what it prints -- its reader may work elsewhere and
+    # so not see the account itself.
+    bank = serializers.SerializerMethodField()
     amount = serializers.SerializerMethodField()
     # THE QUOTE'S DATE IS THE DAY IT WAS SENT (2026-11-30); a draft shows the
     # day it was started.
@@ -350,6 +367,7 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "quote_no",
             "type",
             "amc_type",
+            "amc_type_id",
             "service_interval",
             "status",
             # REVISIONS (2026-11-30): the version this one replaced, which
@@ -365,6 +383,7 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "from_details",
             "to_details",
             "selected_bank_id",
+            "bank",
             "items",
             "amount",
             "date",
@@ -385,6 +404,9 @@ class QuotationReadSerializer(serializers.ModelSerializer):
             "territory_id",
         ]
         read_only_fields = fields
+
+    def get_bank(self, obj: Quotation) -> dict | None:
+        return bank_details(obj.bank_account)
 
     def get_sales_order(self, obj: Quotation) -> dict | None:
         return _order_summary(obj.sales_orders.all())
@@ -552,6 +574,7 @@ class BankAccountReadSerializer(serializers.ModelSerializer):
     unit_id = serializers.UUIDField(source="territory_id", read_only=True, allow_null=True)
     is_org_bank = serializers.BooleanField(read_only=True)
     ownership = serializers.SerializerMethodField()
+    territory_name = serializers.SerializerMethodField()
 
     class Meta:
         model = BankAccount
@@ -566,8 +589,16 @@ class BankAccountReadSerializer(serializers.ModelSerializer):
             "is_active",
             "is_org_bank",
             "ownership",
+            # R4: whose it is, for the owner's list.
+            "territory_name",
         ]
         read_only_fields = fields
+
+    def get_territory_name(self, obj) -> str:
+        # The view passes the names (control plane), as for items.
+        return self.context.get("territory_names", {}).get(
+            obj.territory_id, self.context.get("organisation_name", "")
+        )
 
     def get_ownership(self, obj) -> str:
         return "ORGANIZATION" if obj.territory_id is None else "DEALER"
@@ -604,6 +635,8 @@ class ProductPresetReadSerializer(serializers.ModelSerializer):
             "is_purchasable",
             "cost_price",
             "purchase_description",
+            # R3: the organisation shares it with every territory.
+            "shared",
         ]
         read_only_fields = fields
 
@@ -619,6 +652,8 @@ class BankAccountWriteSerializer(serializers.Serializer):
     account_no = serializers.CharField(max_length=30)
     ifsc_code = serializers.CharField(max_length=15)
     branch_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    # R4: the OWNER's to choose on a new one (the root: the organisation's).
+    territory = serializers.UUIDField(required=False, allow_null=True)
     is_default = serializers.BooleanField(required=False, default=False)
     is_active = serializers.BooleanField(required=False, default=True)
 
@@ -628,6 +663,9 @@ class ItemReadSerializer(ProductPresetReadSerializer):
 
     quote_count = serializers.IntegerField(read_only=True, default=0)
     territory_name = serializers.SerializerMethodField()
+    # R3: whether THE VIEWER may change it -- the organisation's items only at
+    # the organisation (a shared one is read-only from a territory).
+    editable = serializers.SerializerMethodField()
     # Inventory (2026-11-27): the opening stock until movements are decided.
     stock_on_hand = serializers.DecimalField(
         max_digits=12, decimal_places=2, read_only=True, allow_null=True
@@ -642,10 +680,14 @@ class ItemReadSerializer(ProductPresetReadSerializer):
             "stock_on_hand",
             "quote_count",
             "territory_name",
+            "editable",
             "created_at",
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_editable(self, obj) -> bool:
+        return obj.territory_id is not None or bool(self.context.get("organisation_level"))
 
     def get_territory_name(self, obj) -> str:
         # The view passes the names (control plane); the organisation's own
@@ -685,6 +727,11 @@ class ItemWriteSerializer(serializers.Serializer):
         max_digits=12, decimal_places=2, min_value=0, required=False, allow_null=True
     )
     purchase_description = serializers.CharField(required=False, allow_blank=True)
+    # R3 (the owner, 2026-12-18): New Item's territory -- the OWNER's to choose
+    # (null: the organisation; anybody else's goes where they work) -- and
+    # "Shared with territories", on an organisation item only.
+    territory = serializers.UUIDField(required=False, allow_null=True)
+    shared = serializers.BooleanField(required=False)
     # NO STOCK FIGURES (the owner, 2026-12-18): "Track inventory" left DMS --
     # stock is the Inventory app's (Q149). Sent anyway, they are ignored; an
     # item tracked before keeps its figures (the services still guard them).
@@ -777,12 +824,8 @@ class QuotationCreateSerializer(serializers.Serializer):
     # Assigned by the server (QT/26-27/0001); whatever a client sends is ignored.
     quote_no = serializers.CharField(max_length=50, required=False, allow_blank=True)
     type = serializers.CharField(max_length=10)
-    amc_type = serializers.CharField(
-        max_length=20,
-        required=False,
-        allow_null=True,
-        allow_blank=True,
-    )
+    # Which of the organisation's AMC types (Q123); its name is the server's.
+    amc_type_id = serializers.UUIDField(required=False, allow_null=True, default=None)
     service_interval = serializers.CharField(
         max_length=50,
         required=False,
@@ -978,6 +1021,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
             "shipping_pincode",
             "payment_terms",
             "amc_type",
+            "amc_type_id",
             "service_interval",
             "amc_start",
             "amc_end",
@@ -1059,9 +1103,7 @@ class SalesOrderWriteSerializer(serializers.Serializer):
     billing_address = serializers.CharField(required=False, allow_blank=True)
     shipping_address = serializers.CharField(required=False, allow_blank=True)
     shipping_pincode = serializers.CharField(max_length=10, required=False, allow_blank=True)
-    amc_type = serializers.ChoiceField(
-        choices=["", "COMPREHENSIVE", "NON_COMPREHENSIVE"], required=False
-    )
+    amc_type_id = serializers.UUIDField(required=False, allow_null=True)
     service_interval = serializers.CharField(max_length=50, required=False, allow_blank=True)
     amc_start = serializers.DateField(required=False, allow_null=True)
     amc_end = serializers.DateField(required=False, allow_null=True)
@@ -1190,6 +1232,8 @@ class InvoiceReadSerializer(serializers.ModelSerializer):
             "balance_due",
             "credits_applied",
             "return_status",
+            # R4: whose bank accounts the invoice and payment forms offer.
+            "territory_id",
             "bank_account_id",
             "bank",
             "terms",
@@ -1219,15 +1263,7 @@ class InvoiceReadSerializer(serializers.ModelSerializer):
         return obj.enquiry.enquiry_no if obj.enquiry_id else None
 
     def get_bank(self, obj: Invoice) -> dict | None:
-        bank = obj.bank_account
-        if bank is None:
-            return None
-        return {
-            "bank_name": bank.bank_name,
-            "account_no": bank.account_no,
-            "ifsc_code": bank.ifsc_code,
-            "branch_name": bank.branch_name,
-        }
+        return bank_details(obj.bank_account)
 
 
 class InvoiceLineSerializer(serializers.Serializer):
@@ -1387,15 +1423,7 @@ class PaymentReceivedReadSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_bank(self, obj: PaymentReceived) -> dict | None:
-        bank = obj.bank_account
-        if bank is None:
-            return None
-        return {
-            "bank_name": bank.bank_name,
-            "account_no": bank.account_no,
-            "ifsc_code": bank.ifsc_code,
-            "branch_name": bank.branch_name,
-        }
+        return bank_details(obj.bank_account)
 
 
 class PaymentAllocationInputSerializer(serializers.Serializer):

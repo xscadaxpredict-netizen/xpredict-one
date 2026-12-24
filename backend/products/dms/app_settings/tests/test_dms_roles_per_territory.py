@@ -86,10 +86,10 @@ class Acme:
         self.owner = Membership.objects.get(user=result.user)
         self.root = Territory.objects.root_for(self.org)
         self.north = Territory.objects.create(
-            organization=self.org, kind=TerritoryKind.REGION, name="North"
+            organization=self.org, kind=TerritoryKind.DEALER, name="North"
         )
         self.dealer_a = Territory.objects.add_child(
-            self.north, {"organization": self.org, "kind": TerritoryKind.DEALER, "name": "Dealer-A"}
+            self.north, {"organization": self.org, "kind": TerritoryKind.BRANCH, "name": "Dealer-A"}
         )
         self.dealer_b = Territory.objects.create(
             organization=self.org, kind=TerritoryKind.DEALER, name="Dealer-B"
@@ -188,7 +188,7 @@ class TestWhereARoleBelongs:
             password="correct horse battery staple",
         )
         theirs = Territory.objects.create(
-            organization=other.organization, kind=TerritoryKind.REGION, name="Theirs"
+            organization=other.organization, kind=TerritoryKind.DEALER, name="Theirs"
         )
         with pytest.raises(NotFoundError):
             acme.role("Service Lead", territory=theirs)

@@ -25,7 +25,7 @@ from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, a_dms_position
+from conftest import TEST_TENANT_ALIAS, a_dms_position, kind_under
 from core.accounts.models import User
 from core.billing.models import AppSubscription
 from core.organizations.exceptions import (
@@ -41,6 +41,7 @@ from core.organizations.models import (
     MembershipAppTerritory,
     MembershipAppViewTerritory,
     Territory,
+    TerritoryApp,
     TerritoryKind,
 )
 from core.organizations.selectors import territory_candidates, territory_people
@@ -54,6 +55,7 @@ from core.organizations.services import (
     remove_from_territory,
     set_can_see,
     sign_up,
+    switch_on_app,
 )
 from core.permissions.models import AppCode, Role
 from shared.base_models import people_scope, territory_scope
@@ -82,15 +84,21 @@ def found():
     return result
 
 
-def box(result, name, parent=None, kind=TerritoryKind.REGION, apps=("dms",)):
-    return add_territory(
+def box(result, name, parent=None, kind=None, apps=("dms",)):
+    kind = kind or kind_under(parent)
+    territory = add_territory(
         organization=result.organization,
         kind=kind,
         name=name,
         parent_id=parent.pk if parent else None,
         gstin=GSTIN if kind == TerritoryKind.DEALER else "",
-        apps=list(apps),
     )
+    # Its apps after it is made: a new territory has no location until it is
+    # assigned one (2026-12-22) -- the conftest hook does that here.
+    for app in apps:
+        if not TerritoryApp.objects.filter(territory=territory, app_id=app).exists():
+            switch_on_app(territory=territory, app=app)
+    return territory
 
 
 def root(result):
@@ -207,7 +215,6 @@ class TestPlacingMovesThePerson:
             organization=result.organization,
             territory=north,
             person_ids=[person.pk],
-            app=AppCode.DMS,
         )
 
         assert where(person) == {"dms": ["North"], "crm": ["North"]}
@@ -223,7 +230,6 @@ class TestPlacingMovesThePerson:
                 organization=result.organization,
                 territory=south,
                 person_ids=[person.pk],
-                app=AppCode.DMS,
             )
 
         assert where(person) == {"dms": [], "crm": []}
@@ -238,12 +244,11 @@ class TestPlacingMovesThePerson:
                 organization=result.organization,
                 territory=north,
                 person_ids=[person.pk],
-                app=AppCode.DMS,
             )
 
     def test_removing_takes_every_app_and_their_ticks(self, acme):
         result, north, _south = acme
-        delhi = box(result, "Delhi", north, TerritoryKind.DEALER, apps=("dms", "crm"))
+        delhi = box(result, "Delhi", north, apps=("dms", "crm"))
         person = member(result, email="a@acme.test", places=[north])
         give_crm(result, person)
         set_can_see(
@@ -270,8 +275,8 @@ class TestPlacingMovesThePerson:
 
     def test_delete_territory_carries_every_app_to_the_target(self, acme):
         result, north, _south = acme
-        delhi = box(result, "Delhi", north, TerritoryKind.DEALER, apps=("dms", "crm"))
-        jaipur = box(result, "Jaipur", north, TerritoryKind.DEALER, apps=("dms", "crm"))
+        delhi = box(result, "Delhi", north, apps=("dms", "crm"))
+        jaipur = box(result, "Jaipur", north, apps=("dms", "crm"))
         person = member(result, email="a@acme.test", places=[delhi])
         give_crm(result, person)
 
@@ -342,7 +347,7 @@ class TestAssignUsersSaysWhy:
         person = member(result, email="ravi@acme.test")
         give_crm(result, person)
 
-        [row] = territory_candidates(result.organization, south, AppCode.DMS)
+        [row] = territory_candidates(result.organization, south)
 
         assert row.id == person.pk
         assert row.apps_not_run_here == ["CRM"]
@@ -361,7 +366,7 @@ class TestAssignUsersSaysWhy:
         result, _north, south = acme
         member(result, email="a@acme.test", places=[root(result)])
 
-        [row] = territory_candidates(result.organization, south, AppCode.DMS)
+        [row] = territory_candidates(result.organization, south)
 
         assert row.other_places == ["Acme Water"]
 
@@ -374,7 +379,7 @@ class TestAssignUsersSaysWhy:
 
         response = client.post(
             f"/api/v1/orgs/{result.organization.slug}/admin/territories/{south.pk}/people/",
-            {"app": "dms", "users": [str(person.pk)]},
+            {"users": [str(person.pk)]},
             format="json",
         )
 

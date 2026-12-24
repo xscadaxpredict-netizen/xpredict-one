@@ -18,6 +18,8 @@
  * them is edited.
  */
 
+import type { WhyNot } from "@xpredict/api-client";
+
 import type { OrgUser } from "./api/users";
 
 /**
@@ -48,4 +50,20 @@ export function administersLabel(administers: OrgUser["administers"]): string | 
 export function adminRoleLabel(user: Pick<OrgUser, "admin_role" | "administers">): string | null {
   if (user.admin_role) return user.admin_role.name;
   return administersLabel(user.administers);
+}
+
+const WHY_NOT: Record<WhyNot, string> = {
+  self: "You cannot change your own access. Ask somebody above you.",
+  peer: "Only somebody above you can change another admin at your territory.",
+  not_below: "Their role is not below your role.",
+  more_than_you: "Their role is more than you hold.",
+};
+
+/**
+ * Why the viewer may not act on this person, in the words the Admins tab uses,
+ * or null if they may (the owner, 2026-12-23) -- for the Users page's ⋮, their
+ * Applications tab and a territory's People, so all say the same.
+ */
+export function whyNotActOn(user: { why_not: WhyNot | null }): string | null {
+  return user.why_not && WHY_NOT[user.why_not];
 }

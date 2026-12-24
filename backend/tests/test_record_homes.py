@@ -184,39 +184,37 @@ class DealerOnly:
 class TestFilingUsesTheRecordTypesOwnKinds:
     def test_a_place_the_record_type_cannot_live_at_is_ignored(self):
         """
-        North is inside the regional manager's subtree, and an enquiry may
-        live there (the regional pool) -- but this record type may not, so
-        naming North is ignored and the record goes where it would have gone
-        without a choice: nowhere, since the person's own place is a region
-        (the merge of `main`, 2026-11-23, removed the guess that picked the
-        first dealership) -- a 409 asking them to choose.
+        Delhi is a branch, and an enquiry may live there -- but this record
+        type may not, so naming Delhi is ignored and the record goes where it
+        would have gone without a choice: nowhere, since the person's own
+        place is that branch -- a 409 asking them to choose.
         """
         result = found()
         t = build_tree(result.organization)
-        at_north = person(result.organization, "n@apex.test", [t.north])
+        at_delhi = person(result.organization, "d@apex.test", [t.delhi])
 
         def filed(model):
             return home_for(
                 model,
-                membership=at_north,
+                membership=at_delhi,
                 organization=result.organization,
-                requested=str(t.north.pk),
+                requested=str(t.delhi.pk),
                 app=AppCode.DMS,
             )
 
-        assert filed(Enquiry) == t.north.pk
+        assert filed(Enquiry) == t.delhi.pk
         with pytest.raises(ConflictError):
             filed(DealerOnly)
 
     def test_their_own_branch_is_not_used_if_the_record_type_cannot_live_there(self):
         """
         Placed at one branch, a person files there -- unless the record type
-        may not live at a branch. With no dealership below Delhi East to fall
-        back on, there is nowhere: a 409.
+        may not live at a branch. With no dealership below Delhi to fall back
+        on, there is nowhere: a 409.
         """
         result = found()
         t = build_tree(result.organization)
-        at_branch = person(result.organization, "e@apex.test", [t.delhi_east])
+        at_branch = person(result.organization, "e@apex.test", [t.delhi])
 
         with pytest.raises(ConflictError):
             home_for(
@@ -299,12 +297,12 @@ class TestAChildTakesItsParentsHome:
         with territory_scope(None), people_scope(None):
             enquiry = Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-                territory_id=t.delhi_east.pk,
-                customer=a_customer(t.delhi_east.pk),
+                territory_id=t.delhi.pk,
+                customer=a_customer(t.delhi.pk),
             )
             followup = Followup.objects.create(enquiry=enquiry)
 
-        assert followup.territory_id == t.delhi_east.pk
+        assert followup.territory_id == t.delhi.pk
 
     def test_a_place_passed_for_a_child_is_overruled(self, tenant_db):
         result = found(tenant=True)
@@ -312,12 +310,12 @@ class TestAChildTakesItsParentsHome:
         with territory_scope(None), people_scope(None):
             enquiry = Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-                territory_id=t.delhi_east.pk,
-                customer=a_customer(t.delhi_east.pk),
+                territory_id=t.delhi.pk,
+                customer=a_customer(t.delhi.pk),
             )
-            followup = Followup.objects.create(enquiry=enquiry, territory_id=t.delhi.pk)
+            followup = Followup.objects.create(enquiry=enquiry, territory_id=t.north.pk)
 
-        assert followup.territory_id == t.delhi_east.pk
+        assert followup.territory_id == t.delhi.pk
 
     def test_a_child_with_no_parent_refuses_to_save(self, tenant_db):
         found(tenant=True)
@@ -387,13 +385,13 @@ class TestThroughTheApi:
         with territory_scope(None), people_scope(None):
             enquiry = Enquiry.objects.create(
                 enquiry_no=f"ENQ/TEST/{uuid.uuid4().hex[:12]}",
-                territory_id=t.delhi_east.pk,
-                customer=a_customer(t.delhi_east.pk),
+                territory_id=t.delhi.pk,
+                customer=a_customer(t.delhi.pk),
                 # Theirs (C72 piece 4): this test is about homes, not the chart.
                 created_by_user_id=self.member.user_id,
             )
             bank = BankAccount.objects.create(
-                territory_id=t.delhi_east.pk, bank_name="B", account_no="1", ifsc_code="I"
+                territory_id=t.delhi.pk, bank_name="B", account_no="1", ifsc_code="I"
             )
         url = f"{base}/sales/enquiries/{enquiry.pk}"
 
@@ -432,13 +430,13 @@ class TestThroughTheApi:
         assert order.status_code == 201, order.content
         assert order.json()["status"] == "CONFIRMED"
 
-        assert self.homes(Followup, enquiry=enquiry) == {t.delhi_east.pk}
-        assert self.homes(Quotation, enquiry=enquiry) == {t.delhi_east.pk}
-        assert self.homes(QuotationItem, quotation__enquiry=enquiry) == {t.delhi_east.pk}
-        assert self.homes(ConfirmedSite, enquiry=enquiry) == {t.delhi_east.pk}
-        assert self.homes(SalesOrder, enquiry=enquiry) == {t.delhi_east.pk}
-        assert self.homes(SalesOrderItem, sales_order__enquiry=enquiry) == {t.delhi_east.pk}
-        assert self.homes(Customer, enquiries=enquiry) == {t.delhi_east.pk}
+        assert self.homes(Followup, enquiry=enquiry) == {t.delhi.pk}
+        assert self.homes(Quotation, enquiry=enquiry) == {t.delhi.pk}
+        assert self.homes(QuotationItem, quotation__enquiry=enquiry) == {t.delhi.pk}
+        assert self.homes(ConfirmedSite, enquiry=enquiry) == {t.delhi.pk}
+        assert self.homes(SalesOrder, enquiry=enquiry) == {t.delhi.pk}
+        assert self.homes(SalesOrderItem, sales_order__enquiry=enquiry) == {t.delhi.pk}
+        assert self.homes(Customer, enquiries=enquiry) == {t.delhi.pk}
 
     def test_an_item_is_filed_where_it_is_made(self, tenant_db):
         """
@@ -450,19 +448,18 @@ class TestThroughTheApi:
 
         with territory_scope(None), people_scope(None):
             item = services.create_item(
-                territory_id=t.delhi_east.pk,
+                territory_id=t.delhi.pk,
                 actor_user_id=uuid.uuid4(),
                 name="Filter",
                 base_price="10.00",
             )
-        assert self.homes(ProductCatalog, pk=item.pk) == {t.delhi_east.pk}
+        assert self.homes(ProductCatalog, pk=item.pk) == {t.delhi.pk}
 
 
 def test_dms_records_are_filed_at_the_dealership_record_kinds():
-    """`DEALERSHIP_RECORD` is the one list; C76's amendment names its four."""
+    """`DEALERSHIP_RECORD` is the one list: no regional pool since regions went (2026-12-22)."""
     assert set(DEALERSHIP_RECORD) == {
         TerritoryKind.ORGANISATION,
-        TerritoryKind.REGION,
         TerritoryKind.DEALER,
         TerritoryKind.BRANCH,
     }

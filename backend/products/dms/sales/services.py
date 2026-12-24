@@ -15,6 +15,7 @@ import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
@@ -25,6 +26,7 @@ from core.organizations.identifiers import (
     is_valid_pan,
     is_valid_territory_code,
 )
+from products.dms.amc_types import amc_type_for_record
 from products.dms.numbering import (
     FY_ZONE,
     financial_year_label,
@@ -32,7 +34,7 @@ from products.dms.numbering import (
     territory_code,
 )
 from products.dms.owners import OWNER_FIELD, set_owner
-from shared.base_models import whole_deal
+from shared.base_models import NOT_SET, item_place, whole_deal
 from shared.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -50,6 +52,8 @@ from .exceptions import (
     InvoiceHasPaymentsError,
     InvoiceNotPayableError,
     ItemCodeTakenError,
+    ItemNameTakenError,
+    ItemNotForThisTerritoryError,
     OrderNotPackableError,
     PackageAlreadyVoidError,
     PackageCodeNotThreeError,
@@ -101,6 +105,8 @@ from .models import (
     SalesStatusChange,
     TaxMode,
     TechnoCommercialDocument,
+    bank_accounts_at_q,
+    item_fits,
     quote_today,
 )
 from .selectors import party_sites, visible_orders_q, visible_quotes_q
@@ -732,7 +738,8 @@ def _line_item_name(item: dict, index: int) -> str:
     """
     product_id = item.get("product_id")
     if product_id:
-        product = ProductCatalog.objects.filter(id=product_id).only("name").first()
+        # Checked (`assert_lines_fit`) or already on the record (R3): read as it is.
+        product = ProductCatalog.all_territories.filter(id=product_id).only("name").first()
         if product:
             return product.name[:255]
     if not (item.get("description") or "").strip():
@@ -748,10 +755,48 @@ def _line_unit(item: dict) -> str:
         return str(item["unit"])[:20]
     product_id = item.get("product_id")
     if product_id:
-        product = ProductCatalog.objects.filter(id=product_id).only("unit").first()
+        product = ProductCatalog.all_territories.filter(id=product_id).only("unit").first()
         if product:
             return product.unit
     return ""
+
+
+_NO_AMC_TYPE = {"amc_type": "", "amc_type_id": None}
+
+
+def _amc_type_fields(type_id, territory_id, *, current=None) -> dict:
+    """
+    AN AMC QUOTE'S OR ORDER'S TYPE (Q123, the owner 2026-12-19): one that fits
+    the record's territory (`amc_type_for_record()`), its name copied as of this
+    save. `current`: the record being edited, which may keep the type it has --
+    and, named before the types were the organisation's own, keeps that wording
+    when none is picked.
+    """
+    if not type_id and current is not None and current.amc_type:
+        return {"amc_type": current.amc_type, "amc_type_id": current.amc_type_id}
+    plan_type = amc_type_for_record(
+        type_id, territory_id, kept_id=current.amc_type_id if current is not None else None
+    )
+    return {"amc_type": plan_type.name, "amc_type_id": plan_type.id}
+
+
+def amc_type_use() -> dict[uuid.UUID, tuple[int, int]]:
+    """
+    How many quotations and sales orders name each AMC type, every territory's
+    (counts, not the records): a type in use is not deleted, and Masters -> AMC
+    Types says so. A type nothing names is not in it.
+    """
+    with whole_deal():
+        quotes, orders = (
+            dict(
+                model.objects.exclude(amc_type_id=None)
+                .order_by()
+                .values_list("amc_type_id")
+                .annotate(Count("id"))
+            )
+            for model in (Quotation, SalesOrder)
+        )
+    return {key: (quotes.get(key, 0), orders.get(key, 0)) for key in {*quotes, *orders}}
 
 
 @tenant_atomic
@@ -807,8 +852,10 @@ def save_quotation(
     if quote_type not in QuoteType.values:
         raise InvalidInputError(message="Unknown quote type.", quote_type=quote_type)
     # AMC details belong to an AMC quote only.
-    for key in ("amc_type", "service_interval"):
-        quote_data[key] = (quote_data.get(key) or "") if quote_type == QuoteType.AMC else ""
+    amc_type_id = quote_data.pop("amc_type_id", None)
+    quote_data["service_interval"] = (
+        (quote_data.get("service_interval") or "") if quote_type == QuoteType.AMC else ""
+    )
 
     from_details = quote_data.pop("from_details")
     to_details = quote_data.pop("to_details")
@@ -885,6 +932,20 @@ def save_quotation(
     else:
         # A new sale on a won enquiry is a new enquiry (recommendation B).
         _assert_enquiry_not_closed(enquiry)
+
+    # R4: the account it prints is one of its own territory's.
+    _bank_for_record(
+        quote_data.get("selected_bank_id"),
+        home_territory_id,
+        field="selected_bank_id",
+        kept_id=existing.bank_account_id if existing is not None else None,
+    )
+
+    quote_data.update(
+        _amc_type_fields(amc_type_id, home_territory_id, current=existing)
+        if quote_type == QuoteType.AMC
+        else _NO_AMC_TYPE
+    )
 
     # THE QUOTE NUMBER IS THE SERVER'S. A saved quote keeps its number; a new one
     # gets the next in sequence. A typed or client-made number is never used.
@@ -973,6 +1034,12 @@ def save_quotation(
             actor_user_id=actor_user_id,
         )
 
+    # R3: an item new to this quote fits the territory the quote is filed at.
+    assert_lines_fit(
+        [item.get("product_id") for item in items_data],
+        quote.territory_id,
+        kept=previous_prices.keys(),
+    )
     for index, item in enumerate(items_data):
         item["base_price"] = _locked_base_price(item, previous_prices)
         QuotationItem.objects.create(
@@ -1670,7 +1737,6 @@ ORDER_EDITABLE = (
     "billing_address",
     "shipping_address",
     "shipping_pincode",
-    "amc_type",
     "service_interval",
     "payment_terms",
     "amc_start",
@@ -1716,6 +1782,10 @@ def _get_order(order_id: uuid.UUID) -> SalesOrder:
 
 def _write_order_items(order: SalesOrder, items: list[dict], actor_user_id: uuid.UUID) -> None:
     previous = {i.product_id: i.locked_base_price for i in order.items.all() if i.product_id}
+    # R3: an item new to this order fits the territory the order is filed at.
+    assert_lines_fit(
+        [item.get("product_id") for item in items], order.territory_id, kept=previous.keys()
+    )
     order.items.all().delete()
     for index, item in enumerate(items):
         SalesOrderItem.objects.create(
@@ -1815,7 +1885,9 @@ def create_sales_order(
         shipping_pincode=(
             (customer.shipping_zip_code or customer.billing_zip_code)[:10] if customer else ""
         ),
+        # The quote's type, as the customer was quoted it.
         amc_type=quote.amc_type if quote.quote_type == QuoteType.AMC else "",
+        amc_type_id=quote.amc_type_id if quote.quote_type == QuoteType.AMC else None,
         service_interval=quote.service_interval if quote.quote_type == QuoteType.AMC else "",
         terms=quote.terms,
         created_by_user_id=actor_user_id,
@@ -1929,8 +2001,10 @@ def create_direct_sales_order(
     for key, value in list(values.items()):
         if value is None:
             values[key] = _ORDER_FIELD_EMPTY.get(key)
-    if order_type != QuoteType.AMC:
-        values.update(amc_type="", service_interval="", amc_start=None, amc_end=None)
+    if order_type == QuoteType.AMC:
+        values.update(_amc_type_fields(fields.get("amc_type_id"), customer.territory_id))
+    else:
+        values.update(service_interval="", amc_start=None, amc_end=None)
     if values.get("order_date") is None:
         values.pop("order_date", None)  # the model's default: today
     order = SalesOrder.objects.create(
@@ -1983,8 +2057,12 @@ def update_sales_order(
     for key, value in fields.items():
         if key in ORDER_EDITABLE:
             setattr(order, key, value if value is not None else _ORDER_FIELD_EMPTY.get(key))
-    if order.order_type != QuoteType.AMC:
-        order.amc_type, order.service_interval = "", ""
+    if order.order_type == QuoteType.AMC:
+        if "amc_type_id" in fields:
+            chosen = _amc_type_fields(fields["amc_type_id"], order.territory_id, current=order)
+            order.amc_type, order.amc_type_id = chosen["amc_type"], chosen["amc_type_id"]
+    else:
+        order.amc_type, order.amc_type_id, order.service_interval = "", None, ""
         order.amc_start = order.amc_end = None
     if order.order_type == QuoteType.AMC and order.status == SalesOrderStatus.CONFIRMED:
         if not order.amc_start or not order.amc_end:
@@ -2605,13 +2683,14 @@ def prepare_invoice(
     if shipping_address is not None:
         buyer["shipping_address"] = shipping_address.strip()
 
-    bank = None
+    bank = quote.bank_account if quote is not None else None
     if bank_account_id:
-        bank = BankAccount.objects.filter(id=bank_account_id, is_active=True).first()
-        if bank is None:
-            raise not_found("Bank account")
-    elif quote is not None:
-        bank = quote.bank_account
+        bank = _bank_for_record(
+            bank_account_id,
+            territory_id,
+            field="bank_account_id",
+            kept_id=quote.bank_account_id if quote is not None else None,
+        )
 
     invoice = Invoice(
         enquiry=enquiry,
@@ -2642,6 +2721,8 @@ def prepare_invoice(
             for line in order.items.all()
         ]
     else:
+        # R3: every item a standalone invoice names fits its territory.
+        assert_lines_fit([line.get("product_id") for line in lines or ()], territory_id)
         items = _typed_lines(lines)
     _work_out_totals(invoice, items)
     invoice._lines_count = len(items)
@@ -2891,10 +2972,57 @@ def void_invoice(
 # ============================================================================
 
 
+def _bank_for_record(bank_id, *territories, field: str, kept_id=None) -> BankAccount | None:
+    """
+    THE ACCOUNT A RECORD NAMES IS ONE OF ITS OWN TERRITORY'S (R4, the owner
+    2026-12-19), checked on every save that names one: quote, invoice, payment.
+    `kept_id`: the one it already has, which it may keep whatever happened to
+    it since. An unknown account and another territory's are refused in the
+    same words. A script that decided no place is not held to the territory.
+
+    `territories`: the record's own; for a PAYMENT its invoices' too, as it is
+    filed where its recorder works and the money lands in the invoice's account.
+    """
+    if not bank_id:
+        return None
+    if kept_id and str(bank_id) == str(kept_id):
+        return BankAccount.all_territories.filter(id=bank_id).first()
+    banks = BankAccount.all_territories.filter(is_active=True)
+    place = item_place.get()
+    if place is not NOT_SET and place is not None:
+        fits = Q(pk__in=[])
+        for territory_id in territories:
+            fits |= bank_accounts_at_q(territory_id, place.root_id)
+        banks = banks.filter(fits)
+    bank = banks.filter(id=bank_id).first()
+    if bank is None:
+        raise _field_error(
+            field,
+            "not_for_this_territory",
+            "Choose one of the bank accounts of the territory this record is filed at.",
+        )
+    return bank
+
+
+def _only_default(bank: BankAccount) -> None:
+    """One default per territory: this account's neighbours stop being it."""
+    BankAccount.all_territories.filter(territory_id=bank.territory_id, is_default=True).exclude(
+        pk=bank.pk
+    ).update(is_default=False)
+
+
+def _get_bank_account(bank_id) -> BankAccount:
+    """One the person may change: the manager already hides every other territory's."""
+    bank = BankAccount.objects.filter(id=bank_id).first()
+    if bank is None:
+        raise not_found("Bank account")
+    return bank
+
+
 @tenant_atomic
 def create_bank_account(
     *,
-    territory_id: uuid.UUID,
+    territory_id: uuid.UUID | None,
     actor_user_id: uuid.UUID,
     bank_name: str,
     account_no: str,
@@ -2903,17 +3031,8 @@ def create_bank_account(
     is_default: bool = False,
     is_active: bool = True,
 ) -> BankAccount:
-    if is_default:
-        if territory_id is None:
-            BankAccount.all_territories.filter(territory_id__isnull=True, is_default=True).update(
-                is_default=False
-            )
-        else:
-            BankAccount.all_territories.filter(
-                territory_id=territory_id, is_default=True
-            ).update(is_default=False)
-
-    bank = BankAccount.objects.create(
+    """A new account of `territory_id` (None: the organisation's)."""
+    bank = BankAccount.all_territories.create(
         territory_id=territory_id,
         created_by_user_id=actor_user_id,
         bank_name=bank_name,
@@ -2923,86 +3042,29 @@ def create_bank_account(
         is_default=is_default,
         is_active=is_active,
     )
+    if is_default:
+        _only_default(bank)
     return bank
 
 
 @tenant_atomic
 def update_bank_account(
-    *,
-    bank_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-    **updates,
+    *, bank_id: uuid.UUID, actor_user_id: uuid.UUID, **updates
 ) -> BankAccount:
-    bank = BankAccount.all_territories.filter(id=bank_id).first()
-    if not bank:
-        raise not_found("Bank Account")
-
-    # Protection: Dealers cannot modify Org banks
-    if bank.territory_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot modify organization bank accounts.")
-
-    # Protection: Dealers cannot modify other dealers' banks
-    if (
-        bank.territory_id is not None
-        and not is_org_admin
-        and str(bank.territory_id) != str(request_unit_id)
-    ):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied(
-            "You do not have permission to modify this dealership's bank accounts."
-        )
-
-    if updates.get("is_default"):
-        if bank.territory_id is None:
-            BankAccount.all_territories.filter(territory_id__isnull=True, is_default=True).exclude(
-                id=bank_id
-            ).update(is_default=False)
-        else:
-            BankAccount.all_territories.filter(
-                territory_id=bank.territory_id, is_default=True
-            ).exclude(id=bank_id).update(is_default=False)
-
+    """Edit one. Its territory is fixed once made."""
+    bank = _get_bank_account(bank_id)
     for key, value in updates.items():
         setattr(bank, key, value)
-
     bank.updated_by_user_id = actor_user_id
     bank.save()
+    if updates.get("is_default"):
+        _only_default(bank)
     return bank
 
 
 @tenant_atomic
-def delete_bank_account(
-    *,
-    bank_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-) -> None:
-    bank = BankAccount.all_territories.filter(id=bank_id).first()
-    if not bank:
-        raise not_found("Bank Account")
-
-    if bank.territory_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot delete organization bank accounts.")
-
-    if (
-        bank.territory_id is not None
-        and not is_org_admin
-        and str(bank.territory_id) != str(request_unit_id)
-    ):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied(
-            "You do not have permission to delete this dealership's bank accounts."
-        )
-
-    bank.delete()
+def delete_bank_account(*, bank_id: uuid.UUID) -> None:
+    _get_bank_account(bank_id).delete()
 
 
 # ---- Items (the owner, 2026-11-27) -------------------------------------------
@@ -3146,22 +3208,107 @@ def _assert_may_change_item(item: ProductCatalog, *, organisation_level: bool) -
         )
 
 
+def _assert_item_shareable(territory_id, shared: bool) -> None:
+    """Only the organisation's own items are shared with territories (R3)."""
+    if shared and territory_id is not None:
+        raise InvalidInputError(
+            field_errors=[
+                FieldError(
+                    field="shared",
+                    code="invalid",
+                    detail="Only an organisation item can be shared with territories.",
+                )
+            ]
+        )
+
+
+def _assert_item_name_free(
+    name: str, *, territory_id, shared: bool, except_id: uuid.UUID | None = None
+) -> None:
+    """
+    ITEM NAMES (R3, the owner 2026-12-18), ignoring case: unique within one
+    territory (the organisation counts as one); a territory's item never takes
+    a SHARED organisation item's name (use that one); and an organisation item
+    is not shared under a name a territory's item already has. Two territories
+    may each have their own item of the same name.
+    """
+    others = ProductCatalog.all_territories.filter(name__iexact=name)
+    if except_id is not None:
+        others = others.exclude(pk=except_id)
+    here = (
+        others.filter(territory_id__isnull=True)
+        if territory_id is None
+        else others.filter(territory_id=territory_id)
+    )
+    if here.exists():
+        raise ItemNameTakenError(f"Another item here is already named {name}.")
+    if territory_id is not None and others.filter(territory_id__isnull=True, shared=True).exists():
+        raise ItemNameTakenError(f"The organisation shares an item named {name}: use that one.")
+    if territory_id is None and shared and others.filter(territory_id__isnull=False).exists():
+        raise ItemNameTakenError(
+            f"A territory already has an item named {name}, so it cannot be shared under that "
+            "name."
+        )
+
+
+def assert_item_fits(item: ProductCatalog, territory_id) -> None:
+    """
+    A LINE PICKS ONLY AN ITEM THAT FITS ITS RECORD'S TERRITORY (R3, the owner
+    2026-12-18): that territory's own items and the organisation's shared ones;
+    at the organisation, the organisation's. Checked on every record with lines
+    -- quote, sales order, invoice, purchase order, work order, service report,
+    scheduled maintenance, asset -- for items NEW to the record; lines already
+    on it keep theirs. Only inside a request (`item_place` set); a script that
+    decided "everything" is not refused.
+    """
+    place = item_place.get()
+    if place is NOT_SET or place is None:
+        return
+    if item_fits(item, territory_id, place.root_id):
+        return
+    raise ItemNotForThisTerritoryError(
+        f"{item.name} is not one of the items of the territory this record is filed at.",
+        item_id=str(item.pk),
+    )
+
+
+def assert_lines_fit(product_ids, territory_id, *, kept=frozenset()) -> None:
+    """
+    `assert_item_fits()` for every item a set of lines names that is NEW to the
+    record. An item the person cannot see is "not found" (404) -- never named.
+    """
+    new = {str(pid) for pid in product_ids if pid} - {str(pid) for pid in kept if pid}
+    if not new:
+        return
+    seen = list(ProductCatalog.objects.filter(pk__in=new))
+    if len(seen) != len(new):
+        raise not_found("Item")
+    for item in seen:
+        assert_item_fits(item, territory_id)
+
+
 @tenant_atomic
 def create_item(
     *,
     territory_id: uuid.UUID | None,
     actor_user_id: uuid.UUID,
     image=None,
+    shared: bool = False,
     **fields,
 ) -> ProductCatalog:
     """
-    New Item. Filed at `territory_id`: None for the organisation (company-wide,
-    Public: Read), else the creator's territory (Private).
+    New Item. Filed at `territory_id`: None for the organisation, else a
+    territory (R3). `shared` only on an organisation item. Its name is free
+    where it is filed (`_assert_item_name_free()`).
     """
     cleaned = _clean_item_fields(fields)
     if not cleaned.get("name"):
         raise InvalidInputError(message="An item needs a name.")
-    item = ProductCatalog(territory_id=territory_id, created_by_user_id=actor_user_id, **cleaned)
+    _assert_item_shareable(territory_id, shared)
+    _assert_item_name_free(cleaned["name"], territory_id=territory_id, shared=shared)
+    item = ProductCatalog(
+        territory_id=territory_id, shared=shared, created_by_user_id=actor_user_id, **cleaned
+    )
     if "base_price" not in cleaned and item.is_sellable:
         item.base_price = None  # not given: _assert_sold_or_bought says so
     _assert_sold_or_bought(item)
@@ -3186,14 +3333,28 @@ def update_item(
     organisation_level: bool,
     image=None,
     remove_image: bool = False,
+    shared: bool | None = None,
     **fields,
 ) -> ProductCatalog:
-    """Edit Item. An item the person cannot see is 404; one they may only read, 403."""
+    """
+    Edit Item. An item the person cannot see is 404; one they may only read, 403.
+    `shared` (None: unchanged) only on an organisation item; its territory is
+    fixed. The name is re-checked when it or sharing changes (R3).
+    """
     item = ProductCatalog.objects.filter(id=item_id).first()
     if not item:
         raise not_found("Item")
     _assert_may_change_item(item, organisation_level=organisation_level)
     cleaned = _clean_item_fields(fields)
+    if shared is not None:
+        _assert_item_shareable(item.territory_id, shared)
+    new_shared = item.shared if shared is None else shared
+    new_name = cleaned.get("name", item.name)
+    if new_name.lower() != item.name.lower() or (new_shared and not item.shared):
+        _assert_item_name_free(
+            new_name, territory_id=item.territory_id, shared=new_shared, except_id=item.id
+        )
+    item.shared = new_shared
     if "item_code" in cleaned:
         _assert_item_code_free(cleaned["item_code"], except_id=item.id)
     was_tracked, old_opening_stock = item.track_inventory, item.opening_stock
@@ -3724,9 +3885,6 @@ def record_payment(
             raise _field_error(
                 "bank_account_id", "required", "Select the bank account where money landed."
             )
-        bank = BankAccount.objects.filter(id=bank_account_id, is_active=True).first()
-        if bank is None:
-            raise not_found("Bank account")
 
     if not allocations:
         raise InvalidPaymentAllocationError(
@@ -3824,6 +3982,13 @@ def record_payment(
             )
 
     file_territory_id = territory_id or first_inv.territory_id
+    if deposit_kind == DepositKind.BANK:
+        bank = _bank_for_record(
+            bank_account_id,
+            file_territory_id,
+            *{inv.territory_id for inv in locked_by_id.values()},
+            field="bank_account_id",
+        )
     payment_no = _generate_payment_number(file_territory_id, day)
 
     payment = PaymentReceived.objects.create(

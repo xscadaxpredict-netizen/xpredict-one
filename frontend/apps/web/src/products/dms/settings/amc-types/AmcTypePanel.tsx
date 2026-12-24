@@ -15,7 +15,7 @@ import { OverflowTabs, type TabSpec } from "../../../../shared/components/Overfl
 import clauseStyles from "../../../../shared/components/Clauses.module.css";
 import styles from "./AmcTypes.module.css";
 import type { AmcTypeDocument, AmcTypeRecord } from "./amcTypes";
-import { coversPartsWord, madeAboveNote } from "./amcTypeWords";
+import { coversPartsWord, offeredAt, SHARED_NOTE } from "./amcTypeWords";
 import { UploadAmcTypeDocumentDialog } from "./UploadAmcTypeDocumentDialog";
 import { useDeleteAmcTypeDocument } from "./useAmcTypes";
 
@@ -26,7 +26,7 @@ interface AmcTypePanelProps {
   menu: ReactNode;
   /**
    * May change it (documents included): `dms.amc_type.update`, and the type
-   * is filed in this person's area (not above it).
+   * is filed where this person works (not shared with them).
    */
   canUpdate: boolean;
   onClose: () => void;
@@ -67,9 +67,10 @@ export function AmcTypePanel({ type, menu, canUpdate, onClose }: AmcTypePanelPro
               <Fact label="Territory">{type.territory_name}</Fact>
               <Fact label="Covers">{coversPartsWord(type.covers_parts)}</Fact>
               <Fact label="AMC plans on it">{String(type.plan_count)}</Fact>
+              <Fact label="Quotes and orders on it">{String(type.sales_count)}</Fact>
               <Fact label="Last changed">{formatDateTime(type.updated_at)}</Fact>
               <Fact label="Offered on" wide>
-                AMC plans at {type.territory_name} and every territory under it
+                {offeredAt(type)}
               </Fact>
               <Fact label="Description" wide>
                 {type.description}
@@ -159,7 +160,7 @@ function DocumentsTab({ type, canUpdate }: { type: AmcTypeRecord; canUpdate: boo
               ? undefined
               : type.editable
                 ? "You can view AMC types but not change them."
-                : madeAboveNote(type.territory_name)
+                : SHARED_NOTE
           }
           onClick={() => setAdding(true)}
         >

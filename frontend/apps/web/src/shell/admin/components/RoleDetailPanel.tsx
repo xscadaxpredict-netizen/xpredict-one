@@ -12,8 +12,8 @@
  *                the owner, the Organization Admins, or a custom role's own
  *                holders -- nobody until Assign Admin can give one.
  *
- * THE ⋮ IS A CUSTOM ROLE'S ONLY -- on the row Edit / Delete Role, in the panel
- * Assign Users / Edit / Delete Role (the owner's Zoho screens). Built-in roles
+ * THE ⋮ IS A CUSTOM ROLE'S ONLY -- on the row Edit / Move / Delete Role, in the
+ * panel Assign Users as well (the owner's Zoho screens). Built-in roles
  * cannot be changed or deleted, so they have none.
  *
  *   Edit Role     New Role's page, filled in (`admin.role.update`).
@@ -21,6 +21,9 @@
  *                 so the server's refusal -- somebody still holds the role, a
  *                 member or a pending person -- is shown right there
  *                 (`admin.role.delete`).
+ *   Move up / Move down   its place in the order (the owner, 2026-12-23; also
+ *                 `admin.role.update`). Only a role BELOW YOUR OWN is yours to
+ *                 edit, delete or move, and never past your own.
  *   Assign Users  Assign Admin's page with this role chosen (C89) -- for whoever
  *                 may assign admins, and only a role they may give.
  *
@@ -28,7 +31,7 @@
  * New Role's "Copy permissions from" already starts a role from another.
  */
 
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, whyNotGiven } from "@xpredict/api-client";
 import { DetailPanel, RolePermissionsList } from "@xpredict/ui";
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -45,11 +48,22 @@ import styles from "./RoleDetailPanel.module.css";
 import { RowMenu, type RowMenuItem } from "@xpredict/ui";
 import { displayName } from "./UserActions";
 
+/** The Roles tab moves the role, and shows why when it could not. */
+export type MoveRole = (role: PanelRole, direction: "up" | "down") => void;
+
 /**
  * A custom role's ⋮, on its row or in its panel -- one component, so both
  * behave the same; only the order and Assign Users differ, as Zoho's do.
  */
-function RoleActions({ role, place }: { role: PanelRole; place: "row" | "panel" }) {
+function RoleActions({
+  role,
+  place,
+  onMove,
+}: {
+  role: PanelRole;
+  place: "row" | "panel";
+  onMove: MoveRole;
+}) {
   const access = useAccess();
   const { membership } = useShellContext();
   const navigate = useNavigate();
@@ -66,15 +80,28 @@ function RoleActions({ role, place }: { role: PanelRole; place: "row" | "panel" 
 
   if (role.built_in) return null;
 
+  const canUpdate = access.can("admin.role.update");
   const edit: RowMenuItem = {
     label: "Edit Role",
-    disabled: !access.can("admin.role.update"),
+    disabled: !canUpdate || !role.editable,
     onSelect: () => void navigate(`${rolesPath}/${role.code}/edit`),
   };
+  const moves: RowMenuItem[] = [
+    {
+      label: "Move up",
+      disabled: !canUpdate || !role.can_move_up,
+      onSelect: () => onMove(role, "up"),
+    },
+    {
+      label: "Move down",
+      disabled: !canUpdate || !role.can_move_down,
+      onSelect: () => onMove(role, "down"),
+    },
+  ];
   const del: RowMenuItem = {
     label: "Delete Role",
     danger: true,
-    disabled: !access.can("admin.role.delete"),
+    disabled: !access.can("admin.role.delete") || !role.editable,
     onSelect: () => setDeleting(true),
   };
   const assignUsers: RowMenuItem = {
@@ -89,7 +116,8 @@ function RoleActions({ role, place }: { role: PanelRole; place: "row" | "panel" 
         `/${membership.org_slug}/admin/admins-and-roles/assign-admin?role=${encodeURIComponent(role.code)}`,
       ),
   };
-  const items = place === "row" ? [edit, del] : [assignUsers, edit, del];
+  const items = place === "row" ? [edit, ...moves, del] : [assignUsers, edit, ...moves, del];
+  const whyNot = whyNotGiven(role);
 
   return (
     <>
@@ -97,9 +125,11 @@ function RoleActions({ role, place }: { role: PanelRole; place: "row" | "panel" 
         label={`More actions for ${role.name}`}
         items={items}
         note={
-          place === "panel" && assignUsers.disabled && role.grantable === false
-            ? "Assign Users: this role grants more than you hold."
-            : undefined
+          !role.below_yours
+            ? "You can give and change only roles below your own."
+            : place === "panel" && whyNot
+              ? `Assign Users: this role is ${whyNot}.`
+              : undefined
         }
       />
       <ConfirmAppDialog
@@ -114,14 +144,14 @@ function RoleActions({ role, place }: { role: PanelRole; place: "row" | "panel" 
   );
 }
 
-/** The ⋮ on a custom role's ROW: Edit, Delete. */
-export function RoleRowActions({ role }: { role: PanelRole }) {
-  return <RoleActions role={role} place="row" />;
+/** The ⋮ on a custom role's ROW: Edit, Move up, Move down, Delete. */
+export function RoleRowActions({ role, onMove }: { role: PanelRole; onMove: MoveRole }) {
+  return <RoleActions role={role} place="row" onMove={onMove} />;
 }
 
 /** The ⋮ in a custom role's PANEL header: Assign Users as well. */
-function RolePanelActions({ role }: { role: PanelRole }) {
-  return <RoleActions role={role} place="panel" />;
+function RolePanelActions({ role, onMove }: { role: PanelRole; onMove: MoveRole }) {
+  return <RoleActions role={role} place="panel" onMove={onMove} />;
 }
 
 type Tab = "permissions" | "users";
@@ -129,9 +159,10 @@ type Tab = "permissions" | "users";
 interface RoleDetailPanelProps {
   role: PanelRole;
   onClose: () => void;
+  onMove: MoveRole;
 }
 
-export function RoleDetailPanel({ role, onClose }: RoleDetailPanelProps) {
+export function RoleDetailPanel({ role, onClose, onMove }: RoleDetailPanelProps) {
   const [tab, setTab] = useState<Tab>("permissions");
 
   return (
@@ -162,7 +193,7 @@ export function RoleDetailPanel({ role, onClose }: RoleDetailPanelProps) {
               </button>
             )}
           </div>
-          <RolePanelActions role={role} />
+          <RolePanelActions role={role} onMove={onMove} />
         </>
       }
     >

@@ -56,6 +56,12 @@ FINAL = {
     "admin.position.create": ("position", "create"),
     "admin.position.update": ("position", "update"),
     "admin.position.delete": ("position", "delete"),
+    # The geography tree (`permissions/0052`, 2026-12-22).
+    "admin.geography.view": ("geography", "view"),
+    "admin.geography.create": ("geography", "create"),
+    "admin.geography.update": ("geography", "update"),
+    "admin.geography.delete": ("geography", "delete"),
+    "admin.geography.assign_territories": ("geography", "assign_territories"),
 }
 
 
@@ -112,6 +118,8 @@ class TestTheActions:
             ("reopen", ActionKind.SPECIAL),
             # Territory Management's People tab (`permissions/0046`, T3, 2026-12-14).
             ("assign_people", ActionKind.SPECIAL),
+            # Geography's Assign territories (`permissions/0052`, 2026-12-22).
+            ("assign_territories", ActionKind.SPECIAL),
         ]
 
 
@@ -134,6 +142,7 @@ class TestTheAdminPanelsSections:
             ("sub_module", "territory", "Territory Management", "security_and_controls"),
             # Security & Controls -> Position (`permissions/0048`, 2026-12-17).
             ("sub_module", "position", "Position", "security_and_controls"),
+            ("sub_module", "geography", "Geography", "security_and_controls"),
         ]
 
 
