@@ -39,11 +39,11 @@ from products.sms.site_services.tests.test_requests_api import _as
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 REPORT_PERMISSIONS = [
-    "dms.service_report.view",
-    "dms.service_report.create",
-    "dms.service_report.update",
-    "dms.service_report.sign",
-    "dms.service_report.reopen",
+    "sms.service_report.view",
+    "sms.service_report.create",
+    "sms.service_report.update",
+    "sms.service_report.sign",
+    "sms.service_report.reopen",
 ]
 PNG = b"\x89PNG\r\n\x1a\n-a-signature"
 SIGNATURE = "data:image/png;base64," + base64.b64encode(PNG).decode()
@@ -58,7 +58,7 @@ def sr(world):  # noqa: F811
     """
 
     def give(role_name, codes):
-        role = Role.objects.get(name=role_name, organization_id__isnull=False)
+        role = Role.objects.get(name=role_name, app_id="sms", organization_id__isnull=False)
         for code in codes:
             RolePermission.objects.get_or_create(
                 role=role, permission=Permission.objects.get(code=code)
@@ -66,7 +66,7 @@ def sr(world):  # noqa: F811
 
     give("Scheduler", REPORT_PERMISSIONS)
     give("Technician", REPORT_PERMISSIONS[:4])
-    give("Visit viewer", ["dms.service_report.view"])
+    give("Visit viewer", ["sms.service_report.view"])
     appointment = _make(world, lines=("cleaning", "filter")).json()
     assert _move(world, world["tech_a"], appointment["id"], "IN_PROGRESS").status_code == 200
     base = world["sa"].replace("/appointments", "/appointment-reports")
@@ -134,6 +134,18 @@ class TestTheReport:
         items = _as(sr["viewer_a"]).get(f"{sr['sr']}/choices/item/").json()
         assert "Membrane cleaning" in {row["name"] for row in items}
         assert APIClient().get(f"{sr['sr']}/choices/item/").status_code in (401, 403)
+
+    def test_each_action_needs_its_permission(self, sr):
+        viewer, tech = sr["viewer_a"], sr["tech_a"]
+        assert _write(sr, user=viewer).status_code == status.HTTP_403_FORBIDDEN
+        report = _write(sr).json()
+        url = f"{sr['sr']}/{report['id']}/"
+        assert _as(viewer).get(url).status_code == 200
+        assert _as(viewer).patch(url, {"remarks": "x"}, format="json").status_code == 403
+        assert _sign(sr, report["id"], "technician", user=viewer).status_code == 403
+        assert _as(viewer).post(f"{url}sign-link/").status_code == 403
+        # The technician may not reopen.
+        assert _as(tech).post(f"{url}reopen/", {"reason": "x"}, format="json").status_code == 403
 
     def test_another_dealership_sees_nothing(self, sr):
         report = _signed_by_technician(sr)
@@ -219,12 +231,14 @@ class TestTheSignLink:
         public = sr["sr"].replace("/appointment-reports", "/public/appointment-report")
         return f"{public}/{token}/{tail}"
 
-    def test_opens_its_report_signs_it_and_dies(self, sr):
+    def test_shown_to_who_may_sign_opens_its_report_signs_it_and_dies(self, sr):
         report = _signed_by_technician(sr)
         made = _as(sr["tech_a"]).post(f"{sr['sr']}/{report['id']}/sign-link/").json()
         link = made["sign_link"]["url"]
         assert f"/sign/{sr['org'].slug}/" in link
         token = link.rsplit("/", 1)[1]
+        seen = _as(sr["viewer_a"]).get(f"{sr['sr']}/{report['id']}/").json()
+        assert seen["sign_link"] is None  # the viewer may not sign
 
         anyone = APIClient()
         page = anyone.get(self._public(sr, token))
@@ -289,9 +303,9 @@ class TestWhoSeesAndSigns:
         assert _sign(sr, report["id"], "customer", user=coord, customer_name="P").status_code == 403
 
         # The Service Manager above the technician may send the link, not sign.
-        role = Role.objects.get(name="Visit viewer", organization_id__isnull=False)
+        role = Role.objects.get(name="Visit viewer", app_id="sms", organization_id__isnull=False)
         RolePermission.objects.create(
-            role=role, permission=Permission.objects.get(code="dms.service_report.sign")
+            role=role, permission=Permission.objects.get(code="sms.service_report.sign")
         )
         manager = sr["viewer_a"]
         assert _as(manager).get(url).json()["you"] == {"sign": False, "send_sign_link": True}

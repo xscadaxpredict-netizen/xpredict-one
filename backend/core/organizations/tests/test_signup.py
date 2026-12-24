@@ -160,18 +160,21 @@ class TestWhatTheOwnerIsGiven:
         ).exists()
         assert MembershipAppAccess.objects.filter(app_id=AppCode.DMS).exists()
 
-    def test_only_dms_is_bought(self):
+    def test_dms_and_sms_are_bought(self):
         """
-        DMS is the product being built. CRM and E-commerce are committed (C4)
-        and do not exist, so a new organization is not sold them.
+        DMS, and SMS since 2026-12-24 (the owner): DMS's Services moved there,
+        so with DMS alone a new organisation had none. The other apps are
+        switched on for an organisation by hand.
         """
         make_code()
 
         organization = do_sign_up().organization
 
         assert list(
-            AppSubscription.objects.filter(organization=organization).values_list("app", flat=True)
-        ) == [AppCode.DMS]
+            AppSubscription.objects.filter(organization=organization)
+            .order_by("app")
+            .values_list("app", flat=True)
+        ) == [AppCode.DMS, AppCode.SMS]
 
     def test_administration_is_never_subscribed_or_granted(self):
         """

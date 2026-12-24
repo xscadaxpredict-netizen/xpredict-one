@@ -3,11 +3,11 @@
  * item says which product it is (the car's model); the asset is the car, with
  * its own number plate (serial number), owner and address.
  *
- *   GET    site-services/assets/                       the list (dms.asset.view)
- *   POST   site-services/assets/                       New Asset (dms.asset.create)
+ *   GET    site-services/assets/                       the list (sms.asset.view)
+ *   POST   site-services/assets/                       New Asset (sms.asset.create)
  *   GET    site-services/assets/<id>/                  one asset
- *   PATCH  site-services/assets/<id>/                  Edit (dms.asset.update), only what is sent
- *   DELETE site-services/assets/<id>/                  Delete (dms.asset.delete)
+ *   PATCH  site-services/assets/<id>/                  Edit (sms.asset.update), only what is sent
+ *   DELETE site-services/assets/<id>/                  Delete (sms.asset.delete)
  *   GET    site-services/assets/choices/<kind>/        the form's pickers: item | customer | contact
  *
  * The server's rules: the item is an active GOODS item; the serial number is

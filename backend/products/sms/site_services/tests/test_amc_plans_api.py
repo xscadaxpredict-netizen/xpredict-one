@@ -4,12 +4,12 @@ permissions, and AN ASSET SAYING ITS AMC.
 
 `sms/amc-plans/` lists and makes one, `amc-plans/<id>/` reads, edits
 and deletes, `amc-plans/<id>/status/` cancels or takes back,
-`amc-plans/choices/<customer|asset>/` feeds the form. `dms.amc_plan.*` are
+`amc-plans/choices/<customer|asset>/` feeds the form. `sms.amc_plan.*` are
 held by NO built-in role -- the owner alone at first -- so these tests give
 them through an organisation's own roles. The plan is THE CONTRACT ONLY (the
 split, 2026-12-07): no interval, visits or services per visit.
 
-Pinned: each method's permission (403) -- cancelling is `dms.amc_plan.cancel`,
+Pinned: each method's permission (403) -- cancelling is `sms.amc_plan.cancel`,
 taking back `...update`; another dealer gets 404; the services' refusals as
 422 / 409; the record's shape (state, tenure, period); the asset record's
 `amc` (its plan named only for somebody who may see the plan); the pickers.
@@ -24,7 +24,6 @@ from rest_framework import status
 
 from conftest import TEST_TENANT_ALIAS, add_dealer
 from core.organizations.services import add_position
-from core.permissions.models import AppCode, Role
 from products.dms.sales.models import Customer, ItemType, ProductCatalog, quote_today
 from products.sms.site_services import services
 from products.sms.site_services.tests.test_amc_plans import amc_type
@@ -39,11 +38,11 @@ from products.sms.site_services.tests.test_requests_api import (
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 AMC_PERMISSIONS = [
-    "dms.amc_plan.view",
-    "dms.amc_plan.create",
-    "dms.amc_plan.update",
-    "dms.amc_plan.delete",
-    "dms.amc_plan.cancel",
+    "sms.amc_plan.view",
+    "sms.amc_plan.create",
+    "sms.amc_plan.update",
+    "sms.amc_plan.delete",
+    "sms.amc_plan.cancel",
 ]
 TODAY = quote_today()
 
@@ -59,9 +58,9 @@ def world():
     dealer_b = add_dealer(organization=org, name="Dealer B", code="DLB")
     manager = add_position(organization=org, name="Service Manager")
     engineer = add_position(organization=org, name="Engineer", reports_to_id=manager.pk)
-    planner = _role(org, "AMC planner", [*AMC_PERMISSIONS, "dms.asset.view"])
-    keeper = _role(org, "AMC keeper", ["dms.amc_plan.view", "dms.amc_plan.update"])
-    viewer = _role(org, "AMC viewer", ["dms.amc_plan.view"])
+    planner = _role(org, "AMC planner", [*AMC_PERMISSIONS, "sms.asset.view"])
+    keeper = _role(org, "AMC keeper", ["sms.amc_plan.view", "sms.amc_plan.update"])
+    viewer = _role(org, "AMC viewer", ["sms.amc_plan.view"])
 
     people = {
         "planner_a": _person(org, dealer_a, "plan.a@example.com", planner, engineer, "Meena"),
@@ -196,14 +195,23 @@ class TestEditing:
 
 
 class TestPermissions:
+    def test_making_editing_deleting_need_their_own(self, world):
+        assert _make(world, user=world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN
+        made = _make(world).json()
+        url = f"{world['amc']}/{made['id']}/"
+        viewer = _as(world["viewer_a"])
+        assert viewer.get(url).status_code == 200
+        assert viewer.patch(url, {"notes": "x"}, format="json").status_code == 403
+        assert viewer.delete(url).status_code == 403
+        assert _as(world["planner_a"]).delete(url).status_code == status.HTTP_204_NO_CONTENT
 
-    def test_no_built_in_role_holds_amc_plan_permissions(self, world):
-        for role in Role.objects.filter(
-            app_id=AppCode.DMS, organization_id__isnull=True
-        ).exclude(code__in=["dms.owner", "dms.admin"]):
-            # DMS Owner / DMS Admin hold every DMS permission (2026-12-17).
-            held = set(role.permissions.values_list("code", flat=True))
-            assert not held & set(AMC_PERMISSIONS), role.code
+    def test_cancelling_needs_cancel_taking_back_needs_update(self, world):
+        made = _make(world).json()
+        keeper = world["keeper_a"]  # view + update, no cancel
+        assert _status(world, keeper, made["id"], "CANCELLED", "No").status_code == 403
+        assert _status(world, world["planner_a"], made["id"], "CANCELLED", "No").status_code == 200
+        assert _status(world, world["viewer_a"], made["id"], "ACTIVE").status_code == 403
+        assert _status(world, keeper, made["id"], "ACTIVE").status_code == 200
 
 
 class TestWhoSeesIt:

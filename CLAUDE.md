@@ -123,9 +123,12 @@ where they disagree with this block, this block is right.
   and DROP the old Site Services tables; `migrate` stops while any Region is left. Back up first.
 - **Twelve apps** (`AppCode`): `admin` (the Admin panel), `dms`, `sms`, `accounts`, `inventory`, `procurement`, `ecommerce`, `crm` (a stub), and four
   EMPTY ones (Dashboard + Settings only): `hr`, `administration` (the office: help desk, reception -- NOT the Admin panel), `mis`, `rnd`.
-- **PERMISSIONS EXIST ONLY FOR DMS AND THE ADMIN PANEL** (CRM has a single code). In every other app anybody who may open the app may do everything in
-  it. That was the owner's decision (2026-12-16) until each app gets its own codes, and this is the next work. Each of those apps
-  has ONE base view (`HrBaseView`, `InventoryBaseView`, `ProcurementBaseView`, `EcommerceBaseView`, `AccountsBaseView`, `SmsAPIView`, ...) and
+- **AN APP'S ADDRESSES REFUSE WHOEVER DOES NOT HOLD THAT APP** (403 `app_not_held`, 2026-12-24): `OrgScopedAPIView` reads the app from the
+  address, so no view declares it. Built on `feat/app-access-gate`, which is cut from Nishanth's branch.
+- **PERMISSIONS EXIST FOR THE ADMIN PANEL, DMS AND SMS** (`sms.*`, 2026-12-24; CRM has a single code). `SmsAPIView` supplies no default: every SMS
+  view names its codes. SMS's RECORDS still follow the person's DMS place and ticks until its own are built.
+  In every other app anybody who holds the app may do everything in it, until each gets its own codes. Each of those apps
+  has ONE base view (`HrBaseView`, `InventoryBaseView`, `ProcurementBaseView`, `EcommerceBaseView`, `AccountsBaseView`, ...) and
   every view under it declares empty `required_permissions` / `method_permissions`: the new codes (`<app>.<leaf>.<action>`) go into
   those slots, never DMS's. Seed them in a NEW `core/permissions` migration, plus the same edit to `catalogue.py`. On the screens,
   `isOpenAppRoute()` and `useServiceAccess()` (`src/shared/appContext.ts`) are what let the screens in these apps skip every check.

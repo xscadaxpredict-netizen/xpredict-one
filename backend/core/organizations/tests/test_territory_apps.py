@@ -152,7 +152,7 @@ def an_enquiry_at(territory):
 class TestWhatRunsWhere:
     def test_the_organisation_runs_what_it_subscribes_to_and_the_admin_panel(self):
         result = found()
-        assert apps_running_at(root(result)) == {"dms", "crm", "admin"}
+        assert apps_running_at(root(result)) == {"dms", "sms", "crm", "admin"}
 
     def test_a_new_territory_runs_nothing_until_switched_on(self):
         result = found()

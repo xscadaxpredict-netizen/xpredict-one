@@ -4,7 +4,7 @@ permissions.
 
 `sms/assets/` lists and adds, `assets/<id>/` reads, edits and
 deletes, `assets/choices/<item|customer|contact>/` feeds the form's pickers.
-`dms.asset.view/create/update/delete` are held by NO built-in role -- the owner
+`sms.asset.view/create/update/delete` are held by NO built-in role -- the owner
 alone at first -- so these tests give them through an organisation's own role.
 
 Pinned: each method's permission (403), the territory wall and the people test
@@ -36,7 +36,7 @@ from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
-ASSET_PERMISSIONS = ["dms.asset.view", "dms.asset.create", "dms.asset.update", "dms.asset.delete"]
+ASSET_PERMISSIONS = ["sms.asset.view", "sms.asset.create", "sms.asset.update", "sms.asset.delete"]
 
 
 def _org() -> Organization:
@@ -56,12 +56,26 @@ def _org() -> Organization:
 
 
 def _role(org, name, codes) -> Role:
-    """One of the organisation's own DMS roles, holding exactly `codes`."""
-    role = Role.objects.create(
-        code=f"dms.custom_{name.lower().replace(' ', '_')}",
+    """
+    One of the organisation's own SMS roles, holding exactly `codes` -- and a
+    DMS role of the same name holding NOTHING: which records a person sees still
+    follows their DMS grant (until SMS has its own territories), what they may
+    do only their SMS role.
+    """
+    twin = name.lower().replace(" ", "_")
+    Role.objects.create(
+        code=f"dms.custom_{twin}",
         name=name,
         app_id=AppCode.DMS,
         level=RoleLevel.UNIT,
+        summary="",
+        organization_id=org.id,
+    )
+    role = Role.objects.create(
+        code=f"sms.custom_{twin}",
+        name=name,
+        app_id=AppCode.SMS,
+        level=RoleLevel.ORG,
         summary="",
         organization_id=org.id,
     )
@@ -75,14 +89,19 @@ def _person(org, territory, email, role, position):
     membership = Membership.objects.create(
         user=user, organization=org, status=MembershipStatus.ACTIVE
     )
+    # `role`: an SMS role, or a DMS one for somebody who holds DMS alone.
+    in_dms = role
+    if role.app_id == AppCode.SMS:
+        in_dms = Role.objects.get(app_id=AppCode.DMS, organization_id=org.id, name=role.name)
     grant_app_access(
         membership=membership,
         app=AppCode.DMS,
-        role=role,
+        role=in_dms,
         territories=[territory],
         position=position,
     )
-    also_give(membership, "sms")
+    if role.app_id == AppCode.SMS:
+        also_give(membership, "sms", role=role)
     return user
 
 
@@ -104,7 +123,7 @@ def world():
     manager = add_position(organization=org, name="Service Manager")
     engineer = add_position(organization=org, name="Engineer", reports_to_id=manager.pk)
     keeper = _role(org, "Asset keeper", ASSET_PERMISSIONS)
-    viewer = _role(org, "Asset viewer", ["dms.asset.view"])
+    viewer = _role(org, "Asset viewer", ["sms.asset.view"])
 
     people = {
         "keeper_a": _person(org, dealer_a, "keeper.a@example.com", keeper, engineer),
@@ -217,6 +236,10 @@ class TestNewAsset:
         response = _new(world, customer_id=None)
         assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
+    def test_needs_dms_asset_create(self, world):
+        assert _new(world, user=world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN
+
+
 class TestTheList:
     def test_filters_by_status_and_searches(self, world):
         first = _new(world).json()
@@ -240,6 +263,12 @@ class TestTheList:
         # The viewer sits above the keeper on the chart.
         assert [row["name"] for row in response.json()] == ["Narang RO - Peenya"]
 
+    def test_somebody_in_dms_alone_is_refused_the_app(self, world):
+        refused = _as(world["rep_a"]).get(f"{world['base']}/")
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "app_not_held"
+
+
 class TestOneAsset:
     def test_edit_changes_only_what_is_sent(self, world):
         asset = _new(world, serial_number="A-1", notes="Roof").json()
@@ -259,6 +288,16 @@ class TestOneAsset:
 
         assert client.delete(f"{world['base']}/{asset['id']}/").status_code == 204
         assert client.get(f"{world['base']}/{asset['id']}/").status_code == 404
+
+    def test_a_viewer_may_not_edit_or_delete(self, world):
+        asset = _new(world).json()
+        client = _as(world["viewer_a"])
+        url = f"{world['base']}/{asset['id']}/"
+
+        assert client.get(url).status_code == 200
+        assert client.patch(url, {"notes": "x"}, format="json").status_code == 403
+        assert client.delete(url).status_code == 403
+
 
 class TestWhoSeesIt:
     def test_another_dealerships_asset_does_not_exist_for_you(self, world):
@@ -309,3 +348,6 @@ class TestThePickers:
 
     def test_an_unknown_picker_is_404(self, world):
         assert _as(world["keeper_a"]).get(f"{world['base']}/choices/x/").status_code == 404
+
+    def test_need_dms_asset_view(self, world):
+        assert _as(world["rep_a"]).get(f"{world['base']}/choices/item/").status_code == 403

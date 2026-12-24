@@ -25,11 +25,16 @@ export default function SmsSettingsRoutes() {
   return (
     <Routes>
       {/* New and Edit are their own page; a type opens beside the list.
-          `new` is a fixed segment, so it wins over `:typeId`. */}
-      <Route path="amc-types" element={<AmcTypesPage />} />
-      <Route path="amc-types/new" element={<AmcTypeFormScreen />} />
-      <Route path="amc-types/:typeId/edit" element={<AmcTypeFormScreen />} />
-      <Route path="amc-types/:typeId" element={<AmcTypesPage />} />
+          `new` is a fixed segment, so it wins over `:typeId`. A page somebody
+          may not see is not there, as everywhere. */}
+      {access.canSee("amc_type") && (
+        <>
+          <Route path="amc-types" element={<AmcTypesPage />} />
+          <Route path="amc-types/new" element={<AmcTypeFormScreen />} />
+          <Route path="amc-types/:typeId/edit" element={<AmcTypeFormScreen />} />
+          <Route path="amc-types/:typeId" element={<AmcTypesPage />} />
+        </>
+      )}
       <Route path="*" element={<ProductSettingsRoutes />} />
     </Routes>
   );

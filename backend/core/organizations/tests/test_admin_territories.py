@@ -248,7 +248,7 @@ class TestTheTree:
         apps = {row["name"]: [a["code"] for a in row["apps"]] for row in tree(client, result)}
 
         # The organisation runs the Admin panel too (TB1), for its territories to switch on.
-        assert apps["Acme Water"] == ["admin", "dms"]
+        assert apps["Acme Water"] == ["admin", "dms", "sms"]
         assert apps["North"] == ["dms"]
         assert apps["Delhi Motors"] == []
         assert delhi.pk

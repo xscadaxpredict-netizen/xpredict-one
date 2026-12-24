@@ -2,13 +2,13 @@
  * SERVICES -> WORK ORDERS (the owner, 2026-12-02): the job itself -- made
  * directly, or by converting a request (and later from an AMC plan).
  *
- *   GET    site-services/work-orders/                   the list, newest first (dms.work_order.view)
- *   POST   site-services/work-orders/                   a work order made directly (dms.work_order.create)
+ *   GET    site-services/work-orders/                   the list, newest first (sms.work_order.view)
+ *   POST   site-services/work-orders/                   a work order made directly (sms.work_order.create)
  *   GET    site-services/work-orders/<id>/              one work order
- *   PATCH  site-services/work-orders/<id>/              Edit (dms.work_order.update), open ones only
- *   DELETE site-services/work-orders/<id>/              Delete (dms.work_order.delete), New only
- *   POST   site-services/work-orders/<id>/status/       move it along: Cancel is dms.work_order.cancel,
- *                                                        every other move dms.work_order.update
+ *   PATCH  site-services/work-orders/<id>/              Edit (sms.work_order.update), open ones only
+ *   DELETE site-services/work-orders/<id>/              Delete (sms.work_order.delete), New only
+ *   POST   site-services/work-orders/<id>/status/       move it along: Cancel is sms.work_order.cancel,
+ *                                                        every other move sms.work_order.update
  *   GET    site-services/work-orders/choices/<kind>/    the form's pickers: asset | customer | contact | item
  *   POST   site-services/requests/<id>/convert/         Convert to work order (request view + work_order.create);
  *                                                        the body is New Work Order's form, filled in from the request

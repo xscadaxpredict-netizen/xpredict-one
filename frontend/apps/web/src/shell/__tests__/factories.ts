@@ -57,18 +57,6 @@ export const DMS_TREE: AppModule[] = [
   { code: "purchase", sub_modules: [{ code: "purchase_order", tabs: [] }] },
   // Services -> Assets (`permissions/0032`, 2026-12-01).
   {
-    code: "services",
-    sub_modules: [
-      { code: "asset", tabs: [] },
-      { code: "request", tabs: [] },
-      { code: "work_order", tabs: [] },
-      { code: "service_appointment", tabs: [] },
-      { code: "service_report", tabs: [] },
-      { code: "amc_plan", tabs: [] },
-      { code: "maintenance_schedule", tabs: [] },
-    ],
-  },
-  {
     code: "users_and_roles",
     sub_modules: [
       { code: "user", tabs: [] },
@@ -101,40 +89,6 @@ export const DMS_TREE_PERMISSIONS: string[] = [
   "dms.contact.create",
   "dms.contact.update",
   "dms.contact.delete",
-  "dms.asset.view",
-  "dms.asset.create",
-  "dms.asset.update",
-  "dms.asset.delete",
-  "dms.request.view",
-  "dms.request.create",
-  "dms.request.update",
-  "dms.request.delete",
-  "dms.request.cancel",
-  "dms.work_order.view",
-  "dms.work_order.create",
-  "dms.work_order.update",
-  "dms.work_order.delete",
-  "dms.work_order.cancel",
-  "dms.service_appointment.view",
-  "dms.service_appointment.create",
-  "dms.service_appointment.update",
-  "dms.service_appointment.delete",
-  "dms.service_appointment.cancel",
-  "dms.amc_plan.view",
-  "dms.amc_plan.create",
-  "dms.amc_plan.update",
-  "dms.amc_plan.delete",
-  "dms.amc_plan.cancel",
-  "dms.maintenance_schedule.view",
-  "dms.maintenance_schedule.create",
-  "dms.maintenance_schedule.update",
-  "dms.maintenance_schedule.delete",
-  "dms.maintenance_schedule.cancel",
-  "dms.service_report.view",
-  "dms.service_report.create",
-  "dms.service_report.update",
-  "dms.service_report.sign",
-  "dms.service_report.reopen",
   "dms.enquiry.view",
   "dms.enquiry.create",
   "dms.enquiry.update",
@@ -360,6 +314,105 @@ export function ownerMembership(): Membership {
   });
 }
 
+/** SMS's whole tree as `/me` sends the owner (`permissions/0056`, 2026-12-24). */
+export const SMS_TREE: AppModule[] = [
+  { code: "home", sub_modules: [{ code: "dashboard", tabs: [] }] },
+  { code: "items", sub_modules: [{ code: "item", tabs: [] }] },
+  { code: "customers", sub_modules: [{ code: "customer", tabs: [] }] },
+  {
+    code: "services",
+    sub_modules: [
+      { code: "asset", tabs: [] },
+      { code: "request", tabs: [] },
+      { code: "work_order", tabs: [] },
+      { code: "service_appointment", tabs: [] },
+      { code: "service_report", tabs: [] },
+      { code: "amc_plan", tabs: [] },
+      { code: "maintenance_schedule", tabs: [] },
+    ],
+  },
+  {
+    code: "users_and_roles",
+    sub_modules: [
+      { code: "user", tabs: [] },
+      { code: "role", tabs: [] },
+    ],
+  },
+  { code: "masters", sub_modules: [{ code: "amc_type", tabs: [] }] },
+];
+
+/** Every SMS permission: SMS Owner and SMS Admin hold them all. */
+export const SMS_PERMISSIONS: string[] = [
+  "sms.dashboard.view",
+  "sms.item.view",
+  "sms.item.create",
+  "sms.item.update",
+  "sms.item.deactivate",
+  "sms.customer.view",
+  "sms.customer.create",
+  "sms.customer.update",
+  "sms.asset.view",
+  "sms.asset.create",
+  "sms.asset.update",
+  "sms.asset.delete",
+  "sms.request.view",
+  "sms.request.create",
+  "sms.request.update",
+  "sms.request.delete",
+  "sms.request.cancel",
+  "sms.work_order.view",
+  "sms.work_order.create",
+  "sms.work_order.update",
+  "sms.work_order.delete",
+  "sms.work_order.cancel",
+  "sms.service_appointment.view",
+  "sms.service_appointment.create",
+  "sms.service_appointment.update",
+  "sms.service_appointment.delete",
+  "sms.service_appointment.cancel",
+  "sms.service_report.view",
+  "sms.service_report.create",
+  "sms.service_report.update",
+  "sms.service_report.sign",
+  "sms.service_report.reopen",
+  "sms.amc_plan.view",
+  "sms.amc_plan.create",
+  "sms.amc_plan.update",
+  "sms.amc_plan.delete",
+  "sms.amc_plan.cancel",
+  "sms.maintenance_schedule.view",
+  "sms.maintenance_schedule.create",
+  "sms.maintenance_schedule.update",
+  "sms.maintenance_schedule.delete",
+  "sms.maintenance_schedule.cancel",
+  "sms.user.view",
+  "sms.user.create",
+  "sms.user.update",
+  "sms.user.deactivate",
+  "sms.user.delete",
+  "sms.role.view",
+  "sms.role.create",
+  "sms.role.update",
+  "sms.role.delete",
+  "sms.amc_type.view",
+  "sms.amc_type.create",
+  "sms.amc_type.update",
+  "sms.amc_type.delete",
+];
+
+/**
+ * Somebody holding SMS with exactly these permissions: the tree is what `/me`
+ * makes of them -- a section is there with its `view`, and what is above it.
+ */
+export function smsAccessWith(...permissions: string[]): AppAccess {
+  const seen = (code: string) => permissions.includes(`sms.${code}.view`);
+  const modules = SMS_TREE.map((module) => ({
+    ...module,
+    sub_modules: module.sub_modules.filter((sub) => seen(sub.code)),
+  })).filter((module) => module.sub_modules.length > 0);
+  return appAccess("sms", { modules, permissions });
+}
+
 /**
  * The owner with SMS too: Services lives in SMS only since 2026-12-16 (the
  * owner), so the Services tests open it there.
@@ -371,7 +424,7 @@ export function ownerWithApps(...keys: AppKey[]): Membership {
 
 export function smsOwnerMembership(): Membership {
   const owner = ownerMembership();
-  return { ...owner, apps: [...owner.apps, appAccess("sms")] };
+  return { ...owner, apps: [...owner.apps, smsAccessWith(...SMS_PERMISSIONS)] };
 }
 
 /**

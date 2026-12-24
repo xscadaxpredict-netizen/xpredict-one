@@ -23,7 +23,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { TrashIcon } from "../../../dms/sales/components/LineItemsCard";
@@ -87,9 +87,9 @@ export function ServiceReportFormScreen() {
 
 function ReportForm({ report, onDone }: { report: ServiceReport; onDone: () => void }) {
   const owner = useOwnerPick("sms", report?.owner, report?.territory_id);
-  const access = useServiceAccess();
+  const access = useAccess();
   const draft = report.status === "DRAFT";
-  const allowed = access.can("dms.service_report.update") && draft;
+  const allowed = access.can("sms.service_report.update") && draft;
   const bannerRef = useRef<HTMLParagraphElement>(null);
   const [findings, setFindings] = useState(report.findings);
   const [remarks, setRemarks] = useState(report.remarks);

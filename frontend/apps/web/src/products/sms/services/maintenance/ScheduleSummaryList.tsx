@@ -9,7 +9,7 @@
 import { Link } from "react-router-dom";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { formatDate } from "../../../../shared/format/date";
 import { AMC_FREQUENCY_LABEL } from "../amc-plans/amcPlanWords";
 import { useMaintenanceSchedules } from "./hooks/useMaintenanceSchedules";
@@ -26,7 +26,7 @@ interface ScheduleSummaryListProps {
 
 /** Whether the person may see Scheduled Maintenance at all (a panel hides its part otherwise). */
 export function useMaySeeMaintenance(): boolean {
-  return useServiceAccess().can("dms.maintenance_schedule.view");
+  return useAccess().can("sms.maintenance_schedule.view");
 }
 
 export function ScheduleSummaryList({ planId, assetId, empty }: ScheduleSummaryListProps) {

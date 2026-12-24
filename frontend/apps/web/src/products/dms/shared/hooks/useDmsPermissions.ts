@@ -33,45 +33,6 @@ export function useDmsPermissions() {
     canEditQuote: isManagerOrAdmin || access.can("dms.quotation.update"),
     canDeleteQuote: isManagerOrAdmin,
 
-    // THE OLD SITE SERVICES SCREENS (detached, session 43): their gates moved
-    // onto surviving codes when the car-dealer permissions went (2026-12-17),
-    // the same as the backend's -- appointments -> Service Appointments, job
-    // cards -> Service Reports.
-
-    // Site Services: Scheduling
-    canScheduleService: isManagerOrAdmin || access.can("dms.service_appointment.create"),
-    canEditSchedule: isManagerOrAdmin || access.can("dms.service_appointment.update"),
-    canCancelSchedule: isManagerOrAdmin || access.can("dms.service_appointment.cancel"),
-
-    // Site Services: Service Reports
-    canCreateReport: isManagerOrAdmin || access.can("dms.service_report.create"),
-    canEditReport: isManagerOrAdmin || access.can("dms.service_report.update"),
-    canSignReport: isManagerOrAdmin || access.can("dms.service_report.update"),
-    canDeleteReport: isManagerOrAdmin,
-
-    // Site Services: Water Reports
-    canCreateWaterReport:
-      isManagerOrAdmin ||
-      access.can("dms.service_report.create") ||
-      access.can("dms.service_appointment.create"),
-    canEditWaterReport:
-      isManagerOrAdmin ||
-      access.can("dms.service_report.update") ||
-      access.can("dms.service_appointment.update"),
-    canDeleteWaterReport: isManagerOrAdmin,
-
-    // Site Services: Complaints
-    canCreateComplaint:
-      isManagerOrAdmin || access.can("dms.ticket.create") || access.can("dms.service_appointment.create"),
-    canEditComplaint:
-      isManagerOrAdmin || access.can("dms.ticket.update") || access.can("dms.service_appointment.update"),
-    canResolveComplaint: isManagerOrAdmin || access.can("dms.ticket.close"),
-    canDeleteComplaint: isManagerOrAdmin,
-    // Assigns complaints and sees all of them -- exactly the server's rule
-    // (owner/admin, or dms.ticket.assign). Everyone else sees the ones
-    // assigned to them or raised by them.
-    canManageComplaints: isOwnerOrAdmin || access.can("dms.ticket.assign"),
-
     // Tech Support: Call Requests
     canCreateCallRequest: isManagerOrAdmin || access.can("dms.ticket.create"),
     canEditCallRequest: isManagerOrAdmin || access.can("dms.ticket.update"),

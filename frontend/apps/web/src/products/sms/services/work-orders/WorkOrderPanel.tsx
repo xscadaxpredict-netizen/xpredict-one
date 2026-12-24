@@ -7,7 +7,7 @@
  *   Details            the job (type, priority, when, its request), whose it
  *                      is (customer, assets, address), the description
  *   Services & parts   the lines and their total
- *   Appointments       (with `dms.service_appointment.view`, 2026-12-04) the
+ *   Appointments       (with `sms.service_appointment.view`, 2026-12-04) the
  *                      work order's visits, and "Schedule appointment" at the
  *                      right -- New Appointment with this work order already
  *                      picked
@@ -25,7 +25,7 @@ import {
 import { formatDate, formatDateTime } from "../../../../shared/format/date";
 import { formatAddress, money } from "../../../dms/sales/components/salesWords";
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { useAppointmentServices, useAppointments } from "../appointments/hooks/useAppointments";
 import {
   APPOINTMENT_STATUS_LABEL,
@@ -56,7 +56,7 @@ interface WorkOrderPanelProps {
 
 export function WorkOrderPanel({ workOrder: req, menu, onClose }: WorkOrderPanelProps) {
   const [tab, setTab] = useState<Tab>("details");
-  const seesAppointments = useServiceAccess().can("dms.service_appointment.view");
+  const seesAppointments = useAccess().can("sms.service_appointment.view");
   // The appointments list the Appointments screen keeps (one cache), this job's only.
   const { data: allAppointments } = useAppointments({ enabled: seesAppointments });
   const appointments = (allAppointments ?? []).filter((a) => a.work_order.id === req.id);
@@ -256,7 +256,7 @@ function AppointmentsTab({
   appointments: Appointment[];
 }) {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
+  const access = useAccess();
   const navigate = useNavigate();
   const location = useLocation();
   const hasServices = req.items.some((line) => line.line_type === "SERVICE");
@@ -268,7 +268,7 @@ function AppointmentsTab({
   const unscheduled = (services.data ?? []).filter((service) => service.booked_on === null);
 
   const open = isOpenWorkOrder(req.status);
-  const why = !access.can("dms.service_appointment.create")
+  const why = !access.can("sms.service_appointment.create")
     ? "You can view appointments but not make them."
     : !open
       ? `Only an open work order gets appointments; this one is ${WORK_ORDER_STATUS_LABEL[

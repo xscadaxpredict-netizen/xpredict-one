@@ -218,6 +218,7 @@ class TestTheFields:
             assert row["apps_managed"] == [
                 {"code": "dms", "name": "DMS"},
                 {"code": "crm", "name": "CRM"},
+                {"code": "sms", "name": "SMS"},
             ]
 
 

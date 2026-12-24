@@ -40,24 +40,112 @@ _OPEN_WORK_ORDER = (WorkOrderStatus.NEW, WorkOrderStatus.IN_PROGRESS)
 _OPEN_VISIT = (AppointmentStatus.SCHEDULED, AppointmentStatus.IN_PROGRESS)
 
 
-def dashboard(*, today: datetime.date) -> dict:
+def dashboard(*, today: datetime.date, sees: set[str] | None = None) -> dict:
+    """
+    `sees`: the sections (`request`, `amc_plan`, ...) whose list this person may
+    open; None means all of them. A part about any other section is None, so the
+    screen leaves its tile out rather than show 0.
+    """
+
+    def seen(section: str) -> bool:
+        return sees is None or section in sees
+
+    soon = today + SOON
+    overdue = Q(due_date__lt=today)
     open_requests = ServiceRequest.objects.filter(status__in=_OPEN_REQUEST)
     open_orders = WorkOrder.objects.filter(status__in=_OPEN_WORK_ORDER)
-    overdue = Q(due_date__lt=today)
-    open_visits = Q(status__in=_OPEN_VISIT)
-    visits = ServiceAppointment.objects.aggregate(
-        today=Count("id", filter=Q(scheduled_date=today) & ~Q(status=AppointmentStatus.CANCELLED)),
-        overdue=Count("id", filter=open_visits & Q(scheduled_date__lt=today)),
-        unassigned=Count("id", filter=open_visits & Q(technician_user_id__isnull=True)),
-    )
-    live_plans = AmcPlan.objects.filter(
-        status=AmcPlanStatus.ACTIVE, start_date__lte=today, end_date__gte=today
-    )
-    ending = live_plans.filter(end_date__lte=today + SOON).order_by("end_date")
-    schedules = list(
-        services_selectors.list_maintenance_schedules(status=MaintenanceScheduleStatus.ACTIVE)
-    )
-    missed = sorted(
+    data: dict = {
+        "requests": None,
+        "work_orders": None,
+        "visits": None,
+        "reports_to_sign": None,
+        "amc": None,
+        "maintenance": None,
+        "assets": None,
+        "upcoming_visits": None,
+        "needs_action": None,
+        "amc_ending": None,
+        "missed_visits": None,
+    }
+    if seen("request"):
+        data["requests"] = open_requests.aggregate(
+            open=Count("id"),
+            new=Count("id", filter=Q(status=RequestStatus.NEW)),
+            overdue=Count("id", filter=overdue),
+        )
+    if seen("work_order"):
+        data["work_orders"] = open_orders.aggregate(
+            open=Count("id"),
+            in_progress=Count("id", filter=Q(status=WorkOrderStatus.IN_PROGRESS)),
+            overdue=Count("id", filter=overdue),
+        )
+    if seen("request") or seen("work_order"):
+        data["needs_action"] = _needs_action(
+            open_requests if seen("request") else open_requests.none(),
+            open_orders if seen("work_order") else open_orders.none(),
+            today,
+        )
+    if seen("service_appointment"):
+        open_visits = Q(status__in=_OPEN_VISIT)
+        data["visits"] = ServiceAppointment.objects.aggregate(
+            today=Count(
+                "id", filter=Q(scheduled_date=today) & ~Q(status=AppointmentStatus.CANCELLED)
+            ),
+            overdue=Count("id", filter=open_visits & Q(scheduled_date__lt=today)),
+            unassigned=Count("id", filter=open_visits & Q(technician_user_id__isnull=True)),
+        )
+        data["upcoming_visits"] = _upcoming_visits(today)
+    if seen("service_report"):
+        data["reports_to_sign"] = AppointmentReport.objects.filter(status=ReportState.DRAFT).count()
+    if seen("amc_plan"):
+        live_plans = AmcPlan.objects.filter(
+            status=AmcPlanStatus.ACTIVE, start_date__lte=today, end_date__gte=today
+        )
+        ending = live_plans.filter(end_date__lte=soon).order_by("end_date")
+        data["amc"] = {"active": live_plans.count(), "ending": ending.count()}
+        data["amc_ending"] = [
+            {
+                "id": plan.id,
+                "amc_no": plan.amc_no,
+                "customer": plan.customer.name,
+                "plan_type": plan.plan_type.name,
+                "end_date": plan.end_date,
+                "days_left": (plan.end_date - today).days,
+            }
+            for plan in ending.select_related("customer", "plan_type")[:ROWS]
+        ]
+    if seen("maintenance_schedule"):
+        schedules = list(
+            services_selectors.list_maintenance_schedules(status=MaintenanceScheduleStatus.ACTIVE)
+        )
+        missed = _missed_visits(schedules, today)
+        due_soon = [next_maintenance_date(schedule, today) for schedule in schedules]
+        data["maintenance"] = {
+            "due": sum(1 for day in due_soon if day and day <= soon),
+            "missed": len(missed),
+        }
+        data["missed_visits"] = missed[:ROWS]
+    if seen("asset"):
+        machines = Asset.objects.filter(status=AssetStatus.ACTIVE)
+        data["assets"] = {
+            "active": machines.count(),
+            "under_amc": AmcPlanAsset.all_territories.filter(
+                asset__in=machines.values("id"),
+                plan__status=AmcPlanStatus.ACTIVE,
+                plan__start_date__lte=today,
+                plan__end_date__gte=today,
+            )
+            .order_by()
+            .values("asset_id")
+            .distinct()
+            .count(),
+        }
+    return data
+
+
+def _missed_visits(schedules, today: datetime.date) -> list[dict]:
+    """Every planned visit that was missed, the longest ago first."""
+    return sorted(
         (
             {
                 "id": schedule.id,
@@ -71,54 +159,6 @@ def dashboard(*, today: datetime.date) -> dict:
         ),
         key=lambda row: row["date"],
     )
-    due_soon = [next_maintenance_date(schedule, today) for schedule in schedules]
-    machines = Asset.objects.filter(status=AssetStatus.ACTIVE)
-    return {
-        "requests": open_requests.aggregate(
-            open=Count("id"),
-            new=Count("id", filter=Q(status=RequestStatus.NEW)),
-            overdue=Count("id", filter=overdue),
-        ),
-        "work_orders": open_orders.aggregate(
-            open=Count("id"),
-            in_progress=Count("id", filter=Q(status=WorkOrderStatus.IN_PROGRESS)),
-            overdue=Count("id", filter=overdue),
-        ),
-        "visits": visits,
-        "reports_to_sign": AppointmentReport.objects.filter(status=ReportState.DRAFT).count(),
-        "amc": {"active": live_plans.count(), "ending": ending.count()},
-        "maintenance": {
-            "due": sum(1 for day in due_soon if day and day <= today + SOON),
-            "missed": len(missed),
-        },
-        "assets": {
-            "active": machines.count(),
-            "under_amc": AmcPlanAsset.all_territories.filter(
-                asset__in=machines.values("id"),
-                plan__status=AmcPlanStatus.ACTIVE,
-                plan__start_date__lte=today,
-                plan__end_date__gte=today,
-            )
-            .order_by()
-            .values("asset_id")
-            .distinct()
-            .count(),
-        },
-        "upcoming_visits": _upcoming_visits(today),
-        "needs_action": _needs_action(open_requests, open_orders, today),
-        "amc_ending": [
-            {
-                "id": plan.id,
-                "amc_no": plan.amc_no,
-                "customer": plan.customer.name,
-                "plan_type": plan.plan_type.name,
-                "end_date": plan.end_date,
-                "days_left": (plan.end_date - today).days,
-            }
-            for plan in ending.select_related("customer", "plan_type")[:ROWS]
-        ],
-        "missed_visits": missed[:ROWS],
-    }
 
 
 def _upcoming_visits(today: datetime.date) -> list[dict]:

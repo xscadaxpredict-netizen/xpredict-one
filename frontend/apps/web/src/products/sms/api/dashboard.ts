@@ -4,14 +4,15 @@ import { request } from "../../../shared/api/request";
 import type { AppointmentStatus } from "../services/appointments/api/appointments";
 import type { RequestPriority } from "../services/requests/api/requests";
 
+/** Each part is null for somebody who may not open the list it is about. */
 export interface SmsDashboard {
-  requests: { open: number; new: number; overdue: number };
-  work_orders: { open: number; in_progress: number; overdue: number };
-  visits: { today: number; overdue: number; unassigned: number };
-  reports_to_sign: number;
-  amc: { active: number; ending: number };
-  maintenance: { due: number; missed: number };
-  assets: { active: number; under_amc: number };
+  requests: { open: number; new: number; overdue: number } | null;
+  work_orders: { open: number; in_progress: number; overdue: number } | null;
+  visits: { today: number; overdue: number; unassigned: number } | null;
+  reports_to_sign: number | null;
+  amc: { active: number; ending: number } | null;
+  maintenance: { due: number; missed: number } | null;
+  assets: { active: number; under_amc: number } | null;
   /** Open visits from today on, the soonest first. */
   upcoming_visits: {
     id: string;
@@ -23,7 +24,7 @@ export interface SmsDashboard {
     summary: string;
     /** "" while nobody is assigned. */
     technician: string;
-  }[];
+  }[] | null;
   /** Open requests and work orders that are overdue or critical. */
   needs_action: {
     kind: "request" | "work_order";
@@ -34,7 +35,7 @@ export interface SmsDashboard {
     priority: RequestPriority;
     due_date: string | null;
     days_late: number;
-  }[];
+  }[] | null;
   amc_ending: {
     id: string;
     amc_no: string;
@@ -42,8 +43,8 @@ export interface SmsDashboard {
     plan_type: string;
     end_date: string;
     days_left: number;
-  }[];
-  missed_visits: { id: string; sm_no: string; customer: string; asset: string; date: string }[];
+  }[] | null;
+  missed_visits: { id: string; sm_no: string; customer: string; asset: string; date: string }[] | null;
 }
 
 export function fetchSmsDashboard(orgSlug: string): Promise<SmsDashboard> {

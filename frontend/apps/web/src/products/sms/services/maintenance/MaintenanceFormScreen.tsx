@@ -27,7 +27,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { formatDate } from "../../../../shared/format/date";
 import type { QuotationItem } from "../../../dms/sales/api/types";
@@ -126,11 +126,11 @@ function MaintenanceForm({
   onCancel: () => void;
   onSaved: (saved: MaintenanceSchedule) => void;
 }) {
-  const access = useServiceAccess();
+  const access = useAccess();
   const { me } = useShellContext();
   const cancelled = existing?.status === "CANCELLED";
   const allowed =
-    access.can(existing ? "dms.maintenance_schedule.update" : "dms.maintenance_schedule.create") &&
+    access.can(existing ? "sms.maintenance_schedule.update" : "sms.maintenance_schedule.create") &&
     !cancelled;
   const bannerRef = useRef<HTMLParagraphElement>(null);
   const [errors, setErrors] = useState<Errors>({});

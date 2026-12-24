@@ -1,17 +1,17 @@
 """
-AMC TYPES, the endpoints (the owner, 2026-12-07): DMS settings -> Masters ->
+AMC TYPES, the endpoints (the owner, 2026-12-07): SMS settings -> Masters ->
 AMC Types, and the AMC plan form's `type` picker.
 
 `sms/amc-types/` lists every type and makes one, `amc-types/<id>/`
 reads, edits (name, description, covers parts, active, clauses) and deletes,
 `amc-types/<id>/documents/` uploads a document and `.../documents/<doc>/`
-removes one. `dms.amc_type.*` are held by NO built-in role -- the owner alone at
+removes one. `sms.amc_type.*` are held by NO built-in role -- the owner alone at
 first -- so these tests give them through an organisation's own roles.
 
 Pinned: each method's permission (403), the document upload and removal needing
 `update` beside `view`; the services' refusals as 409; the AMC plan form's
 `type` picker offers only ACTIVE types, with their clauses, on
-`dms.amc_plan.view`; and an AMC plan record carries its type, its own copied
+`sms.amc_plan.view`; and an AMC plan record carries its type, its own copied
 clauses and the type's documents.
 """
 
@@ -32,10 +32,10 @@ from products.sms.site_services.tests.test_requests_api import _as
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 TYPE_PERMISSIONS = [
-    "dms.amc_type.view",
-    "dms.amc_type.create",
-    "dms.amc_type.update",
-    "dms.amc_type.delete",
+    "sms.amc_type.view",
+    "sms.amc_type.create",
+    "sms.amc_type.update",
+    "sms.amc_type.delete",
 ]
 
 
@@ -55,15 +55,14 @@ def types(world):  # noqa: F811
     from core.permissions.models import Permission, RolePermission
 
     def give(role_name, codes):
-        role = Role.objects.get(name=role_name, app_id=AppCode.DMS, organization_id__isnull=False)
+        role = Role.objects.get(name=role_name, app_id=AppCode.SMS, organization_id__isnull=False)
         for code in codes:
             RolePermission.objects.get_or_create(
                 role=role, permission=Permission.objects.get(code=code)
             )
 
     give("AMC planner", TYPE_PERMISSIONS)
-    give("AMC viewer", ["dms.amc_type.view"])
-    # AMC Types are SMS settings since 2026-12-16.
+    give("AMC viewer", ["sms.amc_type.view"])
     base = world["amc"].replace("/amc-plans", "/amc-types")
     return {**world, "types": base}
 
@@ -121,10 +120,15 @@ class TestTheMaster:
         assert doc["title"] == "Terms"
         assert doc["url"].endswith(".pdf")
 
-        # Anybody in SMS may read it (SMS has no permissions yet, 2026-12-16;
-        # the viewer's 403s on adding and removing went with them).
+        # Reading needs `view`; adding and removing need `update` too.
         reader = _as(types["viewer_a"])
         assert reader.get(f"{types['types']}/{made['id']}/").status_code == 200
+        assert reader.delete(f"{docs}{doc['id']}/").status_code == status.HTTP_403_FORBIDDEN
+        assert (
+            reader.post(docs, {"file": SimpleUploadedFile("x.pdf", b"x")}, format="multipart")
+            .status_code
+            == status.HTTP_403_FORBIDDEN
+        )
         gone = _as(types["planner_a"]).delete(f"{docs}{doc['id']}/")
         assert gone.status_code == status.HTTP_204_NO_CONTENT
 
@@ -141,14 +145,15 @@ class TestTheMaster:
 
 
 class TestPermissions:
-
-    def test_no_built_in_role_holds_them(self, types):
-        for role in Role.objects.filter(
-            app_id=AppCode.DMS, organization_id__isnull=True
-        ).exclude(code__in=["dms.owner", "dms.admin"]):
-            # DMS Owner / DMS Admin hold every DMS permission (2026-12-17).
-            held = set(role.permissions.values_list("code", flat=True))
-            assert not held & set(TYPE_PERMISSIONS), role.code
+    def test_each_method_needs_its_own(self, types):
+        reader = types["viewer_a"]
+        assert _new_type(types, user=reader).status_code == status.HTTP_403_FORBIDDEN
+        made = _new_type(types).json()
+        url = f"{types['types']}/{made['id']}/"
+        assert _as(reader).patch(url, {"name": "x"}, format="json").status_code == 403
+        assert _as(reader).delete(url).status_code == 403
+        # Somebody with no AMC type permission at all does not see the master.
+        assert _as(types["keeper_a"]).get(f"{types['types']}/").status_code == 403
 
 
 class TestOnThePlan:
@@ -158,7 +163,7 @@ class TestOnThePlan:
         _as(types["planner_a"]).patch(
             f"{types['types']}/{old['id']}/", {"is_active": False}, format="json"
         )
-        # The plan form's picker is on `dms.amc_plan.view` -- the viewer has it.
+        # The plan form's picker is on `sms.amc_plan.view` -- the viewer has it.
         offered = _as(types["viewer_a"]).get(f"{types['amc']}/choices/type/").json()
         by_name = {row["name"]: row for row in offered}
         assert "Gold" in by_name and "Old plan" not in by_name
@@ -334,6 +339,10 @@ class TestFiledAtATerritory:
             assert refused.status_code == status.HTTP_404_NOT_FOUND, elsewhere.name
         offered = _as(planner).get(f"{types['types']}/choices/territory/").json()
         assert [place["name"] for place in offered] == ["Dealer A"]
+        # The field is for whoever may make a type.
+        assert _as(types["viewer_a"]).get(
+            f"{types['types']}/choices/territory/"
+        ).status_code == status.HTTP_403_FORBIDDEN
 
     def test_the_plan_form_offers_the_plans_own_and_the_shared(self, types):
         _new_type(types, name="Dealer A plan")

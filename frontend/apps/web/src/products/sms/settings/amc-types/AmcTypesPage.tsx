@@ -26,6 +26,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
@@ -46,10 +47,10 @@ const FILTERS = [
 
 export function AmcTypesPage() {
   const { membership } = useShellContext();
-  // SMS has no permissions yet (the owner, 2026-12-16): anybody in SMS may.
-  const canCreate = true;
-  const canUpdate = true;
-  const canDelete = true;
+  const access = useAccess();
+  const canCreate = access.can("sms.amc_type.create");
+  const canUpdate = access.can("sms.amc_type.update");
+  const canDelete = access.can("sms.amc_type.delete");
 
   const { data: types, isPending, isError, error, refetch } = useAmcTypes();
   const query = usePageSearch((state) => state.query);

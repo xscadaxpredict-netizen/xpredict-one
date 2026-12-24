@@ -25,7 +25,7 @@ interface AmcTypePanelProps {
   type: AmcTypeRecord;
   menu: ReactNode;
   /**
-   * May change it (documents included): SMS (no permissions yet), and the type
+   * May change it (documents included): `sms.amc_type.update`, and the type
    * is filed where this person works (not shared with them).
    */
   canUpdate: boolean;

@@ -221,7 +221,15 @@ class TestTheList:
                 # The app's chart position (step 5); this grant has none.
                 "position_id": None,
                 "position_name": None,
-            }
+            },
+            {
+                "app": "sms",
+                "role_code": "sms.owner",
+                "role_name": "SMS Owner",
+                "status": "active",
+                "position_id": None,
+                "position_name": None,
+            },
         ]
 
     def test_a_dealership_is_named_and_not_only_referenced(self, client):
@@ -288,7 +296,7 @@ class TestAdministersIsAFactNotAName:
 
         assert owner["administers"] == "organisation"
         # And Administration is NOT in `apps`: it is never an AppAccess row.
-        assert [a["app"] for a in owner["apps"]] == ["dms"]
+        assert [a["app"] for a in owner["apps"]] == ["dms", "sms"]
 
     def test_a_dealer_admin_administers_a_dealer_while_standing_stays_member(self, client):
         """

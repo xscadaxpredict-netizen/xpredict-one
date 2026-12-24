@@ -605,38 +605,39 @@ export const APP_CATALOG: AppDefinition[] = [
     initials: "SM",
     section: "Operations",
     kind: "product",
+    // ON SMS'S OWN SECTION TREE (`permissions/0056`, 2026-12-24), as DMS is on its.
     nav: [
       {
         label: "Dashboard",
         icon: "gauge",
         single: true,
-        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", section: "dashboard" }],
       },
       {
         label: "Items",
         icon: "package",
         items: [
-          { label: "Items", path: "items", icon: "package", module: null, search: "items" },
+          { label: "Items", path: "items", icon: "package", section: "item", search: "items" },
         ],
       },
       {
         label: "Customers",
         icon: "building",
         items: [
-          { label: "Customers", path: "customers", icon: "building", module: null, search: "customers" },
+          { label: "Customers", path: "customers", icon: "building", section: "customer", search: "customers" },
         ],
       },
       {
         label: "Services",
         icon: "wrench",
         items: [
-          { label: "Assets", path: "services/assets", icon: "wrench", module: null, search: "assets" },
-          { label: "Requests", path: "services/requests", icon: "clipboard-check", module: null, search: "requests" },
-          { label: "Work Orders", path: "services/work-orders", icon: "wrench", module: null, search: "work orders" },
-          { label: "Service Appointments", path: "services/appointments", icon: "calendar", module: null, search: "appointments" },
-          { label: "Service Reports", path: "services/service-reports", icon: "file-text", module: null, search: "service reports" },
-          { label: "AMC Plans", path: "services/amc-plans", icon: "file-text", module: null, search: "amc plans" },
-          { label: "Scheduled Maintenance", path: "services/scheduled-maintenance", icon: "calendar", module: null, search: "scheduled maintenance" },
+          { label: "Assets", path: "services/assets", icon: "wrench", section: "asset", search: "assets" },
+          { label: "Requests", path: "services/requests", icon: "clipboard-check", section: "request", search: "requests" },
+          { label: "Work Orders", path: "services/work-orders", icon: "wrench", section: "work_order", search: "work orders" },
+          { label: "Service Appointments", path: "services/appointments", icon: "calendar", section: "service_appointment", search: "appointments" },
+          { label: "Service Reports", path: "services/service-reports", icon: "file-text", section: "service_report", search: "service reports" },
+          { label: "AMC Plans", path: "services/amc-plans", icon: "file-text", section: "amc_plan", search: "amc plans" },
+          { label: "Scheduled Maintenance", path: "services/scheduled-maintenance", icon: "calendar", section: "maintenance_schedule", search: "scheduled maintenance" },
         ],
       },
     ],
@@ -645,8 +646,8 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Users & Roles",
         icon: "users",
         items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+          { label: "Users", path: "users", icon: "users", section: "user", search: "users" },
+          { label: "Roles", path: "roles", icon: "key", section: "role", search: "roles" },
         ],
       },
       {
@@ -655,7 +656,7 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Masters",
         icon: "database",
         items: [
-          { label: "AMC Types", path: "amc-types", icon: "shield-check", module: null, search: "AMC types" },
+          { label: "AMC Types", path: "amc-types", icon: "shield-check", section: "amc_type", search: "AMC types" },
         ],
       },
     ],

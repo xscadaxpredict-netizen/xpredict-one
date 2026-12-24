@@ -30,7 +30,7 @@ import { useOrgQueryClient } from "@xpredict/api-client";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { CustomerFormDialog } from "../../../dms/sales/components/CustomerFormDialog";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
@@ -218,7 +218,7 @@ function WorkOrderForm({
   onSaved: (saved: WorkOrder) => void;
 }) {
   const owner = useOwnerPick("sms", existing?.owner, existing?.territory_id ?? source?.territory_id);
-  const access = useServiceAccess();
+  const access = useAccess();
   const { membership } = useShellContext();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
   // a quote; the saved customer is picked here.
@@ -226,7 +226,7 @@ function WorkOrderForm({
   const orgQuery = useOrgQueryClient();
   const closed = existing ? !isOpenWorkOrder(existing.status) : false;
   const allowed =
-    access.can(existing ? "dms.work_order.update" : "dms.work_order.create") && !closed;
+    access.can(existing ? "sms.work_order.update" : "sms.work_order.create") && !closed;
   // Made from a request, or being converted from one: its customer is the
   // request's (the server refuses a change).
   const fromRequest =
@@ -535,7 +535,7 @@ function WorkOrderForm({
                 noun={{ one: "customer", many: "customers" }}
                 inputId="request-customer"
                 onAddNew={
-                  access.can("dms.customer.create") && fromRequest === null
+                  access.can("sms.customer.create") && fromRequest === null
                     ? (name) => setNewCustomerName(name)
                     : undefined
                 }

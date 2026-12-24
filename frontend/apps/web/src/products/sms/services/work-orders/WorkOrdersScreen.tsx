@@ -20,7 +20,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
@@ -70,11 +70,11 @@ function keeps(req: WorkOrder, filter: Filter): boolean {
 
 export function WorkOrdersScreen() {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
-  const canCreate = access.can("dms.work_order.create");
-  const canUpdate = access.can("dms.work_order.update");
-  const canDelete = access.can("dms.work_order.delete");
-  const canCancel = access.can("dms.work_order.cancel");
+  const access = useAccess();
+  const canCreate = access.can("sms.work_order.create");
+  const canUpdate = access.can("sms.work_order.update");
+  const canDelete = access.can("sms.work_order.delete");
+  const canCancel = access.can("sms.work_order.cancel");
 
   const { data: workOrders, isPending, isError, error, refetch } = useWorkOrders();
   // The TOPBAR's box searches this page ("Search work orders", `NavItem.search`).

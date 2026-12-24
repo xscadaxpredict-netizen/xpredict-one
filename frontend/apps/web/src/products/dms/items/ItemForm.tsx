@@ -32,11 +32,9 @@ import { ArrowLeftIcon } from "lucide-react";
 import { asProblem, KIND_LABEL, useTerritories } from "@xpredict/api-client";
 import { formDialogStyles as dialog, formPageStyles as page } from "@xpredict/ui";
 
-import { accessFor } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import {
   isInventoryRoute,
-  isOpenAppRoute,
   useServiceAccess,
 } from "../../../shared/appContext";
 import type { Item, ItemInput, ItemType } from "./api/items";
@@ -135,8 +133,7 @@ export function ItemForm({
   const formId = variant === "dialog" ? "item-form-dialog" : "item-form";
   const access = useServiceAccess();
   const { membership } = useShellContext();
-  const perm = existing ? "dms.item.update" : "dms.item.create";
-  const allowed = isOpenAppRoute() || access.can(perm) || accessFor(membership, "dms").can(perm);
+  const allowed = access.can(existing ? "dms.item.update" : "dms.item.create");
   const [values, setValues] = useState<ItemInput>(
     existing ? inputOf(existing) : { ...EMPTY, name: initialName },
   );

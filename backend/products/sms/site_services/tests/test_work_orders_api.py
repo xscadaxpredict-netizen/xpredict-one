@@ -5,13 +5,13 @@ their permissions.
 `sms/work-orders/` lists and makes one directly, `work-orders/<id>/`
 reads, edits and deletes, `work-orders/<id>/status/` moves one along,
 `requests/<id>/convert/` makes one from a request, `work-orders/choices/<asset|
-customer|contact|item>/` feeds the form. `dms.work_order.*` are held by NO
+customer|contact|item>/` feeds the form. `sms.work_order.*` are held by NO
 built-in role -- the owner alone at first -- so these tests give them through an
 organisation's own roles.
 
-Pinned: each method's permission (403) -- cancelling is `dms.work_order.cancel`,
-every other move `dms.work_order.update`, converting needs the request's view
-and `dms.work_order.create`; the territory wall and the people test (404, never
+Pinned: each method's permission (403) -- cancelling is `sms.work_order.cancel`,
+every other move `sms.work_order.update`, converting needs the request's view
+and `sms.work_order.create`; the territory wall and the people test (404, never
 403); the services' refusals reaching the client as 422 / 409; the record's
 shape (number, request, assets, address, services & parts with amounts,
 history); a request shows its live work order.
@@ -40,11 +40,11 @@ from products.sms.site_services.tests.test_requests_api import (
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 WORK_ORDER_PERMISSIONS = [
-    "dms.work_order.view",
-    "dms.work_order.create",
-    "dms.work_order.update",
-    "dms.work_order.delete",
-    "dms.work_order.cancel",
+    "sms.work_order.view",
+    "sms.work_order.create",
+    "sms.work_order.update",
+    "sms.work_order.delete",
+    "sms.work_order.cancel",
 ]
 
 
@@ -56,8 +56,8 @@ def world():
     manager = add_position(organization=org, name="Service Manager")
     engineer = add_position(organization=org, name="Engineer", reports_to_id=manager.pk)
     coordinator = _role(org, "Coordinator", WORK_ORDER_PERMISSIONS + REQUEST_PERMISSIONS)
-    no_cancel = _role(org, "Planner", ["dms.work_order.view", "dms.work_order.update"])
-    viewer = _role(org, "Work viewer", ["dms.work_order.view"])
+    no_cancel = _role(org, "Planner", ["sms.work_order.view", "sms.work_order.update"])
+    viewer = _role(org, "Work viewer", ["sms.work_order.view"])
     requests_only = _role(org, "Request desk", REQUEST_PERMISSIONS)
 
     people = {
@@ -231,6 +231,42 @@ class TestMakingOne:
             "PART",  # the cartridge is a Goods item
             "SERVICE",  # Labour is a Service item, whatever was sent
         ]
+
+
+class TestPermissions:
+    def test_making_one_needs_create(self, world):
+        assert _make(world, user=world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN
+
+    def test_converting_needs_create_and_the_requests_view(self, world):
+        raised = _as(world["coord_a"]).post(
+            f"{world['requests']}/",
+            {"summary": "RO leaking", "asset_ids": [str(world["machine"].id)]},
+            format="json",
+        ).json()
+        # The request desk holds the request permissions but cannot make work
+        # orders: refused before anything is looked up.
+        refused = _as(world["desk_a"]).post(f"{world['requests']}/{raised['id']}/convert/")
+        assert refused.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_cancelling_needs_cancel_every_other_move_update(self, world):
+        made = _make(world)
+        work_order_id = made.json()["id"]
+        # The planner (a manager above the maker) moves it along but cannot cancel.
+        assert _move(world, world["planner_a"], work_order_id, "COMPLETED").status_code == 200
+        cancel = _move(world, world["planner_a"], work_order_id, "CANCELLED", "Postponed")
+        assert cancel.status_code == status.HTTP_403_FORBIDDEN
+        view_only = _move(world, world["viewer_a"], work_order_id, "COMPLETED")
+        assert view_only.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_editing_and_deleting_need_their_own(self, world):
+        work_order_id = _make(world).json()["id"]
+        url = f"{world['wo']}/{work_order_id}/"
+        assert (
+            _as(world["viewer_a"]).patch(url, {"summary": "x"}, format="json").status_code
+            == status.HTTP_403_FORBIDDEN
+        )
+        assert _as(world["planner_a"]).delete(url).status_code == status.HTTP_403_FORBIDDEN
+        assert _as(world["coord_a"]).delete(url).status_code == status.HTTP_204_NO_CONTENT
 
 
 class TestWhoSeesIt:

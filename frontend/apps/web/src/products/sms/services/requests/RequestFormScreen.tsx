@@ -24,7 +24,7 @@ import { useOrgQueryClient } from "@xpredict/api-client";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { CustomerFormDialog } from "../../../dms/sales/components/CustomerFormDialog";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
@@ -176,14 +176,14 @@ function RequestForm({
   onSaved: (saved: ServiceRequest) => void;
 }) {
   const owner = useOwnerPick("sms", existing?.owner, existing?.territory_id);
-  const access = useServiceAccess();
+  const access = useAccess();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
   // a quote; the saved customer is picked here.
   const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
   const orgQuery = useOrgQueryClient();
   const closed = existing ? !isOpen(existing.status) : false;
   const allowed =
-    access.can(existing ? "dms.request.update" : "dms.request.create") && !closed;
+    access.can(existing ? "sms.request.update" : "sms.request.create") && !closed;
   const [fields, setFields] = useState<Fields>(() => fieldsOf(existing));
   const today = todayIso();
   const [errors, setErrors] = useState<Errors>({});
@@ -460,7 +460,7 @@ function RequestForm({
                 noun={{ one: "customer", many: "customers" }}
                 inputId="request-customer"
                 onAddNew={
-                  access.can("dms.customer.create") ? (name) => setNewCustomerName(name) : undefined
+                  access.can("sms.customer.create") ? (name) => setNewCustomerName(name) : undefined
                 }
               />
             </div>

@@ -218,169 +218,6 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     ("dms.customer.update", "dms", "sales", "Customers", "Edit a customer"),
     # Sales -> Contacts went in `permissions/0034` (2026-12-01): contact persons
     # live inside their customer, under `dms.customer.*`.
-    # Services -> Assets (`permissions/0032`, 2026-12-01): owner only at first.
-    ("dms.asset.view", "dms", "services", "Assets", "See assets"),
-    ("dms.asset.create", "dms", "services", "Assets", "Add an asset"),
-    ("dms.asset.update", "dms", "services", "Assets", "Edit an asset"),
-    ("dms.asset.delete", "dms", "services", "Assets", "Delete an asset"),
-    # Services -> Requests (`permissions/0033`, 2026-12-01): owner only at first.
-    ("dms.request.view", "dms", "services", "Requests", "See service requests"),
-    ("dms.request.create", "dms", "services", "Requests", "Raise a service request"),
-    (
-        "dms.request.update",
-        "dms",
-        "services",
-        "Requests",
-        "Edit a service request and move it along",
-    ),
-    ("dms.request.delete", "dms", "services", "Requests", "Delete a new service request"),
-    ("dms.request.cancel", "dms", "services", "Requests", "Cancel a service request"),
-    # Services -> Work Orders (`permissions/0035`, 2026-12-02): owner only at first.
-    ("dms.work_order.view", "dms", "services", "Work Orders", "See work orders"),
-    (
-        "dms.work_order.create",
-        "dms",
-        "services",
-        "Work Orders",
-        "Create a work order, or convert a request",
-    ),
-    (
-        "dms.work_order.update",
-        "dms",
-        "services",
-        "Work Orders",
-        "Edit a work order and move it along",
-    ),
-    ("dms.work_order.delete", "dms", "services", "Work Orders", "Delete a new work order"),
-    ("dms.work_order.cancel", "dms", "services", "Work Orders", "Cancel a work order"),
-    # Services -> Service Appointments (`permissions/0037`, 2026-12-03): owner only at first.
-    (
-        "dms.service_appointment.view",
-        "dms",
-        "services",
-        "Service Appointments",
-        "See service appointments",
-    ),
-    (
-        "dms.service_appointment.create",
-        "dms",
-        "services",
-        "Service Appointments",
-        "Make a service appointment",
-    ),
-    (
-        "dms.service_appointment.update",
-        "dms",
-        "services",
-        "Service Appointments",
-        "Edit a service appointment and move it along",
-    ),
-    (
-        "dms.service_appointment.delete",
-        "dms",
-        "services",
-        "Service Appointments",
-        "Delete a scheduled service appointment",
-    ),
-    (
-        "dms.service_appointment.cancel",
-        "dms",
-        "services",
-        "Service Appointments",
-        "Cancel a service appointment",
-    ),
-    # Services -> AMC Plans (`permissions/0038`, 2026-12-04): owner only at first.
-    ("dms.amc_plan.view", "dms", "services", "AMC Plans", "See AMC plans"),
-    ("dms.amc_plan.create", "dms", "services", "AMC Plans", "Make an AMC plan"),
-    (
-        "dms.amc_plan.update",
-        "dms",
-        "services",
-        "AMC Plans",
-        "Edit an AMC plan and take a cancelled one back",
-    ),
-    (
-        "dms.amc_plan.delete",
-        "dms",
-        "services",
-        "AMC Plans",
-        "Delete an AMC plan with no visit done",
-    ),
-    ("dms.amc_plan.cancel", "dms", "services", "AMC Plans", "Cancel an AMC plan"),
-    # Services -> Scheduled Maintenance (`permissions/0039`, 2026-12-07): owner only at first.
-    (
-        "dms.maintenance_schedule.view",
-        "dms",
-        "services",
-        "Scheduled Maintenance",
-        "See scheduled maintenance",
-    ),
-    (
-        "dms.maintenance_schedule.create",
-        "dms",
-        "services",
-        "Scheduled Maintenance",
-        "Make a scheduled maintenance",
-    ),
-    (
-        "dms.maintenance_schedule.update",
-        "dms",
-        "services",
-        "Scheduled Maintenance",
-        "Edit a scheduled maintenance and take a cancelled one back",
-    ),
-    (
-        "dms.maintenance_schedule.delete",
-        "dms",
-        "services",
-        "Scheduled Maintenance",
-        "Delete a scheduled maintenance that has made no work order",
-    ),
-    (
-        "dms.maintenance_schedule.cancel",
-        "dms",
-        "services",
-        "Scheduled Maintenance",
-        "Cancel a scheduled maintenance",
-    ),
-    # Services -> Service Reports (`permissions/0041`, 2026-12-08): owner only at first.
-    (
-        "dms.service_report.view",
-        "dms",
-        "services",
-        "Service Reports",
-        "See service reports and their photos and signatures",
-    ),
-    (
-        "dms.service_report.create",
-        "dms",
-        "services",
-        "Service Reports",
-        "Write a service report for a visit in progress",
-    ),
-    (
-        "dms.service_report.update",
-        "dms",
-        "services",
-        "Service Reports",
-        "Edit a draft service report: findings, lines and photos",
-    ),
-    (
-        "dms.service_report.sign",
-        "dms",
-        "services",
-        "Service Reports",
-        "Sign a service report (technician and customer) and send a sign link",
-    ),
-    (
-        "dms.service_report.reopen",
-        "dms",
-        "services",
-        "Service Reports",
-        "Reopen a signed service report",
-    ),
-    # Purchase -> Purchase Orders (`permissions/0044`, 2026-12-11): owner only at first;
-    # Purchase borrowed `dms.order.*` before. Vendors are the Procurement app's.
     (
         "dms.purchase_order.view",
         "dms",
@@ -472,8 +309,6 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     #
     # The car-dealer service set -- appointments, job cards, vehicles -- WENT
     # with the old template (`permissions/0050`, the owner 2026-12-17):
-    # Services -> Service Appointments replaced it.
-    # --- DMS: Tech support --------------------------------------------------
     ("dms.ticket.view", "dms", "tech-support", "Tickets", "See support tickets"),
     ("dms.ticket.create", "dms", "tech-support", "Tickets", "Raise a ticket"),
     ("dms.ticket.update", "dms", "tech-support", "Tickets", "Edit a ticket"),
@@ -514,6 +349,193 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
     # `dms.store_order.*` WENT (`permissions/0050`, 2026-12-17): DMS's own
     # E-commerce module was retired (session 43).
     #
+    # --- SMS (`permissions/0056`, the owner 2026-12-24) ------------------------
+    #
+    # Its Services were DMS's (`dms.asset.*` ... `dms.service_report.*`, built
+    # 2026-12-01 to 12-08) and came with the module when it moved to SMS. The
+    # customers, items and AMC types it shows are the records DMS shows too, on
+    # SMS's own permissions, so nobody in SMS needs a DMS role.
+    ("sms.dashboard.view", "sms", "home", "Dashboard", "See the dashboard"),
+    ("sms.item.view", "sms", "items", "Items", "See the item list"),
+    ("sms.item.create", "sms", "items", "Items", "Add an item"),
+    ("sms.item.update", "sms", "items", "Items", "Edit an item"),
+    ("sms.item.deactivate", "sms", "items", "Items", "Mark an item inactive, or active again"),
+    ("sms.customer.view", "sms", "customers", "Customers", "See customers"),
+    ("sms.customer.create", "sms", "customers", "Customers", "Add a customer"),
+    ("sms.customer.update", "sms", "customers", "Customers", "Edit a customer"),
+    ("sms.asset.view", "sms", "services", "Assets", "See assets"),
+    ("sms.asset.create", "sms", "services", "Assets", "Add an asset"),
+    ("sms.asset.update", "sms", "services", "Assets", "Edit an asset"),
+    ("sms.asset.delete", "sms", "services", "Assets", "Delete an asset"),
+    ("sms.request.view", "sms", "services", "Requests", "See service requests"),
+    ("sms.request.create", "sms", "services", "Requests", "Raise a service request"),
+    (
+        "sms.request.update",
+        "sms",
+        "services",
+        "Requests",
+        "Edit a service request and move it along",
+    ),
+    ("sms.request.delete", "sms", "services", "Requests", "Delete a new service request"),
+    ("sms.request.cancel", "sms", "services", "Requests", "Cancel a service request"),
+    ("sms.work_order.view", "sms", "services", "Work Orders", "See work orders"),
+    (
+        "sms.work_order.create",
+        "sms",
+        "services",
+        "Work Orders",
+        "Create a work order, or convert a request",
+    ),
+    (
+        "sms.work_order.update",
+        "sms",
+        "services",
+        "Work Orders",
+        "Edit a work order and move it along",
+    ),
+    ("sms.work_order.delete", "sms", "services", "Work Orders", "Delete a new work order"),
+    ("sms.work_order.cancel", "sms", "services", "Work Orders", "Cancel a work order"),
+    (
+        "sms.service_appointment.view",
+        "sms",
+        "services",
+        "Service Appointments",
+        "See service appointments",
+    ),
+    (
+        "sms.service_appointment.create",
+        "sms",
+        "services",
+        "Service Appointments",
+        "Make a service appointment",
+    ),
+    (
+        "sms.service_appointment.update",
+        "sms",
+        "services",
+        "Service Appointments",
+        "Edit a service appointment and move it along",
+    ),
+    (
+        "sms.service_appointment.delete",
+        "sms",
+        "services",
+        "Service Appointments",
+        "Delete a scheduled service appointment",
+    ),
+    (
+        "sms.service_appointment.cancel",
+        "sms",
+        "services",
+        "Service Appointments",
+        "Cancel a service appointment",
+    ),
+    ("sms.amc_plan.view", "sms", "services", "AMC Plans", "See AMC plans"),
+    ("sms.amc_plan.create", "sms", "services", "AMC Plans", "Make an AMC plan"),
+    (
+        "sms.amc_plan.update",
+        "sms",
+        "services",
+        "AMC Plans",
+        "Edit an AMC plan and take a cancelled one back",
+    ),
+    (
+        "sms.amc_plan.delete",
+        "sms",
+        "services",
+        "AMC Plans",
+        "Delete an AMC plan with no visit done",
+    ),
+    ("sms.amc_plan.cancel", "sms", "services", "AMC Plans", "Cancel an AMC plan"),
+    (
+        "sms.maintenance_schedule.view",
+        "sms",
+        "services",
+        "Scheduled Maintenance",
+        "See scheduled maintenance",
+    ),
+    (
+        "sms.maintenance_schedule.create",
+        "sms",
+        "services",
+        "Scheduled Maintenance",
+        "Make a scheduled maintenance",
+    ),
+    (
+        "sms.maintenance_schedule.update",
+        "sms",
+        "services",
+        "Scheduled Maintenance",
+        "Edit a scheduled maintenance and take a cancelled one back",
+    ),
+    (
+        "sms.maintenance_schedule.delete",
+        "sms",
+        "services",
+        "Scheduled Maintenance",
+        "Delete a scheduled maintenance that has made no work order",
+    ),
+    (
+        "sms.maintenance_schedule.cancel",
+        "sms",
+        "services",
+        "Scheduled Maintenance",
+        "Cancel a scheduled maintenance",
+    ),
+    (
+        "sms.service_report.view",
+        "sms",
+        "services",
+        "Service Reports",
+        "See service reports and their photos and signatures",
+    ),
+    (
+        "sms.service_report.create",
+        "sms",
+        "services",
+        "Service Reports",
+        "Write a service report for a visit in progress",
+    ),
+    (
+        "sms.service_report.update",
+        "sms",
+        "services",
+        "Service Reports",
+        "Edit a draft service report: findings, lines and photos",
+    ),
+    (
+        "sms.service_report.sign",
+        "sms",
+        "services",
+        "Service Reports",
+        "Sign a service report (technician and customer) and send a sign link",
+    ),
+    (
+        "sms.service_report.reopen",
+        "sms",
+        "services",
+        "Service Reports",
+        "Reopen a signed service report",
+    ),
+    ("sms.user.view", "sms", "users", "Users", "See SMS's users"),
+    ("sms.user.create", "sms", "users", "Users", "Invite somebody into SMS"),
+    ("sms.user.update", "sms", "users", "Users", "Edit somebody's details and SMS role"),
+    ("sms.user.deactivate", "sms", "users", "Users", "Switch somebody's SMS off or back on"),
+    ("sms.user.delete", "sms", "users", "Users", "Take SMS away from somebody"),
+    ("sms.role.view", "sms", "users", "Roles", "See SMS's roles"),
+    ("sms.role.create", "sms", "users", "Roles", "Build an SMS role"),
+    ("sms.role.update", "sms", "users", "Roles", "Edit an SMS role"),
+    ("sms.role.delete", "sms", "users", "Roles", "Delete an SMS role"),
+    ("sms.amc_type.view", "sms", "masters", "AMC Types", "See the AMC types"),
+    ("sms.amc_type.create", "sms", "masters", "AMC Types", "Make an AMC type"),
+    (
+        "sms.amc_type.update",
+        "sms",
+        "masters",
+        "AMC Types",
+        "Edit an AMC type, its clauses and documents",
+    ),
+    ("sms.amc_type.delete", "sms", "masters", "AMC Types", "Delete an AMC type no plan is on"),
     # --- DMS: settings (behind the gear, C78 amended) ------------------------
     #
     # DMS's own Users page (`permissions/0021`, 2026-11-23). Held by DMS's two
@@ -603,6 +625,8 @@ ORGANISATION_ONLY = [
 # `permissions/0049`). A NEW DMS PERMISSION'S MIGRATION ADDS IT TO BOTH, as an
 # `admin.*` one is added to Organisation admin.
 _ALL_DMS = [code for code, app, *_rest in PERMISSIONS if app == "dms"]
+# SMS the same (`permissions/0056`, 2026-12-24): SMS Owner and SMS Admin.
+_ALL_SMS = [code for code, app, *_rest in PERMISSIONS if app == "sms"]
 
 
 # ---------------------------------------------------------------------------
@@ -633,6 +657,21 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
         # May be given at any territory (the owner, 2026-12-17).
         _ALL_DMS,
     ),
+    # SMS'S TWO, AS DMS'S (the owner, 2026-12-24; `permissions/0055`-`0056`).
+    "sms.owner": (
+        "SMS Owner",
+        "sms",
+        "org",
+        "The organisation's owner: everything in SMS. Held by the owner alone.",
+        _ALL_SMS,
+    ),
+    "sms.admin": (
+        "SMS Admin",
+        "sms",
+        "org",
+        "Runs SMS: every module, its users, roles and settings.",
+        _ALL_SMS,
+    ),
     # THE OTHER WORKING APPS' ADMIN (the owner, 2026-12-24, `permissions/0055`):
     # an app is given with a role, and these had none (Q146). No permissions of
     # their own exist yet, so holding the app is holding everything in it --
@@ -640,7 +679,6 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
     **{
         f"{app}.admin": (f"{name} Admin", app, "org", f"Runs {name}: everything in it.", [])
         for app, name in (
-            ("sms", "SMS"),
             ("accounts", "Accounts"),
             ("inventory", "Inventory"),
             ("procurement", "Procurement"),

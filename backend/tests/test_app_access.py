@@ -274,7 +274,7 @@ def test_a_sign_link_needs_no_app(org):
 
 
 class TestTheAdminRoles:
-    """`permissions/0055`: without a role none of the five could be given (Q146)."""
+    """`permissions/0055` (SMS Owner: `0056`): without a role none could be given (Q146)."""
 
     def test_each_working_app_has_one(self):
         rows = Role.objects.filter(app_id__in=WORKING_APPS).values_list("app_id", "code", "name")
@@ -284,6 +284,7 @@ class TestTheAdminRoles:
             ("inventory", "inventory.admin", "Inventory Admin"),
             ("procurement", "procurement.admin", "Procurement Admin"),
             ("sms", "sms.admin", "SMS Admin"),
+            ("sms", "sms.owner", "SMS Owner"),
         ]
 
     @pytest.mark.parametrize("app", WORKING_APPS)

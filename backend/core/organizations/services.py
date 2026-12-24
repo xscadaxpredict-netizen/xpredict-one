@@ -188,12 +188,13 @@ from shared.exceptions import (
     not_found,
 )
 
-# WHAT A NEW ORGANIZATION IS SUBSCRIBED TO. DMS only, because DMS is the
-# product being built (C4 commits to CRM and E-commerce; neither exists). It is
+# WHAT A NEW ORGANIZATION IS SUBSCRIBED TO: DMS, and SMS since 2026-12-24 (the
+# owner) -- DMS's Services moved there, so with DMS alone a new organisation had
+# none. The other apps are switched on for an organisation by hand. It is
 # a parameter rather than a constant inside the function so that the day this
 # becomes a sales decision --- different plans buying different apps --- the
 # caller decides and this function does not change.
-DEFAULT_SUBSCRIBED_APPS: tuple[str, ...] = (AppCode.DMS,)
+DEFAULT_SUBSCRIBED_APPS: tuple[str, ...] = (AppCode.DMS, AppCode.SMS)
 
 # The role the founding owner is given in each app (C41).
 #
@@ -209,6 +210,7 @@ DEFAULT_SUBSCRIBED_APPS: tuple[str, ...] = (AppCode.DMS,)
 OWNER_SEED_ROLE: dict[str, str] = {
     # DMS Owner since 2026-12-17 (Group operations went with the old roles).
     AppCode.DMS: "dms.owner",
+    AppCode.SMS: "sms.owner",
     AppCode.CRM: "crm.member",
 }
 

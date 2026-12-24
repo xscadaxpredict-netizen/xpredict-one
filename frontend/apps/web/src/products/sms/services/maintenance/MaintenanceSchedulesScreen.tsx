@@ -24,7 +24,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
@@ -83,11 +83,11 @@ function keeps(schedule: MaintenanceSchedule, filter: Filter, today: string): bo
 
 export function MaintenanceSchedulesScreen() {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
-  const canCreate = access.can("dms.maintenance_schedule.create");
-  const canUpdate = access.can("dms.maintenance_schedule.update");
-  const canDelete = access.can("dms.maintenance_schedule.delete");
-  const canCancel = access.can("dms.maintenance_schedule.cancel");
+  const access = useAccess();
+  const canCreate = access.can("sms.maintenance_schedule.create");
+  const canUpdate = access.can("sms.maintenance_schedule.update");
+  const canDelete = access.can("sms.maintenance_schedule.delete");
+  const canCancel = access.can("sms.maintenance_schedule.cancel");
 
   const { data: schedules, isPending, isError, error, refetch } = useMaintenanceSchedules();
   // The TOPBAR's box searches this page (`NavItem.search`).

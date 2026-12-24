@@ -15,6 +15,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { ClausesEditor } from "../../../../shared/components/ClausesEditor";
@@ -72,8 +73,8 @@ function AmcTypeForm({
   onSaved: (saved: AmcTypeRecord) => void;
 }) {
   const { membership } = useShellContext();
-  // SMS has no permissions yet (the owner, 2026-12-16): anybody in SMS may.
-  const permitted = true;
+  const access = useAccess();
+  const permitted = access.can(existing ? "sms.amc_type.update" : "sms.amc_type.create");
   const allowed = permitted && (existing ? existing.editable : true);
   const { data: places } = useAmcTypePlaces(!existing && permitted);
   // Blank until chosen: the server files it at the person's own place, which

@@ -15,7 +15,7 @@ import EcommerceRoutes from "../../products/ecommerce/routes";
 import ProcurementRoutes from "../../products/procurement/routes";
 import SmsRoutes from "../../products/sms/routes";
 import { renderRoute } from "./harness";
-import { appAccess, me, ownerMembership } from "./factories";
+import { appAccess, me, ownerMembership, SMS_PERMISSIONS, smsAccessWith } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -142,10 +142,14 @@ function answer() {
   );
 }
 
+/** SMS on its own permissions, all of them; the others have none of their own yet. */
+const holding = (app: AppKey) =>
+  app === "sms" ? smsAccessWith(...SMS_PERMISSIONS) : appAccess(app);
+
 function signIn(...apps: AppKey[]) {
   vi.mocked(fetchMe).mockResolvedValue(
     // These apps only: the usual owner's list says E-commerce is not bought.
-    me({ memberships: [{ ...ownerMembership(), apps: apps.map((app) => appAccess(app)) }] }),
+    me({ memberships: [{ ...ownerMembership(), apps: apps.map(holding) }] }),
   );
 }
 

@@ -28,6 +28,7 @@ from core.organizations.models import Organization, Territory
 from core.organizations.selectors import (
     dms_people_for_territory,
     dms_people_seeing_territory,
+    permissions_for,
 )
 from core.permissions.models import AppCode
 from products.dms.item_places import (
@@ -98,11 +99,14 @@ from products.sms.site_services.models import (
     AmcPlan,
     AmcPlanStatus,
     AppointmentReport,
+    AppointmentStatus,
     Asset,
     MaintenanceScheduleStatus,
+    RequestStatus,
     ServiceAppointment,
     ServiceRequest,
     WorkOrder,
+    WorkOrderStatus,
 )
 from shared.base_models import (
     closed_territories,
@@ -113,18 +117,17 @@ from shared.exceptions import ConflictError
 
 
 class SmsAPIView(TenantAPIView):
-    """Every SMS endpoint's base (the owner, 2026-12-16: SMS has its own views).
+    """
+    Every SMS endpoint's base (the owner, 2026-12-16: SMS has its own views).
 
-    PERMISSIONS ARE NOT BUILT YET, AND THAT IS THE OWNER'S DECISION (2026-12-16:
-    "no permissions working as of now for this app or other apps apart from DMS").
-    Every view below still declares `required_permissions` and its writes in
-    `method_permissions` (C66) -- with no codes, so SMS's own `sms.*` codes go
-    straight into those places when they are built. Not DMS's codes: an SMS user
-    holds no DMS role.
+    SMS'S OWN PERMISSIONS, `sms.*` (`permissions/0056`, 2026-12-24): the 34 that
+    were DMS's Services', and SMS's own for its customers, items, AMC types and
+    dashboard, so somebody in SMS needs no DMS role. NO DEFAULT HERE: each view
+    names its own (C66).
 
-    THE RECORDS ARE FILED IN DMS'S TERRITORY TREE for now (`app_code`): the
-    service tables are the ones DMS's Services used, and owners / sharing are
-    DMS's position chart. Somebody with no DMS place files at DMS's root.
+    THE RECORDS STILL FOLLOW DMS'S GRANT (`app_code`): whose territories and
+    position decide what is seen. SMS's own come next (plan step 3). Somebody
+    with no DMS place files at the root.
     """
 
     app_code: str = AppCode.DMS
@@ -137,12 +140,22 @@ class SmsAPIView(TenantAPIView):
 
 
 class SmsDashboardView(SmsAPIView):
-    """SMS's Dashboard (the owner, 2026-12-24): the service desk's numbers for today."""
+    """
+    SMS's Dashboard (the owner, 2026-12-24): the service desk's numbers for today.
+    A part about a section this person may not open is `null`: the dashboard is
+    not a way round that section's own `view`.
+    """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.dashboard.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(sms_selectors.dashboard(today=quote_today()))
+        held = permissions_for(self.membership)
+        sees = {
+            code.split(".")[1]
+            for code in held
+            if code.startswith("sms.") and code.endswith(".view")
+        }
+        return Response(sms_selectors.dashboard(today=quote_today(), sees=sees))
 
 
 class SmsAssetListView(SmsAPIView):
@@ -151,8 +164,8 @@ class SmsAssetListView(SmsAPIView):
     `customer_id`, `contact_id`). POST: New Asset, filed where the person files.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.asset.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.asset.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         params = request.query_params
@@ -184,10 +197,10 @@ class SmsAssetListView(SmsAPIView):
 class SmsAssetDetailView(SmsAPIView):
     """One asset: GET, PATCH (only the fields sent change), DELETE."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.asset.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": [],
-        "DELETE": [],
+        "PATCH": ["sms.asset.update"],
+        "DELETE": ["sms.asset.delete"],
     }
 
     def _record(self, pk):
@@ -223,11 +236,11 @@ class SmsAssetDetailView(SmsAPIView):
 class SmsAssetChoicesView(SmsAPIView):
     """
     The asset form's pickers: `kind` = item | customer | contact, `search`.
-    On `dms.asset.view` -- whoever may add or edit an asset holds it (C79 rule
-    5) and may not hold `dms.item.view` / `dms.customer.view`.
+    On `sms.asset.view` -- whoever may add or edit an asset holds it (C79 rule
+    5) and may not hold `sms.item.view` / `sms.customer.view`.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.asset.view"]
 
     PICKERS: ClassVar[dict] = {
         "item": (selectors.asset_item_choices, AssetItemChoiceSerializer),
@@ -257,8 +270,8 @@ class SmsRequestListView(SmsAPIView):
     `contact_id`, `asset_id`). POST: New Request, filed where the person files.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.request.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.request.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         params = request.query_params
@@ -290,10 +303,10 @@ class SmsRequestListView(SmsAPIView):
 class SmsRequestDetailView(SmsAPIView):
     """One request: GET, PATCH (only what is sent; open requests only), DELETE (New only)."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.request.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": [],
-        "DELETE": [],
+        "PATCH": ["sms.request.update"],
+        "DELETE": ["sms.request.delete"],
     }
 
     def _record(self, pk):
@@ -329,12 +342,12 @@ class SmsRequestDetailView(SmsAPIView):
 class SmsRequestStatusView(SmsAPIView):
     """
     POST {status, reason}: move a request along. Cancelling needs
-    `dms.request.cancel`; every other move (In Progress, Completed, taking it
-    back) `dms.request.update` -- which one depends on what is sent, so it is
+    `sms.request.cancel`; every other move (In Progress, Completed, taking it
+    back) `sms.request.update` -- which one depends on what is sent, so it is
     checked here (`require_permissions`), beside the page's `view`.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.request.view"]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         if not selectors.get_request(request_id=pk):
@@ -342,7 +355,9 @@ class SmsRequestStatusView(SmsAPIView):
         payload = RequestStatusSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         wanted = payload.validated_data["status"]
-        pass  # SMS's own permission check goes here (not built yet)
+        self.require_permissions(
+            "sms.request.cancel" if wanted == RequestStatus.CANCELLED else "sms.request.update"
+        )
         services.set_request_status(
             request_id=pk,
             actor_user_id=request.user.id,
@@ -355,12 +370,12 @@ class SmsRequestStatusView(SmsAPIView):
 class SmsRequestChoicesView(SmsAPIView):
     """
     The request form's pickers: `kind` = asset | customer | contact, `search`.
-    On `dms.request.view`: whoever raises requests may not hold
-    `dms.asset.view` or `dms.customer.view`. An asset brings its customer and
+    On `sms.request.view`: whoever raises requests may not hold
+    `sms.asset.view` or `sms.customer.view`. An asset brings its customer and
     address, so picking one fills the rest (the owner, 2026-12-01).
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.request.view"]
 
     PICKERS: ClassVar[dict] = {
         "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
@@ -391,8 +406,8 @@ class SmsWorkOrderListView(SmsAPIView):
     filed where the person files.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.work_order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.work_order.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         params = request.query_params
@@ -424,10 +439,10 @@ class SmsWorkOrderListView(SmsAPIView):
 class SmsWorkOrderDetailView(SmsAPIView):
     """One work order: GET, PATCH (only what is sent; open ones only), DELETE (New only)."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.work_order.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": [],
-        "DELETE": [],
+        "PATCH": ["sms.work_order.update"],
+        "DELETE": ["sms.work_order.delete"],
     }
 
     def _record(self, pk):
@@ -463,12 +478,12 @@ class SmsWorkOrderDetailView(SmsAPIView):
 class SmsWorkOrderStatusView(SmsAPIView):
     """
     POST {status, reason}: move a work order along (by hand until appointments
-    exist). Cancelling needs `dms.work_order.cancel`; every other move
-    `dms.work_order.update` -- which one depends on what is sent, so it is
+    exist). Cancelling needs `sms.work_order.cancel`; every other move
+    `sms.work_order.update` -- which one depends on what is sent, so it is
     checked here, beside the page's `view`. Its request follows.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.work_order.view"]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         if not selectors.get_work_order(work_order_id=pk):
@@ -476,7 +491,11 @@ class SmsWorkOrderStatusView(SmsAPIView):
         payload = WorkOrderStatusSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         wanted = payload.validated_data["status"]
-        pass  # SMS's own permission check goes here (not built yet)
+        self.require_permissions(
+            "sms.work_order.cancel"
+            if wanted == WorkOrderStatus.CANCELLED
+            else "sms.work_order.update"
+        )
         services.set_work_order_status(
             work_order_id=pk,
             actor_user_id=request.user.id,
@@ -489,13 +508,13 @@ class SmsWorkOrderStatusView(SmsAPIView):
 class SmsRequestConvertView(SmsAPIView):
     """
     POST: CONVERT a request TO A WORK ORDER (2026-12-02). Seeing the request
-    (`dms.request.view`) and creating work orders (`dms.work_order.create`).
+    (`sms.request.view`) and creating work orders (`sms.work_order.create`).
     The body is New Work Order's form, filled in from the request (2026-12-04):
     every key optional, one not sent keeps the request's value; the customer is
     the request's. Answers with the new work order, which the screen opens.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.request.view", "sms.work_order.create"]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         if not selectors.get_request(request_id=pk):
@@ -518,11 +537,11 @@ class SmsRequestConvertView(SmsAPIView):
 class SmsWorkOrderChoicesView(SmsAPIView):
     """
     The work order form's pickers: `kind` = asset | customer | contact | item,
-    `search`. On `dms.work_order.view`: whoever makes work orders may not hold
+    `search`. On `sms.work_order.view`: whoever makes work orders may not hold
     the asset, customer or request permissions.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.work_order.view"]
 
     PICKERS: ClassVar[dict] = {
         "asset": (selectors.request_asset_choices, RequestAssetChoiceSerializer),
@@ -563,8 +582,8 @@ class SmsAmcPlanListView(SmsAPIView):
     POST: a new plan, filed where the person files (`home_for`).
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.amc_plan.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.amc_plan.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         params = request.query_params
@@ -594,10 +613,10 @@ class SmsAmcPlanListView(SmsAPIView):
 class SmsAmcPlanDetailView(SmsAPIView):
     """One plan: GET, PATCH (only what is sent; live ones only), DELETE (no visit done)."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.amc_plan.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": [],
-        "DELETE": [],
+        "PATCH": ["sms.amc_plan.update"],
+        "DELETE": ["sms.amc_plan.delete"],
     }
 
     def _record(self, pk):
@@ -632,13 +651,13 @@ class SmsAmcPlanDetailView(SmsAPIView):
 
 class SmsAmcPlanStatusView(SmsAPIView):
     """
-    POST {status, reason}: CANCELLED cancels (`dms.amc_plan.cancel`, a reason
-    required); ACTIVE takes a cancelled plan back (`dms.amc_plan.update`) --
+    POST {status, reason}: CANCELLED cancels (`sms.amc_plan.cancel`, a reason
+    required); ACTIVE takes a cancelled plan back (`sms.amc_plan.update`) --
     which one depends on what is sent, so it is checked here, beside the
     page's `view`.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.amc_plan.view"]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         if not selectors.get_amc_plan(plan_id=pk):
@@ -647,26 +666,26 @@ class SmsAmcPlanStatusView(SmsAPIView):
         payload.is_valid(raise_exception=True)
         wanted = payload.validated_data["status"]
         if wanted == AmcPlanStatus.CANCELLED:
-            pass  # SMS's own permission check goes here (not built yet)
+            self.require_permissions("sms.amc_plan.cancel")
             services.cancel_amc_plan(
                 plan_id=pk, actor_user_id=request.user.id, reason=payload.validated_data["reason"]
             )
         else:
-            pass  # SMS's own permission check goes here (not built yet)
+            self.require_permissions("sms.amc_plan.update")
             services.restore_amc_plan(plan_id=pk, actor_user_id=request.user.id)
         return Response(_plan_out(request, selectors.get_amc_plan(plan_id=pk)))
 
 
 class SmsAmcPlanChoicesView(SmsAPIView):
     """
-    The AMC plan form's pickers, on `dms.amc_plan.view` (whoever makes plans may
+    The AMC plan form's pickers, on `sms.amc_plan.view` (whoever makes plans may
     not hold the asset or customer permissions): `customer`; `asset` -- the
     picked customer's active assets (`customer_id`); `type` -- the ACTIVE AMC
     types with their clauses, which a new plan copies (2026-12-07). `search`
     narrows the first two.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.amc_plan.view"]
 
     PICKERS: ClassVar[dict] = {
         "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer),
@@ -725,8 +744,8 @@ class SmsAmcTypeListView(_SmsAmcTypeView):
     POST: a new one, at the territory chosen (`territory_id`) or their own.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.amc_type.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.amc_type.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         rows = selectors.list_amc_types(fits=selectors.visible_amc_types_q())
@@ -760,8 +779,10 @@ class SmsMaintenanceScheduleListView(SmsAPIView):
     owner, 2026-12-07), so the service files it, not `home_for`.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.maintenance_schedule.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["sms.maintenance_schedule.create"]
+    }
 
     def get(self, request: Request, org_slug: str) -> Response:
         params = request.query_params
@@ -789,10 +810,10 @@ class SmsMaintenanceScheduleListView(SmsAPIView):
 class SmsMaintenanceScheduleDetailView(SmsAPIView):
     """One schedule: GET, PATCH (what is sent; Active ones only), DELETE (no work order made)."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.maintenance_schedule.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": [],
-        "DELETE": [],
+        "PATCH": ["sms.maintenance_schedule.update"],
+        "DELETE": ["sms.maintenance_schedule.delete"],
     }
 
     def _record(self, pk):
@@ -824,13 +845,13 @@ class SmsMaintenanceScheduleDetailView(SmsAPIView):
 
 class SmsMaintenanceScheduleStatusView(SmsAPIView):
     """
-    POST {status, reason}: CANCELLED cancels (`dms.maintenance_schedule.cancel`,
+    POST {status, reason}: CANCELLED cancels (`sms.maintenance_schedule.cancel`,
     a reason required); ACTIVE takes a cancelled schedule back
-    (`dms.maintenance_schedule.update`) -- which one depends on what is sent,
+    (`sms.maintenance_schedule.update`) -- which one depends on what is sent,
     so it is checked here, beside the page's `view`.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.maintenance_schedule.view"]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         if not selectors.get_maintenance_schedule(schedule_id=pk):
@@ -838,14 +859,14 @@ class SmsMaintenanceScheduleStatusView(SmsAPIView):
         payload = MaintenanceScheduleStatusSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         if payload.validated_data["status"] == MaintenanceScheduleStatus.CANCELLED:
-            pass  # SMS's own permission check goes here (not built yet)
+            self.require_permissions("sms.maintenance_schedule.cancel")
             services.cancel_maintenance_schedule(
                 schedule_id=pk,
                 actor_user_id=request.user.id,
                 reason=payload.validated_data["reason"],
             )
         else:
-            pass  # SMS's own permission check goes here (not built yet)
+            self.require_permissions("sms.maintenance_schedule.update")
             services.restore_maintenance_schedule(schedule_id=pk, actor_user_id=request.user.id)
         record = selectors.get_maintenance_schedule(schedule_id=pk)
         return Response(MaintenanceScheduleRecordSerializer(record).data)
@@ -857,11 +878,14 @@ class SmsMaintenanceVisitActionView(SmsAPIView):
     2026-12-08): `make` makes its work order and unassigned appointment late,
     dated `on_date`, in the owner's name; `skip` records that it
     will not happen, with a reason; `undo_skip` makes a skipped one missed
-    again. All three change the schedule: `dms.maintenance_schedule.update`
+    again. All three change the schedule: `sms.maintenance_schedule.update`
     beside the page's `view` (C81). Answers with the schedule.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = [
+        "sms.maintenance_schedule.view",
+        "sms.maintenance_schedule.update",
+    ]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         if not selectors.get_maintenance_schedule(schedule_id=pk):
@@ -894,7 +918,7 @@ class SmsMaintenanceVisitActionView(SmsAPIView):
 
 class SmsMaintenanceScheduleChoicesView(SmsAPIView):
     """
-    The schedule form's pickers, on `dms.maintenance_schedule.view` (whoever
+    The schedule form's pickers, on `sms.maintenance_schedule.view` (whoever
     makes schedules may not hold the plan, asset or item permissions), in the
     form's order: `customer`; `plan` -- that customer's LIVE plans
     (`customer_id`); `asset` -- the picked plan's assets (`plan_id`); `item`
@@ -903,7 +927,7 @@ class SmsMaintenanceScheduleChoicesView(SmsAPIView):
     people placed at its territory or above it, and the owner.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.maintenance_schedule.view"]
 
     PICKERS: ClassVar[dict] = {
         "customer": (selectors.asset_customer_choices, AssetCustomerChoiceSerializer, None),
@@ -951,8 +975,10 @@ class SmsAppointmentListView(SmsAPIView):
     technician's place, so the service decides where it lives, not `home_for`.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.service_appointment.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["sms.service_appointment.create"]
+    }
 
     def get(self, request: Request, org_slug: str) -> Response:
         params = request.query_params
@@ -984,10 +1010,10 @@ class SmsAppointmentListView(SmsAPIView):
 class SmsAppointmentDetailView(SmsAPIView):
     """One appointment: GET, PATCH (only what is sent; open ones only), DELETE (Scheduled only)."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.service_appointment.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": [],
-        "DELETE": [],
+        "PATCH": ["sms.service_appointment.update"],
+        "DELETE": ["sms.service_appointment.delete"],
     }
 
     def _record(self, pk):
@@ -1027,13 +1053,13 @@ class SmsAppointmentDetailView(SmsAPIView):
 class SmsAppointmentStatusView(SmsAPIView):
     """
     POST {status, reason}: start, complete, cancel or take back an appointment.
-    Cancelling needs `dms.service_appointment.cancel`; every other move
-    `dms.service_appointment.update` -- which one depends on what is sent, so it
+    Cancelling needs `sms.service_appointment.cancel`; every other move
+    `sms.service_appointment.update` -- which one depends on what is sent, so it
     is checked here, beside the page's `view`. Starting one moves a New work
     order to In Progress.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.service_appointment.view"]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         if not selectors.get_appointment(appointment_id=pk):
@@ -1041,7 +1067,11 @@ class SmsAppointmentStatusView(SmsAPIView):
         payload = AppointmentStatusSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         wanted = payload.validated_data["status"]
-        pass  # SMS's own permission check goes here (not built yet)
+        self.require_permissions(
+            "sms.service_appointment.cancel"
+            if wanted == AppointmentStatus.CANCELLED
+            else "sms.service_appointment.update"
+        )
         services.set_appointment_status(
             appointment_id=pk,
             actor_user_id=request.user.id,
@@ -1055,7 +1085,7 @@ class SmsAppointmentStatusView(SmsAPIView):
 
 class SmsAppointmentChoicesView(SmsAPIView):
     """
-    The appointment form's pickers, on `dms.service_appointment.view`:
+    The appointment form's pickers, on `sms.service_appointment.view`:
 
     - `work_order`: open work orders the person may see (`search`; `id` for
       one, the work order panel's "Schedule appointment");
@@ -1067,7 +1097,7 @@ class SmsAppointmentChoicesView(SmsAPIView):
     A work order or appointment the person may not see is not found.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.service_appointment.view"]
 
     def get(self, request: Request, org_slug: str, kind: str) -> Response:
         params = request.query_params
@@ -1128,9 +1158,8 @@ class _SmsAppointmentReportView(SmsAPIView):
             context={
                 "files_base": (f"/api/v1/orgs/{self.organization.slug}/sms/appointment-reports"),
                 "org_slug": self.organization.slug,
-                # SMS has no permissions yet (the owner, 2026-12-16): anybody may sign;
-                # the service still allows only the visit's technician.
-                "may_sign": True,
+                # The service still allows only the visit's technician.
+                "may_sign": "sms.service_report.sign" in permissions_for(self.membership),
                 "user_id": request.user.id,
             },
         ).data
@@ -1146,8 +1175,8 @@ class SmsAppointmentReportListView(_SmsAppointmentReportView):
     report of a visit in progress -- filed where the appointment lives.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.service_report.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.service_report.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         params = request.query_params
@@ -1172,8 +1201,8 @@ class SmsAppointmentReportListView(_SmsAppointmentReportView):
 class SmsAppointmentReportDetailView(_SmsAppointmentReportView):
     """One report: GET; PATCH a draft (findings, remarks, lines -- what is sent)."""
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": []}
+    required_permissions: ClassVar[list[str]] = ["sms.service_report.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["sms.service_report.update"]}
 
     def get(self, request: Request, org_slug: str, pk) -> Response:
         return self.fresh(request, pk)
@@ -1197,11 +1226,11 @@ class SmsAppointmentReportDetailView(_SmsAppointmentReportView):
 class SmsAppointmentReportItemChoicesView(SmsAPIView):
     """
     GET: the items a report line may be (`search`) -- active items, as a work
-    order's lines -- on `dms.service_report.view`: whoever writes reports may
+    order's lines -- on `sms.service_report.view`: whoever writes reports may
     not hold the work order or item permissions.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.service_report.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
         rows = selectors.work_order_item_choices(
@@ -1214,7 +1243,10 @@ class SmsAppointmentReportItemChoicesView(SmsAPIView):
 class SmsAppointmentReportPhotoListView(_SmsAppointmentReportView):
     """POST (multipart `file`, `caption`): a photo on a draft -- `update` beside `view`."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = [
+        "sms.service_report.view",
+        "sms.service_report.update",
+    ]
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
@@ -1233,7 +1265,10 @@ class SmsAppointmentReportPhotoListView(_SmsAppointmentReportView):
 class SmsAppointmentReportPhotoDetailView(_SmsAppointmentReportView):
     """DELETE: a photo off a draft, its file with it -- `update` beside `view`."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = [
+        "sms.service_report.view",
+        "sms.service_report.update",
+    ]
 
     def delete(self, request: Request, org_slug: str, pk, photo_id) -> Response:
         self.record(pk)
@@ -1248,7 +1283,10 @@ class SmsAppointmentReportSignView(_SmsAppointmentReportView):
     completes the visit. `sign` beside `view`.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = [
+        "sms.service_report.view",
+        "sms.service_report.sign",
+    ]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         self.record(pk)
@@ -1276,7 +1314,10 @@ class SmsAppointmentReportSignLinkView(_SmsAppointmentReportView):
     (`sign_link`) for whoever may sign, while it is valid.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = [
+        "sms.service_report.view",
+        "sms.service_report.sign",
+    ]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         self.record(pk)
@@ -1287,7 +1328,10 @@ class SmsAppointmentReportSignLinkView(_SmsAppointmentReportView):
 class SmsAppointmentReportReopenView(_SmsAppointmentReportView):
     """POST {reason}: a signed report back to a draft, its visit back in progress."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = [
+        "sms.service_report.view",
+        "sms.service_report.reopen",
+    ]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         self.record(pk)
@@ -1314,7 +1358,7 @@ class SmsAppointmentReportFileView(_SmsAppointmentReportView):
     `X-Accel-Redirect` in production. No file has an address of its own.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.service_report.view"]
 
     def get(self, request: Request, org_slug: str, pk, kind: str = "", photo_id=None):
         record = self.record(pk)
@@ -1340,7 +1384,7 @@ class SmsAppointmentReportPdfView(_SmsAppointmentReportView):
     as an attachment, never cached, sandboxed if opened on its own.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.service_report.view"]
 
     def get(self, request: Request, org_slug: str, pk):
         from django.http import HttpResponse
@@ -1462,7 +1506,22 @@ class SmsOwnerChoicesView(SmsAPIView):
 
     # Nothing required on its own: any one of the Services writes below opens it.
     required_permissions: ClassVar[list[str]] = []
-    required_any_permission: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = [
+        "sms.asset.create",
+        "sms.asset.update",
+        "sms.request.create",
+        "sms.request.update",
+        "sms.work_order.create",
+        "sms.work_order.update",
+        "sms.service_appointment.create",
+        "sms.service_appointment.update",
+        "sms.service_report.update",
+        "sms.amc_plan.create",
+        "sms.amc_plan.update",
+        # New / Edit Customer's Owner field, in SMS (2026-12-24).
+        "sms.customer.create",
+        "sms.customer.update",
+    ]
 
     def get(self, request: Request, org_slug: str) -> Response:
         # WHO MAY OWN IT (2026-12-09): people who can see the record's territory
@@ -1479,13 +1538,11 @@ class SmsOwnerChoicesView(SmsAPIView):
 
 
 class SmsCustomerListView(SmsAPIView):
-    required_permissions: ClassVar[list[str]] = []
+    """The customers the person may see, in short (`search`), for a picker."""
+
+    required_permissions: ClassVar[list[str]] = ["sms.customer.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        # The enquiry form's picker: every customer the person may see -- their
-        # territory and everything below it, the same list as Sales -> Customers
-        # (the owner, 2026-11-27). Was the one territory the enquiry would be
-        # filed in; `create_enquiry` now takes any customer within reach.
         search = request.query_params.get("search", "").strip()
         qs = sales_selectors.list_customers(search=search)
         return Response(CustomerSerializer(qs, many=True).data)
@@ -1493,17 +1550,14 @@ class SmsCustomerListView(SmsAPIView):
 
 class SmsCustomerDirectoryView(SmsAPIView):
     """
-    Sales -> Customers (the owner, 2026-11-26). GET: every customer the person
-    may see, with enquiry and order counts. POST: New Customer, filed where the
-    person files new records (`home_for`).
-
-    Separate from `SmsCustomerListView`, the enquiry form's picker: the same
-    customers, without the counts, on `dms.enquiry.view` (somebody raising an
-    enquiry may not hold `dms.customer.view`).
+    SMS -> Customers. GET: every customer the person may see, with enquiry and
+    order counts. POST: New Customer, filed where the person files new records
+    (`home_for`). THE SAME RECORDS AS DMS'S (one customer, two apps), on SMS's
+    own permissions.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.customer.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.customer.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         customers = list(sales_selectors.list_customer_directory())
@@ -1546,8 +1600,8 @@ def company_context(organization, companies) -> dict:
 class SmsCustomerDetailView(SmsAPIView):
     """One customer: GET to read, PATCH to edit. No delete yet (the owner, 2026-11-26)."""
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": []}
+    required_permissions: ClassVar[list[str]] = ["sms.customer.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["sms.customer.update"]}
 
     def get(self, request: Request, org_slug: str, pk) -> Response:
         record = sales_selectors.get_customer_record(customer_id=pk)
@@ -1607,13 +1661,14 @@ class _SmsItemView(SmsAPIView):
 
 class SmsItemListCreateView(_SmsItemView):
     """
-    DMS -> Items (the owner, 2026-11-27). GET: every item the person may see.
+    SMS -> Items: the same records as DMS's, on SMS's own permissions. GET: every
+    item the person may see.
     POST: New Item -- filed at the organisation when the person is
     organisation-level (company-wide, Public: Read), else at their territory.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+    required_permissions: ClassVar[list[str]] = ["sms.item.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.item.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         items = list(sales_selectors.list_items())
@@ -1634,10 +1689,10 @@ class SmsItemListCreateView(_SmsItemView):
 
 
 class SmsItemDetailView(_SmsItemView):
-    """One item: GET to read, PATCH to edit (`dms.item.update`). No delete."""
+    """One item: GET to read, PATCH to edit (`sms.item.update`). No delete."""
 
-    required_permissions: ClassVar[list[str]] = []
-    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": []}
+    required_permissions: ClassVar[list[str]] = ["sms.item.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["sms.item.update"]}
 
     def get(self, request: Request, org_slug: str, pk) -> Response:
         return self.respond(request, pk)
@@ -1657,9 +1712,9 @@ class SmsItemDetailView(_SmsItemView):
 
 
 class SmsItemStatusView(_SmsItemView):
-    """Mark inactive / active again (`dms.item.deactivate`)."""
+    """Mark inactive / active again (`sms.item.deactivate`)."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.item.view", "sms.item.deactivate"]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
         payload = ItemStatusSerializer(data=request.data)
@@ -1682,10 +1737,10 @@ class SmsAmcTypeDetailView(_SmsAmcTypeView):
     what is sent); DELETE (refused while a plan is on it).
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.amc_type.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": [],
-        "DELETE": [],
+        "PATCH": ["sms.amc_type.update"],
+        "DELETE": ["sms.amc_type.delete"],
     }
 
     def get(self, request: Request, org_slug: str, pk) -> Response:
@@ -1709,10 +1764,10 @@ class SmsAmcTypeDetailView(_SmsAmcTypeView):
 class SmsAmcTypeDocumentListView(_SmsAmcTypeView):
     """
     POST (multipart: `file`, optional `title`): add a document to a type --
-    changing the type, so `dms.amc_type.update` beside the page's `view` (C81).
+    changing the type, so `sms.amc_type.update` beside the page's `view` (C81).
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.amc_type.view", "sms.amc_type.update"]
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
@@ -1732,7 +1787,7 @@ class SmsAmcTypeDocumentListView(_SmsAmcTypeView):
 class SmsAmcTypeDocumentDetailView(_SmsAmcTypeView):
     """DELETE: take a document (and its file) off a type -- `update`, beside `view`."""
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.amc_type.view", "sms.amc_type.update"]
 
     def delete(self, request: Request, org_slug: str, pk, document_id) -> Response:
         self.record(pk)
@@ -1744,11 +1799,11 @@ class SmsAmcTypeTerritoryChoicesView(SmsAPIView):
     """
     New AMC Type's Territory field (2026-12-08): the open places this person
     may file a type at, in tree order -- `{id, name, kind, depth}`, the root
-    named after the organisation. On `dms.amc_type.create`: only who may make
+    named after the organisation. On `sms.amc_type.create`: only who may make
     a type needs it.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.amc_type.create"]
 
     def get(self, request: Request, org_slug: str) -> Response:
         places = selectors.amc_type_homes(
@@ -1775,7 +1830,7 @@ class SmsContactPickerView(SmsAPIView):
     own (2026-12-17) -- the people of every customer the person may see.
     """
 
-    required_permissions: ClassVar[list[str]] = []
+    required_permissions: ClassVar[list[str]] = ["sms.customer.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
         search = request.query_params.get("search", "").strip()

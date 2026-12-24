@@ -20,7 +20,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
@@ -70,13 +70,13 @@ function keeps(req: ServiceRequest, filter: Filter): boolean {
 
 export function RequestsScreen() {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
-  const canCreate = access.can("dms.request.create");
-  const canUpdate = access.can("dms.request.update");
-  const canDelete = access.can("dms.request.delete");
-  const canCancel = access.can("dms.request.cancel");
+  const access = useAccess();
+  const canCreate = access.can("sms.request.create");
+  const canUpdate = access.can("sms.request.update");
+  const canDelete = access.can("sms.request.delete");
+  const canCancel = access.can("sms.request.cancel");
   // CONVERT TO WORK ORDER (2026-12-02) is the work order's create.
-  const canConvert = access.can("dms.work_order.create");
+  const canConvert = access.can("sms.work_order.create");
 
   const { data: requests, isPending, isError, error, refetch } = useRequests();
   // The TOPBAR's box searches this page ("Search requests", `NavItem.search`).

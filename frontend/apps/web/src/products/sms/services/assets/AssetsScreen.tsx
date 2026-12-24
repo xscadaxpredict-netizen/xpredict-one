@@ -19,7 +19,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
@@ -74,10 +74,10 @@ function keeps(asset: Asset, filter: Filter): boolean {
 
 export function AssetsScreen() {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
-  const canCreate = access.can("dms.asset.create");
-  const canUpdate = access.can("dms.asset.update");
-  const canDelete = access.can("dms.asset.delete");
+  const access = useAccess();
+  const canCreate = access.can("sms.asset.create");
+  const canUpdate = access.can("sms.asset.update");
+  const canDelete = access.can("sms.asset.delete");
 
   const { data: assets, isPending, isError, error, refetch } = useAssets();
   // The TOPBAR's box searches this page ("Search assets", `NavItem.search`).

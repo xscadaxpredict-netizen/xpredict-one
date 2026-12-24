@@ -24,7 +24,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { formatDate } from "../../../../shared/format/date";
 import { MultiPicker } from "../../../../shared/components/MultiPicker";
@@ -102,10 +102,10 @@ function AmcPlanForm({
   onSaved: (saved: AmcPlan) => void;
 }) {
   const owner = useOwnerPick("sms", existing?.owner, existing?.territory_id);
-  const access = useServiceAccess();
+  const access = useAccess();
   const cancelled = existing?.status === "CANCELLED";
   const allowed =
-    access.can(existing ? "dms.amc_plan.update" : "dms.amc_plan.create") && !cancelled;
+    access.can(existing ? "sms.amc_plan.update" : "sms.amc_plan.create") && !cancelled;
   const bannerRef = useRef<HTMLParagraphElement>(null);
   const [errors, setErrors] = useState<Errors>({});
 

@@ -1,5 +1,6 @@
 import { useLocation } from "react-router-dom";
-import { accessFor, useAccess, type Access } from "../shell/access";
+import { accessFor, type Access } from "../shell/access";
+import { useShellContext } from "../shell/context";
 
 /** True when the current URL belongs to the SMS app (`/:orgSlug/sms/...`). */
 export function isSmsRoute(pathname?: string): boolean {
@@ -64,10 +65,13 @@ export function isRndRoute(pathname?: string): boolean {
   return /^\/[^/]+\/rnd(?:\/|$)/.test(path);
 }
 
-/** True when the current URL belongs to an app that reuses DMS screens without DMS role gates. */
+/**
+ * True when the current URL belongs to an app whose own permissions are not
+ * built yet: whoever holds the app may do everything in it. SMS has its own
+ * since 2026-12-24, so it is not one of them.
+ */
 export function isOpenAppRoute(pathname?: string): boolean {
   return (
-    isSmsRoute(pathname) ||
     isAccountsRoute(pathname) ||
     isEcommerceRoute(pathname) ||
     isInventoryRoute(pathname) ||
@@ -99,32 +103,46 @@ export function servicesApiPrefix(orgSlug: string): string {
 }
 
 /**
- * Access helper for Services screens. When mounted under SMS, all actions and
- * visibility checks are enabled without DMS role permissions.
+ * ITEMS AND CUSTOMERS ARE SHOWN BY DMS AND BY SMS, one set of screens over the
+ * same records, each app on its own permissions (2026-12-24). The screens name
+ * DMS's; inside SMS that asks SMS's. WRITTEN OUT, never built from the code's
+ * parts: a renamed permission would then fail silently (see `Access.can`).
  */
-export function useServiceAccess() {
-  const { pathname } = useLocation();
-  const access = useAccess();
-  if (isOpenAppRoute(pathname)) {
-    return {
-      ...access,
-      can: () => true,
-      canSee: () => true,
-      hasModule: () => true,
-    };
-  }
-  return access;
-}
+const IN_SMS: Record<string, string> = {
+  "dms.item.create": "sms.item.create",
+  "dms.item.update": "sms.item.update",
+  "dms.item.deactivate": "sms.item.deactivate",
+  "dms.customer.create": "sms.customer.create",
+  "dms.customer.update": "sms.customer.update",
+};
+
+const everything = (access: Access): Access => ({
+  ...access,
+  can: () => true,
+  canSee: () => true,
+  hasModule: () => true,
+});
 
 /**
- * DMS's access for a DMS screen reused by another app (the owner, 2026-12-16:
- * "no permissions for this app or other apps apart from DMS, as of now"). On an
- * Accounts / SMS route every check passes; under DMS it is DMS's own grant.
+ * Access for a DMS screen that other apps show too. In DMS it is the person's
+ * DMS role; in SMS their SMS role; in an app without permissions of its own
+ * yet, everything (`isOpenAppRoute`).
  */
 export function dmsAccess(
   membership: Parameters<typeof accessFor>[0],
-  pathname?: string): Access {
+  pathname?: string,
+): Access {
+  if (isSmsRoute(pathname)) {
+    const sms = accessFor(membership, "sms");
+    return { ...sms, can: (code) => sms.can(IN_SMS[code] ?? code) };
+  }
   const access = accessFor(membership, "dms");
-  if (!isOpenAppRoute(pathname)) return access;
-  return { ...access, can: () => true, canSee: () => true, hasModule: () => true };
+  return isOpenAppRoute(pathname) ? everything(access) : access;
+}
+
+/** `dmsAccess()` for the page that is open. */
+export function useServiceAccess(): Access {
+  const { membership } = useShellContext();
+  const { pathname } = useLocation();
+  return dmsAccess(membership, pathname);
 }

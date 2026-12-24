@@ -21,7 +21,7 @@ import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { MultiPicker } from "../../../../shared/components/MultiPicker";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
@@ -119,10 +119,10 @@ function AppointmentForm({
   onSaved: (saved: Appointment) => void;
 }) {
   const owner = useOwnerPick("sms", existing?.owner, existing?.territory_id);
-  const access = useServiceAccess();
+  const access = useAccess();
   const closed = existing ? !isOpenAppointment(existing.status) : false;
   const allowed =
-    access.can(existing ? "dms.service_appointment.update" : "dms.service_appointment.create") &&
+    access.can(existing ? "sms.service_appointment.update" : "sms.service_appointment.create") &&
     !closed;
   const today = todayIso();
   const bannerRef = useRef<HTMLParagraphElement>(null);

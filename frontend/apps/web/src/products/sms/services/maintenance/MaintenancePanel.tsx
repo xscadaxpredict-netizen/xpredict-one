@@ -24,7 +24,7 @@ import { Link } from "react-router-dom";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { formatDate, formatDateTime } from "../../../../shared/format/date";
 import { OverflowTabs, type TabSpec } from "../../../../shared/components/OverflowTabs";
@@ -253,10 +253,10 @@ function ItemsTable({ schedule }: { schedule: MaintenanceSchedule }) {
 
 function VisitsTab({ schedule }: { schedule: MaintenanceSchedule }) {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
+  const access = useAccess();
   // Making late, skipping and undoing all change the schedule (2026-12-08).
   const mayAct =
-    access.can("dms.maintenance_schedule.update") && schedule.status !== "CANCELLED";
+    access.can("sms.maintenance_schedule.update") && schedule.status !== "CANCELLED";
   const [target, setTarget] = useState<MissedVisitTarget | null>(null);
   const [failure, setFailure] = useState("");
   const undo = useMaintenanceVisitAction();

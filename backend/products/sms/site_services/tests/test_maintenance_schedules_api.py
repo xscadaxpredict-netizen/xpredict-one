@@ -6,7 +6,7 @@ and their permissions.
 `maintenance-schedules/<id>/` reads, edits and deletes, `.../<id>/status/`
 cancels or takes back, `maintenance-schedules/choices/<customer|plan|asset|item>/`
 feeds the form in its order (customer, then a live plan, then one of its
-assets). `dms.maintenance_schedule.*` are held by NO built-in role -- the owner
+assets). `sms.maintenance_schedule.*` are held by NO built-in role -- the owner
 alone at first -- so these tests give them through an organisation's own roles.
 
 Pinned: each method's permission (403) -- cancelling is `...cancel`, taking
@@ -26,7 +26,6 @@ from rest_framework import status
 
 from conftest import TEST_TENANT_ALIAS, add_dealer
 from core.organizations.services import add_position
-from core.permissions.models import AppCode, Role
 from products.dms.sales.models import Customer, ItemType, ProductCatalog, quote_today
 from products.sms.site_services import services
 from products.sms.site_services.models import WorkOrder
@@ -42,11 +41,11 @@ from products.sms.site_services.tests.test_requests_api import (
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 SM_PERMISSIONS = [
-    "dms.maintenance_schedule.view",
-    "dms.maintenance_schedule.create",
-    "dms.maintenance_schedule.update",
-    "dms.maintenance_schedule.delete",
-    "dms.maintenance_schedule.cancel",
+    "sms.maintenance_schedule.view",
+    "sms.maintenance_schedule.create",
+    "sms.maintenance_schedule.update",
+    "sms.maintenance_schedule.delete",
+    "sms.maintenance_schedule.cancel",
 ]
 TODAY = quote_today()
 DAY = datetime.timedelta(days=1)
@@ -64,13 +63,13 @@ def world():
     dealer_b = add_dealer(organization=org, name="Dealer B", code="DLB")
     manager = add_position(organization=org, name="Service Manager")
     engineer = add_position(organization=org, name="Engineer", reports_to_id=manager.pk)
-    planner = _role(org, "Maintenance planner", [*SM_PERMISSIONS, "dms.amc_plan.view"])
+    planner = _role(org, "Maintenance planner", [*SM_PERMISSIONS, "sms.amc_plan.view"])
     keeper = _role(
         org,
         "Maintenance keeper",
-        ["dms.maintenance_schedule.view", "dms.maintenance_schedule.update"],
+        ["sms.maintenance_schedule.view", "sms.maintenance_schedule.update"],
     )
-    viewer = _role(org, "Maintenance viewer", ["dms.maintenance_schedule.view"])
+    viewer = _role(org, "Maintenance viewer", ["sms.maintenance_schedule.view"])
 
     people = {
         "planner_a": _person(org, dealer_a, "plan.a@example.com", planner, engineer, "Meena"),
@@ -262,14 +261,23 @@ class TestEditing:
 
 
 class TestPermissions:
+    def test_making_editing_deleting_need_their_own(self, world):
+        assert _make(world, user=world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN
+        made = _make(world).json()
+        url = f"{world['sm']}/{made['id']}/"
+        viewer = _as(world["viewer_a"])
+        assert viewer.get(url).status_code == 200
+        assert viewer.patch(url, {"summary": "x"}, format="json").status_code == 403
+        assert viewer.delete(url).status_code == 403
+        assert _as(world["planner_a"]).delete(url).status_code == status.HTTP_204_NO_CONTENT
 
-    def test_no_built_in_role_holds_them(self, world):
-        for role in Role.objects.filter(
-            app_id=AppCode.DMS, organization_id__isnull=True
-        ).exclude(code__in=["dms.owner", "dms.admin"]):
-            # DMS Owner / DMS Admin hold every DMS permission (2026-12-17).
-            held = set(role.permissions.values_list("code", flat=True))
-            assert not held & set(SM_PERMISSIONS), role.code
+    def test_cancelling_needs_cancel_taking_back_needs_update(self, world):
+        made = _make(world).json()
+        keeper = world["keeper_a"]  # view + update, no cancel
+        assert _status(world, keeper, made["id"], "CANCELLED", "No").status_code == 403
+        assert _status(world, world["planner_a"], made["id"], "CANCELLED", "No").status_code == 200
+        assert _status(world, world["viewer_a"], made["id"], "ACTIVE").status_code == 403
+        assert _status(world, keeper, made["id"], "ACTIVE").status_code == 200
 
 
 class TestWhoSeesIt:
@@ -457,11 +465,10 @@ class TestMissedVisitActions:
         row = late.json()["visits"][0]
         assert row["made"] is True and row["work_order"]["wo_no"].startswith("WO/")
 
-    def test_another_dealer_gets_404(self, world):
-        # SMS has no permissions yet (the owner, 2026-12-16): the 403 for a
-        # viewer went with them; the territory wall still holds.
+    def test_needs_update_and_another_dealer_gets_404(self, world):
         schedule = _make(world, first_visit_date=_iso(START), frequency="MONTHLY").json()
         body = {"date": schedule["visits"][0]["date"], "action": "skip", "reason": "x"}
+        assert self._act(world, world["viewer_a"], schedule["id"], **body).status_code == 403
         assert self._act(world, world["planner_b"], schedule["id"], **body).status_code == 404
         bad = self._act(world, world["planner_a"], schedule["id"], date=body["date"], action="x")
         assert bad.status_code == 422

@@ -140,8 +140,7 @@ class TestTheBuilder:
             "sales",
             # Purchase (`permissions/0044`, 2026-12-11): a role may carry `dms.purchase_order.*`.
             "purchase",
-            # Services -> Assets (`permissions/0032`, 2026-12-01): a role may carry `dms.asset.*`.
-            "services",
+            # Services went to SMS (`permissions/0056`, 2026-12-24).
             "users_and_roles",
             # Security & Controls went to the Admin panel (`permissions/0048`).
             "masters",

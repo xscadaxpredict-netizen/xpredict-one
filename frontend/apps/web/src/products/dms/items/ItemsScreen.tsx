@@ -23,7 +23,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../shell/context";
-import { dmsAccess, isOpenAppRoute } from "../../../shared/appContext";
+import { dmsAccess } from "../../../shared/appContext";
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import type { Item } from "./api/items";
 import { useItems, useSetItemActive } from "./hooks/useItems";
@@ -104,11 +104,11 @@ export function ItemsScreen({
   const { itemId } = useParams<{ itemId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const sms = isOpenAppRoute(pathname);
-  const access = dmsAccess(membership);
-  const canCreate = sms || access.can("dms.item.create");
-  const canUpdate = sms || access.can("dms.item.update");
-  const canDeactivate = sms || access.can("dms.item.deactivate");
+  // This app's own say: DMS's, SMS's, or everything where none is built yet.
+  const access = dmsAccess(membership, pathname);
+  const canCreate = access.can("dms.item.create");
+  const canUpdate = access.can("dms.item.update");
+  const canDeactivate = access.can("dms.item.deactivate");
   // The owner sees every territory's items, so says whose each is (R3).
   const showTerritory = membership.role === "owner";
 

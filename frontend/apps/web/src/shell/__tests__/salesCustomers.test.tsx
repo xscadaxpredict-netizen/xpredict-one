@@ -29,7 +29,14 @@ import DmsRoutes from "../../products/dms/routes";
 import SmsRoutes from "../../products/sms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { appAccess, contactPerson, CUSTOMER_EXTRAS, me, ownerMembership } from "./factories";
+import {
+  appAccess,
+  contactPerson,
+  CUSTOMER_EXTRAS,
+  me,
+  ownerMembership,
+  smsAccessWith,
+} from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -319,7 +326,15 @@ describe("Sales -> Customers", () => {
     function holdingOnly(key: "sms" | "accounts") {
       const owner = ownerMembership();
       vi.mocked(fetchMe).mockResolvedValue(
-        me({ memberships: [{ ...owner, role: "member", apps: [appAccess(key)] }] }),
+        me({
+          memberships: [
+            {
+              ...owner,
+              role: "member",
+              apps: [key === "sms" ? smsAccessWith("sms.customer.view") : appAccess(key)],
+            },
+          ],
+        }),
       );
     }
     afterEach(() => window.history.replaceState({}, "", "/"));

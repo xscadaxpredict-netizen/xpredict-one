@@ -30,7 +30,7 @@ import { useUiStore } from "../../stores/uiStore";
 import { createCustomer } from "../../products/dms/sales/api/customers";
 import type * as customersApi from "../../products/dms/sales/api/customers";
 import { renderRoute } from "./harness";
-import { me, smsOwnerMembership as ownerMembership } from "./factories";
+import { me, smsAccessWith, smsOwnerMembership as ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -148,28 +148,17 @@ vi.mock("../hooks/useNotifications", () => ({
 
 const screens = [{ path: "sms/*", element: <SmsRoutes /> }];
 const BASE = "/acme-motors/sms/services/assets";
-const ALL = ["dms.asset.view", "dms.asset.create", "dms.asset.update", "dms.asset.delete"];
+const ALL = ["sms.asset.view", "sms.asset.create", "sms.asset.update", "sms.asset.delete"];
 
-/** `hide`: section codes `/me` leaves out of the tree (it sends only what they may see). */
-function signedInWith(permissions: string[], hide: string[] = []) {
+/** The owner's organisation, holding these SMS permissions and no others. */
+function signedInWith(permissions: string[]) {
   const owner = ownerMembership();
   vi.mocked(fetchMe).mockResolvedValue(
     me({
       memberships: [
         {
           ...owner,
-          apps: owner.apps.map((app) =>
-            app.key === "dms"
-              ? {
-                  ...app,
-                  permissions,
-                  modules: app.modules.map((module) => ({
-                    ...module,
-                    sub_modules: module.sub_modules.filter((sub) => !hide.includes(sub.code)),
-                  })),
-                }
-              : app,
-          ),
+          apps: owner.apps.map((app) => (app.key === "sms" ? smsAccessWith(...permissions) : app)),
         },
       ],
     }),
@@ -309,7 +298,7 @@ describe("the Assets list", () => {
   });
 
   it("shows the machine's requests in its own tab", async () => {
-    signedInWith([...ALL, "dms.request.view"]);
+    signedInWith([...ALL, "sms.request.view"]);
     renderRoute({ path: `${BASE}/a1`, children: screens });
 
     const panel = await screen.findByRole("complementary", { name: "Narang RO – Peenya" });
@@ -321,6 +310,19 @@ describe("the Assets list", () => {
     );
     expect(within(panel).getByText("In Progress")).toBeInTheDocument();
     expect(vi.mocked(fetchRequests).mock.calls[0]![1]).toEqual({ asset_id: "a1" });
+  });
+
+  it("says so, and asks nothing, without sms.request.view", async () => {
+    signedInWith(ALL);
+    renderRoute({ path: `${BASE}/a1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "Narang RO – Peenya" });
+    fireEvent.click(within(panel).getByRole("tab", { name: "Requests" }));
+
+    expect(
+      within(panel).getByText("You do not have access to service requests."),
+    ).toBeInTheDocument();
+    expect(fetchRequests).not.toHaveBeenCalled();
   });
 
   it("deletes an asset from its ⋮ after asking", async () => {
@@ -339,7 +341,18 @@ describe("the Assets list", () => {
     expect(vi.mocked(deleteAsset).mock.calls[0]![1]).toBe("a2");
   });
 
-  it("is not there without dms.asset.view", async () => {
+  it("greys New Asset without sms.asset.create", async () => {
+    signedInWith(["sms.asset.view"]);
+    renderRoute({ path: BASE, children: screens });
+    await screen.findByRole("table");
+
+    expect(screen.getByRole("button", { name: /New Asset/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it("is not there without sms.asset.view", async () => {
     signedInWith(["dms.enquiry.view"]);
     renderRoute({ path: "/acme-motors/dms/sales/enquiries", children: screens });
 
@@ -465,7 +478,7 @@ describe("+ Add new customer (the owner, 2026-12-03)", () => {
   };
 
   it("adds a customer in the New Customer dialog and picks them", async () => {
-    signedInWith([...ALL, "dms.customer.create"]);
+    signedInWith([...ALL, "sms.customer.create"]);
     vi.mocked(createCustomer).mockResolvedValue(SRI as never);
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Asset" });
@@ -488,4 +501,14 @@ describe("+ Add new customer (the owner, 2026-12-03)", () => {
     expect(screen.getByLabelText("City")).toHaveValue("Hebbal");
   });
 
+  it("is not offered to somebody who may not add customers", async () => {
+    signedInWith(ALL);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Asset" });
+
+    const box = document.getElementById("asset-customer")!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Sri Water" } });
+    expect(screen.queryByRole("option", { name: /Add new customer/ })).not.toBeInTheDocument();
+  });
 });

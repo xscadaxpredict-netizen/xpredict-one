@@ -117,19 +117,6 @@ WHOLE_DMS = [
     ),
     # Purchase, after Sales (`permissions/0044`, 2026-12-11).
     module("purchase", sub("purchase_order")),
-    # Assets, Requests, Work Orders (`permissions/0036`, 2026-12-03).
-    # Service Appointments fourth (`permissions/0037`, 2026-12-03); AMC Plans fifth (`0038`).
-    module(
-        "services",
-        sub("asset"),
-        sub("request"),
-        sub("work_order"),
-        sub("service_appointment"),
-        # Service Reports, fifth (`permissions/0041`, 2026-12-08).
-        sub("service_report"),
-        sub("amc_plan"),
-        sub("maintenance_schedule"),
-    ),
     module("users_and_roles", sub("user"), sub("role")),
     # Security & Controls went to the Admin panel (`permissions/0048`, 2026-12-17).
     # AMC Types second (`permissions/0040`, 2026-12-07).
@@ -308,7 +295,8 @@ class TestTheOwner:
         # (T2b, `permissions/0045`, 2026-12-14).
         # 126: Position's four to the Admin panel, Sharing's two retired (`0048`).
         # 108: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
-        assert len(dms.permissions) == 108
+        # 74: Services' thirty-four went to SMS (`0056`, 2026-12-24).
+        assert len(dms.permissions) == 74
 
     def test_unbought_apps_are_shown_but_not_accessible(self):
         """
@@ -464,9 +452,6 @@ class TestTheDealerAdmin:
         assert tree(dms.modules) == [
             module("home", sub("dashboard")),
             module("sales", sub("enquiry"), sub("order"), sub("techno_commercial")),
-            # Its old job-card read moved to Service Reports with the old Site
-            # Services gates (2026-12-17; `legacy_dms_roles.RETARGETED`).
-            module("services", sub("service_report")),
             module("tech-support"),
         ]
         # The Dashboard and what `dms.enquiry.view` opened before `permissions/0029`.
@@ -474,7 +459,6 @@ class TestTheDealerAdmin:
             "dms.dashboard.view",
             "dms.enquiry.view",
             "dms.order.view",
-            "dms.service_report.view",
             "dms.techno_commercial.download",
             "dms.techno_commercial.view",
             "dms.ticket.view",

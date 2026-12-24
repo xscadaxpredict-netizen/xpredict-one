@@ -52,47 +52,6 @@ LINKED = {
     "dms.invoice.view": ("invoice", "view"),
     "dms.invoice.create": ("invoice", "create"),
     "dms.invoice.void": ("invoice", "void"),
-    # Services -> Assets (`permissions/0032`, 2026-12-01).
-    "dms.asset.view": ("asset", "view"),
-    "dms.asset.create": ("asset", "create"),
-    "dms.asset.update": ("asset", "update"),
-    "dms.asset.delete": ("asset", "delete"),
-    # Services -> Requests (`permissions/0033`, 2026-12-01).
-    "dms.request.view": ("request", "view"),
-    "dms.request.create": ("request", "create"),
-    "dms.request.update": ("request", "update"),
-    "dms.request.delete": ("request", "delete"),
-    "dms.request.cancel": ("request", "cancel"),
-    # Services -> Work Orders (`permissions/0035`, 2026-12-02).
-    "dms.work_order.view": ("work_order", "view"),
-    "dms.work_order.create": ("work_order", "create"),
-    "dms.work_order.update": ("work_order", "update"),
-    "dms.work_order.delete": ("work_order", "delete"),
-    "dms.work_order.cancel": ("work_order", "cancel"),
-    # Services -> Service Appointments (`permissions/0037`, 2026-12-03).
-    "dms.service_appointment.view": ("service_appointment", "view"),
-    "dms.service_appointment.create": ("service_appointment", "create"),
-    "dms.service_appointment.update": ("service_appointment", "update"),
-    "dms.service_appointment.delete": ("service_appointment", "delete"),
-    "dms.service_appointment.cancel": ("service_appointment", "cancel"),
-    # Services -> AMC Plans (`permissions/0038`, 2026-12-04).
-    "dms.amc_plan.view": ("amc_plan", "view"),
-    "dms.amc_plan.create": ("amc_plan", "create"),
-    "dms.amc_plan.update": ("amc_plan", "update"),
-    "dms.amc_plan.delete": ("amc_plan", "delete"),
-    "dms.amc_plan.cancel": ("amc_plan", "cancel"),
-    # Services -> Scheduled Maintenance (`permissions/0039`, 2026-12-07).
-    "dms.maintenance_schedule.view": ("maintenance_schedule", "view"),
-    "dms.maintenance_schedule.create": ("maintenance_schedule", "create"),
-    "dms.maintenance_schedule.update": ("maintenance_schedule", "update"),
-    "dms.maintenance_schedule.delete": ("maintenance_schedule", "delete"),
-    "dms.maintenance_schedule.cancel": ("maintenance_schedule", "cancel"),
-    # Services -> Service Reports (`permissions/0041`, 2026-12-08).
-    "dms.service_report.view": ("service_report", "view"),
-    "dms.service_report.create": ("service_report", "create"),
-    "dms.service_report.update": ("service_report", "update"),
-    "dms.service_report.sign": ("service_report", "sign"),
-    "dms.service_report.reopen": ("service_report", "reopen"),
     # Purchase -> Purchase Orders (`permissions/0044`, 2026-12-11).
     "dms.purchase_order.view": ("purchase_order", "view"),
     "dms.purchase_order.create": ("purchase_order", "create"),
@@ -134,10 +93,7 @@ OWNER_ONLY = {
     code
     for code, (section, _action) in LINKED.items()
     if section
-    in {"item", "user", "role", "bank_account", "amc_type",
-        "asset",
-        "request", "work_order", "service_appointment", "amc_plan",
-        "maintenance_schedule", "service_report"}
+    in {"item", "user", "role", "bank_account", "amc_type"}
 }
 
 
@@ -183,20 +139,7 @@ class TestTheTree:
             # Purchase, after Sales (`permissions/0044`, 2026-12-11).
             ("module", "purchase", "Purchase", None),
             ("sub_module", "purchase_order", "Purchase Orders", "purchase"),
-            ("module", "services", "Services", None),
-            # Assets, Requests, Work Orders (`permissions/0036`, 2026-12-03).
-            ("sub_module", "asset", "Assets", "services"),
-            ("sub_module", "request", "Requests", "services"),
-            ("sub_module", "work_order", "Work Orders", "services"),
-            # Service Appointments, fourth (`permissions/0037`, 2026-12-03).
-            ("sub_module", "service_appointment", "Service Appointments", "services"),
-            # Service Reports, fifth (`permissions/0041`, 2026-12-08): after the
-            # visits they record; AMC Plans and Scheduled Maintenance move down.
-            ("sub_module", "service_report", "Service Reports", "services"),
-            # AMC Plans, sixth since `permissions/0041` (fifth in `0038`).
-            ("sub_module", "amc_plan", "AMC Plans", "services"),
-            # Scheduled Maintenance, seventh since `0041` (sixth in `0039`).
-            ("sub_module", "maintenance_schedule", "Scheduled Maintenance", "services"),
+            # Services went to SMS, module and permissions (`permissions/0056`, 2026-12-24).
             ("module", "users_and_roles", "Users & Roles", None),
             ("sub_module", "user", "Users", "users_and_roles"),
             ("sub_module", "role", "Roles", "users_and_roles"),

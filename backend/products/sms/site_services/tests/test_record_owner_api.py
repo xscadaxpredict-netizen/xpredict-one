@@ -40,7 +40,7 @@ def _choices(world, user):  # noqa: F811
 
 
 class TestTheOwner:
-    def test_offered_from_the_organisations_dms_people(self, world):  # noqa: F811
+    def test_offered_from_the_organisations_dms_people_to_who_may_write(self, world):  # noqa: F811
         answer = _choices(world, world["coord_a"])
         assert answer.status_code == 200
         names = {row["name"] for row in answer.json()}
@@ -49,6 +49,8 @@ class TestTheOwner:
         assert {"Meena", "Ravi"} <= names
         assert "Kiru" not in names
         assert {"id", "name"} == set(answer.json()[0])
+        # Only views: nothing to own.
+        assert _choices(world, world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN
 
     def test_the_creator_unless_named_and_changed_by_editing(self, world):  # noqa: F811
         coord, tech = world["coord_a"], world["tech_a"]
@@ -91,7 +93,7 @@ class TestTheOwner:
             org,
             Territory.objects.get_parent(world["branch_a"]),
             "sanjay@example.com",
-            Role.objects.get(name="Technician", organization_id__isnull=False),
+            Role.objects.get(name="Technician", app_id="sms", organization_id__isnull=False),
             Position.objects.get(organization_id=org.id, name="Engineer"),
             "Sanjay",
         )

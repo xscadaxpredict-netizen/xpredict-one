@@ -64,7 +64,9 @@ class TestPermissions:
         # `dms.sharing.*` out.
         # 142: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
         # 147: Geography's five (`0052`, 2026-12-22).
-        assert Permission.objects.count() == 147
+        # 168: SMS's fifty-five came and the thirty-four of them that were DMS's
+        # Services went (`permissions/0056`, 2026-12-24).
+        assert Permission.objects.count() == 168
 
     def test_split_by_app_as_decided(self):
         """
@@ -104,7 +106,9 @@ class TestPermissions:
         # 126: the position chart's four went to the Admin panel and Sharing's
         # two were retired (`permissions/0048`, 2026-12-17).
         # 108: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
-        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 108
+        # 74: the seven Services sub-modules' thirty-four went to SMS (`0056`).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 74
+        assert Permission.objects.filter(app_id=AppCode.SMS).count() == 55
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
@@ -159,7 +163,7 @@ class TestPermissions:
 
 
 class TestRoles:
-    def test_nine_built_ins_ship(self):
+    def test_ten_built_ins_ship(self):
         """
         DMS Owner and DMS Admin (2026-12-17; the eight old DMS roles went),
         CRM user, the Admin panel's Organisation admin (Q60, `0010`), and an
@@ -182,11 +186,12 @@ class TestRoles:
             "inventory.admin",
             "procurement.admin",
             "sms.admin",
+            "sms.owner",
         ]
 
     def test_the_other_apps_admins_hold_no_permission_yet(self):
         """None exist for those apps; each app's own join its Admin when built."""
-        apps = ["sms", "accounts", "inventory", "procurement", "ecommerce"]
+        apps = ["accounts", "inventory", "procurement", "ecommerce"]
         assert not RolePermission.objects.filter(role__app_id__in=apps).exists()
         assert not Permission.objects.filter(app_id__in=apps).exists()
 
@@ -341,8 +346,7 @@ class TestModulesAreDerived:
             Role.objects.get(code="dms.system_admin").permissions.values_list("module", flat=True)
         )
 
-        # Its job-card read is Service Reports' now (`legacy_dms_roles.RETARGETED`).
-        assert modules == {"users", "home", "sales", "services", "tech-support"}
+        assert modules == {"users", "home", "sales", "tech-support"}
 
     def test_every_module_is_reachable_by_somebody(self):
         """

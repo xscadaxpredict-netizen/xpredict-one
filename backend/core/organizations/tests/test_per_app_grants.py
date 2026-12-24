@@ -190,12 +190,13 @@ class TestTheRules:
 
         revoke_app_access(membership=result.membership, app="dms")
 
-        assert not MembershipAppAccess.objects.filter(membership=result.membership).exists()
+        # SMS stays (sign-up gives both, 2026-12-24): only the app named goes.
+        assert {g[0] for g in granted(result.membership)} == {"sms"}
         assert not MembershipAppRole.objects.filter(
-            app_access__membership=result.membership
+            app_access__membership=result.membership, app_access__app_id="dms"
         ).exists()
         assert not MembershipAppTerritory.objects.filter(
-            app_access__membership=result.membership
+            app_access__membership=result.membership, app_access__app_id="dms"
         ).exists()
 
 
@@ -302,7 +303,7 @@ class TestPlacedOnlyWhereTheAppRuns:
             membership=result.membership, app="crm", role=role("crm.member"), territories=[crm_root]
         )
 
-        assert {g[0] for g in granted(result.membership)} == {"dms", "crm"}
+        assert {g[0] for g in granted(result.membership)} == {"dms", "sms", "crm"}
 
 
 class TestTheGrantsAreTheWholeRecord:
@@ -318,7 +319,9 @@ class TestTheGrantsAreTheWholeRecord:
 
         assert granted(result.membership) == {
             # DMS Owner since 2026-12-17 (Group operations before).
-            ("dms", role("dms.owner").pk, frozenset({root.pk}))
+            ("dms", role("dms.owner").pk, frozenset({root.pk})),
+            # And SMS with it (2026-12-24).
+            ("sms", role("sms.owner").pk, frozenset({root.pk})),
         }
 
     def test_accepting_an_invitation_at_a_dealership(self):

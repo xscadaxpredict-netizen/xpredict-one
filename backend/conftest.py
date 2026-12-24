@@ -175,9 +175,9 @@ def subscribe(organization, *apps):
         )
 
 
-def also_give(membership, app):
+def also_give(membership, app, role=None):
     """
-    Somebody who holds DMS is given `app` as well, as its Admin, at the same
+    Somebody who holds DMS is given `app` as well, as its Admin (or `role`), at the same
     territory and position. An app's addresses refuse whoever does not hold it
     (`OrgScopedAPIView._require_app()`, 2026-12-24), and SMS, Accounts,
     Inventory, Procurement and E-commerce still read which records a person
@@ -197,7 +197,7 @@ def also_give(membership, app):
     return grant_app_access(
         membership=membership,
         app=app,
-        role=Role.objects.get(code=f"{app}.admin"),
+        role=role or Role.objects.get(code=f"{app}.admin"),
         territories=places,
         position=dms.position,
     )
