@@ -69,14 +69,27 @@ TENANT_APPS = [
     "core.notifications",
     "core.audit",
     "core.events",
+    # The records several apps share: customers, items, orders, ... (2026-12-24).
+    "products.shared",
     # DMS --- the only unit-aware product (C5).
     "products.dms.sales",
-    "products.dms.site_services",
+    "products.dms.purchase",
+    "products.sms.site_services",
     "products.dms.tech_support",
-    "products.dms.ecommerce",
     "products.dms.tools",
-    # CRM --- organization level, no business units.
+    # CRM --- organization level, no territories yet (C72 gives it region-level ones).
     "products.crm",
+    # Separate product apps (UI structure skeletons).
+    "products.accounts",
+    "products.inventory",
+    "products.procurement",
+    "products.ecommerce",
+    "products.sms",
+    # Empty apps, structure only (the owner, 2026-12-21).
+    "products.hr",
+    "products.administration",
+    "products.mis",
+    "products.rnd",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + CONTROL_PLANE_APPS + TENANT_APPS
@@ -252,6 +265,9 @@ REST_FRAMEWORK = {
     # production wants the shared Redis below so one tally covers every worker.
     "DEFAULT_THROTTLE_RATES": {
         "signup": "20/hour",
+        # A service report's public sign link (2026-12-08): nobody is signed in,
+        # so a guessing run is slowed per address.
+        "sign_link": "60/hour",
     },
     # Every error leaves the API as RFC 9457 problem+json, whatever raised it.
     # Views never catch domain exceptions --- this is the only translation point.
@@ -344,6 +360,15 @@ STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+# PRIVATE FILES (Q48, 2026-12-08): a SEPARATE folder nothing serves by address
+# -- not Django's dev /media/, not Nginx's /media/ alias. Service reports'
+# signatures and photos live here, handed out only by an authorised endpoint.
+# See `config/private_files.py`. Production sets it in .env (and backs it up).
+PRIVATE_MEDIA_ROOT = env.path("PRIVATE_MEDIA_ROOT", default=BASE_DIR / "private_media")
+# HOW A CHECKED PRIVATE FILE IS SENT: None = Django streams it (development).
+# Production sets an internal Nginx location (`prod.py`): Django checks, then
+# answers with `X-Accel-Redirect` and Nginx sends the bytes.
+PRIVATE_FILES_ACCEL_PREFIX = None
 # File storage paths are prefixed by org ID --- see shared.storage (Phase 2).
 
 LOGGING = {

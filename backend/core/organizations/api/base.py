@@ -28,9 +28,33 @@ from rest_framework.request import Request
 from rest_framework.views import APIView
 
 from core.organizations.exceptions import UnitClosedError
-from core.organizations.models import Membership, MembershipStatus, Organization, UnitStatus
-from core.organizations.selectors import permissions_for
+from core.organizations.models import Membership, MembershipStatus, Organization
+from core.organizations.selectors import (
+    GRANTS_PREFETCH,
+    is_shut_out_by_closure,
+    permissions_for,
+)
 from shared.exceptions import AuthorizationError, not_found
+
+WRITE_METHODS: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def undeclared_writes(view_class: type) -> list[str]:
+    """
+    The write methods a view that also READS leaves out of `method_permissions`.
+
+    Only a view with a `get()` is asked: there `required_permissions` is the
+    read permission, so a write needs its own. A view that only writes has
+    the write permission as its floor already. Empty means nothing is missing.
+    """
+    if not hasattr(view_class, "get"):
+        return []
+    declared = getattr(view_class, "method_permissions", {})
+    return [
+        method
+        for method in WRITE_METHODS
+        if hasattr(view_class, method.lower()) and method not in declared
+    ]
 
 # Where `config.middleware.TenantMiddleware` leaves the resolved organization.
 #
@@ -71,7 +95,7 @@ class OrgScopedAPIView(APIView):
     forgot.
 
     Scope is a separate question, answered by `can_manage()` and raising 404
-    rather than 403 --- holding `admin.person.update` does not say WHOSE
+    rather than 403 --- holding `admin.user.update` does not say WHOSE
     record you may touch.
     """
 
@@ -108,6 +132,14 @@ class OrgScopedAPIView(APIView):
     handler that refuses from inside itself has already started, and the
     refusal tests in `tests/test_org_scoped_view.py` assert the opposite --
     that a refused request never reaches a handler body at all.
+
+    A VIEW THAT READS AND WRITES MUST NAME EVERY WRITE HERE (2026-11-19). On
+    such a view the floor is the READ permission, so a write method with no
+    entry would be open to anybody allowed to look -- the day "Assign Admin"
+    adds a `post()` to the Admins view, everybody who may see the admins
+    could make one. Forgetting is a 500 on the first request, like an
+    undeclared `required_permissions` (C66). A write that is deliberately
+    open to every reader says so: `{"POST": []}`, with a comment.
     """
 
     def initial(self, request: Request, *args, **kwargs) -> None:
@@ -151,6 +183,15 @@ class OrgScopedAPIView(APIView):
             raise ImproperlyConfigured(
                 f"{type(self).__name__} must declare `required_permissions`. "
                 f"Use [] if membership alone is enough, and say why."
+            )
+
+        undeclared = undeclared_writes(type(self))
+        if undeclared:
+            # A 500 on ANY request to the view, a GET included: loud on the
+            # first use rather than on the first unprivileged write.
+            raise ImproperlyConfigured(
+                f"{type(self).__name__} reads and writes, so `method_permissions` must name "
+                f"{', '.join(undeclared)}. Use [] for a write open to every reader, and say why."
             )
 
         # `request.method` is upper-case and always present by this point;
@@ -204,8 +245,8 @@ class OrgScopedAPIView(APIView):
             # The row itself, not `.exists()`: `self.membership` is what scope
             # decisions are made against, and `permissions_for()` walks these
             # relations on every request that declares a required permission.
-            .select_related("organization", "unit")
-            .prefetch_related("app_access__role__permissions")
+            .select_related("organization")
+            .prefetch_related(*GRANTS_PREFETCH)
             .first()
         )
 
@@ -230,7 +271,7 @@ class OrgScopedAPIView(APIView):
         #
         # NOT STORED ANYWHERE. This is computed from the dealership's status on
         # every request, which is why reopening restores exactly what was there
-        # -- see `close_dealer` for why the alternative does not.
+        # -- see `close_territory` for why the alternative does not.
         #
         # AND IT IS NOT REDUNDANT WITH THE PERMISSION LAYER, which was the first
         # thing a revert suggested. `permissions_for()` goes through
@@ -241,7 +282,9 @@ class OrgScopedAPIView(APIView):
         # provisioning poll -- is not covered by permissions at all, and the
         # refusal here carries `unit_closed`, which is a reason the shell can
         # act on rather than a generic no.
-        if membership.unit_id is not None and membership.unit.status == UnitStatus.DISABLED:
+        # FROM THE GRANTS SINCE C72 STEP 2c: refused when every place they sit
+        # is a closed dealership (`is_shut_out_by_closure`).
+        if is_shut_out_by_closure(membership):
             raise UnitClosedError
 
         return membership

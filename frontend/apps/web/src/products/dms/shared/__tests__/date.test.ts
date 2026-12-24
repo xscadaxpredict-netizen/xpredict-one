@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { formatDate, formatDatePlusDays, formatDateTime } from "../format/date";
+import { formatDate, formatDatePlusDays, formatDateTime } from "../../../../shared/format/date";
 
 // Pin the zone so the expectations below hold on any machine and in CI.
 // Node re-reads TZ when it is assigned, so this takes effect immediately.

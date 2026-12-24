@@ -37,13 +37,12 @@ from core.accounts.models import User
 from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.models import (
     ActivationCode,
-    BusinessUnit,
     Membership,
-    MembershipRole,
+    Territory,
 )
 from core.organizations.selectors import can_manage, permissions_for
-from core.organizations.services import sign_up
-from core.permissions.models import AppAccess, AppCode, Role
+from core.organizations.services import grant_app_access, sign_up
+from core.permissions.models import AppCode, Role
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS]),
@@ -57,7 +56,7 @@ handler_calls: list[str] = []
 
 
 class NeedsDealerCreate(OrgScopedAPIView):
-    required_permissions: ClassVar[list[str]] = ["admin.dealer.create"]
+    required_permissions: ClassVar[list[str]] = ["admin.admin.assign_admin"]
 
     def get(self, request: Request, org_slug: str) -> Response:
         handler_calls.append("dealer-create")
@@ -68,8 +67,8 @@ class NeedsTwoPermissions(OrgScopedAPIView):
     """`required_permissions` is an AND. Holding one of these is not enough."""
 
     required_permissions: ClassVar[list[str]] = [
-        "admin.dealer.create",
-        "admin.person.invite",
+        "admin.admin.assign_admin",
+        "admin.user.create",
     ]
 
     def get(self, request: Request, org_slug: str) -> Response:
@@ -81,7 +80,7 @@ class NeedsAnyOf(OrgScopedAPIView):
     required_permissions: ClassVar[list[str]] = []
     required_any_permission: ClassVar[list[str]] = [
         "admin.role.view",
-        "admin.person.invite",
+        "admin.user.create",
     ]
 
     def get(self, request: Request, org_slug: str) -> Response:
@@ -97,7 +96,34 @@ class ForgotToDeclare(OrgScopedAPIView):
         return Response({"ok": True})
 
 
+class ReadsAndForgetsTheWrite(OrgScopedAPIView):
+    """Reads with a floor, then grew a `post()` nobody gave a permission."""
+
+    required_permissions: ClassVar[list[str]] = []
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        handler_calls.append("read")
+        return Response({"ok": True})
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        handler_calls.append("write")
+        return Response({"ok": True})
+
+
+class ReadsAndOpensTheWriteOnPurpose(ReadsAndForgetsTheWrite):
+    """The same view, saying the write is open to every reader."""
+
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+
+
+class ReadsAndGuardsTheWrite(ReadsAndForgetsTheWrite):
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["admin.admin.assign_admin"]}
+
+
 urlpatterns = [
+    path("api/v1/orgs/<slug:org_slug>/forgot-write/", ReadsAndForgetsTheWrite.as_view()),
+    path("api/v1/orgs/<slug:org_slug>/open-write/", ReadsAndOpensTheWriteOnPurpose.as_view()),
+    path("api/v1/orgs/<slug:org_slug>/guarded-write/", ReadsAndGuardsTheWrite.as_view()),
     path("api/v1/orgs/<slug:org_slug>/needs-dealer-create/", NeedsDealerCreate.as_view()),
     path("api/v1/orgs/<slug:org_slug>/needs-two/", NeedsTwoPermissions.as_view()),
     path("api/v1/orgs/<slug:org_slug>/needs-any/", NeedsAnyOf.as_view()),
@@ -145,13 +171,12 @@ def add_dealer_admin(organization, unit, email="dealeradmin@acme.test"):
     unit attached, which is the point of the shape.
     """
     user = User.objects.create_user(email=email, password="x")
-    membership = Membership.objects.create(
-        user=user, organization=organization, unit=unit, role=MembershipRole.MEMBER
-    )
-    AppAccess.objects.create(
+    membership = Membership.objects.create(user=user, organization=organization)
+    grant_app_access(
         membership=membership,
         app=AppCode.DMS,
-        role=Role.objects.get(app=AppCode.DMS, code="dms.system_admin"),
+        role=Role.objects.get(app_id=AppCode.DMS, code="dms.system_admin"),
+        territories=[unit],
     )
     return user, membership
 
@@ -159,13 +184,12 @@ def add_dealer_admin(organization, unit, email="dealeradmin@acme.test"):
 def add_plain_member(organization, unit=None, email="sales@acme.test"):
     """A Sales representative: entitled to be here, administers nothing."""
     user = User.objects.create_user(email=email, password="x")
-    membership = Membership.objects.create(
-        user=user, organization=organization, unit=unit, role=MembershipRole.MEMBER
-    )
-    AppAccess.objects.create(
+    membership = Membership.objects.create(user=user, organization=organization)
+    grant_app_access(
         membership=membership,
         app=AppCode.DMS,
-        role=Role.objects.get(app=AppCode.DMS, code="dms.sales_representative"),
+        role=Role.objects.get(app_id=AppCode.DMS, code="dms.sales_representative"),
+        territories=[unit or Territory.objects.root_for(organization)],
     )
     return user, membership
 
@@ -183,32 +207,32 @@ class TestPermissionsFor:
 
         held = permissions_for(membership)
 
-        assert "admin.dealer.create" in held
-        assert "admin.person.invite" in held
+        assert "admin.admin.assign_admin" in held
+        assert "admin.user.create" in held
         assert "admin.role.view" in held
 
     def test_a_dealer_admin_holds_the_people_permissions_and_not_the_dealer_ones(self):
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         _, membership = add_dealer_admin(result.organization, unit)
 
         held = permissions_for(membership)
 
         # They manage their own dealership's people...
-        assert "admin.person.view" in held
-        assert "admin.person.invite" in held
+        assert "admin.user.view" in held
+        assert "admin.user.create" in held
         # ...and cannot create or close a dealership, which is the
         # organization's job (C23). This is the privilege test the plan asks
         # for, at the permission layer.
-        assert "admin.dealer.create" not in held
-        assert "admin.dealer.set_status" not in held
+        assert "admin.admin.assign_admin" not in held
+        assert "admin.application.view" not in held
         # And they do not reach the Roles reference page, which is why the
-        # roles endpoint accepts `admin.person.invite` as well (Q35).
+        # roles endpoint accepts `admin.user.create` as well (Q35).
         assert "admin.role.view" not in held
 
     def test_a_sales_representative_holds_no_admin_permission_at_all(self):
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         _, membership = add_plain_member(result.organization, unit)
 
         held = permissions_for(membership)
@@ -228,15 +252,15 @@ class TestCanManage:
     def test_an_organization_wide_admin_manages_everybody(self):
         result = found()
         owner = Membership.objects.get(user=result.user, organization=result.organization)
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
 
         assert can_manage(owner, None) is True
         assert can_manage(owner, unit.id) is True
 
     def test_a_dealer_admin_manages_their_own_dealership_only(self):
         result = found()
-        mine = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
-        theirs = BusinessUnit.objects.create(organization=result.organization, name="Guindy")
+        mine = Territory.objects.create(organization=result.organization, name="Whitefield")
+        theirs = Territory.objects.create(organization=result.organization, name="Guindy")
         _, membership = add_dealer_admin(result.organization, mine)
 
         assert can_manage(membership, mine.id) is True
@@ -249,7 +273,7 @@ class TestCanManage:
         whose scope they do not share.
         """
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         _, membership = add_dealer_admin(result.organization, unit)
 
         assert can_manage(membership, None) is False
@@ -267,7 +291,7 @@ class TestTheViewLayer:
 
     def test_a_member_without_the_permission_gets_403_and_the_handler_never_runs(self, client):
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         user, _ = add_plain_member(result.organization, unit)
         client.force_authenticate(user=user)
 
@@ -285,7 +309,7 @@ class TestTheViewLayer:
         create dealers, however many people permissions they hold.
         """
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         user, _ = add_dealer_admin(result.organization, unit)
         client.force_authenticate(user=user)
 
@@ -296,12 +320,12 @@ class TestTheViewLayer:
 
     def test_required_permissions_is_an_and_not_an_or(self, client):
         """
-        A dealer admin holds `admin.person.invite` and not
-        `admin.dealer.create`. If the base class ever loosened to "any of",
+        A dealer admin holds `admin.user.create` and not
+        `admin.admin.assign_admin`. If the base class ever loosened to "any of",
         this is the test that catches it.
         """
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         user, _ = add_dealer_admin(result.organization, unit)
         client.force_authenticate(user=user)
 
@@ -312,12 +336,12 @@ class TestTheViewLayer:
 
     def test_required_any_permission_accepts_either(self, client):
         """
-        The dealer admin holds `admin.person.invite` but not
+        The dealer admin holds `admin.user.create` but not
         `admin.role.view`, and must still get through -- which is exactly the
         role-catalogue case.
         """
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         user, _ = add_dealer_admin(result.organization, unit)
         client.force_authenticate(user=user)
 
@@ -328,7 +352,7 @@ class TestTheViewLayer:
 
     def test_required_any_permission_still_refuses_somebody_holding_neither(self, client):
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         user, _ = add_plain_member(result.organization, unit)
         client.force_authenticate(user=user)
 
@@ -362,3 +386,40 @@ class TestTheViewLayer:
         # The body says nothing about why, because a 5xx never does (C9).
         assert "required_permissions" not in response.content.decode()
         assert handler_calls == []
+
+
+class TestAViewThatReadsAndWrites:
+    """
+    ON A VIEW THAT READS, THE FLOOR IS THE READ PERMISSION, so each write must
+    be named in `method_permissions` -- or anybody allowed to look could also
+    write. Forgetting is a 500, like an undeclared `required_permissions`.
+    """
+
+    def test_an_undeclared_write_is_a_500_even_for_a_read(self, client):
+        result = found()
+        client.force_authenticate(user=result.user)
+        url = f"/api/v1/orgs/{result.organization.slug}/forgot-write/"
+
+        assert client.get(url).status_code == 500
+        assert client.post(url).status_code == 500
+        assert handler_calls == []
+
+    def test_a_write_declared_open_is_open_to_every_reader(self, client):
+        result = found()
+        user, _ = add_plain_member(result.organization)
+        client.force_authenticate(user=user)
+
+        response = client.post(f"/api/v1/orgs/{result.organization.slug}/open-write/")
+
+        assert response.status_code == 200
+        assert handler_calls == ["write"]
+
+    def test_a_guarded_write_lets_readers_read_and_refuses_their_write(self, client):
+        result = found()
+        user, _ = add_plain_member(result.organization)
+        client.force_authenticate(user=user)
+        url = f"/api/v1/orgs/{result.organization.slug}/guarded-write/"
+
+        assert client.get(url).status_code == 200
+        assert client.post(url).status_code == 403
+        assert handler_calls == ["read"]

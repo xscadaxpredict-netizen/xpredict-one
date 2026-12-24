@@ -8,7 +8,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { ApiError } from "@xpredict/api-client";
 
 import type * as authApi from "../api/auth";
@@ -16,7 +16,14 @@ import { fetchMe } from "../api/auth";
 import { ModuleRoutes, type ModuleRoute } from "../routing";
 import AdminRoutes from "../admin/routes";
 import { renderRoute } from "./harness";
-import { appAccess, me, membership, ownerMembership, salespersonMembership } from "./factories";
+import {
+  appAccess,
+  me,
+  membership,
+  modulesOf,
+  ownerMembership,
+  salespersonMembership,
+} from "./factories";
 
 /*
  * Only `fetchMe` and `logout` are replaced; the module's types and its other
@@ -151,6 +158,35 @@ describe("app entitlement", () => {
     expect(screen.getByRole("button", { name: /E-commerce/ })).toBeDisabled();
   });
 
+  /*
+   * C83 (the owner, 2026-11-20): the Admin panel invites a person with no app,
+   * and they may join before anybody assigns one. They see a sentence saying
+   * so -- not a row of greyed tiles for apps the organisation never bought.
+   */
+  it("tells somebody with no app that none is assigned yet, with no tiles", async () => {
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          membership({
+            apps: [
+              appAccess("dms", { accessible: false }),
+              appAccess("crm", { subscribed: false, accessible: false }),
+              appAccess("ecommerce", { subscribed: false, accessible: false }),
+              appAccess("admin", { accessible: false }),
+            ],
+          }),
+        ],
+      }),
+    );
+
+    renderRoute({ path: "/acme-motors", children: withDms });
+
+    expect(
+      await screen.findByText(/No apps have been assigned to you yet\. Ask an administrator of Acme Motors/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /E-commerce/ })).not.toBeInTheDocument();
+  });
+
   it("sends someone typing the URL of an app they cannot open back to the launcher", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [salespersonMembership()] }));
 
@@ -179,13 +215,10 @@ describe("module privilege", () => {
   });
 
   /*
-   * OUT OF THE FIRST RELEASE (C38), and that is expressed by not granting the
-   * module — not by deleting the screen. The placeholder and its route still
-   * exist, so shipping the feature later is the backend adding a word to
-   * `modules[]`, with no frontend release.
-   *
-   * Worth a test because the failure is invisible: grant the module by
-   * accident and an unfinished screen reads as a finished one.
+   * OUT OF THE FIRST RELEASE (C38), and since the owner's Admin panel modules
+   * (C78) its placeholder route is gone too: Audit log and Apps & billing are
+   * not in the list. Kept so an old link still lands on "Page not found", not
+   * on an unfinished screen that reads as a finished one.
    */
   it("does not expose a module held back from the release", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
@@ -215,9 +248,15 @@ describe("module privilege", () => {
 
     await screen.findByRole("heading", { name: "Sales" });
 
-    expect(screen.getByRole("link", { name: "Enquiries" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Service" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Tech support" })).not.toBeInTheDocument();
+    // DMS's sidebar is the accordion (2026-11-25): modules are rows, their
+    // pages appear when a row is opened.
+    const sidebar = screen.getByRole("navigation", { name: "DMS navigation" });
+    fireEvent.click(within(sidebar).getByRole("button", { name: "Sales" }));
+    expect(within(sidebar).getByRole("link", { name: "Enquiries" })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole("button", { name: "Site Services" })).not.toBeInTheDocument();
+    expect(
+      within(sidebar).queryByRole("button", { name: "Tech Support" }),
+    ).not.toBeInTheDocument();
   });
 
   it("does not name the modules it is hiding", async () => {
@@ -238,7 +277,7 @@ describe("module privilege", () => {
     // level down.
     const serviceOnly = membership({
       unit_name: "Chennai — Guindy",
-      apps: [appAccess("dms", { modules: ["service"] })],
+      apps: [appAccess("dms", { modules: modulesOf("service") })],
     });
     mockFetchMe.mockResolvedValue(me({ memberships: [serviceOnly] }));
 

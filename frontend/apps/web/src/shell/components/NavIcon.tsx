@@ -27,6 +27,9 @@ export type NavIconName =
   | "card"
   | "history"
   | "grid"
+  | "gauge"
+  | "building"
+  | "user"
   | "file-text"
   | "zap"
   | "database"
@@ -42,7 +45,9 @@ export type NavIconName =
   | "clock"
   | "calculator"
   | "compass"
-  | "package";
+  | "map-pin"
+  | "package"
+  | "home";
 
 interface NavIconProps {
   name: NavIconName;
@@ -160,6 +165,35 @@ function glyph(name: NavIconName) {
           <rect x="14" y="3" width="7" height="7" rx="1.5" />
           <rect x="14" y="14" width="7" height="7" rx="1.5" />
           <rect x="3" y="14" width="7" height="7" rx="1.5" />
+        </>
+      );
+
+    // Admin panel dashboard — a gauge.
+    case "gauge":
+      return (
+        <>
+          <path d="M3.4 17.2a9 9 0 1 1 17.2 0" />
+          <path d="m12 14 3.6-3.6" />
+          <circle cx="12" cy="14" r="1.2" />
+        </>
+      );
+
+    // Organization — an office building.
+    case "building":
+      return (
+        <>
+          <rect x="4.6" y="2.8" width="14.8" height="18.4" rx="1.6" />
+          <path d="M9.6 21.2v-3.8h4.8v3.8" />
+          <path d="M8.6 7h.01M12 7h.01M15.4 7h.01M8.6 10.6h.01M12 10.6h.01M15.4 10.6h.01M8.6 14.2h.01M15.4 14.2h.01" />
+        </>
+      );
+
+    // User management — one figure.
+    case "user":
+      return (
+        <>
+          <circle cx="12" cy="8" r="3.8" />
+          <path d="M5 20.6a7 7 0 0 1 14 0" />
         </>
       );
 
@@ -312,6 +346,15 @@ function glyph(name: NavIconName) {
         </>
       );
 
+    // Geography -- Map pin
+    case "map-pin":
+      return (
+        <>
+          <path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z" />
+          <circle cx="12" cy="9.5" r="2.5" />
+        </>
+      );
+
     // Orders / Store Package
     case "package":
       return (
@@ -320,6 +363,15 @@ function glyph(name: NavIconName) {
           <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
           <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
           <line x1="12" y1="22.08" x2="12" y2="12" />
+        </>
+      );
+
+    // An app's Home (DMS, 2026-11-25) -- a house.
+    case "home":
+      return (
+        <>
+          <path d="M3 10.5 12 3l9 7.5" />
+          <path d="M5 9v11a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9" />
         </>
       );
   }

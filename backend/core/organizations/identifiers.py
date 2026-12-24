@@ -103,3 +103,74 @@ def extract_pan(gstin: str) -> str:
         return ""
 
     return gstin[_PAN_SLICE]
+
+
+# ---------------------------------------------------------------------------
+# A TERRITORY'S CODE IS EXACTLY THREE LETTERS OR DIGITS (the owner, 2026-11-30).
+#
+# It is the middle of every tax invoice number, IN/DLM/2627/0001, and GST Rule
+# 46 allows an invoice number at most 16 characters: "IN/" + 3 + "/2627/" +
+# 4 digits is exactly 16. Codes saved before this rule may be longer; an
+# invoice cannot be issued at such a territory until its code is changed.
+# ---------------------------------------------------------------------------
+
+TERRITORY_CODE_PATTERN = r"[A-Z0-9]{3}"
+
+
+def is_valid_territory_code(value: str | None) -> bool:
+    return bool(value) and re.fullmatch(TERRITORY_CODE_PATTERN, value) is not None
+
+
+# ---------------------------------------------------------------------------
+# INDIA'S STATES AND UNION TERRITORIES, with their GST state codes -- the first
+# two digits of every GSTIN registered there. The place of supply decides the
+# tax: the seller's state code equal to it is CGST + SGST, anything else IGST.
+# ---------------------------------------------------------------------------
+
+GST_STATES: dict[str, str] = {
+    "01": "Jammu and Kashmir",
+    "02": "Himachal Pradesh",
+    "03": "Punjab",
+    "04": "Chandigarh",
+    "05": "Uttarakhand",
+    "06": "Haryana",
+    "07": "Delhi",
+    "08": "Rajasthan",
+    "09": "Uttar Pradesh",
+    "10": "Bihar",
+    "11": "Sikkim",
+    "12": "Arunachal Pradesh",
+    "13": "Nagaland",
+    "14": "Manipur",
+    "15": "Mizoram",
+    "16": "Tripura",
+    "17": "Meghalaya",
+    "18": "Assam",
+    "19": "West Bengal",
+    "20": "Jharkhand",
+    "21": "Odisha",
+    "22": "Chhattisgarh",
+    "23": "Madhya Pradesh",
+    "24": "Gujarat",
+    "26": "Dadra and Nagar Haveli and Daman and Diu",
+    "27": "Maharashtra",
+    "29": "Karnataka",
+    "30": "Goa",
+    "31": "Lakshadweep",
+    "32": "Kerala",
+    "33": "Tamil Nadu",
+    "34": "Puducherry",
+    "35": "Andaman and Nicobar Islands",
+    "36": "Telangana",
+    "37": "Andhra Pradesh",
+    "38": "Ladakh",
+}
+
+
+def gst_state_code(state_name: str | None) -> str:
+    """'Karnataka' -> '29'; '' for a name that is not on the list (case ignored)."""
+    wanted = (state_name or "").strip().lower()
+    for code, name in GST_STATES.items():
+        if name.lower() == wanted:
+            return code
+    return ""

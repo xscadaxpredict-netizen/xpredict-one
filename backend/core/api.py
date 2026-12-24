@@ -1,11 +1,33 @@
-from django.core.exceptions import ValidationError as DjangoValidationError
+import uuid
 
 from core.organizations.api.base import OrgScopedAPIView
-from core.organizations.models import BusinessUnit
-from core.organizations.selectors import permissions_for, resolve_allowed_units
-from core.organizations.services import head_office_for
+from core.organizations.models import (
+    Membership,
+    MembershipRole,
+    Organization,
+    Territory,
+    TerritoryKind,
+    UnitStatus,
+)
+from core.organizations.selectors import (
+    permissions_for,
+    placements_for,
+    resolve_allowed_territories,
+    resolve_visible_people,
+    root_id_of,
+    standing,
+    territories_running,
+    works_at,
+)
 from core.permissions.models import AppCode
-from shared.base_models import allowed_units
+from shared.base_models import (
+    ItemPlace,
+    allowed_territories,
+    closed_territories,
+    item_place,
+    visible_people,
+)
+from shared.exceptions import AuthorizationError, ConflictError
 
 
 class TenantAPIView(OrgScopedAPIView):
@@ -16,13 +38,10 @@ class TenantAPIView(OrgScopedAPIView):
     refuses users of a closed dealership (C63) and requires the permission
     declaration below, all before the handler runs.
 
-    On top of that it sets `request.membership` and `request.unit_id` -- the
-    dealership new unit-scoped rows are written to.
-
-    Unit-level members always write to their own unit. Org-level members
-    (owner/admin) have no unit on their membership by design (DB constraint
-    `membership_org_standing_has_no_unit`), so they may pick one with the
-    `X-Unit-Id` header; otherwise the organization's first unit is used.
+    On top of that it sets `request.membership` and the territories this
+    person's records may be read from (`allowed_territories`), both from their
+    grant for `app_code`. Where a NEW record goes is asked per record type:
+    `self.home_for(Model)`.
     """
 
     app_code: str = AppCode.DMS
@@ -49,44 +68,189 @@ class TenantAPIView(OrgScopedAPIView):
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         request.membership = self.membership
-        request.unit_id = self._resolve_unit_id(request, self.organization)
 
         # Enforce dealer isolation for all unit-scoped models (Enquiries, Quotations, Job cards,
         # etc.)
-        allowed = resolve_allowed_units(self.membership, self.app_code)
-        allowed_units.set(allowed)
+        allowed = resolve_allowed_territories(self.membership, self.app_code)
+        allowed_territories.set(allowed)
+
+        # WHOSE RECORDS (C72 piece 4, C77): yours and those of everybody below
+        # your position on this app's chart -- and your peers' when your
+        # position shares. AND-ed with the territory wall by the manager.
+        visible_people.set(resolve_visible_people(self.membership, self.app_code))
+
+        # A CLOSED TERRITORY'S RECORDS ARE READ-ONLY (C63): its records are
+        # read as before and refused on every change (`TerritoryClosedError`,
+        # 409) -- the owner's too, until it is reopened. One query.
+        closed_territories.set(
+            frozenset(
+                Territory.objects.of(self.organization)
+                .filter(status=UnitStatus.DISABLED)
+                .values_list("pk", flat=True)
+            )
+        )
+
+        # WHERE THEY WORK, FOR ITEMS (R3, the owner 2026-12-18): their one
+        # territory -- never widened by ticks -- and the organisation's root;
+        # the owner sees every item.
+        item_place.set(
+            ItemPlace(
+                territory_id=works_at(self.membership),
+                root_id=root_id_of(self.organization),
+                sees_everything=bool(self.membership.is_owner),
+            )
+        )
+
+        # WHERE THIS PERSON WORKS, for code that asks one place for the whole
+        # request -- `main`'s `request.unit_id` (Nishanth's DMS views), kept
+        # under its territory name in the merge (2026-11-23). The root for the
+        # owner and organisation-level people (the head office, C82 amended);
+        # their own place for everybody else. None when they have nowhere.
+        # A NEW record should still ask `self.home_for(Model)`.
+        try:
+            request.territory_id = self.home_for(_AnyPlace)
+        except ConflictError:
+            request.territory_id = None
+
+    @property
+    def is_org_admin(self) -> bool:
+        """
+        The owner or an Organization Admin (C89) -- `main`'s
+        `membership.role in ("owner", "admin") and membership.unit_id is None`,
+        both of which this branch dropped (C72 2d). Organisation-wide by rule.
+        """
+        return self.membership.is_owner or standing(self.membership) == MembershipRole.ADMIN
+
+    def home_for(self, model) -> uuid.UUID:
+        """Where a new `model` record filed by this request goes. See `home_for()`."""
+        return home_for(
+            model,
+            membership=self.membership,
+            organization=self.organization,
+            requested=self.request.headers.get("X-Unit-Id"),
+            app=self.app_code,
+        )
+
+    def require_permissions(self, *codes: str) -> None:
+        """
+        Refuse with 403 unless the person holds every one of `codes` -- for a
+        check that depends on the request's CONTENT, which `method_permissions`
+        cannot see (one quote endpoint creates, edits and sends). The declared
+        `required_permissions` / `method_permissions` have already run.
+        """
+        if not permissions_for(self.membership).issuperset(codes):
+            raise AuthorizationError
 
     @property
     def is_manager_or_admin(self) -> bool:
-        if self.membership.role in ("owner", "admin"):
-            return True
+        # PERMISSIONS ONLY since C72 step 2c: the owner holds all of them by
+        # rule, and an organisation admin holds `admin.user.create` through
+        # their "Organisation admin" grant. `Membership.role` decides nothing.
         held = permissions_for(self.membership)
         return bool(
             held.intersection({
                 "dms.enquiry.close",
                 "dms.order.confirm",
-                "admin.person.invite",
+                "admin.user.create",
             })
         )
 
-    @staticmethod
-    def _resolve_unit_id(request, organization):
-        membership = request.membership
-        if membership.unit_id:
-            return membership.unit_id
 
-        # ORGANISATION-LEVEL PEOPLE WORK IN THE HEAD OFFICE (C-local-4) unless
-        # they name a dealership with X-Unit-Id. This used to fall back to the
-        # OLDEST dealership, which silently filed the organisation's own work
-        # in that dealer's books -- and refused to save anything at all in an
-        # organisation that had no dealer yet.
-        requested = request.headers.get("X-Unit-Id")
-        if requested:
-            try:
-                unit = BusinessUnit.objects.filter(organization=organization, id=requested).first()
-            except (DjangoValidationError, ValueError):
-                unit = None
-            if unit:
-                return unit.id
+class _AnyPlace:
+    """`request.territory_id`'s stand-in record type: may live anywhere."""
 
-        return head_office_for(organization).id
+    home_follows = None
+    home_kinds = tuple(TerritoryKind.values)
+
+
+def home_for(
+    model,
+    *,
+    membership: Membership,
+    organization: Organization,
+    requested: str | None,
+    app: str,
+) -> uuid.UUID:
+    """
+    The territory a new `model` record is filed at -- its HOME (C72 piece 3,
+    step 2; per record type since step 3a).
+
+    Only for records a PERSON files, which declare `home_kinds`. A record that
+    hangs off another one (`home_follows`: a follow-up, a complaint) is never
+    filed: its `save()` takes its parent's home, so asking here is a mistake.
+
+    In this order, considering only places of the record type's `home_kinds`
+    inside the person's subtree:
+
+    1. `X-Unit-Id`, if it names such a place. Anything else -- outside the
+       subtree, or a kind this record cannot live at (a warehouse, for an
+       enquiry) -- is ignored, never honoured: it is how a person would
+       otherwise file a record somewhere they cannot see, or somewhere it
+       does not belong.
+    2. PLACED AT EXACTLY ONE PLACE this record may live at: there -- a
+       dealership or a branch, a region, or THE ROOT, which is the head office
+       (C82 amended, the owner 2026-11-23). An organisation-level person's work
+       is the organisation's own, filed at the root.
+    3. OTHERWISE (several places): the first of their own places, by depth then
+       age, that this record may live at.
+    4. Nowhere: a 409. It used to be `None`, which the database refused with a
+       500 on the insert.
+
+    ONLY WHERE THE APP RUNS (T3, the owner 2026-12-12): every place above is
+    one where `app` is switched on (the organisation runs every app). People
+    are placed only where their app runs, so this mostly agrees already; it is
+    what keeps `X-Unit-Id` from naming a region below one's place that does
+    not run the app.
+
+    THIS USED TO FILE AN ORGANISATION-LEVEL PERSON'S WORK AT THE FIRST
+    DEALERSHIP CREATED -- in that dealer's books, and nowhere at all in an
+    organisation with no dealership yet. `main` fixed it with a "head office"
+    unit (C-local-4, Nishanth); the merge (2026-11-23) keeps the fix, filed at
+    the root instead.
+    """
+    if model.home_follows:
+        raise TypeError(
+            f"{model.__name__} takes its parent's home ({model.home_follows}); "
+            "it is never filed by a person."
+        )
+    kinds = model.home_kinds
+
+    allowed = resolve_allowed_territories(membership, app)
+    running = set(territories_running(organization, app).values_list("pk", flat=True))
+    places = Territory.objects.of(organization).filter(kind__in=kinds, id__in=running)
+    if allowed is not None:
+        places = places.filter(id__in=allowed)
+
+    wanted = _as_uuid(requested)
+    chosen = places.filter(id=wanted).first() if wanted else None
+    if chosen:
+        return chosen.id
+
+    # The owner holds every app by rule with no grant (C72 2c): their place is
+    # the root.
+    own = (
+        [Territory.objects.root_for(organization)]
+        if membership.is_owner
+        else placements_for(membership, app)
+    )
+    fitting = sorted(
+        (place for place in own if place.kind in kinds and place.pk in running),
+        key=lambda place: (place.depth, place.created_at),
+    )
+    if fitting:
+        return fitting[0].id
+
+    raise ConflictError(
+        code="no_home",
+        message="There is nowhere you can file this record.",
+        model=model.__name__,
+        membership_id=str(membership.pk),
+    )
+
+
+def _as_uuid(value: str | None) -> uuid.UUID | None:
+    """A header that is not a UUID names nothing -- ignored, not a 500."""
+    try:
+        return uuid.UUID(value) if value else None
+    except ValueError:
+        return None

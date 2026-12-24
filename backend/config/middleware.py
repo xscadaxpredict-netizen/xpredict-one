@@ -32,11 +32,24 @@ from config.routers import current_tenant_db
 from core.organizations.api.base import REQUEST_ORGANIZATION_ATTR
 from core.organizations.models import Organization, OrganizationStatus
 from core.organizations.tenancy import register_tenant_connection
-from shared.base_models import allowed_units
+from core.permissions.models import AppCode
+from shared.base_models import (
+    NOT_SET,
+    allowed_territories,
+    closed_territories,
+    current_app,
+    item_place,
+    visible_people,
+)
 
 # Everything org-scoped lives under /api/v1/orgs/<slug>/. Auth and /me do not,
 # because they are what tell the browser which slugs exist.
-_ORG_PATH = re.compile(r"^/api/v1/orgs/(?P<slug>[^/]+)/")
+_ORG_PATH = re.compile(r"^/api/v1/orgs/(?P<slug>[^/]+)/(?P<app>[^/]*)")
+
+#: The first word after the organisation is the app, for every product app (each is mounted at its
+#: own code in `config/urls.py`; `tests/test_source_app.py` holds that). The Admin panel's
+#: addresses and the platform's own make no shared record, so for them no app is decided.
+_PRODUCT_APPS = frozenset(AppCode.values) - {AppCode.ADMIN}
 
 ERROR_TYPE_BASE = "https://api.xpredict.one/errors"
 
@@ -114,12 +127,24 @@ class TenantMiddleware:
             return self.get_response(request)
 
         token = current_tenant_db.set(register_tenant_connection(organization))
-        # Cleared per request as well. `allowed_units` is set per app by the
-        # view layer from `resolve_allowed_units()`; binding nothing here means
-        # a view that forgets to set it gets "unrestricted", which is wrong but
-        # LOUD -- a dealer seeing every dealership is noticed. Leaving a
-        # previous request's value in place would be quiet and worse.
-        units_token = allowed_units.set(None)
+        # Cleared per request as well, to NOT_SET: "nobody has decided yet".
+        # `TenantAPIView` decides per app from `resolve_allowed_territories()`; a
+        # view that does not gets a `TerritoryScopeMissingError` on its first
+        # dealership-scoped query. This used to reset to None, which meant
+        # "every dealership" -- so a view that forgot quietly showed a dealer
+        # everybody's records. Leaving a previous request's value in place
+        # would be quieter and worse still.
+        units_token = allowed_territories.set(NOT_SET)
+        # WHOSE RECORDS (C72 piece 4): NOT_SET too, until `TenantAPIView` decides.
+        people_token = visible_people.set(NOT_SET)
+        # NOTHING CLOSED until `TenantAPIView` says (C63): a previous request's
+        # list must never decide this one's.
+        closed_token = closed_territories.set(frozenset())
+        # WHERE THEY WORK, for items (R3): NOT_SET until `TenantAPIView` decides.
+        place_token = item_place.set(NOT_SET)
+        # WHICH APP (the owner, 2026-12-24): what a shared record made here says it came from.
+        app = match.group("app")
+        app_token = current_app.set(app if app in _PRODUCT_APPS else NOT_SET)
 
         # STOWED UNDER A PRIVATE NAME, not as `request.organization` (C49).
         # Reading it directly would skip the membership check, so the public
@@ -136,7 +161,11 @@ class TenantMiddleware:
             # database. The symptom is one customer seeing another's data
             # under load and nothing at all in testing.
             current_tenant_db.reset(token)
-            allowed_units.reset(units_token)
+            allowed_territories.reset(units_token)
+            visible_people.reset(people_token)
+            closed_territories.reset(closed_token)
+            item_place.reset(place_token)
+            current_app.reset(app_token)
 
     def _resolve(self, slug: str) -> Organization | None:
         """

@@ -4,92 +4,159 @@ Read logic for Sales.
 Queries live here rather than in views, so a list endpoint, an export and a
 dashboard tile all share one definition of "the enquiries this user may see".
 
-Unit scoping is NOT applied by hand here. `Enquiry` inherits `UnitScopedModel`,
-whose default manager filters by the `allowed_units` contextvar --- so
+Unit scoping is NOT applied by hand here. `Enquiry` inherits `TerritoryScopedModel`,
+whose default manager filters by the `allowed_territories` contextvar --- so
 `Enquiry.objects` is already scoped to the caller's dealer. Use
-`Enquiry.all_units` only for deliberate fleet-wide reporting, and justify it.
+`Enquiry.all_territories` only for deliberate fleet-wide reporting, and justify it.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
 
-from django.db.models import Prefetch, Q
+from django.db.models import Prefetch, Q, QuerySet
 
-from .models import (
-    BankAccount,
-    Customer,
+from products.dms.sales.models import (
     Enquiry,
     Followup,
-    ProductCatalog,
     Quotation,
+    QuotationStatus,
     TechnoCommercialDocument,
 )
+from products.shared.models import WON_ORDER_STATUSES, Customer, QuoteType, SalesOrder
+from shared.base_models import NOT_SET, PeopleScopeMissingError, visible_people
 
-if TYPE_CHECKING:
-    from django.db.models import QuerySet
 
-
-def list_enquiries(
-    *,
-    actor_user_id: uuid.UUID | None = None,
-    is_manager_or_admin: bool = True,
-) -> QuerySet[Enquiry]:
+def list_enquiries() -> QuerySet[Enquiry]:
     """
-    Enquiries the caller may see, newest first. Already dealer-scoped by UnitScopedModel.
-    If the caller is not a manager or admin, only their own assigned or created
-    enquiries are returned (peers cannot see each other's deals).
+    Enquiries the caller may see, newest first, with their quotes and order.
+
+    BOTH WALLS ARE THE MANAGER'S (`PeopleScopedManager`): filed inside the
+    caller's territories AND created by (or assigned to) them or somebody
+    below them on DMS's chart -- peers too when their position shares (C72
+    piece 4). This replaced the stopgap that showed a person without
+    `dms.enquiry.close` / `dms.order.confirm` only their own enquiries.
+
+    Its quotes and orders come nested for the enquiry's own panel; the
+    Quotations screen reads `list_quotations()` (2026-12-09), where a quote is
+    also seen by its own owner and creator.
     """
-    qs = Enquiry.objects.prefetch_related(
+    # The customer's contacts too: the enquiry shows its contact, else the first.
+    qs = Enquiry.objects.select_related("customer", "contact").prefetch_related(
+        "customer__contacts",
         Prefetch("followups", queryset=Followup.objects.order_by("-created_at")),
         Prefetch(
             "quotations",
-            queryset=Quotation.objects.select_related("site")
-            .prefetch_related("items")
+            queryset=Quotation.objects.select_related("bank_account")
+            .prefetch_related("items", "sales_orders")
             .order_by("-created_at"),
-        )
+        ),
+        Prefetch("sales_orders", queryset=SalesOrder.objects.order_by("-created_at")),
     )
-    if not is_manager_or_admin and actor_user_id:
-        qs = qs.filter(Q(created_by_user_id=actor_user_id) | Q(assigned_to_user_id=actor_user_id))
     return qs.order_by("-created_at")
 
 
-def get_enquiry(
-    *,
-    enquiry_id: uuid.UUID | str,
-    actor_user_id: uuid.UUID | None = None,
-    is_manager_or_admin: bool = False,
-) -> Enquiry | None:
-    return list_enquiries(
-        actor_user_id=actor_user_id,
-        is_manager_or_admin=is_manager_or_admin,
-    ).filter(pk=enquiry_id).first()
+def visible_enquiry_ids() -> QuerySet[Enquiry]:
+    """
+    The ids of the enquiries the caller may see, as a SUBQUERY (both walls).
+    For a record that is seen when its enquiry is -- a quote, an order, a
+    payout -- and is read without going through `list_enquiries()`.
+    """
+    return Enquiry.objects.values("pk")
 
 
-def list_banks(
-    *, is_org_admin: bool = False, unit_id: uuid.UUID | str | None = None
-) -> QuerySet[BankAccount]:
+def get_enquiry(*, enquiry_id: uuid.UUID | str) -> Enquiry | None:
+    """One enquiry of `list_enquiries()`; None when out of reach (the view 404s)."""
+    return list_enquiries().filter(pk=enquiry_id).first()
+
+
+def visible_quotes_q() -> Q:
     """
-    Bank accounts.
-    If org_admin: by default returns Organization HQ bank accounts (unit_id IS NULL),
-    or a specific unit if requested.
-    If dealer: strictly returns that dealer's local bank accounts.
+    WHICH QUOTES THE CALLER MAY SEE (who-sees-what step 2, piece 2-0, the owner
+    2026-12-09; closes Q130). The territory wall is the manager's; on top of it
+    a quote is seen by:
+
+    - ITS OWN PEOPLE -- its owner or its creator, or somebody above either on
+      DMS's chart (`visible_people`, as `PeopleScopedManager` does); or
+    - whoever may see ITS ENQUIRY (a quote of an enquiry, as always).
+
+    Before this, a quote made from an enquiry was seen ONLY through its
+    enquiry, so handing it to an owner who could not see the enquiry did not
+    let them open it. `Quotation.objects` stays the territory wall alone ON
+    PURPOSE: the checks that keep a deal whole (one live order per enquiry,
+    revision numbers, the enquiry's status) must read every quote of the deal,
+    not only the caller's -- so the people test is applied where a quote is
+    LOOKED UP, never in the manager.
     """
-    if is_org_admin:
-        if unit_id:
-            return BankAccount.all_units.filter(unit_id=unit_id, is_active=True).order_by(
-                "-is_default"
-            )
-        return BankAccount.all_units.filter(unit_id__isnull=True, is_active=True).order_by(
-            "-is_default"
+    people = visible_people.get()
+    if people is NOT_SET:
+        raise PeopleScopeMissingError(
+            "Quotes were read with nobody deciding whose records may be shown."
         )
-    return BankAccount.objects.filter(is_active=True).order_by("-is_default")
+    if people is None:
+        return Q()
+    return (
+        Q(created_by_user_id__in=people)
+        | Q(owner_user_id__in=people)
+        | Q(enquiry__in=visible_enquiry_ids())
+    )
 
 
-def list_products() -> QuerySet[ProductCatalog]:
-    """Product catalog (presets) for the dealer."""
-    return ProductCatalog.objects.filter(is_active=True)
+def list_quotations() -> QuerySet[Quotation]:
+    """
+    Sales -> Quotations: EVERY quote the caller may see (`visible_quotes_q()`),
+    with or without an enquiry, newest first. The screen reads this list now,
+    not the enquiry list (2026-12-09).
+    """
+    return (
+        Quotation.objects.filter(visible_quotes_q())
+        .select_related(
+            "enquiry",
+            "enquiry__customer",
+            "enquiry__contact",
+            "customer",
+            "contact",
+            "bank_account",
+        )
+        .prefetch_related(
+            "items", "sales_orders", "payouts__attachments", "enquiry__customer__contacts"
+        )
+        .order_by("-created_at")
+    )
+
+
+def get_quotation(*, quote_id: uuid.UUID | str) -> Quotation | None:
+    """One quote of `list_quotations()`; None when out of reach (the view 404s)."""
+    return list_quotations().filter(pk=quote_id).first()
+
+
+def list_quotes_without_enquiry() -> QuerySet[Quotation]:
+    """The quotes made with NO enquiry (2026-12-02) the caller may see."""
+    return list_quotations().filter(enquiry__isnull=True)
+
+
+def get_quote_without_enquiry(*, quote_id: uuid.UUID | str) -> Quotation | None:
+    """One quote of `list_quotes_without_enquiry()`; None when out of reach (404)."""
+    return list_quotes_without_enquiry().filter(pk=quote_id).first()
+
+
+def confirmed_amc_quotes(*, site_id: uuid.UUID) -> QuerySet[Quotation]:
+    """
+    The AMC quotes whose sales orders are confirmed on this site, latest
+    contract first -- Site Services' "does this site have an AMC?" (it books
+    visits under them). Public, so Site Services need not know how orders are
+    stored.
+    """
+    return (
+        Quotation.objects.filter(
+            quote_type=QuoteType.AMC,
+            status=QuotationStatus.CONFIRMED,
+            sales_orders__site_id=site_id,
+            sales_orders__status__in=WON_ORDER_STATUSES,
+        )
+        .order_by("-sales_orders__amc_start")
+        .distinct()
+    )
 
 
 def list_techno_commercial_documents(
@@ -108,10 +175,11 @@ def list_techno_commercial_documents(
             Q(title__icontains=search)
             | Q(file_name__icontains=search)
             | Q(notes__icontains=search)
+            | Q(customer__name__icontains=search)
             | Q(site_name__icontains=search)
             | Q(quote_number__icontains=search)
         )
-    return qs.select_related("site", "quotation").order_by("-created_at")
+    return qs.select_related("customer").order_by("-created_at")
 
 
 def get_techno_commercial_document(
@@ -120,141 +188,20 @@ def get_techno_commercial_document(
     actor_user_id: uuid.UUID | None = None,
     is_manager_or_admin: bool = True,
 ) -> TechnoCommercialDocument | None:
-    return TechnoCommercialDocument.objects.filter(pk=document_id).first()
-
-
-def list_agent_commissions(
-    *, unit_id: uuid.UUID | None = None, is_org_admin: bool = False
-) -> list[dict]:
-    """
-    Returns list of all pending / payable / partially paid / paid agent commissions and lead fees.
-    """
-    quotes_qs = (
-        Quotation.objects.filter(commission_amount__gt=0)
-        .select_related("enquiry")
-        .prefetch_related("payouts__attachments")
-        .order_by("-created_at")
-    )
-    enquiries_qs = (
-        Enquiry.objects.filter(lead_fee__gt=0)
-        .prefetch_related("lead_fee_payouts__attachments")
-        .order_by("-created_at")
+    return (
+        TechnoCommercialDocument.objects.filter(pk=document_id).select_related("customer").first()
     )
 
-    results = []
-    for q in quotes_qs:
-        payouts_data = []
-        total_paid = 0.0
-        for p in q.payouts.all():
-            p_amount = float(p.amount)
-            total_paid += p_amount
-            payouts_data.append(
-                {
-                    "id": str(p.id),
-                    "amount": p_amount,
-                    "payment_ref": p.payment_ref,
-                    "paid_at": p.paid_at.isoformat() if p.paid_at else None,
-                    "notes": p.notes,
-                    "attachments": [
-                        {
-                            "id": str(att.id),
-                            "file_url": att.file.url if att.file else "",
-                            "file_name": att.file_name
-                            or (att.file.name.split("/")[-1] if att.file else ""),
-                            "file_size": att.file_size,
-                        }
-                        for att in p.attachments.all()
-                    ],
-                }
-            )
 
-        total_amount = float(q.commission_amount)
-        balance = max(0.0, total_amount - total_paid)
-
-        results.append(
-            {
-                "type": "COMMISSION",
-                "id": f"comm-{q.id}",
-                "reference_id": str(q.id),
-                "enquiry_id": str(q.enquiry_id) if q.enquiry_id else "",
-                "deal_title": q.title or q.quote_no,
-                "quote_no": q.quote_no,
-                "customer_name": q.to_company_name
-                or (q.enquiry.customer_name if q.enquiry else ""),
-                "agent_id": str(q.agent_id) if q.agent_id else None,
-                "agent_name": q.agent_name,
-                "amount": total_amount,
-                "paid_amount": total_paid,
-                "balance_amount": balance,
-                "rate": float(q.commission_rate),
-                "commission_type": q.commission_type,
-                "status": q.commission_status,
-                "payment_ref": q.commission_payment_ref,
-                "paid_at": q.commission_paid_at.isoformat() if q.commission_paid_at else None,
-                "created_at": q.created_at.isoformat() if q.created_at else None,
-                "payouts": payouts_data,
-            }
-        )
-
-    for e in enquiries_qs:
-        payouts_data = []
-        total_paid = 0.0
-        for p in e.lead_fee_payouts.all():
-            p_amount = float(p.amount)
-            total_paid += p_amount
-            payouts_data.append(
-                {
-                    "id": str(p.id),
-                    "amount": p_amount,
-                    "payment_ref": p.payment_ref,
-                    "paid_at": p.paid_at.isoformat() if p.paid_at else None,
-                    "notes": p.notes,
-                    "attachments": [
-                        {
-                            "id": str(att.id),
-                            "file_url": att.file.url if att.file else "",
-                            "file_name": att.file_name
-                            or (att.file.name.split("/")[-1] if att.file else ""),
-                            "file_size": att.file_size,
-                        }
-                        for att in p.attachments.all()
-                    ],
-                }
-            )
-
-        total_amount = float(e.lead_fee)
-        balance = max(0.0, total_amount - total_paid)
-
-        results.append(
-            {
-                "type": "LEAD_FEE",
-                "id": f"lead-{e.id}",
-                "reference_id": str(e.id),
-                "enquiry_id": str(e.id),
-                "deal_title": f"Lead Fee: {e.customer_name}",
-                "quote_no": "-",
-                "customer_name": e.customer_name,
-                "agent_id": str(e.agent_id) if e.agent_id else None,
-                "agent_name": e.agent_name,
-                "amount": total_amount,
-                "paid_amount": total_paid,
-                "balance_amount": balance,
-                "rate": 0,
-                "commission_type": "FIXED",
-                "status": e.lead_fee_status,
-                "payment_ref": e.lead_fee_payment_ref,
-                "paid_at": e.lead_fee_paid_at.isoformat() if e.lead_fee_paid_at else None,
-                "created_at": e.created_at.isoformat() if e.created_at else None,
-                "payouts": payouts_data,
-            }
-        )
-
-    return results
-
-
-def list_customers(*, search: str = "") -> QuerySet[Customer]:
-    """Dealer-scoped list of customers."""
-    qs = Customer.objects.all().order_by("name")
-    if search:
-        qs = qs.filter(name__icontains=search)
-    return qs
+def techno_commercial_choices() -> tuple[QuerySet[Customer], QuerySet[Quotation]]:
+    """
+    Who a document may be for (the owner, 2026-12-24): the customers the caller may see, and
+    the quotations, newest first -- each quotation once, its latest version.
+    """
+    quotations = (
+        Quotation.objects.filter(visible_quotes_q())
+        .exclude(status=QuotationStatus.REVISED)
+        .select_related("customer")
+        .order_by("-created_at")
+    )
+    return Customer.objects.order_by("name"), quotations

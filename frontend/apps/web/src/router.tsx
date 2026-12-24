@@ -14,8 +14,19 @@ import { SignupScreen } from "./shell/screens/SignupScreen";
 // not allowed to reach past it (enforced by eslint.config.js).
 const DmsRoutes = lazy(() => import("./products/dms/routes"));
 const CrmRoutes = lazy(() => import("./products/crm/routes"));
+const AccountsRoutes = lazy(() => import("./products/accounts/routes"));
+const InventoryRoutes = lazy(() => import("./products/inventory/routes"));
+const ProcurementRoutes = lazy(() => import("./products/procurement/routes"));
+const SmsRoutes = lazy(() => import("./products/sms/routes"));
+const HrRoutes = lazy(() => import("./products/hr/routes"));
+const AdministrationRoutes = lazy(() => import("./products/administration/routes"));
+const MisRoutes = lazy(() => import("./products/mis/routes"));
+const RndRoutes = lazy(() => import("./products/rnd/routes"));
+const EcommerceRoutes = lazy(() => import("./products/ecommerce/routes"));
 const AdminRoutes = lazy(() => import("./shell/admin/routes"));
-const PublicReportSignScreen = lazy(() => import("./products/dms/site-services/screens/PublicReportSignScreen"));
+const PublicServiceReportSignScreen = lazy(
+  () => import("./products/sms/services/service-reports/PublicSignScreen"),
+);
 
 import { Loading } from "./shell/components/Loading";
 
@@ -51,11 +62,18 @@ export const router = createBrowserRouter([
    * customer's name out of a URL that gets pasted into chat messages.
    */
   { path: "/invite/:token", element: <InviteAcceptRoute /> },
+  /*
+   * A CUSTOMER SIGNS A SERVICE REPORT BY LINK (step 4, 2026-12-09): signed in as
+   * nobody, so outside the shell and not wrapped in `RedirectIfSignedIn` (a
+   * signed-in technician may open it to check it). The slug picks the
+   * organisation's database -- the owner's choice over a register of links --
+   * and the token is the credential.
+   */
   {
-    path: "/public/report/:orgSlug/:token",
+    path: "/sign/:orgSlug/:token",
     element: (
       <Suspense fallback={<Loading />}>
-        <PublicReportSignScreen />
+        <PublicServiceReportSignScreen />
       </Suspense>
     ),
   },
@@ -86,6 +104,78 @@ export const router = createBrowserRouter([
         element: (
           <Suspense fallback={<Loading />}>
             <CrmRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "ecommerce/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <EcommerceRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "accounts/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <AccountsRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "inventory/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <InventoryRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "procurement/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <ProcurementRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "sms/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <SmsRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "hr/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <HrRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "administration/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <AdministrationRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "mis/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <MisRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "rnd/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <RndRoutes />
           </Suspense>
         ),
       },

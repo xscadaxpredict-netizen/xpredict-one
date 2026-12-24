@@ -1,0 +1,202 @@
+/* The delivery challan: a ruled form, as transporters and check posts expect. Always black
+   on white -- it is paper, whatever the app's theme. */
+
+.dialog {
+  width: min(960px, 96vw);
+}
+
+.copies {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-right: auto;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.copies select {
+  height: 34px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.missing {
+  margin: var(--space-6);
+}
+
+.paper {
+  margin: var(--space-4);
+  padding: 24px;
+  background: #fff;
+  color: #000;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.paper p,
+.paper h1,
+.paper h2,
+.paper dl,
+.paper dd {
+  margin: 0;
+}
+
+.copy {
+  text-align: right;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.head {
+  text-align: center;
+}
+
+.head h1 {
+  font-size: 20px;
+}
+
+.lines {
+  white-space: pre-line;
+}
+
+.title {
+  margin-top: 8px;
+  padding: 4px;
+  border: 1px solid #000;
+  border-bottom: none;
+  text-align: center;
+}
+
+.title h2 {
+  font-size: 15px;
+  letter-spacing: 0.08em;
+}
+
+.title p {
+  font-size: 10px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid #000;
+  border-left: 1px solid #000;
+}
+
+.grid > * {
+  padding: 6px 8px;
+  border-right: 1px solid #000;
+  border-bottom: 1px solid #000;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 130px 1fr;
+  gap: 8px;
+}
+
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+.label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+}
+
+.table th,
+.table td {
+  padding: 4px 6px;
+  border: 1px solid #000;
+  vertical-align: top;
+  text-align: center;
+}
+
+.table th {
+  font-size: 10px;
+  background: #eee;
+}
+
+.table .wide {
+  width: 30%;
+  text-align: left;
+}
+
+.table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.table small {
+  display: block;
+  font-size: 9px;
+}
+
+.sum td {
+  font-weight: 700;
+}
+
+.worth {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 8px 0;
+}
+
+.worth dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 16px;
+  align-content: start;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.declare {
+  padding-top: 6px;
+  font-size: 11px;
+}
+
+.sign {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  margin-top: 12px;
+}
+
+.sign .line {
+  margin-top: 48px;
+  padding-top: 4px;
+  border-top: 1px solid #000;
+  font-size: 10px;
+}
+
+@media print {
+  .dialog {
+    width: auto;
+  }
+
+  .paper {
+    margin: 0;
+    /* The app's page has no margin of its own. */
+    padding: 10mm;
+    break-inside: avoid;
+    print-color-adjust: exact;
+  }
+
+  .paper:not(:last-child) {
+    break-after: page;
+  }
+}

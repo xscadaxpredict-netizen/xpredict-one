@@ -45,7 +45,9 @@ body {
     display: block !important;
   }
 
-  header,
+  /* The app's own header, never a printed document's: that one is the company's
+     name, GSTIN and the document's number (2026-12-23 -- it was vanishing). */
+  header:not([data-print-document] header),
   aside,
   nav,
   .noPrint,

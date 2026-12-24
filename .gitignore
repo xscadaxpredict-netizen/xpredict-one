@@ -49,6 +49,7 @@ Thumbs.db
 backend/.venv/
 backend/staticfiles/
 backend/media/
+backend/private_media/
 
 # Frontend
 frontend/node_modules/

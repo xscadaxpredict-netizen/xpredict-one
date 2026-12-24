@@ -1,0 +1,29 @@
+[Unit]
+Description=Xpredict One - make due scheduled maintenance visits
+Documentation=https://github.com/xscadaxpredict-netizen/xpredict-one
+After=network.target mysql.service
+Requires=mysql.service
+
+[Service]
+# Started once a day by xpredict-maintenance.timer (the owner, 2026-12-08,
+# answering Q121: a Linux timer, not Celery Beat). For every organisation it
+# makes the work order and an unassigned appointment of each scheduled
+# maintenance visit due in the next two days. It does its work and exits.
+Type=oneshot
+User=xpredict
+Group=xpredict
+WorkingDirectory=/srv/xpredict/backend
+
+# The env var, not a manage.py flag: systemd sets it before Python starts, so
+# the prod settings are what loads (CLAUDE.md: without it manage.py quietly
+# uses DEV settings).
+Environment=DJANGO_SETTINGS_MODULE=config.settings.prod
+Environment=PYTHONUNBUFFERED=1
+
+ExecStart=/srv/xpredict/backend/.venv/bin/python manage.py make_due_maintenance
+
+# A visit that cannot be made is skipped and printed, and the run still exits
+# 0. An organisation that fails outright exits 1, which shows in
+# `systemctl list-units --failed`. Read a run with:
+#   journalctl -u xpredict-maintenance.service --since today
+Restart=no

@@ -1,18 +1,19 @@
 """
 Tech Support models: UserManual, MachineVideo, CallRequest.
 
-UserManual and MachineVideo inherit ``BaseModel`` (org-level, no unit_id)
+UserManual and MachineVideo inherit ``BaseModel`` (org-level, no territory_id)
 because they are admin-uploaded content visible to ALL dealers within an
 organisation (schema review #04).
 
-CallRequest inherits ``UnitScopedModel`` because it is dealer-specific.
+CallRequest inherits ``TerritoryScopedModel`` because it is dealer-specific.
 """
 
 from __future__ import annotations
 
 from django.db import models
 
-from shared.base_models import BaseModel, UnitScopedModel
+from products.shared.homes import DEALERSHIP_RECORD
+from shared.base_models import BaseModel, TerritoryScopedModel
 
 # ============================================================================
 # UserManual
@@ -34,6 +35,7 @@ class UserManual(BaseModel):
     file_size = models.CharField(max_length=50, blank=True, default="")
 
     class Meta:
+        db_table = "dms_user_manual"
         indexes = [
             models.Index(fields=["category"]),
             models.Index(fields=["-created_at"]),
@@ -65,6 +67,7 @@ class MachineVideo(BaseModel):
     resolution = models.CharField(max_length=20, blank=True, default="")
 
     class Meta:
+        db_table = "dms_machine_video"
         indexes = [
             models.Index(fields=["category"]),
             models.Index(fields=["-created_at"]),
@@ -84,7 +87,7 @@ class CallStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
-class CallRequest(UnitScopedModel):
+class CallRequest(TerritoryScopedModel):
     """
     A request for a tech support call from a dealer or technician.
 
@@ -92,6 +95,8 @@ class CallRequest(UnitScopedModel):
     message, date, status.  CallRequestDialog — name, phone, email,
     subject, message.
     """
+
+    home_kinds = DEALERSHIP_RECORD
 
     # The platform user who submitted the request.
     requester_user_id = models.UUIDField(null=True, blank=True)
@@ -112,9 +117,10 @@ class CallRequest(UnitScopedModel):
     attachment_name = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
+        db_table = "dms_call_request"
         indexes = [
-            models.Index(fields=["unit_id", "status"]),
-            models.Index(fields=["unit_id", "-created_at"]),
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "-created_at"]),
         ]
 
     def __str__(self) -> str:

@@ -18,6 +18,8 @@
  * them is edited.
  */
 
+import type { WhyNot } from "@xpredict/api-client";
+
 import type { OrgUser } from "./api/users";
 
 /**
@@ -27,7 +29,41 @@ import type { OrgUser } from "./api/users";
  * and callers must render nothing rather than an empty badge.
  */
 export function administersLabel(administers: OrgUser["administers"]): string | null {
-  if (administers === "organisation") return "Organisation admin";
+  // The Admin panel role's own name, as the Admins and Roles tabs show it.
+  if (administers === "organisation") return "Organization Admin";
   if (administers === "dealer") return "Dealer admin";
+  // An Admin panel role below the organisation (TB1): their territory and what
+  // is ticked for them. Named by the role they hold where that is known.
+  if (administers === "territory") return "Territory admin";
   return null;
+}
+
+/**
+ * Their role in the Admin panel, as the Admins and Roles tabs name it, or null
+ * if they administer nothing.
+ *
+ * THE ROLE THEY HOLD, BY NAME (C89): Organization Owner, Organization Admin,
+ * or the organisation's own role ("Application Admin") -- never "Organization
+ * Admin" for anybody who merely holds SOME Admin panel role. A dealer admin
+ * holds none; they are named from `administers`.
+ */
+export function adminRoleLabel(user: Pick<OrgUser, "admin_role" | "administers">): string | null {
+  if (user.admin_role) return user.admin_role.name;
+  return administersLabel(user.administers);
+}
+
+const WHY_NOT: Record<WhyNot, string> = {
+  self: "You cannot change your own access. Ask somebody above you.",
+  peer: "Only somebody above you can change another admin at your territory.",
+  not_below: "Their role is not below your role.",
+  more_than_you: "Their role is more than you hold.",
+};
+
+/**
+ * Why the viewer may not act on this person, in the words the Admins tab uses,
+ * or null if they may (the owner, 2026-12-23) -- for the Users page's ⋮, their
+ * Applications tab and a territory's People, so all say the same.
+ */
+export function whyNotActOn(user: { why_not: WhyNot | null }): string | null {
+  return user.why_not && WHY_NOT[user.why_not];
 }

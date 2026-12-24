@@ -123,6 +123,37 @@ class SignupResultSerializer(serializers.Serializer):
     is_ready = serializers.BooleanField(read_only=True)
 
 
+class SubModuleSerializer(serializers.Serializer):
+    """A visible sub-module and its visible tabs. Mirrors `AppSubModule` in auth.ts."""
+
+    code = serializers.CharField(read_only=True)
+    tabs = serializers.ListField(child=serializers.CharField(), read_only=True)
+
+
+class ModuleSerializer(serializers.Serializer):
+    """A visible module and its visible sub-modules. Mirrors `AppModule` in auth.ts."""
+
+    code = serializers.CharField(read_only=True)
+    sub_modules = SubModuleSerializer(many=True, read_only=True)
+
+
+class _PositionSerializer(serializers.Serializer):
+    """A place on an app's reporting chart (2026-11-27). Mirrors `AppPosition` in auth.ts."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
+class _AdminRoleSerializer(serializers.Serializer):
+    """
+    A role, by code and name: the Admin panel role they hold (C89), and since
+    2026-11-24 each app's own role on its entry. Mirrors `AdminRole` in auth.ts.
+    """
+
+    code = serializers.CharField(read_only=True)
+    name = serializers.CharField(read_only=True)
+
+
 class AppAccessSerializer(serializers.Serializer):
     """
     One app's availability inside one organization.
@@ -138,8 +169,24 @@ class AppAccessSerializer(serializers.Serializer):
     subscribed = serializers.BooleanField(read_only=True)
     accessible = serializers.BooleanField(read_only=True)
     summary = serializers.CharField(read_only=True, allow_null=True)
-    modules = serializers.ListField(child=serializers.CharField(), read_only=True)
+    # The app's tree -- module -> sub-module -> tab -- as far as the person may
+    # see it (C79, the owner 2026-11-19). DMS's modules have no sub-modules yet.
+    modules = ModuleSerializer(many=True, read_only=True)
     permissions = serializers.ListField(child=serializers.CharField(), read_only=True)
+    # The role they hold IN THIS APP, and where it places them (2026-11-24).
+    # The admin app's is their Admin panel role (C89) -- `/me` sends it nowhere else.
+    role = _AdminRoleSerializer(read_only=True, allow_null=True)
+    places = serializers.ListField(child=serializers.CharField(), read_only=True)
+    # Their place on this app's reporting chart (2026-11-27); null for the
+    # owner, an app with no chart, and a DMS grant given before step 5.
+    position = _PositionSerializer(read_only=True, allow_null=True)
+
+
+class PlaceRowSerializer(serializers.Serializer):
+    """A territory: id and the name the tree shows."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
 
 
 class MembershipSerializer(serializers.Serializer):
@@ -157,6 +204,8 @@ class MembershipSerializer(serializers.Serializer):
     org_name = serializers.CharField(read_only=True)
     org_slug = serializers.CharField(read_only=True)
     role = serializers.CharField(read_only=True)
+    # NO `admin_role` (removed 2026-11-24): the Admin panel role they hold is
+    # the admin app's own `role` in `apps` below (C89 amended).
     unit_id = serializers.UUIDField(read_only=True, allow_null=True)
     unit_name = serializers.CharField(read_only=True, allow_null=True)
     # Whether this organization's own database exists yet (C50, C1). The
@@ -167,6 +216,10 @@ class MembershipSerializer(serializers.Serializer):
     # and this is what lets the shell say WHY rather than showing an empty
     # launcher -- the failure C58 was written to remove, one cause along.
     unit_closed = serializers.BooleanField(read_only=True)
+    # Where they work, in every app (2026-12-16), and whether their Admin panel
+    # role sits below the organisation -- a territory admin (TB1).
+    territory = PlaceRowSerializer(read_only=True, allow_null=True)
+    territory_admin = serializers.BooleanField(read_only=True)
     apps = AppAccessSerializer(many=True, read_only=True)
 
 

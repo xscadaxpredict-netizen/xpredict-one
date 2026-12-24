@@ -1,19 +1,18 @@
 import { useEffect, useRef } from "react";
-import type { Quotation, Enquiry } from "../api/types";
-import { useBanks } from "../hooks/useEnquiries";
+import type { Quotation, QuoteEnquiry } from "../api/types";
+import { useAccess } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import { amountInWords } from "../../shared/format/amountInWords";
-import { formatDate, formatDatePlusDays } from "../../shared/format/date";
+import { formatDate } from "../../../../shared/format/date";
 
-/** How long a quotation stays valid. The default terms say the same: "Validity: 30 days". */
-const VALIDITY_DAYS = 30;
 import styles from "./QuotationPreviewDialog.module.css";
 
 interface QuotationPreviewDialogProps {
   open: boolean;
   onClose: () => void;
   quotation: Quotation;
-  enquiry: Enquiry;
+  /** Null for a quote made with no enquiry (2026-12-02). */
+  enquiry: QuoteEnquiry | null;
   onEdit?: () => void;
 }
 
@@ -25,8 +24,12 @@ export function QuotationPreviewDialog({
   onEdit,
 }: QuotationPreviewDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const { data: banks } = useBanks();
   const { membership } = useShellContext();
+  // Edit, Download and Print are each their own permission (`permissions/0029`).
+  const access = useAccess();
+  const canEdit = access.can("dms.quotation.update");
+  const canDownload = access.can("dms.quotation.download");
+  const canPrint = access.can("dms.quotation.print");
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -35,7 +38,8 @@ export function QuotationPreviewDialog({
     if (!open && dialog.open) dialog.close();
   }, [open]);
 
-  const bank = banks?.find((b) => b.id === quotation?.selected_bank_id);
+  // The quote carries its own (R4): its reader may work at another territory.
+  const bank = quotation?.bank;
   const items = quotation?.items || [];
 
   const taxableTotal = items.reduce((sum, item) => {
@@ -83,7 +87,7 @@ export function QuotationPreviewDialog({
       <div className={styles.dialogHeader} data-print-hide>
         <h2 className={styles.dialogTitle}>Quote Preview</h2>
         <div style={{ display: "flex", gap: "10px" }}>
-          {onEdit && (
+          {onEdit && canEdit && (
             <button
               type="button"
               className={styles.btnSecondary}
@@ -99,11 +103,22 @@ export function QuotationPreviewDialog({
             type="button"
             className={styles.btnSecondary}
             onClick={handleDownload}
-            title='Choose "Save as PDF" as the printer to download the file'
+            disabled={!canDownload}
+            title={
+              canDownload
+                ? 'Choose "Save as PDF" as the printer to download the file'
+                : "You cannot download quotations."
+            }
           >
             Download PDF
           </button>
-          <button type="button" className={styles.btnPrimary} onClick={handlePrint}>
+          <button
+            type="button"
+            className={styles.btnPrimary}
+            onClick={handlePrint}
+            disabled={!canPrint}
+            title={canPrint ? undefined : "You cannot print quotations."}
+          >
             <PrinterIcon /> Print
           </button>
           <button type="button" className={styles.closeBtn} onClick={onClose}>
@@ -148,26 +163,24 @@ export function QuotationPreviewDialog({
             </div>
             <div>
               <div className={styles.docTitle}>
-                {quotation?.type === "AMC" ? "AMC QUOTATION" : quotation?.type === "SPARES" ? "SPARES QUOTATION" : "QUOTATION"}
+                {quotation?.type === "AMC" ? "AMC QUOTATION" : "QUOTATION"}
               </div>
               <div className={styles.metaGrid}>
                 <span className={styles.metaLabel}>Quote No:</span>
                 <span>{quotation?.quote_no || quotation?.id || "-"}</span>
                 <span className={styles.metaLabel}>Date:</span>
                 <span>{formatDate(quotation?.date, "-")}</span>
-                {quotation?.oc_number ? (
-                  <>
-                    <span className={styles.metaLabel}>Ref (OC):</span>
-                    <span>{quotation.oc_number}</span>
-                  </>
-                ) : _enquiry?.enquiry_no ? (
-                  <>
-                    <span className={styles.metaLabel}>Ref (Enquiry):</span>
-                    <span>{_enquiry.enquiry_no}</span>
-                  </>
-                ) : null}
+                {/* Its reference: always the enquiry's number (2026-11-28). */}
+                <span className={styles.metaLabel}>Ref (Enquiry):</span>
+                <span>{quotation?.reference_no || _enquiry?.enquiry_no || "-"}</span>
                 <span className={styles.metaLabel}>Valid Till:</span>
-                <span>{formatDatePlusDays(quotation?.date, VALIDITY_DAYS, `${VALIDITY_DAYS} days`)}</span>
+                {/* The stored last valid day (2026-11-30); a draft, not sent
+                    yet, says how long it will hold once it is. */}
+                <span>
+                  {quotation?.valid_until
+                    ? formatDate(quotation.valid_until)
+                    : `${String(quotation?.validity_days ?? 30)} days from sending`}
+                </span>
               </div>
             </div>
           </div>
@@ -215,7 +228,7 @@ export function QuotationPreviewDialog({
               {quotation?.title && <p><strong>Subject:</strong> {quotation.title}</p>}
               {quotation?.type === "AMC" && (
                 <>
-                  <p><strong>AMC Type:</strong> {quotation?.amc_type?.replace("_", " ") || "-"}</p>
+                  <p><strong>AMC Type:</strong> {quotation.amc_type || "-"}</p>
                   <p><strong>Service Interval:</strong> {quotation?.service_interval || "-"}</p>
                 </>
               )}
@@ -245,7 +258,11 @@ export function QuotationPreviewDialog({
                   <tr key={item.id || index}>
                     <td>{index + 1}</td>
                     <td>
-                      <div><strong>{item.description}</strong></div>
+                      {/* The item's name, then its description (optional, 2026-12-02). */}
+                      <div><strong>{item.item_name || item.description}</strong></div>
+                      {item.item_name && item.description && (
+                        <div style={{ fontSize: "0.85rem", color: "#444" }}>{item.description}</div>
+                      )}
                       {item.hsn && <div style={{ fontSize: "0.8rem", color: "#666" }}>HSN: {item.hsn}</div>}
                     </td>
                     <td className={styles.alignRight}>{qty}</td>

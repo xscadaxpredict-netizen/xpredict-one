@@ -1,14 +1,15 @@
 import { useParams } from "react-router-dom";
+import { useShellContext } from "../../../../shell/context";
 import { useTools } from "../api/tools";
 import type { MaterialType } from "../api/types";
 
 export function useMarketingKit() {
   const { orgSlug } = useParams<{ orgSlug: string }>();
-  const tools = useTools(orgSlug!);
+  const { membership } = useShellContext();
+  const tools = useTools(orgSlug || membership.org_slug);
 
-  const addMaterial = (_type: MaterialType, item: any) => {
-    // Expected to be a FormData object from the UI
-    tools.uploadMaterial(item);
+  const addMaterial = (_type: MaterialType, item: FormData) => {
+    return tools.uploadMaterial(item);
   };
 
   const updateMaterial = (_type: MaterialType, _id: string, _updates: any) => {
@@ -17,7 +18,7 @@ export function useMarketingKit() {
   };
 
   const deleteMaterial = (_type: MaterialType | string, id: string) => {
-    tools.deleteMaterial(id);
+    return tools.deleteMaterial(id);
   };
 
   return {
@@ -27,6 +28,7 @@ export function useMarketingKit() {
     addMaterial,
     updateMaterial,
     deleteMaterial,
-    isPending: tools.marketingPending
+    isPending: tools.marketingPending,
+    isUploading: tools.uploadPending,
   };
 }

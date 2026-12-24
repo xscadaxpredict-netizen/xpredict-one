@@ -1,11 +1,11 @@
 """
-Sales models: Customer, BankAccount, Enquiry, Followup,
-ProductCatalog, ProductSpec, Quotation, QuotationItem, ConfirmedSite.
+What DMS Sales alone makes: Enquiry, Followup, Quotation, QuotationItem, TechnoCommercialDocument.
+Customers, items, bank accounts and sales orders are shared (`products/shared/models`).
 
-Every model that a dealer owns inherits ``UnitScopedModel``, which supplies
-``unit_id`` and a default manager that filters by the caller's dealer.
+Every model that a dealer owns inherits ``TerritoryScopedModel``, which supplies
+``territory_id`` and a default manager that filters by the caller's dealer.
 
-Cross-database references (to users, business units) are **plain UUIDs**,
+Cross-database references (to users, territories) are **plain UUIDs**,
 never a ForeignKey — the router refuses cross-database relations.
 
 Generated columns (Django 5.0+ ``GeneratedField``) are used for computed
@@ -16,97 +16,32 @@ so MySQL can index it.
 
 from __future__ import annotations
 
+import datetime
+
 from django.db import models
 from django.db.models import F, Value
-from django.utils import timezone
 
-from shared.base_models import BaseModel, UnitScopedManager, UnitScopedModel, allowed_units
-
-# ============================================================================
-# Customer
-# ============================================================================
-
-class Customer(UnitScopedModel):
-    """
-    A customer managed by a specific dealership.
-
-    Frontend ref: NewEnquiryDialog (customer_name, contact_person, address,
-    pincode, phone).  GST and PAN come from the AddressDetails interface
-    used in the quote builder's "To" section.
-    """
-
-    name = models.CharField(max_length=255)
-    contact_person = models.CharField(max_length=255, blank=True, default="")
-    address = models.TextField(blank=True, default="")
-    pincode = models.CharField(max_length=10, blank=True, default="")
-    city = models.CharField(max_length=100, blank=True, default="")
-    state = models.CharField(max_length=100, blank=True, default="")
-    phone = models.CharField(max_length=20, blank=True, default="")
-    email = models.EmailField(blank=True, default="")
-    gst = models.CharField(max_length=20, blank=True, default="")
-    pan = models.CharField(max_length=15, blank=True, default="")
-
-    class Meta:
-        indexes = [
-            models.Index(fields=["unit_id", "name"]),
-            models.Index(fields=["unit_id", "-created_at"]),
-        ]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["unit_id", "name"],
-                name="uq_customer_unit_name",
-            ),
-        ]
-
-    def __str__(self) -> str:
-        return self.name
-
-
-# ============================================================================
-# BankAccount
-# ============================================================================
-
-class BankAccount(BaseModel):
-    """
-    Bank account shown on quotation PDFs.
-    If unit_id is NULL, it is an Organization HQ bank account.
-    If unit_id is set, it is a dealer-specific bank account.
-
-    Frontend ref: BankAccount interface — bank_name, account_no, ifsc_code.
-    """
-
-    unit_id = models.UUIDField(null=True, blank=True, db_index=True)
-    bank_name = models.CharField(max_length=255)
-    account_no = models.CharField(max_length=30)
-    ifsc_code = models.CharField(max_length=15)
-    branch_name = models.CharField(max_length=255, blank=True, default="")
-    is_default = models.BooleanField(default=False)
-    is_active = models.BooleanField(default=True)
-
-    objects = UnitScopedManager()
-    all_units = models.Manager()
-
-    class Meta:
-        indexes = [
-            models.Index(fields=["unit_id", "is_default"]),
-            models.Index(fields=["unit_id", "is_active"]),
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.bank_name} — {self.account_no}"
-
-    @property
-    def is_org_bank(self) -> bool:
-        return self.unit_id is None
-
+from products.shared.dates import quote_today
+from products.shared.homes import DEALERSHIP_RECORD
+from products.shared.models import BankAccount, Contact, Customer, ProductCatalog, QuoteType
+from shared.base_models import OwnedRecord, PeopleScopedManager, TerritoryScopedModel
 
 # ============================================================================
 # Enquiry
 # ============================================================================
 
 class EnquiryStatus(models.TextChoices):
-    PENDING = "PENDING", "Pending"
-    CONFIRMED = "CONFIRMED", "Confirmed"
+    """
+    WORKED OUT, NEVER SET BY HAND (the owner, 2026-11-28): `sync_enquiry_status()`
+    reads the enquiry's quotes and sales orders after every quote / order action.
+
+    Closed if it has a confirmed sales order; Lost if it has quotes and every one
+    is rejected; Quoted if any quote is a draft or sent; Open otherwise.
+    """
+
+    OPEN = "OPEN", "Open"
+    QUOTED = "QUOTED", "Quoted"
+    CLOSED = "CLOSED", "Closed"
     LOST = "LOST", "Lost"
 
 
@@ -118,31 +53,49 @@ class EnquirySource(models.TextChoices):
     OTHER = "OTHER", "Other"
 
 
-class Enquiry(UnitScopedModel):
+class Enquiry(TerritoryScopedModel, OwnedRecord):
     """
     A sales enquiry from a prospective or existing customer.
 
-    Frontend ref: Enquiry interface — customer_name, contact_person, address,
-    pincode, phone, remarks, status, confirmed_quote_id, oc_number.
+    ALWAYS FOR A CUSTOMER, and the customer holds the contact details (the
+    owner, 2026-11-27, `dms_sales/0021`): contact person, phone, address and
+    pincode live on `Customer` only -- and so does the NAME (`0022`): the
+    enquiry shows its customer's current name, never a copy that goes stale.
     """
 
+    home_kinds = DEALERSHIP_RECORD
+
+    # AN ENQUIRY IS FOR A CUSTOMER (the owner, 2026-12-01; Zoho Inventory's kind),
+    # and may name one of its contact persons (`contact`).
     customer = models.ForeignKey(
         Customer,
         on_delete=models.PROTECT,
         related_name="enquiries",
+    )
+    # The person it came from. Quotes and orders use it, else the company's first.
+    contact = models.ForeignKey(
+        Contact,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
+        related_name="enquiries",
     )
 
-    # Snapshot fields — these are denormalised from the customer so that
-    # the enquiry remains readable even if the customer record is edited.
-    customer_name = models.CharField(max_length=255)
-    contact_person = models.CharField(max_length=255, blank=True, default="")
-    address = models.TextField(blank=True, default="")
-    pincode = models.CharField(max_length=10, blank=True, default="")
-    phone = models.CharField(max_length=20, blank=True, default="")
+    @property
+    def the_contact(self) -> Contact | None:
+        """The contact to reach: the one named, else the customer's primary."""
+        if self.contact_id:
+            return self.contact
+        return self.customer.primary_contact if self.customer_id else None
 
-    # The sales rep who created it — control-plane user UUID.
+    @property
+    def party_name(self) -> str:
+        """WHO IT IS FOR, by name: the customer's display name (2026-12-01)."""
+        return self.customer.name if self.customer_id else ""
+
+    # Who it is assigned to -- control-plane user UUID. NOTHING SETS IT YET (an
+    # Assign action is still to come, `dms.enquiry.assign`); the people test
+    # already reads it (C77).
     assigned_to_user_id = models.UUIDField(null=True, blank=True)
 
     source = models.CharField(
@@ -153,41 +106,66 @@ class Enquiry(UnitScopedModel):
     status = models.CharField(
         max_length=20,
         choices=EnquiryStatus.choices,
-        default=EnquiryStatus.PENDING,
+        default=EnquiryStatus.OPEN,
     )
     remarks = models.TextField(blank=True, default="")
 
-    # THE ENQUIRY'S OWN NUMBER, e.g. ENQ/26-27/0042: per dealership, per
-    # financial year, assigned by the server at creation and never changed. It
-    # is what tells a customer's several enquiries apart (a name, a date or a
-    # remark can repeat). Unique per dealership with no condition, because
-    # MySQL does not enforce conditional unique constraints.
+    # THE ENQUIRY'S OWN NUMBER, e.g. ENQ/DLM/26-27/0042: its territory's code,
+    # the financial year and that territory's count (2026-11-26), assigned by
+    # the server at creation and never changed. It tells a customer's several
+    # enquiries apart (a name, a date or a remark can repeat). Unique across
+    # the organisation, with no condition: MySQL does not enforce those.
     enquiry_no = models.CharField(max_length=30, editable=False)
 
-    # Set when a quote is confirmed.
-    confirmed_quote_id = models.UUIDField(null=True, blank=True)
-    # Order Confirmation number — generated when status → CONFIRMED.
-    oc_number = models.CharField(max_length=50, blank=True, default="")
+    # NO confirmed_quote_id AND NO oc_number HERE (the owner, 2026-11-27, `0023`).
+    # ONE ENQUIRY = ONE DEAL = ONE CONFIRMED SALES ORDER (2026-11-28): which quote
+    # won is that quote's own status; the OC number is its sales order's.
+    # `confirmed_quote` below works it out.
 
     # Agent / Referral fields
     agent_id = models.UUIDField(null=True, blank=True, db_index=True)
     agent_name = models.CharField(max_length=255, blank=True, default="")
     lead_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     lead_fee_status = models.CharField(max_length=20, default="NONE")
-    lead_fee_payment_ref = models.CharField(max_length=100, blank=True, default="")
-    lead_fee_paid_at = models.DateTimeField(null=True, blank=True)
+
+    # WHOSE IT IS (C72 piece 4, C77; the owner, 2026-11-27): its creator's and
+    # its assignee's -- seen by them and everybody above either on DMS's chart,
+    # inside the territory wall. Its quotes and its order follow it: Sales
+    # reaches them only through a visible enquiry.
+    people_fields = ("created_by_user_id", "assigned_to_user_id", "owner_user_id")
+    objects = PeopleScopedManager()
+    # After `objects`, so `objects` stays the default manager (see `Customer`).
+    all_territories = models.Manager()
 
     class Meta:
+        db_table = "dms_enquiry"
         verbose_name_plural = "enquiries"
         indexes = [
-            models.Index(fields=["unit_id", "status"]),
-            models.Index(fields=["unit_id", "-created_at"]),
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "-created_at"]),
         ]
         constraints = [
-            models.UniqueConstraint(
-                fields=["unit_id", "enquiry_no"], name="uq_enquiry_unit_enquiry_no"
-            ),
+            # ORGANISATION-WIDE (2026-11-26): the number carries its territory's code
+            # (ENQ/DLM/26-27/0001), so it is unique across every territory.
+            models.UniqueConstraint(fields=["enquiry_no"], name="uq_enquiry_no"),
         ]
+
+    @property
+    def confirmed_quote(self) -> Quotation | None:
+        """
+        The quote this enquiry was won on: the one whose sales order is
+        confirmed (a quote is CONFIRMED exactly then, 2026-11-28), Standard or AMC.
+
+        Reads `quotations` through any prefetch (the enquiry lists prefetch it),
+        so a list does not query once per enquiry. Services that have just
+        changed a quote's status should read `Quotation.objects` instead.
+        """
+        if self.status != EnquiryStatus.CLOSED:
+            return None
+        return next(
+            (quote for quote in self.quotations.all() if quote.status == QuotationStatus.CONFIRMED),
+            None,
+        )
 
     @property
     def total_lead_fee_paid(self) -> float:
@@ -198,20 +176,23 @@ class Enquiry(UnitScopedModel):
         return max(0.0, float(self.lead_fee) - self.total_lead_fee_paid)
 
     def __str__(self) -> str:
-        return f"Enquiry: {self.customer_name}"
+        return f"Enquiry: {self.enquiry_no}"
 
 
 # ============================================================================
 # Followup
 # ============================================================================
 
-class Followup(UnitScopedModel):
+class Followup(TerritoryScopedModel):
     """
     A follow-up entry on an enquiry.
 
     Frontend ref: Followup interface — remarks, next_followup_date,
     entered_date (which is created_at from BaseModel).
     """
+
+    # Lives wherever its enquiry lives, whoever adds it.
+    home_follows = ("enquiry",)
 
     enquiry = models.ForeignKey(
         Enquiry,
@@ -222,8 +203,9 @@ class Followup(UnitScopedModel):
     next_followup_date = models.DateField(null=True, blank=True)
 
     class Meta:
+        db_table = "dms_enquiry_followup"
         indexes = [
-            models.Index(fields=["unit_id", "-created_at"]),
+            models.Index(fields=["territory_id", "-created_at"]),
         ]
         ordering = ["-created_at"]
 
@@ -231,131 +213,60 @@ class Followup(UnitScopedModel):
         return f"Followup for {self.enquiry_id} on {self.next_followup_date}"
 
 
-# ============================================================================
-# ProductCatalog
-# ============================================================================
-
-class ProductType(models.TextChoices):
-    NORMAL = "NORMAL", "Normal"
-    AMC = "AMC", "AMC"
-    SPARES = "SPARES", "Spares"
-
-
-class ProductCatalogManager(models.Manager):
-    """
-    Manager for products and specs.
-    Allows access to Global products (unit_id IS NULL) as well as
-    products belonging to the user's allowed business unit(s).
-    """
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        allowed = allowed_units.get()
-        if allowed is None:
-            return qs
-        return qs.filter(models.Q(unit_id__isnull=True) | models.Q(unit_id__in=allowed))
-
-
-class ProductCatalog(BaseModel):
-    """
-    A product in the catalog.
-    If unit_id is NULL, it is a Global OEM item visible to all dealers.
-    If unit_id is set, it is a dealer-specific local item.
-    """
-
-    unit_id = models.UUIDField(null=True, blank=True, db_index=True)
-
-    product_type = models.CharField(
-        max_length=10,
-        choices=ProductType.choices,
-        default=ProductType.NORMAL,
-    )
-    category = models.CharField(max_length=100, blank=True, default="")
-    name = models.CharField(max_length=255)
-    description = models.TextField(blank=True, default="")
-    hsn_code = models.CharField(max_length=20, blank=True, default="")
-    base_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)
-    image = models.FileField(upload_to="products/images/", blank=True, default="")
-    is_active = models.BooleanField(default=True)
-
-    objects = ProductCatalogManager()
-    all_units = models.Manager()
-
-    class Meta:
-        indexes = [
-            models.Index(fields=["unit_id", "product_type"]),
-            models.Index(fields=["unit_id", "is_active"]),
-        ]
-
-    def __str__(self) -> str:
-        return self.name
-
-    @property
-    def is_global(self) -> bool:
-        return self.unit_id is None
-
-
-# ============================================================================
-# ProductSpec
-# ============================================================================
-
-class ProductSpec(BaseModel):
-    """
-    A specification line for a product (e.g. "Flow Rate: 1000 LPH").
-    """
-
-    unit_id = models.UUIDField(null=True, blank=True, db_index=True)
-    product = models.ForeignKey(
-        ProductCatalog,
-        on_delete=models.CASCADE,
-        related_name="specs",
-    )
-    spec_label = models.CharField(max_length=100, blank=True, default="")
-    spec_value = models.CharField(max_length=255)
-    sort_order = models.PositiveSmallIntegerField(default=0)
-
-    objects = ProductCatalogManager()
-    all_units = models.Manager()
-
-    class Meta:
-        ordering = ["sort_order"]
-        indexes = [
-            models.Index(fields=["unit_id", "product_id"]),
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.spec_label}: {self.spec_value}"
-
-
-# ============================================================================
-# Quotation
-# ============================================================================
-
-class QuoteType(models.TextChoices):
-    NORMAL = "NORMAL", "Normal"
-    AMC = "AMC", "AMC"
-    SPARES = "SPARES", "Spares"
-
-
-class AmcType(models.TextChoices):
-    COMPREHENSIVE = "COMPREHENSIVE", "Comprehensive"
-    NON_COMPREHENSIVE = "NON_COMPREHENSIVE", "Non-Comprehensive"
-
-
 class QuotationStatus(models.TextChoices):
+    """
+    Draft -> Sent -> Confirmed / Rejected (the owner, 2026-11-28), moved only by
+    the services' allowed-moves table. CONFIRMED is set by confirming the quote's
+    sales order, never by the quote itself; voiding that order sends it back.
+
+    REVISED (2026-11-30): a Sent or Rejected quote that has been REVISED -- a
+    newer version replaced it. Read only for good: it is what the customer was
+    sent, kept as they received it.
+    """
+
     DRAFT = "DRAFT", "Draft"
-    QUOTE_SENT = "QUOTE_SENT", "Quote Sent"
+    SENT = "SENT", "Sent"
     CONFIRMED = "CONFIRMED", "Confirmed"
     REJECTED = "REJECTED", "Rejected"
-    EXPIRED = "EXPIRED", "Expired"
+    REVISED = "REVISED", "Revised"
 
 
-class Quotation(UnitScopedModel):
+class QuoteValidity(models.IntegerChoices):
     """
-    A price quotation linked to an enquiry (NORMAL) or a site (AMC).
+    How long a sent quote holds (the owner, 2026-11-30, like Zoho's payment
+    terms): Net 15 / 30 / 45 / 90 days from the day it is SENT.
+    """
 
-    Schema review #08: ``unit_id`` handles scoping. Snapshot fields
+    NET_15 = 15, "Net 15"
+    NET_30 = 30, "Net 30"
+    NET_45 = 45, "Net 45"
+    NET_90 = 90, "Net 90"
+
+
+#: What each quote status may become. CONFIRMED <-> SENT only through its order.
+#: REVISED (2026-11-30) is reached by Revise from Sent or Rejected and left by
+#: nothing -- only deleting its revision brings it back (`_restore_revised`).
+QUOTE_MOVES = {
+    QuotationStatus.DRAFT: {QuotationStatus.SENT},
+    QuotationStatus.SENT: {
+        QuotationStatus.CONFIRMED,
+        QuotationStatus.REJECTED,
+        QuotationStatus.REVISED,
+    },
+    QuotationStatus.REJECTED: {QuotationStatus.SENT, QuotationStatus.REVISED},
+    QuotationStatus.CONFIRMED: {QuotationStatus.SENT},
+    QuotationStatus.REVISED: set(),
+}
+
+
+class Quotation(TerritoryScopedModel, OwnedRecord):
+    """
+    A price quotation, STANDARD or AMC, for a CUSTOMER -- made from an enquiry
+    (then its reference is the enquiry's number) or ON ITS OWN, with no enquiry
+    (the owner, 2026-12-02, Zoho's way; then its reference is whatever was
+    typed). Converted into a sales order.
+
+    Schema review #08: ``territory_id`` handles scoping. Snapshot fields
     (from_*, to_*) lock the printed address at creation time so the
     quote PDF never silently reprints with new data.
 
@@ -364,16 +275,35 @@ class Quotation(UnitScopedModel):
     items, terms.
     """
 
+    # Its history, and what its status may become (`move_status()`).
+    history_document = "QUOTATION"
+    status_moves = QUOTE_MOVES
+
+    # Lives wherever its enquiry lives; a quote with no enquiry, wherever its
+    # customer lives (the first parent that is set wins).
+    home_follows = ("enquiry", "customer")
+
+    # THE ENQUIRY IT WAS MADE FROM, IF ANY (optional since 2026-12-02). A quote
+    # is tied to an enquiry only by being made from it -- "Create quote" on the
+    # enquiry -- never attached afterwards. PROTECT: `delete_enquiry()` deletes
+    # its quotes first.
     enquiry = models.ForeignKey(
         Enquiry,
-        on_delete=models.SET_NULL,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="quotations",
     )
-    # For AMC quotes linked to a confirmed site.
-    site = models.ForeignKey(
-        "ConfirmedSite",
+    # WHO THE QUOTE IS FOR (2026-12-02): the enquiry's customer when made from
+    # one (kept in step when the enquiry's customer changes), else picked on the
+    # form. One of its contact persons, optionally.
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.PROTECT,
+        related_name="quotations",
+    )
+    contact = models.ForeignKey(
+        Contact,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -390,17 +320,25 @@ class Quotation(UnitScopedModel):
     title = models.CharField(max_length=255)
     quote_no = models.CharField(max_length=50)
 
+    # WHAT THE QUOTE IS FOR, AS A NUMBER: its enquiry's (the owner,
+    # 2026-11-28), set by the service every time the quote is saved; on a quote
+    # with no enquiry, whatever the person typed, or nothing (2026-12-02). The
+    # OC number is its sales order's (`SalesOrder.order_no`), not the quote's.
+    reference_no = models.CharField(max_length=50, null=True, blank=True)  # noqa: DJ001 -- NULL = none (the owner)
+
     quote_type = models.CharField(
         max_length=10,
         choices=QuoteType.choices,
-        default=QuoteType.NORMAL,
+        default=QuoteType.STANDARD,
     )
-    amc_type = models.CharField(
-        max_length=20,
-        choices=AmcType.choices,
-        blank=True,
-        default="",
-    )
+    # AN AMC QUOTE'S TYPE (Q123, the owner 2026-12-19): one of the
+    # organisation's own (Masters -> AMC Types; was a fixed Comprehensive /
+    # Non-Comprehensive). `amc_type` is its NAME AS THE QUOTE WAS SAVED, so
+    # renaming the type never changes a quote the customer holds. The id is a
+    # plain UUID: the types are another module's (`products.dms.amc_types`).
+    # NULL beside a name: written before, and no type has that name now.
+    amc_type = models.CharField(max_length=100, blank=True, default="")
+    amc_type_id = models.UUIDField(null=True, blank=True, db_index=True)
     service_interval = models.CharField(max_length=50, blank=True, default="")
 
     status = models.CharField(
@@ -408,6 +346,23 @@ class Quotation(UnitScopedModel):
         choices=QuotationStatus.choices,
         default=QuotationStatus.DRAFT,
     )
+
+    # REVISIONS (the owner, 2026-11-30). A sent quote is never edited: Revise
+    # copies it into a new draft -- same enquiry, number + "-R1", "-R2" -- and
+    # the old one becomes Revised. `revised_from` is the version this one
+    # replaced (empty on an original); one revision per quote (constraint), so
+    # the versions are a single line and only the last is live. PROTECT: an
+    # earlier version is never deleted from under its revision.
+    revised_from = models.ForeignKey(
+        "self",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="revisions",
+    )
+    revision_no = models.PositiveSmallIntegerField(default=0)
+    # Why it was revised (required by Revise); empty on an original.
+    revision_reason = models.TextField(blank=True, default="")
 
     # ---- "From" snapshot (dealer details at time of quote) ----
     from_company_name = models.CharField(max_length=255, blank=True, default="")
@@ -430,6 +385,18 @@ class Quotation(UnitScopedModel):
     to_pan = models.CharField(max_length=15, blank=True, default="")
 
     terms = models.TextField(blank=True, default="")
+
+    # VALIDITY (the owner, 2026-11-30). The quote's term (Net 15/30/45/90) is
+    # chosen on the form; when it is SENT, `sent_on` (India's date) and
+    # `valid_until` (sent_on + the term, its last valid day) are stored and
+    # never change -- a revision gets its own when it is sent. "EXPIRED" is
+    # NOT stored: a Sent quote is expired once India's today is after
+    # `valid_until` (`is_expired`), worked out on the server every time, so it
+    # can never go stale. A draft has neither date.
+    validity_days = models.PositiveSmallIntegerField(
+        choices=QuoteValidity.choices, default=QuoteValidity.NET_30
+    )
+    sent_on = models.DateField(null=True, blank=True)
     valid_until = models.DateField(null=True, blank=True)
     notes = models.TextField(blank=True, default="")
 
@@ -440,21 +407,44 @@ class Quotation(UnitScopedModel):
     commission_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     commission_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     commission_status = models.CharField(max_length=20, default="NONE")
-    commission_payment_ref = models.CharField(max_length=100, blank=True, default="")
-    commission_paid_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
+        db_table = "dms_quotation"
         indexes = [
-            models.Index(fields=["unit_id", "status"]),
-            models.Index(fields=["unit_id", "quote_type"]),
-            models.Index(fields=["unit_id", "-created_at"]),
+            models.Index(fields=["territory_id", "status"]),
+            models.Index(fields=["territory_id", "quote_type"]),
+            models.Index(fields=["territory_id", "-created_at"]),
         ]
         constraints = [
-            models.UniqueConstraint(
-                fields=["unit_id", "quote_no"],
-                name="uq_quotation_unit_quote_no",
-            ),
+            # ORGANISATION-WIDE (2026-11-26): QT/DLM/26-27/0001 carries its code.
+            models.UniqueConstraint(fields=["quote_no"], name="uq_quotation_quote_no"),
+            # ONE REVISION PER QUOTE: the versions are a line, never a tree.
+            # (NULL on originals; MySQL lets a unique column hold many NULLs.)
+            models.UniqueConstraint(fields=["revised_from"], name="uq_quotation_one_revision"),
         ]
+
+    def save(self, *args, **kwargs):
+        # A QUOTE OF AN ENQUIRY IS FOR THE ENQUIRY'S CUSTOMER (2026-12-02): when
+        # none is given, it is taken from the enquiry (and so is the contact).
+        if self.customer_id is None and self.enquiry_id is not None:
+            self.customer_id = self.enquiry.customer_id
+            if self.contact_id is None:
+                self.contact_id = self.enquiry.contact_id
+        super().save(*args, **kwargs)
+
+    def days_left(self, today: datetime.date | None = None) -> int | None:
+        """
+        Days until a SENT quote expires: 0 on its last valid day, negative once
+        expired. None for any other status -- only a sent quote can expire.
+        """
+        if self.status != QuotationStatus.SENT or self.valid_until is None:
+            return None
+        return (self.valid_until - (today or quote_today())).days
+
+    @property
+    def is_expired(self) -> bool:
+        left = self.days_left()
+        return left is not None and left < 0
 
     @property
     def total_commission_paid(self) -> float:
@@ -472,17 +462,20 @@ class Quotation(UnitScopedModel):
 # QuotationItem
 # ============================================================================
 
-class QuotationItem(UnitScopedModel):
+class QuotationItem(TerritoryScopedModel):
     """
     A line item on a quotation — snapshots the product's price at quote time.
 
-    Schema review #01: every table carries its own ``unit_id``.
+    Schema review #01: every table carries its own ``territory_id``.
     Schema review — "quotation_item snapshots the product": description,
     hsn_code, base_price, margin, gst_rate are all locked at creation.
 
     Frontend ref: QuotationItem interface — product_id, description, hsn,
     base_price, margin, gst_rate, quantity.
     """
+
+    # Lives wherever its quotation lives.
+    home_follows = ("quotation",)
 
     quotation = models.ForeignKey(
         Quotation,
@@ -499,8 +492,14 @@ class QuotationItem(UnitScopedModel):
     )
 
     # Snapshot fields — locked at creation time.
-    description = models.CharField(max_length=500)
+    # THE ITEM'S NAME as the line was written (2026-12-02), set by the server
+    # from the picked item; blank on a custom line. The DESCRIPTION is optional
+    # beside it (the owner, 2026-12-02); a line has an item or a description.
+    item_name = models.CharField(max_length=255, blank=True, default="")
+    description = models.CharField(max_length=500, blank=True, default="")
     hsn_code = models.CharField(max_length=20, blank=True, default="")
+    # The item's unit when the line was written (2026-11-27); blank on older lines.
+    unit = models.CharField(max_length=20, blank=True, default="")
     locked_base_price = models.DecimalField(max_digits=12, decimal_places=2)
     locked_margin = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     locked_gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)
@@ -537,8 +536,9 @@ class QuotationItem(UnitScopedModel):
     )
 
     class Meta:
+        db_table = "dms_quotation_line"
         indexes = [
-            models.Index(fields=["unit_id", "quotation_id"]),
+            models.Index(fields=["territory_id", "quotation_id"]),
         ]
         ordering = ["created_at"]
 
@@ -547,74 +547,19 @@ class QuotationItem(UnitScopedModel):
 
 
 # ============================================================================
-# ConfirmedSite
-# ============================================================================
-
-class ConfirmedSite(UnitScopedModel):
-    """
-    A confirmed installation site — the pivot point of the entire system.
-
-    Created when a NORMAL quotation is confirmed. All site-services,
-    AMC quotes, complaints and ecommerce orders
-    point to this table.
-
-    Frontend ref: ConfirmedOrdersScreen — customer_name, address, oc_number,
-    confirmed_quote_id.
-    """
-
-    enquiry = models.OneToOneField(
-        Enquiry,
-        on_delete=models.PROTECT,
-        related_name="confirmed_site",
-    )
-    customer = models.ForeignKey(
-        Customer,
-        on_delete=models.PROTECT,
-        related_name="confirmed_sites",
-    )
-    confirmed_quote = models.ForeignKey(
-        Quotation,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="confirmed_site",
-    )
-
-    site_name = models.CharField(max_length=255, blank=True, default="")
-    address = models.TextField(blank=True, default="")
-    pincode = models.CharField(max_length=10, blank=True, default="")
-    city = models.CharField(max_length=100, blank=True, default="")
-    state = models.CharField(max_length=100, blank=True, default="")
-
-    oc_number = models.CharField(max_length=50, blank=True, default="")
-    installation_date = models.DateField(null=True, blank=True)
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        indexes = [
-            models.Index(fields=["unit_id", "is_active"]),
-            models.Index(fields=["unit_id", "-created_at"]),
-        ]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["unit_id", "oc_number"],
-                name="uq_site_unit_oc_number",
-                condition=~models.Q(oc_number=""),
-            ),
-        ]
-
-    def __str__(self) -> str:
-        return f"Site: {self.site_name or self.customer.name} ({self.oc_number})"
-
-
-# ============================================================================
 # TechnoCommercialDocument
 # ============================================================================
 
-class TechnoCommercialDocument(UnitScopedModel):
+class TechnoCommercialDocument(TerritoryScopedModel, OwnedRecord):
     """
     Techno-commercial documents uploaded and managed in the DMS Sales module.
+
+    FOR A CUSTOMER, AND MAYBE ONE OF ITS QUOTATIONS (the owner, 2026-12-24); neither is a
+    general document. With a quotation, `customer` is always the quotation's.
     """
+
+    # Filed where its customer is; a general one where its author works.
+    home_kinds = DEALERSHIP_RECORD
 
     title = models.CharField(max_length=255)
     file = models.FileField(upload_to="sales/techno_commercial/%Y/%m/")
@@ -622,8 +567,16 @@ class TechnoCommercialDocument(UnitScopedModel):
     file_size = models.CharField(max_length=50, blank=True, default="")
     mime_type = models.CharField(max_length=100, blank=True, default="")
     notes = models.TextField(blank=True, default="")
+    customer = models.ForeignKey(
+        "shared.Customer",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="techno_commercial_documents",
+    )
+    # Only on documents from before `customer`: the confirmed site picked, or a typed name.
     site = models.ForeignKey(
-        "ConfirmedSite",
+        "shared.ConfirmedSite",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -637,83 +590,15 @@ class TechnoCommercialDocument(UnitScopedModel):
         blank=True,
         related_name="techno_commercial_documents",
     )
+    # The quotation's number, kept when the quotation is deleted (or typed, before 2026-12-24).
     quote_number = models.CharField(max_length=100, blank=True, default="")
 
     class Meta:
+        db_table = "dms_techno_commercial"
         indexes = [
-            models.Index(fields=["unit_id", "-created_at"]),
-            models.Index(fields=["unit_id", "site"]),
+            models.Index(fields=["territory_id", "-created_at"]),
+            models.Index(fields=["territory_id", "site"]),
         ]
 
     def __str__(self) -> str:
         return self.title
-
-
-# ============================================================================
-# AgentPayout & AgentPayoutAttachment (Installment tracking & proof receipts)
-# ============================================================================
-
-class AgentPayout(UnitScopedModel):
-    """
-    Individual installment payout towards an agent deal commission or enquiry lead fee.
-    """
-
-    quotation = models.ForeignKey(
-        Quotation,
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="payouts",
-    )
-    enquiry = models.ForeignKey(
-        Enquiry,
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="lead_fee_payouts",
-    )
-    # "COMMISSION" or "LEAD_FEE"
-    payout_type = models.CharField(max_length=20, default="COMMISSION")
-    agent_id = models.UUIDField(null=True, blank=True, db_index=True)
-    agent_name = models.CharField(max_length=255, blank=True, default="")
-    amount = models.DecimalField(max_digits=12, decimal_places=2)
-    payment_ref = models.CharField(max_length=100)
-    paid_at = models.DateTimeField(default=timezone.now)
-    notes = models.TextField(blank=True, default="")
-    created_by_user_id = models.UUIDField(null=True, blank=True)
-
-    class Meta:
-        indexes = [
-            models.Index(fields=["unit_id", "-paid_at"]),
-            models.Index(fields=["quotation", "-paid_at"]),
-            models.Index(fields=["enquiry", "-paid_at"]),
-        ]
-        ordering = ["-paid_at"]
-
-    def __str__(self) -> str:
-        return f"Payout {self.amount} for {self.agent_name} ({self.payment_ref})"
-
-
-class AgentPayoutAttachment(UnitScopedModel):
-    """
-    Uploaded proof files (bank transfer counterfoil, screenshot, voucher PDF)
-    for an agent installment.
-    """
-
-    payout = models.ForeignKey(
-        AgentPayout,
-        on_delete=models.CASCADE,
-        related_name="attachments",
-    )
-    file = models.FileField(upload_to="sales/agent_payouts/%Y/%m/")
-    file_name = models.CharField(max_length=255, blank=True, default="")
-    file_size = models.PositiveIntegerField(default=0)
-    mime_type = models.CharField(max_length=100, blank=True, default="")
-
-    class Meta:
-        indexes = [
-            models.Index(fields=["unit_id", "-created_at"]),
-        ]
-
-    def __str__(self) -> str:
-        return self.file_name or str(self.id)

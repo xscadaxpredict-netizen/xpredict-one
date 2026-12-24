@@ -9,6 +9,7 @@ from core.api import TenantAPIView
 from ..feasibility_engine import calculate_reclaimer_feasibility
 from ..models import CalculatorSettings
 from ..selectors import (
+    asset_choices,
     get_active_feasibility_template,
     get_ec_calculation,
     get_ec_calculations,
@@ -29,6 +30,7 @@ from ..services import (
     update_feasibility_report,
 )
 from .serializers import (
+    AssetChoiceSerializer,
     CalculatorSettingsSerializer,
     ECDosingCalculationSerializer,
     FeasibilityAttachmentSerializer,
@@ -36,9 +38,11 @@ from .serializers import (
     MarketingAssetSerializer,
 )
 
+VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v", ".avi", ".mkv"}
+
 
 class MarketingAssetListView(TenantAPIView):
-    # Organisation-wide material (`BaseModel`, no unit_id): any member may
+    # Organisation-wide material (`BaseModel`, no territory_id): any member may
     # read it, only the organisation-level role may add to it.
     required_permissions: ClassVar[list[str]] = []
     method_permissions: ClassVar[dict[str, list[str]]] = {
@@ -58,6 +62,18 @@ class MarketingAssetListView(TenantAPIView):
             if "file" not in request.FILES:
                 return Response({"detail": "File is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+            uploaded = request.FILES["file"]
+            if serializer.validated_data["material_type"] == "VIDEO":
+                content_type = getattr(uploaded, "content_type", "") or ""
+                name = (uploaded.name or "").lower()
+                if not content_type.startswith("video/") and not any(
+                    name.endswith(ext) for ext in VIDEO_EXTENSIONS
+                ):
+                    return Response(
+                        {"detail": "Only video files are allowed for Demo Videos."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
             asset = create_marketing_asset(
                 title=serializer.validated_data["title"],
                 material_type=serializer.validated_data["material_type"],
@@ -66,7 +82,7 @@ class MarketingAssetListView(TenantAPIView):
                 duration=serializer.validated_data.get("duration", ""),
                 resolution=serializer.validated_data.get("resolution", ""),
                 format=serializer.validated_data.get("format", ""),
-                file=request.FILES["file"]
+                file=uploaded,
             )
             return Response(MarketingAssetSerializer(asset).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -274,20 +290,37 @@ class CalculatorSettingsView(TenantAPIView):
             raise e
 
 
-class ECDosingCalculationListView(TenantAPIView):
+class AssetChoiceListView(TenantAPIView):
+    """
+    The machine a calculation or proposal is for. DMS's OWN view (the owner, 2026-12-24:
+    an app's pages call only that app), so it works for somebody who has no SMS.
+    """
+
+    # Open to every DMS user, as the calculators it fills are.
     required_permissions: ClassVar[list[str]] = []
 
     def get(self, request, org_slug: str):
-        unit_id = request.unit_id
-        calculations = get_ec_calculations(unit_id)
+        return Response(AssetChoiceSerializer(asset_choices(), many=True).data)
+
+
+class ECDosingCalculationListView(TenantAPIView):
+    required_permissions: ClassVar[list[str]] = []
+    # C81: every write named on purpose. OPEN TO EVERY DMS USER, as on `main`
+    # (Nishanth) -- kept in the merge (2026-11-23); review in the merge plan.
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+
+    def get(self, request, org_slug: str):
+        territory_id = request.territory_id
+        calculations = get_ec_calculations(territory_id)
         serializer = ECDosingCalculationSerializer(calculations, many=True)
         return Response(serializer.data)
 
     def post(self, request, org_slug: str):
         data = request.data
         calculation = create_ec_calculation(
-            unit_id=request.unit_id,
+            territory_id=request.territory_id,
             site_id=data.get("site"),
+            asset_id=data.get("asset"),
             site_name=data.get("site_name", ""),
             title=data.get("title", "EC Dosing Calculation"),
             calculation_mode=data.get("calculation_mode", "TIME_FROM_DOSE"),
@@ -305,6 +338,9 @@ class ECDosingCalculationListView(TenantAPIView):
 
 class ECDosingCalculationDetailView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = []
+    # C81: every write named on purpose. OPEN TO EVERY DMS USER, as on `main`
+    # (Nishanth) -- kept in the merge (2026-11-23); review in the merge plan.
+    method_permissions: ClassVar[dict[str, list[str]]] = {"DELETE": []}
 
     def get(self, request, org_slug: str, pk: str):
         calc = get_ec_calculation(pk)
@@ -378,6 +414,10 @@ class FeasibilityTemplateView(TenantAPIView):
     """
 
     required_permissions: ClassVar[list[str]] = []
+    # ORGANISATION-WIDE DATA (one template for every dealership), so its write
+    # is granted at organisation level only (C67), like the calculator's
+    # constants -- `main` left it open to every DMS user (merge, 2026-11-23).
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PUT": ["dms.calculator.manage"]}
 
     def get(self, request, org_slug: str):
         water_type = request.query_params.get("water_type")
@@ -390,6 +430,9 @@ class FeasibilityTemplateView(TenantAPIView):
 
 class FeasibilityReportListView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = []
+    # C81: every write named on purpose. OPEN TO EVERY DMS USER, as on `main`
+    # (Nishanth) -- kept in the merge (2026-11-23); review in the merge plan.
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
 
     def get(self, request, org_slug: str):
         reports = get_feasibility_reports()
@@ -401,7 +444,8 @@ class FeasibilityReportListView(TenantAPIView):
         try:
             report = create_feasibility_report(
                 site_id=data.get("site"),
-                unit_id=data.get("unit_id"),
+                asset_id=data.get("asset"),
+                territory_id=data.get("territory_id"),
                 proposal_number=data.get("proposal_number", ""),
                 site_name=data.get("site_name", "Prospective Site"),
                 site_location=data.get("site_location", ""),
@@ -434,6 +478,9 @@ class FeasibilityReportListView(TenantAPIView):
 
 class FeasibilityReportDetailView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = []
+    # C81: every write named on purpose. OPEN TO EVERY DMS USER, as on `main`
+    # (Nishanth) -- kept in the merge (2026-11-23); review in the merge plan.
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PUT": [], "DELETE": []}
 
     def get(self, request, org_slug: str, pk: str):
         report = get_feasibility_report(pk)
@@ -457,6 +504,9 @@ class FeasibilityReportDetailView(TenantAPIView):
 
 class FeasibilityAttachmentView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = []
+    # C81: every write named on purpose. OPEN TO EVERY DMS USER, as on `main`
+    # (Nishanth) -- kept in the merge (2026-11-23); review in the merge plan.
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
 
     def get(self, request, org_slug: str, pk: str):

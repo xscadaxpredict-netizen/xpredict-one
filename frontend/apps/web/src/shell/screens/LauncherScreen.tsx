@@ -8,7 +8,8 @@
  * app somebody cannot open produces a "no access" screen as the first thing
  * they see after typing a correct password.
  *
- * The tiles come from `visibleApps`, shared with the topbar dropdown so the two
+ * The tiles come from `launcherApps` (products only -- the Admin panel has its
+ * own button in the topbar, C78), shared with the topbar dropdown so the two
  * cannot disagree about what is shown or what is merely disabled.
  *
  * There is no organisation switcher on this screen. One was built here and
@@ -26,13 +27,14 @@ import { useNavigate } from "react-router-dom";
 import type { Membership } from "../api/auth";
 import { useShellContext } from "../context";
 import { AppTile } from "../components/AppTile";
-import { visibleApps } from "../navigation";
+import { launcherApps } from "../navigation";
 import styles from "./LauncherScreen.module.css";
+import { adminPanelRole } from "../appRole";
 
 export function LauncherScreen() {
   const navigate = useNavigate();
   const { membership } = useShellContext();
-  const apps = visibleApps(membership);
+  const apps = launcherApps(membership);
 
   return (
     <div className={styles.page}>
@@ -93,14 +95,18 @@ export function LauncherScreen() {
           takes a few seconds. If it has been longer than that, contact support and quote{" "}
           <strong>{membership.org_slug}</strong>.
         </p>
-      ) : apps.length === 0 ? (
+      ) : !apps.some((app) => app.enabled) ? (
         /*
-         * Reachable: a member of an organisation that has bought nothing, or
-         * whose access was revoked app by app rather than by removing the
-         * membership. Rare, and a blank page here looks like a broken build.
+         * NOTHING THEY CAN OPEN (C83, the owner 2026-11-20). The usual case
+         * now: the Admin panel invites a person with no apps, and they join
+         * before anybody has assigned one.
+         *
+         * NO TILES AT ALL, not the greyed tiles of apps the organisation has
+         * not bought -- for somebody with nothing, a row of disabled tiles
+         * invites clicking and explains nothing.
          */
-        <p className={styles.empty}>
-          No apps have been enabled for you yet. Ask an administrator of{" "}
+        <p className={styles.empty} aria-live="polite">
+          No apps have been assigned to you yet. Ask an administrator of{" "}
           {membership.org_name} for access.
         </p>
       ) : (
@@ -140,6 +146,9 @@ export function LauncherScreen() {
 function describeRole(membership: Membership): string {
   if (membership.role === "owner") return "the owner";
   if (membership.role === "admin") return "an organisation admin";
+  // One of the organisation's own Admin panel roles, by its name (C89).
+  const panelRole = adminPanelRole(membership);
+  if (panelRole) return `${panelRole.name} in the Admin panel`;
 
   const administers = membership.apps.some((app) => app.key === "admin" && app.accessible);
   if (administers) {

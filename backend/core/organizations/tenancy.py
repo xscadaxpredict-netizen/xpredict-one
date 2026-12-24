@@ -175,6 +175,70 @@ def tenant_migration_targets() -> list[str]:
     return sorted(on_disk & tenant_app_labels())
 
 
+#: Tenant app labels renamed AFTER tenant databases existed: (old, new). Django
+#: names an app's tables (`<label>_<model>`) and records its migrations
+#: (`django_migrations.app`) by label, so a renamed label is a NEW app to
+#: `migrate` -- it would build empty tables beside the old ones and the data
+#: would be silently left behind. `apply_label_renames()` moves both in place
+#: first. Never remove an entry while any database may still hold the old name.
+LABEL_RENAMES: tuple[tuple[str, str], ...] = (
+    # Services moved from DMS to SMS (the owner, 2026-12-16).
+    ("dms_site_services", "sms_services"),
+)
+
+
+def pending_label_renames(alias: str) -> list[tuple[str, str]]:
+    """Which renames this database still needs. Reads only; never creates a table."""
+    connection = connections[alias]
+    with connection.cursor() as cursor:
+        if "django_migrations" not in connection.introspection.table_names(cursor):
+            return []
+        pending = []
+        for old, new in LABEL_RENAMES:
+            cursor.execute("SELECT COUNT(*) FROM django_migrations WHERE app = %s", [old])
+            row = cursor.fetchone()
+            if row and row[0]:
+                pending.append((old, new))
+        return pending
+
+
+def apply_label_renames(alias: str) -> list[tuple[str, str]]:
+    """
+    Move every renamed app's tables and migration history to its new label.
+
+    RUN BEFORE `migrate` ON EVERY TENANT DATABASE -- `migrate_all_tenants` and
+    `provision_tenant` both do. IDEMPOTENT: a database already moved, or never
+    migrated, is left alone. The tables go in ONE `RENAME TABLE` statement,
+    which MySQL performs atomically, so a database is never left half-renamed;
+    foreign keys and their data move with the tables.
+
+    Refuses, rather than guesses, if a table under the NEW name already exists
+    next to the old one -- that is a database `migrate` already ran on under the
+    new label, and the two copies need a person to decide which is real.
+    """
+    done = []
+    connection = connections[alias]
+    for old, new in pending_label_renames(alias):
+        with connection.cursor() as cursor:
+            tables = connection.introspection.table_names(cursor)
+            prefix = f"{old}_"
+            moves = [(t, new + "_" + t[len(prefix):]) for t in tables if t.startswith(prefix)]
+            clash = [target for _, target in moves if target in tables]
+            if clash:
+                raise RuntimeError(
+                    f"Cannot rename {old} -> {new} in {alias}: {', '.join(clash)} already "
+                    "exist(s). Decide which copy is real before migrating this database."
+                )
+            if moves:
+                qn = connection.ops.quote_name
+                cursor.execute(
+                    "RENAME TABLE " + ", ".join(f"{qn(a)} TO {qn(b)}" for a, b in moves)
+                )
+            cursor.execute("UPDATE django_migrations SET app = %s WHERE app = %s", [new, old])
+        done.append((old, new))
+    return done
+
+
 def drop_tenant_database(organization: Organization) -> None:
     """
     `DROP DATABASE` for this organization. **Takes every record with it.**

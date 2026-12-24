@@ -1,0 +1,17 @@
+[Unit]
+Description=Xpredict One - daily scheduled maintenance run (00:30 India time)
+Documentation=https://github.com/xscadaxpredict-netizen/xpredict-one
+
+[Timer]
+# 00:30 INDIA TIME, whatever the box's own clock zone is (the owner,
+# 2026-12-08). The zone suffix needs systemd 245 or later; Ubuntu 24.04 and
+# up have it. Check what systemd understood with:
+#   systemd-analyze calendar "*-*-* 00:30:00 Asia/Kolkata"
+OnCalendar=*-*-* 00:30:00 Asia/Kolkata
+# IF THE BOX WAS OFF AT 00:30, run at the next boot instead of skipping a
+# day. The run itself catches up any visit still ahead, so a late run loses
+# nothing; a visit whose date has passed is shown as Missed for a person.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

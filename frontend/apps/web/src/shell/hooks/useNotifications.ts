@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useEnquiries } from "../../products/dms/sales/hooks/useEnquiries";
-import { useSchedules, useComplaints, useSites } from "../../products/dms/site-services/hooks/useSiteServices";
 import { useTechSupport } from "../../products/dms/tech-support/api/techSupport";
 
-export type NotificationType = "followup" | "service" | "complaint" | "call";
+export type NotificationType = "followup" | "call";
 
 export interface AppNotification {
   id: string;
@@ -44,11 +44,15 @@ function getDaysDiff(targetDateStr: string): number {
 }
 
 export function useNotifications(orgSlug: string) {
-  const { data: enquiries = [] } = useEnquiries();
-  const { data: schedules = [] } = useSchedules();
-  const { data: complaints = [] } = useComplaints();
-  const { data: sites = [] } = useSites();
-  const { calls = [] } = useTechSupport(orgSlug);
+  // DMS's follow-ups and call requests are DMS's notifications: loaded only
+  // while DMS is the open app (2026-12-17), so another app never calls DMS's
+  // views for them. Other apps have none of their own yet.
+  const { pathname } = useLocation();
+  const inDms = pathname.startsWith(`/${orgSlug}/dms`);
+  const { data: enquiriesData = [] } = useEnquiries({ enabled: inDms });
+  const { calls: callsData = [] } = useTechSupport(orgSlug, { enabled: inDms });
+  const enquiries = inDms ? enquiriesData : [];
+  const calls = inDms ? callsData : [];
 
   // Read / Dismissed IDs in local state
   const [readIds, setReadIds] = useState<Set<string>>(() => {
@@ -89,15 +93,9 @@ export function useNotifications(orgSlug: string) {
   const notifications = useMemo(() => {
     const list: AppNotification[] = [];
 
-    // Map site names for fast lookup
-    const siteMap: Record<string, string> = {};
-    sites.forEach((s) => {
-      siteMap[s.id] = s.site_name || s.customer_name || `Site ${s.oc_number}`;
-    });
-
     // 1. Sales Follow-ups (2 days before, 1 day before, today, overdue)
     enquiries.forEach((enquiry) => {
-      if (enquiry.status === "PENDING" && enquiry.followups && enquiry.followups.length > 0) {
+      if ((enquiry.status === "OPEN" || enquiry.status === "QUOTED") && enquiry.followups && enquiry.followups.length > 0) {
         enquiry.followups.forEach((fu) => {
           if (fu.next_followup_date) {
             const diff = getDaysDiff(fu.next_followup_date);
@@ -121,7 +119,7 @@ export function useNotifications(orgSlug: string) {
                 type: "followup",
                 title: `Follow-up: ${enquiry.customer_name}`,
                 subtitle: fu.remarks || "Sales enquiry follow-up required",
-                details: enquiry.phone ? `Phone: ${enquiry.phone}` : undefined,
+                details: enquiry.contact?.phone ? `Phone: ${enquiry.contact?.phone}` : undefined,
                 targetDate: fu.next_followup_date,
                 dueLabel,
                 urgency,
@@ -133,64 +131,9 @@ export function useNotifications(orgSlug: string) {
       }
     });
 
-    // 2. Site Service Scheduled Visits (2 days before, 1 day before, today, overdue)
-    schedules.forEach((sc) => {
-      if (sc.status === "SCHEDULED" || sc.status === "IN_PROGRESS") {
-        const diff = getDaysDiff(sc.scheduled_date);
-        if (diff <= 2) {
-          let dueLabel = "Visit in 2 Days";
-          let urgency: AppNotification["urgency"] = "info";
+    // (The old Site Services' visits and complaints went with it, 2026-12-16.)
 
-          if (diff < 0) {
-            dueLabel = "Overdue Visit";
-            urgency = "urgent";
-          } else if (diff === 0) {
-            dueLabel = "Visit Today";
-            urgency = "urgent";
-          } else if (diff === 1) {
-            dueLabel = "Visit Tomorrow";
-            urgency = "warning";
-          }
-
-          const siteName = siteMap[sc.site_id] || "Installed Site";
-
-          list.push({
-            id: `sc-${sc.id}`,
-            type: "service",
-            title: `Service Visit: ${siteName}`,
-            subtitle: `${sc.service_type || "Routine Maintenance"} • Tech: ${sc.technician_display_name || "Unassigned"}`,
-            details: sc.notes ? `Note: ${sc.notes}` : undefined,
-            targetDate: sc.scheduled_date,
-            dueLabel,
-            urgency,
-            path: `/${orgSlug}/dms/site-services/scheduling`,
-          });
-        }
-      }
-    });
-
-    // 3. Customer Complaints (show until resolved or closed)
-    complaints.forEach((comp) => {
-      if (comp.status === "OPEN" || comp.status === "IN_PROGRESS") {
-        const isCrit = comp.priority === "CRITICAL" || comp.priority === "HIGH";
-        const siteName = siteMap[comp.site_id] || "Customer Site";
-
-        list.push({
-          id: `comp-${comp.id}`,
-          type: "complaint",
-          title: `Ticket: ${siteName}`,
-          subtitle: comp.description,
-          details: comp.assigned_service_person_name
-            ? `Assigned: ${comp.assigned_service_person_name}`
-            : "Status: Unassigned",
-          dueLabel: isCrit ? `${comp.priority} Priority` : "Open Ticket",
-          urgency: isCrit ? "urgent" : "warning",
-          path: `/${orgSlug}/dms/tech-support/tickets`,
-        });
-      }
-    });
-
-    // 4. Request for Calls (show until completed or cancelled)
+    // 2. Request for Calls (show until completed or cancelled)
     calls.forEach((call) => {
       if (call.status === "PENDING") {
         list.push({
@@ -217,7 +160,7 @@ export function useNotifications(orgSlug: string) {
     list.sort((a, b) => (priorityWeight[b.urgency] ?? 0) - (priorityWeight[a.urgency] ?? 0));
 
     return list;
-  }, [enquiries, schedules, complaints, sites, calls, orgSlug]);
+  }, [enquiries, calls, orgSlug]);
 
   const unreadCount = useMemo(() => {
     return notifications.filter((n) => !readIds.has(n.id)).length;

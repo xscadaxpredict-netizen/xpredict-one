@@ -23,7 +23,7 @@ from .serializers import CallRequestSerializer, MachineVideoSerializer, UserManu
 class UserManualListView(TenantAPIView):
     # READING THE LIBRARY IS THE JOB; CHANGING IT REACHES EVERY DEALERSHIP.
     # `UserManual` inherits `BaseModel`, so there is one copy per organisation
-    # and `allowed_units` does not confine it -- an upload or a deletion here
+    # and `allowed_territories` does not confine it -- an upload or a deletion here
     # changes what every dealership sees, which is why the write is granted at
     # organisation level only.
     required_permissions: ClassVar[list[str]] = []
@@ -60,6 +60,9 @@ class UserManualDetailView(TenantAPIView):
         delete_user_manual(pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".m4v", ".avi", ".mkv"}
+
+
 class MachineVideoListView(TenantAPIView):
     # Same shape as the manuals above, and the same reason: one copy per
     # organisation, read by every dealership.
@@ -79,13 +82,24 @@ class MachineVideoListView(TenantAPIView):
             if "file" not in request.FILES:
                 return Response({"detail": "File is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+            uploaded = request.FILES["file"]
+            content_type = getattr(uploaded, "content_type", "") or ""
+            name = (uploaded.name or "").lower()
+            if not content_type.startswith("video/") and not any(
+                name.endswith(ext) for ext in VIDEO_EXTENSIONS
+            ):
+                return Response(
+                    {"detail": "Only video files are allowed for Machine Videos."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             video = create_machine_video(
                 title=serializer.validated_data["title"],
                 category=serializer.validated_data.get("category", ""),
                 description=serializer.validated_data.get("description", ""),
                 duration=serializer.validated_data.get("duration", ""),
                 resolution=serializer.validated_data.get("resolution", ""),
-                file=request.FILES["file"]
+                file=uploaded,
             )
             return Response(MachineVideoSerializer(video).data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -113,7 +127,7 @@ class CallRequestListView(TenantAPIView):
         if serializer.is_valid():
             attachment = request.FILES.get("attachment")
             call = create_call_request(
-                unit_id=request.unit_id,
+                territory_id=self.home_for(CallRequest),
                 name=serializer.validated_data["name"],
                 phone=serializer.validated_data.get("phone", ""),
                 email=serializer.validated_data.get("email", ""),

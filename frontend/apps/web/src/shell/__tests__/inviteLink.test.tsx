@@ -21,7 +21,7 @@ import { UsersScreen } from "../admin/screens/UsersScreen";
 import type * as authApi from "../api/auth";
 import { fetchMe } from "../api/auth";
 import { renderRoute } from "./harness";
-import { me, ownerMembership } from "./factories";
+import { ADMIN_PANEL_TREE, adminRoleFor, appAccess, me, membership, ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -57,9 +57,14 @@ function user(overrides: Partial<usersApi.OrgUser> & { id: string }): usersApi.O
     unit_name: null,
     unit_id: null,
     role: "member",
+    admin_role: adminRoleFor(overrides.role ?? "member"),
     status: "active",
     apps: [],
     administers: null,
+    territory: null,
+    territory_apps: [],
+    territory_is_root: false,
+    why_not: null,
     ...overrides,
   };
 }
@@ -93,6 +98,62 @@ beforeEach(() => {
    */
   writeText = vi.fn().mockResolvedValue(undefined);
   Object.assign(navigator, { clipboard: { writeText } });
+});
+
+describe("Show link and Resend follow the viewer's permissions (the 2026-11-23 audit)", () => {
+  it("are greyed for somebody who may only view people, and do nothing", async () => {
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          membership({
+            apps: [
+              appAccess("admin", {
+                modules: ADMIN_PANEL_TREE,
+                permissions: ["admin.user.view"],
+                role: { code: "admin.custom_app", name: "Application Admin" },
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    renderRoute({ path: "/acme-motors/admin/users/sanjay", children: adminRoutes });
+    const panel = await screen.findByRole("complementary", { name: "Sanjay Desai" });
+
+    const show = within(panel).getByRole("button", { name: "Show link" });
+    const resend = within(panel).getByRole("button", { name: "Resend" });
+    expect(show).toHaveAttribute("aria-disabled", "true");
+    expect(resend).toHaveAttribute("aria-disabled", "true");
+
+    fireEvent.click(show);
+    fireEvent.click(resend);
+    expect(mockFetchLink).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Invitation link")).toBeNull();
+  });
+
+  it("lets whoever may Resend see the current link too (2026-12-16)", async () => {
+    mockFetchMe.mockResolvedValue(
+      me({
+        memberships: [
+          membership({
+            apps: [
+              appAccess("admin", {
+                modules: ADMIN_PANEL_TREE,
+                permissions: ["admin.user.view", "admin.user.resend_invitation"],
+                role: { code: "admin.custom_t", name: "Territory admin" },
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    renderRoute({ path: "/acme-motors/admin/users/sanjay", children: adminRoutes });
+    const panel = await screen.findByRole("complementary", { name: "Sanjay Desai" });
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Show link" }));
+
+    await waitFor(() => expect(mockFetchLink).toHaveBeenCalled());
+  });
 });
 
 describe("the link is fetched when it is asked for", () => {
@@ -209,6 +270,11 @@ describe("one person's link never appears under another person's name", () => {
       );
     });
 
+    // Priya has not joined yet: "Pending users" narrows to people like her
+    // (the default is "All users" since 2026-12-16).
+    fireEvent.change(screen.getByRole("combobox", { name: "Show" }), {
+      target: { value: "pending" },
+    });
     fireEvent.click(screen.getByRole("link", { name: "Priya Raghunathan" }));
     const next = await screen.findByRole("complementary", { name: "Priya Raghunathan" });
 

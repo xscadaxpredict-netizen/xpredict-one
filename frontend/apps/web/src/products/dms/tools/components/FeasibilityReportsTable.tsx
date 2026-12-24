@@ -1,18 +1,16 @@
-import { useState, Fragment } from "react";
+import { Plus } from "lucide-react";
 import {
-  Search,
-  PlusCircle,
-  Eye,
-  Edit3,
-  Printer,
-  Trash2,
-  MapPin,
-  ChevronDown,
-  ChevronUp,
-} from "lucide-react";
-import { EmptyState, TableSkeleton } from "@xpredict/ui";
+  EmptyState,
+  ListFilter,
+  RowMenu,
+  TableSkeleton,
+  listPageStyles as listStyles,
+} from "@xpredict/ui";
+import { useState } from "react";
+
+import { usePageSearch } from "../../../../stores/pageSearchStore";
 import type { FeasibilityReport } from "../api/types";
-import styles from "./FeasibilityReportsTable.module.css";
+import salesStyles from "../../sales/screens/Sales.module.css";
 
 interface Props {
   reports: FeasibilityReport[];
@@ -24,6 +22,12 @@ interface Props {
   onDeleteReport: (report: FeasibilityReport) => void;
 }
 
+const TECH_FILTERS = [
+  { value: "ALL", label: "All technologies" },
+  { value: "AL", label: "Aluminium (Al)" },
+  { value: "FE", label: "Mild Steel (Fe)" },
+] as const;
+
 export function FeasibilityReportsTable({
   reports,
   isLoading,
@@ -33,14 +37,14 @@ export function FeasibilityReportsTable({
   onPrintReport,
   onDeleteReport,
 }: Props) {
-  const [searchQuery, setSearchQuery] = useState("");
+  const searchQuery = usePageSearch((state) => state.query);
   const [metalFilter, setMetalFilter] = useState<"ALL" | "AL" | "FE">("ALL");
-  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const filtered = reports.filter((rep) => {
     const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
       !q ||
+      (rep.asset_name || "").toLowerCase().includes(q) ||
       rep.site_name.toLowerCase().includes(q) ||
       rep.project_title.toLowerCase().includes(q) ||
       rep.proposed_model.toLowerCase().includes(q) ||
@@ -66,55 +70,34 @@ export function FeasibilityReportsTable({
   };
 
   return (
-    <div className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.heading}>
-          <h1 className={styles.title}>Feasibility Proposals</h1>
-          <p className={styles.subtitle}>
-            Generated wastewater treatment proposals, calculation snapshots, and technical client reports.
-          </p>
-        </div>
+    <div className={listStyles.page}>
+      <div className={listStyles.heading}>
+        <h1 className={listStyles.title}>Feasibility Proposals</h1>
+      </div>
 
-        <div className={styles.headerActions}>
-          {reports.length > 0 && (
-            <>
-              <select
-                className={styles.filterSelect}
-                value={metalFilter}
-                onChange={(e) => setMetalFilter(e.target.value as "ALL" | "AL" | "FE")}
-                title="Filter by Electrode Metal"
-              >
-                <option value="ALL">All Technologies</option>
-                <option value="AL">Aluminium (Al)</option>
-                <option value="FE">Mild Steel (Fe)</option>
-              </select>
-
-              <label className={styles.search}>
-                <Search size={15} />
-                <input
-                  type="search"
-                  className={styles.searchInput}
-                  placeholder="Search site, model, title..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-              </label>
-            </>
-          )}
-
-          <button
-            type="button"
-            className={styles.btnPrimary}
-            onClick={onNewReport}
-          >
-            <PlusCircle size={15} />
-            <span>New Proposal</span>
-          </button>
-        </div>
-      </header>
+      <div className={listStyles.toolbar}>
+        <ListFilter
+          id="feasibility-filter"
+          value={metalFilter}
+          options={TECH_FILTERS}
+          onChange={setMetalFilter}
+        />
+        <span className={listStyles.count} aria-live="polite">
+          {filtered.length === 1 ? "1 proposal" : `${String(filtered.length)} proposals`}
+        </span>
+        <span className={listStyles.spacer} />
+        <button type="button" className={listStyles.primaryButton} onClick={onNewReport}>
+          <Plus />
+          New Proposal
+        </button>
+      </div>
 
       {isLoading && (
-        <TableSkeleton label="feasibility proposals" columns={[260, 160, 140, 120, 100, 140]} rows={3} />
+        <TableSkeleton
+          label="feasibility proposals"
+          columns={[260, 160, 140, 120, 100, 96, 56]}
+          rows={3}
+        />
       )}
 
       {!isLoading && reports.length === 0 && (
@@ -122,9 +105,9 @@ export function FeasibilityReportsTable({
           title="No feasibility proposals yet"
           body="Generate your first technical feasibility study and electrocoagulation reclaimer proposal."
           action={
-            <button type="button" className={styles.btnPrimary} onClick={onNewReport}>
-              <PlusCircle size={15} />
-              <span>Create First Proposal</span>
+            <button type="button" className={listStyles.primaryButton} onClick={onNewReport}>
+              <Plus />
+              Create First Proposal
             </button>
           }
         />
@@ -133,271 +116,93 @@ export function FeasibilityReportsTable({
       {!isLoading && reports.length > 0 && filtered.length === 0 && searchQuery && (
         <EmptyState
           title="No proposals match your search"
-          body="Try searching with a different site name, machine model, or technology."
-          action={
-            <button type="button" className={styles.clearBtn} onClick={() => setSearchQuery("")}>
-              Clear search
-            </button>
-          }
+          body={`Nothing matched "${searchQuery}".`}
         />
       )}
 
       {!isLoading && filtered.length > 0 && (
-        <div className={styles.tableContainer}>
-          <table className={styles.table}>
+        <div className={listStyles.tableWrap}>
+          <table className={listStyles.table}>
+            <caption className={listStyles.visuallyHidden}>
+              Feasibility proposals and technical reports.
+            </caption>
             <thead>
               <tr>
-                <th className={styles.th}>Proposal &amp; Site</th>
-                <th className={styles.th}>Machine Model &amp; Capacity</th>
-                <th className={styles.th}>Technology / Metal</th>
-                <th className={styles.th}>Water Source</th>
-                <th className={styles.th}>Date</th>
-                <th className={styles.th}>Status</th>
-                <th className={`${styles.th} ${styles.thRight}`}>Actions</th>
+                <th scope="col">Proposal &amp; Asset</th>
+                <th scope="col">Model &amp; Capacity</th>
+                <th scope="col">Technology</th>
+                <th scope="col">Water Source</th>
+                <th scope="col">Date</th>
+                <th scope="col">Status</th>
+                <th scope="col" className={listStyles.actions}>
+                  <span className={listStyles.visuallyHidden}>Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((rep) => {
-                const isExpanded = expandedId === rep.id;
-                return (
-                  <Fragment key={rep.id}>
-                    <tr
-                      className={`${styles.row} ${isExpanded ? styles.rowExpanded : ""}`}
-                      onClick={() => setExpandedId(isExpanded ? null : rep.id)}
-                    >
-                  <td className={styles.td}>
-                    <div className={styles.projectTitle}>
-                      {rep.project_title || "Feasibility Study & Technical Proposal"}
+              {filtered.map((rep) => (
+                <tr
+                  key={rep.id}
+                  className={listStyles.row}
+                  onClick={() => onViewReport(rep.id)}
+                >
+                  <th scope="row">
+                    <div className={listStyles.stack}>
+                      <span className={listStyles.primary}>
+                        {rep.project_title || "Feasibility Study & Technical Proposal"}
+                      </span>
+                      <span className={listStyles.sub}>
+                        {[rep.asset_name || rep.site_name, rep.site_location]
+                          .filter(Boolean)
+                          .join(" · ") || "—"}
+                      </span>
                     </div>
-                    <div className={styles.siteInfo}>
-                      <MapPin size={11} />
-                      <span>{rep.site_name}</span>
-                      {rep.site_location && <span>• {rep.site_location}</span>}
+                  </th>
+                  <td>
+                    <div className={listStyles.stack}>
+                      <span>{rep.proposed_model || "WWT-REC"}</span>
+                      <span className={listStyles.sub}>
+                        {rep.capacity_kld} KLD · {rep.operating_hours} hrs/day
+                      </span>
                     </div>
                   </td>
-
-                  <td className={styles.td}>
-                    <span className={styles.modelBadge}>{rep.proposed_model || "WWT-REC"}</span>
-                    <div className={styles.specsSub}>
-                      {rep.capacity_kld} KLD · {rep.operating_hours} hrs/day
-                    </div>
-                  </td>
-
-                  <td className={styles.td}>
-                    <div className={styles.metalBadge}>
-                      <span
-                        className={`${styles.metalDot} ${
-                          rep.electrode_metal === "FE" ? styles.metalDotFe : ""
-                        }`}
-                      />
+                  <td>
+                    <div className={listStyles.stack}>
                       <span>
                         {rep.electrode_metal === "FE" ? "Mild Steel (Fe)" : "Aluminium (Al)"}
                       </span>
-                    </div>
-                    <div className={styles.specsSub}>{rep.target_dose_mg_l} mg/L dose</div>
-                  </td>
-
-                  <td className={styles.td}>
-                    <span style={{ fontSize: "12px", color: "var(--color-text-2)" }}>
-                      {rep.water_type}
-                    </span>
-                  </td>
-
-                  <td className={styles.td}>
-                    <div className={styles.date}>
-                      {formatDate(rep.survey_date || rep.created_at)}
+                      <span className={listStyles.sub}>{rep.target_dose_mg_l} mg/L dose</span>
                     </div>
                   </td>
-
-                  <td className={styles.td}>
+                  <td>{rep.water_type || "—"}</td>
+                  <td className={salesStyles.nowrap}>
+                    {formatDate(rep.survey_date || rep.created_at)}
+                  </td>
+                  <td>
                     <span
-                      className={`${styles.statusBadge} ${
-                        rep.status === "FINAL" ? styles.statusFinal : styles.statusDraft
-                      }`}
+                      className={salesStyles.status}
+                      data-status={rep.status === "DRAFT" ? "DRAFT" : "CONFIRMED"}
                     >
-                      {rep.status || "FINAL"}
+                      {rep.status === "DRAFT" ? "Draft" : "Final"}
                     </span>
                   </td>
-
-                  <td className={`${styles.td} ${styles.tdRight}`}>
-                    <div className={styles.actions}>
-                      <button
-                        type="button"
-                        className={styles.iconBtn}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onViewReport(rep.id);
-                        }}
-                        title="View Document Preview"
-                      >
-                        <Eye size={15} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className={styles.iconBtn}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onEditReport(rep.id);
-                        }}
-                        title="Edit in Proposal Studio"
-                      >
-                        <Edit3 size={15} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className={`${styles.iconBtn} ${styles.iconBtnSuccess}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onPrintReport(rep.id);
-                        }}
-                        title="Download / Print PDF"
-                      >
-                        <Printer size={15} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteReport(rep);
-                        }}
-                        title="Delete Proposal"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className={styles.expandBtn}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setExpandedId(isExpanded ? null : rep.id);
-                        }}
-                        aria-label="Toggle details"
-                        title="Toggle proposal details"
-                      >
-                        {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                      </button>
-                    </div>
+                  <td
+                    className={listStyles.actions}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <RowMenu
+                      label={`More actions for ${rep.project_title || rep.site_name}`}
+                      items={[
+                        { label: "View document", onSelect: () => onViewReport(rep.id) },
+                        { label: "Edit in studio", onSelect: () => onEditReport(rep.id) },
+                        { label: "Print / Save PDF", onSelect: () => onPrintReport(rep.id) },
+                        { label: "Delete", danger: true, onSelect: () => onDeleteReport(rep) },
+                      ]}
+                    />
                   </td>
                 </tr>
-
-                {isExpanded && (
-                  <tr className={styles.expandedRow}>
-                    <td colSpan={7} className={styles.expandedCell}>
-                      <div className={styles.expandedContent}>
-                        {/* Mobile quick icon-only actions */}
-                        <div className={styles.mobileActionsBar}>
-                          <button
-                            type="button"
-                            className={`${styles.iconBtn} ${styles.iconBtnPrimary}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onViewReport(rep.id);
-                            }}
-                            title="View Proposal"
-                            aria-label="View Proposal"
-                          >
-                            <Eye size={16} />
-                          </button>
-
-                          <button
-                            type="button"
-                            className={styles.iconBtn}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onEditReport(rep.id);
-                            }}
-                            title="Edit in Proposal Studio"
-                            aria-label="Edit in Proposal Studio"
-                          >
-                            <Edit3 size={16} />
-                          </button>
-
-                          <button
-                            type="button"
-                            className={`${styles.iconBtn} ${styles.iconBtnSuccess}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onPrintReport(rep.id);
-                            }}
-                            title="Print / Save PDF"
-                            aria-label="Print / Save PDF"
-                          >
-                            <Printer size={16} />
-                          </button>
-
-                          <button
-                            type="button"
-                            className={`${styles.iconBtn} ${styles.iconBtnDanger}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteReport(rep);
-                            }}
-                            title="Delete Proposal"
-                            aria-label="Delete Proposal"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-
-                        {/* Detailed quick specs summary */}
-                        <div className={styles.detailGrid}>
-                          <div>
-                            <div className={styles.detailSectionTitle}>Engineering Specifications</div>
-                            <div className={styles.detailItem}>
-                              <span className={styles.detailLabel}>Machine Model:</span>
-                              <span className={styles.detailValue}>{rep.proposed_model || "WWT-REC"}</span>
-                            </div>
-                            <div className={styles.detailItem}>
-                              <span className={styles.detailLabel}>Plant Capacity:</span>
-                              <span className={styles.detailValue}>
-                                {rep.capacity_kld} KLD ({((Number(rep.capacity_kld) || 15) / (Number(rep.operating_hours) || 18)).toFixed(2)} m³/hr)
-                              </span>
-                            </div>
-                            <div className={styles.detailItem}>
-                              <span className={styles.detailLabel}>Daily Operation:</span>
-                              <span className={styles.detailValue}>{rep.operating_hours} hrs/day</span>
-                            </div>
-                            <div className={styles.detailItem}>
-                              <span className={styles.detailLabel}>Technology:</span>
-                              <span className={styles.detailValue}>
-                                {rep.electrode_metal === "FE" ? "Mild Steel (Fe)" : "Aluminium (Al)"} Electrocoagulation
-                              </span>
-                            </div>
-                          </div>
-
-                          <div>
-                            <div className={styles.detailSectionTitle}>Site &amp; Water Profile</div>
-                            <div className={styles.detailItem}>
-                              <span className={styles.detailLabel}>Site Name:</span>
-                              <span className={styles.detailValue}>{rep.site_name}</span>
-                            </div>
-                            <div className={styles.detailItem}>
-                              <span className={styles.detailLabel}>Location:</span>
-                              <span className={styles.detailValue}>{rep.site_location || "—"}</span>
-                            </div>
-                            <div className={styles.detailItem}>
-                              <span className={styles.detailLabel}>Water Matrix:</span>
-                              <span className={styles.detailValue}>{rep.water_type}</span>
-                            </div>
-                            <div className={styles.detailItem}>
-                              <span className={styles.detailLabel}>Coagulant Target:</span>
-                              <span className={styles.detailValue}>{rep.target_dose_mg_l} mg/L dose @ {rep.supply_voltage || 48}V</span>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </Fragment>
-            );
-          })}
-        </tbody>
+              ))}
+            </tbody>
           </table>
         </div>
       )}

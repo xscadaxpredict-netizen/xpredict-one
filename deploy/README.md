@@ -208,6 +208,20 @@ sudo -u xpredict mkdir -p /srv/xpredict/backend/media && sudo chown xpredict:xpr
 `www-data` has to be able to read it. Group-only would give you files that
 upload fine and 403 on the way back out.
 
+**The PRIVATE folder (Q48, 2026-12-08)** -- service reports' signatures and
+photos. It sits OUTSIDE `backend/media` on purpose: `/media/` is public by
+address, and these files are handed out only after Django has checked who is
+asking. Put `PRIVATE_MEDIA_ROOT=/srv/xpredict/private_media` in `.env`, then:
+
+```bash
+sudo mkdir -p /srv/xpredict/private_media && sudo chown xpredict:www-data /srv/xpredict/private_media && sudo chmod 750 /srv/xpredict/private_media
+```
+
+`750` with the `www-data` GROUP: Nginx sends these files too (through
+`X-Accel-Redirect` to the `internal` `/_private/` location, step 13), so it must
+be able to read them -- but nobody else on the box should. The backup archives
+it as `private_media.tar.gz`.
+
 **`Applying … OK` does not mean tables were created.** Django prints it whether
 it built them or the router refused every operation. Check:
 
@@ -424,6 +438,38 @@ organisation once any exist.
 > deleted volume. Shipping them to S3 is the next step and needs an IAM role
 > and a bucket decision, so it is deliberately not scripted here.
 
+## 14b. The scheduled maintenance run
+
+Once a day at **00:30 India time** a timer makes the work order and an
+unassigned appointment of every Scheduled Maintenance visit due in the next two
+days, for every organisation (the owner, 2026-12-08). Rehearse it first -- it
+makes nothing with `--plan`:
+
+```bash
+cd /srv/xpredict/backend && sudo -u xpredict .venv/bin/python manage.py make_due_maintenance --plan --settings=config.settings.prod
+```
+
+```bash
+sudo cp /srv/xpredict/deploy/xpredict-maintenance.service /srv/xpredict/deploy/xpredict-maintenance.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now xpredict-maintenance.timer
+```
+
+Check that systemd read the India time zone, and when it runs next:
+
+```bash
+systemd-analyze calendar "*-*-* 00:30:00 Asia/Kolkata" && systemctl list-timers xpredict-maintenance.timer
+```
+
+What a run made, and what it skipped and why:
+
+```bash
+journalctl -u xpredict-maintenance.service --since today
+```
+
+> **A skipped visit is not a failure** -- an item made inactive, a closed
+> territory, a responsible person who left. It is printed with the reason and
+> tried again the next day while its date is still ahead; once the date has
+> passed the schedule shows it as **Missed**.
+
 ## 15. First real use
 
 Mint an activation code — signup is gated by one, single-use, and one code
@@ -503,6 +549,87 @@ Rebuild and re-upload the frontend (step 11) when it changed.
 >
 > **While no tenant app has migrations it prints exactly that and does
 > nothing**, which is the honest answer rather than a success that implies work.
+
+---
+
+## The December 2026 release: once, by hand, BEFORE merging it into `main`
+
+`.github/workflows/deploy.yml` deploys by itself on every push to `main`, and it runs the
+database changes straight away. This release needs things on the server which it does not do.
+
+**0. Look first.** Where the live site serves its screens from, and that the server's copy of the
+code is clean (a changed file there would stop the `git pull`):
+
+```bash
+grep -nE "server_name|root " /etc/nginx/sites-available/xpredict; cd /srv/xpredict && sudo git status --short | head; sudo git log --oneline -1; df -h / | tail -1; free -m | head -3
+```
+
+The workflow builds the screens into `/srv/xpredict/frontend/apps/web/dist`. **If `root` says
+anything else, the deploy updates the server and the screens stay old**: point `root` there.
+
+**1. The private folder, the setting that names it, and the services that use it** (service
+reports' signatures and photos):
+
+```bash
+sudo mkdir -p /srv/xpredict/private_media && sudo chown xpredict:www-data /srv/xpredict/private_media && sudo chmod 750 /srv/xpredict/private_media
+```
+
+```bash
+sudo grep -q '^PRIVATE_MEDIA_ROOT=' /srv/xpredict/backend/.env || printf '\nPRIVATE_MEDIA_ROOT=/srv/xpredict/private_media\n' | sudo tee -a /srv/xpredict/backend/.env
+```
+
+**2. The databases, started fresh** -- only where nothing in them is wanted. About twenty of this
+release's steps stop on purpose at old data they cannot convert; an empty database has none. Take
+the backup first, whatever you think is in there:
+
+```bash
+sudo bash /srv/xpredict/deploy/backup-databases.sh && sudo sh -c 'ls -lh /var/backups/xpredict/*/'
+```
+
+```bash
+sudo systemctl stop xpredict-gunicorn xpredict-celery
+```
+
+See what will go, then remove it:
+
+```bash
+sudo mysql -N -e "SHOW DATABASES LIKE 'xpredict\\_%'"
+```
+
+```bash
+sudo mysql -N -e "SHOW DATABASES LIKE 'xpredict\\_%'" | while read -r db; do sudo mysql -e "DROP DATABASE \`$db\`"; done
+```
+
+```bash
+sudo mysql -e "CREATE DATABASE xpredict_control CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
+```
+
+The user and its grant stay: the grant is by name pattern.
+
+**3. Merge the pull request** and watch the "Production Deployment" run on GitHub.
+
+**4. After it is green:** the service file (its new `ReadWritePaths`), the daily maintenance
+timer (step 14b), and the `/_private/` block of `deploy/nginx-xpredict.conf` in the live site's
+file -- by a small script, because certbot has edited that file and copying over it would lose the
+certificate:
+
+```bash
+sudo cp /srv/xpredict/deploy/xpredict-gunicorn.service /srv/xpredict/deploy/xpredict-maintenance.service /srv/xpredict/deploy/xpredict-maintenance.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl restart xpredict-gunicorn xpredict-celery && sudo systemctl enable --now xpredict-maintenance.timer
+```
+
+The nightly backup (step 14). **It had never been switched on when this was written**, so check:
+`systemctl list-timers xpredict-backup.timer` must name a next run.
+
+```bash
+sudo install -m 755 /srv/xpredict/deploy/backup-databases.sh /usr/local/bin/xpredict-backup && sudo cp /srv/xpredict/deploy/xpredict-backup.service /srv/xpredict/deploy/xpredict-backup.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now xpredict-backup.timer
+```
+
+```bash
+sudo python3 /srv/xpredict/deploy/add-private-files-to-nginx.py && sudo nginx -t && sudo systemctl reload nginx
+```
+
+**5. A new activation code, then sign up** (step 15). Everybody who could sign in before is gone
+with the old database.
 
 ---
 

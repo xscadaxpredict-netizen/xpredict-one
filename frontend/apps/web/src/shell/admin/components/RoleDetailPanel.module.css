@@ -1,0 +1,20 @@
+/* One role's side panel: what is not already RecordPanel's. */
+
+/* "Add Description" under a custom role's name, drawn only. */
+.addDescription {
+  margin-top: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-disabled);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: not-allowed;
+}
+
+/* "Organisation only" under a role's name (2026-12-16). */
+.orgOnly {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-attention-700);
+}

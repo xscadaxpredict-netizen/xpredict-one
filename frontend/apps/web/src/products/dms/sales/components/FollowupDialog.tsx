@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { NewFollowup } from "../api/types";
-import styles from "./FollowupDialog.module.css";
+import { formDialogStyles as styles } from "@xpredict/ui";
 
 interface FollowupDialogProps {
   open: boolean;
@@ -53,7 +53,7 @@ export function FollowupDialog({
         </button>
       </div>
 
-      <form onSubmit={handleSubmit}>
+      <form className={styles.form} onSubmit={handleSubmit}>
         <div className={styles.body}>
           <div className={styles.field}>
             <label className={styles.label} htmlFor="fu-remarks">

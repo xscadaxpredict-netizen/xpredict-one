@@ -15,17 +15,22 @@
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
 import {
+  changeAppRole,
   fetchInviteLink,
   fetchUsers,
   inviteUser,
   removeUser,
   resendInvitation,
+  setAppStatus,
   setUserStatus,
+  unassignApp,
   updateUser,
   type NewInvitation,
   type UserDetails,
   type UserStatus,
 } from "../api/users";
+import { applicationKeys } from "./useApplications";
+import { roleKeys } from "./useRoles";
 
 /**
  * Module-relative cache keys. The organisation is prepended by the hooks, so
@@ -34,19 +39,30 @@ import {
  */
 export const adminKeys = {
   users: () => ["admin", "users"] as const,
+  /** The Admins tab (`useAdmins`). */
+  admins: () => ["admin", "admins"] as const,
 };
 
-export function useUsers() {
+/**
+ * WHAT A CHANGE TO A PERSON MAKES STALE: the Users list, and -- because any
+ * person can be, become or stop being an admin -- the Admins tab and the
+ * Roles tab's counts. One list, so a new action cannot forget one of them.
+ */
+export const PEOPLE_CHANGED = [adminKeys.users(), adminKeys.admins(), roleKeys.panel()];
+
+export function useUsers({ enabled = true }: { enabled?: boolean } = {}) {
   return useOrgQuery({
     key: adminKeys.users(),
     queryFn: (orgSlug) => fetchUsers(orgSlug),
+    // False where the list is needed only for a rule that does not apply here.
+    enabled,
   });
 }
 
 export function useInviteUser() {
   return useOrgMutation({
     mutationFn: (orgSlug, body: NewInvitation) => inviteUser(orgSlug, body),
-    invalidates: [adminKeys.users()],
+    invalidates: PEOPLE_CHANGED,
   });
 }
 
@@ -63,7 +79,7 @@ export function useSetUserStatus() {
       orgSlug,
       variables: { userId: string; status: Extract<UserStatus, "active" | "disabled"> },
     ) => setUserStatus(orgSlug, variables.userId, variables.status),
-    invalidates: [adminKeys.users()],
+    invalidates: PEOPLE_CHANGED,
   });
 }
 
@@ -105,13 +121,54 @@ export function useUpdateUser() {
   return useOrgMutation({
     mutationFn: (orgSlug, variables: { userId: string; body: UserDetails }) =>
       updateUser(orgSlug, variables.userId, variables.body),
-    invalidates: [adminKeys.users()],
+    invalidates: PEOPLE_CHANGED,
+  });
+}
+
+/*
+ * THE APP TILE'S THREE ACTIONS (the owner, 2026-11-20). Each changes who can
+ * open an app, so the Applications page reloads too.
+ */
+const APP_CHANGED = [...PEOPLE_CHANGED, applicationKeys.all()];
+
+export function useChangeAppRole() {
+  return useOrgMutation({
+    mutationFn: (
+      orgSlug,
+      variables: { userId: string; app: string; role: string; position?: string | null },
+    ) =>
+      changeAppRole(
+        orgSlug,
+        variables.userId,
+        variables.app,
+        variables.role,
+        variables.position ?? null,
+      ),
+    invalidates: APP_CHANGED,
+  });
+}
+
+export function useSetAppStatus() {
+  return useOrgMutation({
+    mutationFn: (
+      orgSlug,
+      variables: { userId: string; app: string; action: "disable" | "enable" },
+    ) => setAppStatus(orgSlug, variables.userId, variables.app, variables.action),
+    invalidates: APP_CHANGED,
+  });
+}
+
+export function useUnassignApp() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, variables: { userId: string; app: string }) =>
+      unassignApp(orgSlug, variables.userId, variables.app),
+    invalidates: APP_CHANGED,
   });
 }
 
 export function useRemoveUser() {
   return useOrgMutation({
     mutationFn: (orgSlug, userId: string) => removeUser(orgSlug, userId),
-    invalidates: [adminKeys.users()],
+    invalidates: PEOPLE_CHANGED,
   });
 }

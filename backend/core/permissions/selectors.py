@@ -1,19 +1,22 @@
 """
 Read logic for the role catalogue.
 
-REFERENCE DATA, NOT TENANT DATA. Organizations do not author roles (C28), so
-the same nine rows answer for every customer and there is no `organization`
-filter to forget here. The endpoint that serves this is still organization-
-scoped, because the screen lives inside an organization and the caller has to
-be a member to ask -- but the answer does not vary by who asks.
+BUILT-IN ROLES ARE REFERENCE DATA; AN ORGANISATION'S OWN ARE NOT. Since the
+role builder (C72 piece 5, 2026-11-20) an organisation may make roles and only
+it may see them, so the catalogue is asked FOR an organisation, through
+`roles_for_organization()`.
 """
 
 from __future__ import annotations
 
-from core.permissions.models import Role
+import uuid
+
+from django.db.models import Q
+
+from core.permissions.models import OWNER_ROLE_CODES, AppCode, Role, roles_for_organization
 
 
-def role_catalogue() -> list[Role]:
+def role_catalogue(organization_id: uuid.UUID | None = None, seen: Q | None = None) -> list[Role]:
     """
     Every built-in role, in the order the frontend should read them.
 
@@ -30,4 +33,21 @@ def role_catalogue() -> list[Role]:
     which roles are offerable, and the day they disagree the form offers a role
     the backend then refuses.
     """
-    return list(Role.objects.prefetch_related("permissions").all())
+    # EXCEPT ADMINISTRATION'S OWN ROLES, until C72 piece 7. "Organisation
+    # admin" (Q60) is given through the form's `role: "admin"` and never
+    # picked from a list, and the Roles page already describes organisation
+    # admins in its own words (C53). Listing it would put a second
+    # "Organisation admin" on that page as if it were an app role. Piece 7's
+    # role builder is where it appears.
+    #
+    # Built-in roles and THIS organisation's own -- never another's; with
+    # `seen` (R2), only those the asker may see (`roles_seen_q()`).
+    roles = roles_for_organization(organization_id)
+    if seen is not None:
+        roles = roles.filter(seen)
+    return list(
+        roles.prefetch_related("permissions")
+        .exclude(app_id=AppCode.ADMIN)
+        # An app's Owner role is the owner's alone (2026-12-17): never offered.
+        .exclude(code__in=OWNER_ROLE_CODES)
+    )

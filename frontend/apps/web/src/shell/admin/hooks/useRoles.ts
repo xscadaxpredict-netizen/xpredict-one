@@ -6,12 +6,23 @@
  * cache key by the hook, so a key without it is not something you can write.
  */
 
-import { useOrgQuery } from "@xpredict/api-client";
+import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
-import { fetchRoles } from "../api/roles";
+import {
+  createPanelRole,
+  deletePanelRole,
+  fetchPanelRoles,
+  fetchRoleBuilder,
+  fetchRoles,
+  movePanelRole,
+  type NewPanelRole,
+  updatePanelRole,
+} from "../api/roles";
 
 export const roleKeys = {
   all: () => ["admin", "roles"] as const,
+  panel: () => ["admin", "panel-roles"] as const,
+  builder: () => ["admin", "role-builder"] as const,
 };
 
 interface UseRolesOptions {
@@ -35,5 +46,73 @@ export function useRoles({ enabled = true }: UseRolesOptions = {}) {
      * identical is the day an unkeyed cache becomes a leak nobody looks for.
      */
     staleTime: 60 * 60 * 1000,
+  });
+}
+
+/**
+ * The Admin panel's roles for its Roles tab, with how many people hold each.
+ * NOT reference data like `useRoles`: the counts change whenever somebody is
+ * invited, made an admin or removed, so the default freshness applies.
+ */
+export function usePanelRoles({ enabled = true }: UseRolesOptions = {}) {
+  return useOrgQuery({
+    key: roleKeys.panel(),
+    queryFn: (orgSlug) => fetchPanelRoles(orgSlug),
+    // False for somebody without `admin.role.view`: a request bound to 403.
+    enabled,
+  });
+}
+
+/** New Role's grid: the section tree and the roles to copy from. */
+export function useRoleBuilder() {
+  return useOrgQuery({
+    key: roleKeys.builder(),
+    queryFn: (orgSlug) => fetchRoleBuilder(orgSlug),
+  });
+}
+
+/**
+ * Save a new role. The Roles tab and the copy-from list both change, and so
+ * may the pickers' catalogue once app roles can be built.
+ */
+export function useCreatePanelRole() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, body: NewPanelRole) => createPanelRole(orgSlug, body),
+    invalidates: [roleKeys.panel(), roleKeys.builder(), roleKeys.all()],
+  });
+}
+
+/** Edit Role. The row, its Modified By and its copy-from entry all change. */
+export function useUpdatePanelRole() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, { code, body }: { code: string; body: NewPanelRole }) =>
+      updatePanelRole(orgSlug, code, body),
+    invalidates: [roleKeys.panel(), roleKeys.builder(), roleKeys.all()],
+  });
+}
+
+/** Move up / Move down (2026-12-23). The order changes everywhere roles are listed. */
+export function useMovePanelRole() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, { code, direction }: { code: string; direction: "up" | "down" }) =>
+      movePanelRole(orgSlug, code, direction),
+    invalidates: [roleKeys.panel(), roleKeys.builder(), roleKeys.all()],
+  });
+}
+
+/**
+ * Delete Role. The row and its copy-from entry go.
+ *
+ * `onDeleted` RUNS IN THE MUTATION'S OWN onSuccess, straight after the
+ * refetches start -- not after `mutateAsync` resolves. The refetched list no
+ * longer has the role, so the panel holding the ⋮ unmounts as soon as it
+ * lands; navigating any later raced it and left "That role is not in …" on
+ * screen (found by the test).
+ */
+export function useDeletePanelRole({ onDeleted }: { onDeleted?: () => void } = {}) {
+  return useOrgMutation({
+    mutationFn: (orgSlug, code: string) => deletePanelRole(orgSlug, code),
+    invalidates: [roleKeys.panel(), roleKeys.builder(), roleKeys.all()],
+    onSuccess: () => onDeleted?.(),
   });
 }

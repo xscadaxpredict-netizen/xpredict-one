@@ -1,0 +1,37 @@
+/*
+ * The date + company filter of the money pages (2026-12-16). Sits in a list
+ * page's toolbar beside its status filter and looks like it (ListPage's
+ * .select), so the toolbar still reads as one row of controls.
+ */
+
+.group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.date {
+  height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 500;
+}
+
+.date:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -1px;
+}
+
+.to {
+  font-size: var(--text-sm);
+  color: var(--color-text-3);
+}
+
+.company {
+  max-width: 240px;
+}

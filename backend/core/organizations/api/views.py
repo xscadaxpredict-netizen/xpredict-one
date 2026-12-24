@@ -14,34 +14,60 @@ from __future__ import annotations
 
 from typing import ClassVar
 
-from django.core.exceptions import ValidationError
 from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.api.serializers import (
-    DealerDetailsSerializer,
-    DealerSerializer,
+    AdminSerializer,
+    ApplicationMemberSerializer,
+    ApplicationSerializer,
+    AppRoleSerializer,
+    AssignAdminSerializer,
+    ChangeAdminRoleSerializer,
     InviteLinkSerializer,
+    InviteSerializer,
+    MoveRoleSerializer,
+    NewPanelRoleSerializer,
+    OrganizationProfileSerializer,
     OrgUserSerializer,
+    PanelRoleSerializer,
     PersonDetailsSerializer,
+    PositionChoiceSerializer,
+    RoleBuilderSerializer,
 )
-from core.organizations.models import BusinessUnit, MembershipStatus
-from core.organizations.selectors import dealers_for, org_users
+from core.organizations.models import GrantStatus, MembershipStatus
+from core.organizations.selectors import (
+    admin_panel_roles,
+    admins_for,
+    application_members,
+    applications_for,
+    org_users,
+    organization_profile,
+    position_choices,
+    role_builder,
+)
 from core.organizations.services import (
-    close_dealer,
-    create_dealer,
+    assign_admin_role,
+    change_admin_role,
+    change_app_role,
+    create_admin_role,
+    delete_admin_role,
     invitation_for_link,
     invitation_link,
     invite_person,
+    move_app_role,
     remove_person,
-    reopen_dealer,
     resend_invitation,
+    set_app_status,
     set_person_status,
-    update_dealer,
-    update_person,
+    unassign_admin_role,
+    unassign_app,
+    update_admin_role,
+    update_person_details,
 )
+from core.permissions.models import AppCode
 from shared.exceptions import not_found
 
 
@@ -77,155 +103,6 @@ class ProvisioningView(OrgScopedAPIView):
         return Response({"is_ready": self.organization.is_ready})
 
 
-class DealersView(OrgScopedAPIView):
-    """
-    List this organization's dealerships, or add one.
-
-    ORG-LEVEL, NOT DEALER-LEVEL (C3, C23). Only org standing grants
-    `admin.dealer.*` -- the DMS System administrator role grants the `users`
-    module and nothing else -- so a dealer admin running one branch cannot
-    invent another, and gets 403 here while managing their own people happily.
-
-    NO SCOPE CHECK, and none is possible: a dealership IS the scope. The
-    organization has been verified by the base class and every dealership
-    returned belongs to it, which is the whole isolation story for this
-    endpoint.
-    """
-
-    required_permissions: ClassVar[list[str]] = ["admin.dealer.view"]
-    # Adding one needs more than reading the list, and the base class checks
-    # this before `post()` is entered rather than inside it.
-    method_permissions: ClassVar[dict[str, list[str]]] = {
-        "POST": ["admin.dealer.create"],
-    }
-
-    def get(self, request: Request, org_slug: str) -> Response:
-        dealers = dealers_for(self.organization)
-        return Response(DealerSerializer(dealers, many=True).data)
-
-    def post(self, request: Request, org_slug: str) -> Response:
-        payload = DealerDetailsSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-
-        dealer = create_dealer(organization=self.organization, **payload.validated_data)
-
-        # Re-read through the selector so the response carries `user_count`,
-        # which is annotated rather than stored. Returning the created row
-        # directly would answer without the field and the list would gain a
-        # column the create response lacked.
-        created = next(d for d in dealers_for(self.organization) if d.pk == dealer.pk)
-        return Response(DealerSerializer(created).data, status=status.HTTP_201_CREATED)
-
-
-class DealerDetailView(OrgScopedAPIView):
-    """
-    Edit one dealership.
-
-    NO CLOSE OR REOPEN (C52). Q21 has not said what closing does to a
-    dealership's people or its records, and `status` is therefore not writable
-    through any endpoint -- the frontend keeps its fake for those two buttons.
-    """
-
-    required_permissions: ClassVar[list[str]] = ["admin.dealer.update"]
-
-    def put(self, request: Request, org_slug: str, dealer_id: str) -> Response:
-        dealer = self._get_dealer(dealer_id)
-
-        payload = DealerDetailsSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-
-        update_dealer(dealer=dealer, **payload.validated_data)
-
-        updated = next(d for d in dealers_for(self.organization) if d.pk == dealer.pk)
-        return Response(DealerSerializer(updated).data)
-
-    def _get_dealer(self, dealer_id: str) -> BusinessUnit:
-        """
-        FILTERED BY ORGANIZATION, which is the isolation. A bare
-        `get(pk=dealer_id)` would happily return another customer's dealership
-        to anybody who guessed a UUID, and the only thing standing between
-        those two lines is remembering to write this one.
-
-        404 rather than 403 for a dealership in another organization: a record
-        the caller may not see has to be indistinguishable from one that never
-        existed. A malformed UUID is the same 404 for the same reason -- a 400
-        would confirm that a well-formed id is the thing being looked up.
-        """
-        try:
-            return BusinessUnit.objects.get(
-                id=dealer_id, organization=self.organization, is_head_office__isnull=True
-            )
-        except (BusinessUnit.DoesNotExist, ValidationError, ValueError):
-            raise not_found("Dealer") from None
-
-
-class DealerStatusView(OrgScopedAPIView):
-    """
-    Close a dealership, or open it again (C63, answering Q21).
-
-    THE TWO ENDPOINTS C52 DECLINED TO BUILD. They were held back for nine
-    sessions because Q21 had not said what closing DOES -- and shipping the
-    obvious status flag would have answered it by accident, which is a worse
-    outcome than the frontend keeping a fake. The answer is now recorded: its
-    people lose access entirely, its records persist and stay readable to
-    organisation-level people, reopening restores exactly what was there, and
-    there is no delete, ever.
-
-    A SEPARATE PERMISSION FROM EDITING, and it already existed:
-    `admin.dealer.set_status` has been in the catalogue since PR #13, seeded,
-    granted, and used by nothing. Shutting a branch is not the same act as
-    correcting its address, and the catalogue said so before there was anywhere
-    to enforce it.
-
-    ORG-LEVEL ONLY, which needs no check here. Only org standing grants
-    `admin.dealer.*` (C3, C23) -- the DMS System administrator role grants the
-    `users` module and nothing else -- so a dealer admin is refused by the
-    permission layer, and cannot close their own branch to lock out a
-    colleague.
-
-    DEALERSHIP DETAILS STAY EDITABLE WHILE CLOSED (C63). Closing is about
-    access and operations, not about freezing the record: a typo in a closed
-    branch's name should not need reopening to fix. `DealerDetailView` is
-    therefore unchanged, deliberately.
-    """
-
-    required_permissions: ClassVar[list[str]] = ["admin.dealer.set_status"]
-
-    # The whole vocabulary this route accepts, in the shape `UserStatusView`
-    # established: a bare `else` would turn a typo in a URL into "close", and
-    # closing a branch by misspelling a word is not a mistake worth allowing.
-    _ACTIONS: ClassVar[dict[str, object]] = {
-        "close": close_dealer,
-        "reopen": reopen_dealer,
-    }
-
-    def post(self, request: Request, org_slug: str, dealer_id: str, action: str) -> Response:
-        if action not in self._ACTIONS:
-            # 404, like any other URL that does not exist. The route is generic
-            # enough to match it; the view is what makes it not exist.
-            raise not_found("Dealer")
-
-        dealer = self._get_dealer(dealer_id)
-        self._ACTIONS[action](dealer=dealer)
-
-        # Re-read through the selector so the response carries `user_count`,
-        # which is annotated rather than stored -- the same reason the create
-        # endpoint does it. The count is also what the screen shows beside the
-        # status it has just changed, so answering without it would blank a
-        # column on exactly the row somebody is looking at.
-        updated = next(d for d in dealers_for(self.organization) if d.pk == dealer.pk)
-        return Response(DealerSerializer(updated).data)
-
-    def _get_dealer(self, dealer_id: str) -> BusinessUnit:
-        """The same filter-by-organization isolation as `DealerDetailView`."""
-        try:
-            return BusinessUnit.objects.get(
-                id=dealer_id, organization=self.organization, is_head_office__isnull=True
-            )
-        except (BusinessUnit.DoesNotExist, ValidationError, ValueError):
-            raise not_found("Dealer") from None
-
-
 class UsersView(OrgScopedAPIView):
     """
     The people in this organization, and the invitation that adds one.
@@ -240,9 +117,9 @@ class UsersView(OrgScopedAPIView):
     invitations for people who have not.
     """
 
-    required_permissions: ClassVar[list[str]] = ["admin.person.view"]
+    required_permissions: ClassVar[list[str]] = ["admin.user.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "POST": ["admin.person.invite"],
+        "POST": ["admin.user.create"],
     }
 
     def get(self, request: Request, org_slug: str) -> Response:
@@ -250,7 +127,8 @@ class UsersView(OrgScopedAPIView):
         return Response(OrgUserSerializer(people, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
-        payload = PersonDetailsSerializer(data=request.data)
+        # A PERSON ONLY (C83): first name, last name, email.
+        payload = InviteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
         invite_person(
@@ -280,17 +158,19 @@ class UserDetailView(OrgScopedAPIView):
     is what once reported a successful logout as a failure.
     """
 
-    required_permissions: ClassVar[list[str]] = ["admin.person.view"]
+    required_permissions: ClassVar[list[str]] = ["admin.user.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PUT": ["admin.person.update"],
-        "DELETE": ["admin.person.remove"],
+        "PUT": ["admin.user.update"],
+        "DELETE": ["admin.user.delete"],
     }
 
     def put(self, request: Request, org_slug: str, user_id: str) -> Response:
+        # BASIC INFORMATION ONLY (the owner, 2026-11-20): first name, last
+        # name, email. Anything else in the body is refused, not ignored.
         payload = PersonDetailsSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
-        update_person(
+        update_person_details(
             actor=self.membership,
             organization=self.organization,
             person_id=user_id,
@@ -313,6 +193,86 @@ class UserDetailView(OrgScopedAPIView):
         return OrgUserSerializer(person).data
 
 
+class UserAppView(OrgScopedAPIView):
+    """
+    One app of one person -- the app tile (the owner, 2026-11-20):
+    `PUT {"role"}` is Edit, `DELETE` is Unassign. Disable and Enable are
+    `UserAppStatusView`. Each answers with the person's row as the Users list
+    shows it (Unassign included, so the screen can drop the tile).
+
+    A write-only view: its floor is the page's view; each method adds its act
+    (C81).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.user.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        # The role in one app: its own permission, not Edit user's `update`.
+        "PUT": ["admin.user.edit_app"],
+        "DELETE": ["admin.user.unassign_app"],
+    }
+
+    def put(self, request: Request, org_slug: str, user_id: str, app: str) -> Response:
+        payload = AppRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        change_app_role(
+            actor=self.membership,
+            organization=self.organization,
+            person_id=user_id,
+            app=app,
+            role=payload.validated_data["role"],
+            position=payload.validated_data["position"],
+        )
+        return Response(_person_row(self.organization, self.membership, user_id))
+
+    def delete(self, request: Request, org_slug: str, user_id: str, app: str) -> Response:
+        unassign_app(
+            actor=self.membership,
+            organization=self.organization,
+            person_id=user_id,
+            app=app,
+        )
+        return Response(_person_row(self.organization, self.membership, user_id))
+
+
+class UserAppStatusView(OrgScopedAPIView):
+    """
+    The app tile's Disable, and Enable to undo it: `POST .../apps/<app>/disable/`
+    or `.../enable/`. One endpoint per transition, as `UserStatusView`.
+    """
+
+    # The page's view, then the act (C79 rule 5, C81).
+    required_permissions: ClassVar[list[str]] = ["admin.user.view", "admin.user.disable_app"]
+
+    # The whole vocabulary. Anything else is a URL that does not exist.
+    _STATUSES: ClassVar[dict[str, str]] = {
+        "enable": GrantStatus.ACTIVE,
+        "disable": GrantStatus.DISABLED,
+    }
+
+    def post(
+        self, request: Request, org_slug: str, user_id: str, app: str, action: str
+    ) -> Response:
+        if action not in self._STATUSES:
+            raise not_found("App")
+
+        set_app_status(
+            actor=self.membership,
+            organization=self.organization,
+            person_id=user_id,
+            app=app,
+            status=self._STATUSES[action],
+        )
+        return Response(_person_row(self.organization, self.membership, user_id))
+
+
+def _person_row(organization, viewer, person_id: str) -> dict:
+    """The person as the Users list shows them, after a change."""
+    people = org_users(organization, viewer)
+    person = next(p for p in people if str(p.id) == str(person_id))
+    return OrgUserSerializer(person).data
+
+
 class UserStatusView(OrgScopedAPIView):
     """
     Switch somebody off, or back on.
@@ -328,7 +288,8 @@ class UserStatusView(OrgScopedAPIView):
     dealership has since closed, say -- they split.
     """
 
-    required_permissions: ClassVar[list[str]] = ["admin.person.set_status"]
+    # The page's view, then the act (C79 rule 5).
+    required_permissions: ClassVar[list[str]] = ["admin.user.view", "admin.user.deactivate"]
 
     # The whole vocabulary this route accepts. A bare `else` would turn every
     # unrecognised verb into "deactivate", so a typo in a URL would switch
@@ -366,7 +327,11 @@ class ResendInvitationView(OrgScopedAPIView):
     and Phase 2 still owes it.
     """
 
-    required_permissions: ClassVar[list[str]] = ["admin.person.resend_invitation"]
+    # The page's view, then the act (C79 rule 5).
+    required_permissions: ClassVar[list[str]] = [
+        "admin.user.view",
+        "admin.user.resend_invitation",
+    ]
 
     def post(self, request: Request, org_slug: str, user_id: str) -> Response:
         resend_invitation(
@@ -391,7 +356,7 @@ class InviteLinkView(OrgScopedAPIView):
     different verbs: Copy sends the same link again, Resend kills it and mints
     another.
 
-    `admin.person.invite`, NOT `admin.person.view`. Reading the list tells you
+    `admin.user.create`, NOT `admin.user.view`. Reading the list tells you
     somebody was invited; this hands over the credential that joins the
     organisation as them, and the permission that creates an invitation is the
     one that should be able to re-read it. A dealer admin holds it and
@@ -399,7 +364,15 @@ class InviteLinkView(OrgScopedAPIView):
     404, like everywhere else.
     """
 
-    required_permissions: ClassVar[list[str]] = ["admin.person.invite"]
+    # The page's view, then the act (C79 rule 5).
+    # Whoever may add people, or resend their link (2026-12-16): resending
+    # makes a new link, so seeing the current one is no more. A territory
+    # admin never holds `admin.user.create` (organisation-only).
+    required_permissions: ClassVar[list[str]] = ["admin.user.view"]
+    required_any_permission: ClassVar[list[str]] = [
+        "admin.user.create",
+        "admin.user.resend_invitation",
+    ]
 
     def get(self, request: Request, org_slug: str, user_id: str) -> Response:
         invitation = invitation_for_link(
@@ -411,4 +384,287 @@ class InviteLinkView(OrgScopedAPIView):
             InviteLinkSerializer(
                 {"link": invitation_link(invitation), "expires_at": invitation.expires_at}
             ).data
+        )
+
+
+class OrganizationProfileView(OrgScopedAPIView):
+    """
+    The organisation's profile: name, web address, owner, when it was created
+    and whether its workspace is ready (C78, Organization -> Profile).
+
+    `admin.organization_info.view` is held by the owner and the Organisation admin
+    role; a dealer admin does not hold it, and gets 403 -- they are a member,
+    so the organisation is no secret to them, they just may not open this.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.organization_info.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        profile = organization_profile(self.organization)
+        return Response(OrganizationProfileSerializer(profile).data)
+
+
+class ApplicationsView(OrgScopedAPIView):
+    """
+    The organisation's applications: each app, whether it is subscribed, its
+    owner and how many people can open it (C78, App Management ->
+    Applications). Read-only.
+
+    `admin.application.view` is held by the owner and the Organisation admin
+    role; a dealer admin gets 403.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.application.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        rows = applications_for(self.organization)
+        return Response(ApplicationSerializer(rows, many=True).data)
+
+
+class AdminsView(OrgScopedAPIView):
+    """
+    The organisation's owner and admins -- active, deactivated and pending --
+    with the apps they manage (C78, Admins and Roles -> Admins). Read-only.
+
+    `admin.admin.view`, the Admins tab's own permission (C79): the server
+    checks what the screen does. This used to be the Users list filtered in the
+    browser, which needed `admin.user.view` and sent every person to show two.
+    A dealer admin does not hold it and gets 403.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.admin.view"]
+    # A VIEW THAT READS AND WRITES NAMES EVERY WRITE (C81). POST is Assign
+    # Admin: its own act, and the Users list's view, since the page picks
+    # people from it (as Assign users does, C87).
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["admin.admin.assign_admin", "admin.user.view"],
+    }
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(_admins_tab(self))
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        """
+        Assign Admin (C89): one Admin panel role for several people, all or
+        nothing. Answers with the Admins tab as it now stands.
+        """
+        payload = AssignAdminSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        assign_admin_role(
+            actor=self.membership,
+            organization=self.organization,
+            person_ids=payload.validated_data["users"],
+            role_code=payload.validated_data["role"],
+        )
+        return Response(_admins_tab(self))
+
+
+def _admins_tab(view) -> list:
+    """The Admins tab as this viewer may see it (TB1: a territory admin, their reach)."""
+    return AdminSerializer(admins_for(view.organization, view.membership), many=True).data
+
+
+class AdminDetailView(OrgScopedAPIView):
+    """
+    One admin on the Admins tab (the owner, 2026-11-23): PUT is Manage Roles
+    (change their Admin panel role), DELETE is Unassign (take it away).
+
+    WRITE-ONLY, so the tab's view sits beside each act (C81). Changing a role
+    is the same act as giving one, so it is `assign_admin`; taking one away is
+    `unassign_admin`. The services refuse the owner, a non-admin, yourself, and
+    anybody whose role is more than you hold.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.admin.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PUT": ["admin.admin.assign_admin"],
+        "DELETE": ["admin.admin.unassign_admin"],
+    }
+
+    def put(self, request: Request, org_slug: str, person_id: str) -> Response:
+        """Manage Roles: `{"role": code}`. Answers with the Admins tab."""
+        payload = ChangeAdminRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        change_admin_role(
+            actor=self.membership,
+            organization=self.organization,
+            person_id=person_id,
+            role_code=payload.validated_data["role"],
+        )
+        return Response(_admins_tab(self))
+
+    def delete(self, request: Request, org_slug: str, person_id: str) -> Response:
+        """Unassign: they keep every other app. Answers with the Admins tab."""
+        unassign_admin_role(
+            actor=self.membership, organization=self.organization, person_id=person_id
+        )
+        return Response(_admins_tab(self))
+
+
+class PanelRolesView(OrgScopedAPIView):
+    """
+    The Admin panel's roles -- Organization Owner, Organization Admin and the
+    organisation's own -- with how many people hold each (C78, Admins and
+    Roles -> Roles). POST is New Role (the role builder, C72 piece 5).
+
+    `admin.role.view`, the Roles tab's own permission (C79): the server checks
+    what the screen does. A dealer admin does not hold it and gets 403 -- the
+    counts are organisation-wide, which is not theirs to read. The role
+    PICKER on the invite and edit forms reads `/admin/roles/` instead, which
+    they can reach (Q35).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.role.view"]
+    # A VIEW THAT READS AND WRITES NAMES EVERY WRITE (C81).
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["admin.role.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        rows = admin_panel_roles(self.organization, self.membership)
+        return Response(PanelRoleSerializer(rows, many=True).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        """New Role: `{"name", "description", "permissions": [codes]}`."""
+        payload = NewPanelRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        role = create_admin_role(
+            actor=self.membership,
+            organization=self.organization,
+            **payload.validated_data,
+        )
+
+        # The new row as the Roles tab shows it.
+        rows = admin_panel_roles(self.organization, self.membership)
+        row = next(r for r in rows if r.code == role.code)
+        return Response(PanelRoleSerializer(row).data, status=status.HTTP_201_CREATED)
+
+
+class PanelRoleDetailView(OrgScopedAPIView):
+    """
+    One of this organisation's own Admin panel roles: PUT is Edit Role, DELETE
+    is Delete Role (C72 piece 5, after New Role).
+
+    WRITE-ONLY, so the Roles tab's view sits beside each act (C81): you change
+    a role from the screen that shows it. A built-in role is refused (409), and
+    another organisation's role is not found (404) -- the service looks every
+    code up through `roles_for_organization()`.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.role.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PUT": ["admin.role.update"],
+        "DELETE": ["admin.role.delete"],
+    }
+
+    def put(self, request: Request, org_slug: str, role_code: str) -> Response:
+        """Edit Role: `{"name", "description", "permissions": [codes]}`, as New Role."""
+        payload = NewPanelRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+
+        role = update_admin_role(
+            actor=self.membership,
+            organization=self.organization,
+            code=role_code,
+            **payload.validated_data,
+        )
+
+        # The row as the Roles tab shows it, with its new Modified By.
+        rows = admin_panel_roles(self.organization, self.membership)
+        row = next(r for r in rows if r.code == role.code)
+        return Response(PanelRoleSerializer(row).data)
+
+    def delete(self, request: Request, org_slug: str, role_code: str) -> Response:
+        """Delete Role: refused (409) while anybody holds it."""
+        delete_admin_role(
+            actor=self.membership, organization=self.organization, code=role_code
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class PanelRoleMoveView(OrgScopedAPIView):
+    """
+    Move up / Move down (the owner, 2026-12-23): `POST {"direction": "up" |
+    "down"}` swaps the role with its neighbour in the order. Changing a role is
+    `admin.role.update`, with the Roles tab's view beside it (C81). Answers
+    with the whole list, since two rows changed.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.role.view", "admin.role.update"]
+
+    def post(self, request: Request, org_slug: str, role_code: str) -> Response:
+        payload = MoveRoleSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        move_app_role(
+            actor=self.membership,
+            organization=self.organization,
+            app=AppCode.ADMIN,
+            code=role_code,
+            up=payload.validated_data["direction"] == "up",
+        )
+        rows = admin_panel_roles(self.organization, self.membership)
+        return Response(PanelRoleSerializer(rows, many=True).data)
+
+
+class RoleBuilderView(OrgScopedAPIView):
+    """
+    What the New Role grid draws: the Admin panel's section tree with each
+    page's actions, and the roles "Copy permissions from" offers (C72 piece 5).
+
+    The Roles tab's view, and the right to build or change a role.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.role.view"]
+    required_any_permission: ClassVar[list[str]] = ["admin.role.create", "admin.role.update"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(RoleBuilderSerializer(role_builder(self.organization)).data)
+
+
+class ApplicationMembersView(OrgScopedAPIView):
+    """
+    The people who can open one app, with their role and places -- its panel
+    on the Applications page (C78). Read-only.
+
+    THE MEMBERS TAB'S OWN PERMISSION (C79, the owner's final list): seeing who
+    is in an app is `admin.application.view_users`, a special action on top of
+    seeing the list. Both are asked, because a special action never stands
+    without its section's view.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.application.view"]
+    # Reading the members is the Members tab's own permission. ASSIGN USERS
+    # IS GONE (the owner, 2026-12-22, reversing C87): apps are given by
+    # placing somebody in a territory, so there is no POST here any more.
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "GET": ["admin.application.view_users"],
+    }
+
+    def get(self, request: Request, org_slug: str, app_code: str) -> Response:
+        people = application_members(self.organization, app_code, self.membership)
+        return Response(ApplicationMemberSerializer(people, many=True).data)
+
+
+
+
+class ApplicationPositionsView(OrgScopedAPIView):
+    """
+    `GET .../admin/applications/<app>/positions/` -- the positions a form may
+    give for this app (position chart step 5, 2026-11-27): Assign
+    applications, Assign users and the app tile's Edit ask for one beside the
+    role. Never the Owner position. Empty for an app with no chart.
+
+    WHOEVER MAY GIVE OR CHANGE AN APP MAY READ THEM: the Users list's view and
+    either act -- not `admin.position.view`, which is the chart's own screen
+    (organisation-only, so a territory admin giving an app could not read it).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["admin.user.view"]
+    required_any_permission: ClassVar[list[str]] = [
+        "admin.user.assign_app",
+        "admin.user.edit_app",
+    ]
+
+    def get(self, request: Request, org_slug: str, app_code: str) -> Response:
+        return Response(
+            PositionChoiceSerializer(position_choices(self.organization, app_code), many=True).data
         )

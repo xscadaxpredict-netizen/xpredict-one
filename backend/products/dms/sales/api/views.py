@@ -1,28 +1,66 @@
 from typing import ClassVar
 
 from rest_framework import status
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import NotFound
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.api import TenantAPIView
-
-from .. import selectors, services
-from .serializers import (
-    BankAccountReadSerializer,
-    BankAccountWriteSerializer,
-    CustomerSerializer,
+from core.organizations.models import Territory
+from core.organizations.selectors import permissions_for
+from products.dms.sales import selectors, services
+from products.dms.sales.api.serializers import (
+    ContactPickerSerializer,
     EnquiryCreateSerializer,
     EnquiryReadSerializer,
     EnquiryUpdateSerializer,
     FollowupCreateSerializer,
-    ProductCatalogWriteSerializer,
-    ProductPresetReadSerializer,
     QuotationCreateSerializer,
+    QuotationReadSerializer,
+    ReviseSerializer,
+    SalesOrderConfirmSerializer,
+    SalesOrderCreateSerializer,
+    SalesOrderReadSerializer,
+    SalesOrderWriteSerializer,
+    SiteChoiceSerializer,
+    StatusChangeSerializer,
+    TechnoCommercialChoicesSerializer,
     TechnoCommercialDocumentReadSerializer,
     TechnoCommercialDocumentWriteSerializer,
 )
+from products.dms.sales.models import Enquiry, Quotation, QuotationStatus, TechnoCommercialDocument
+from products.shared.api.serializers import (
+    BankAccountReadSerializer,
+    BankAccountWriteSerializer,
+    CustomerRecordSerializer,
+    CustomerSerializer,
+    CustomerWriteSerializer,
+    ItemReadSerializer,
+    ItemStatusSerializer,
+    ItemWriteSerializer,
+    ProductPresetReadSerializer,
+    ReasonSerializer,
+)
+from products.shared.item_places import (
+    at_the_organisation,
+    filing_place,
+    item_root,
+    picker_fit,
+    record_territory,
+)
+from products.shared.models import Customer, SalesOrder
+from products.shared.owners import owner_choices, owner_input, territory_of, with_checked_owner
+from products.shared.selectors import banks as bank_selectors
+from products.shared.selectors import customers as customer_selectors
+from products.shared.selectors import items as item_selectors
+from products.shared.selectors import sales_orders as order_selectors
+from products.shared.selectors.amc_types import offered_amc_types
+from products.shared.services import banks as bank_services
+from products.shared.services import customers as customer_services
+from products.shared.services import items as item_services
+from products.shared.services import sales_orders as order_services
+from shared.exceptions import ConflictError
 
 
 class EnquiryListCreateView(TenantAPIView):
@@ -30,27 +68,23 @@ class EnquiryListCreateView(TenantAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.enquiry.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        enquiries = selectors.list_enquiries(
-            actor_user_id=request.user.id,
-            is_manager_or_admin=self.is_manager_or_admin,
-        )
+        enquiries = selectors.list_enquiries()
         return Response(EnquiryReadSerializer(enquiries, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = EnquiryCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
-        if not request.unit_id:
-            from rest_framework.exceptions import ValidationError
-            raise ValidationError(
-                "No dealership (business unit) found for this organization. "
-                "Please create a dealership under Administration > Dealers first."
-            )
-
+        # No guard here: `home_for()` answers 409 `no_home` when there is
+        # nowhere to file it (`main` sent people to the old Dealers screen).
         enquiry = services.create_enquiry(
-            unit_id=request.unit_id,  # type: ignore
+            territory_id=self.home_for(Enquiry),
             created_by_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(Enquiry),
+            ),
         )
         # Re-fetch for full nested serialization
         enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
@@ -61,23 +95,117 @@ class CustomerListView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        # Only the dealership the enquiry will be created in. An org admin can
-        # see every dealership's customers through UnitScopedModel, but picking
-        # one from another dealership would then fail on save with "Customer
-        # not found" -- create_enquiry only accepts a customer of request.unit_id.
-        if not request.unit_id:
-            return Response([])
+        # The enquiry form's picker: every customer the person may see -- their
+        # territory and everything below it, the same list as Sales -> Customers
+        # (the owner, 2026-11-27). Was the one territory the enquiry would be
+        # filed in; `create_enquiry` now takes any customer within reach.
         search = request.query_params.get("search", "").strip()
-        qs = selectors.list_customers(search=search).filter(unit_id=request.unit_id)
+        qs = customer_selectors.list_customers(search=search)
         return Response(CustomerSerializer(qs, many=True).data)
 
 
-def _get_enquiry_or_404(view: TenantAPIView, request: Request, pk: str):
-    enquiry = selectors.get_enquiry(
-        enquiry_id=pk,
-        actor_user_id=request.user.id,
-        is_manager_or_admin=view.is_manager_or_admin,
+class CustomerDirectoryView(TenantAPIView):
+    """
+    Sales -> Customers (the owner, 2026-11-26). GET: every customer the person
+    may see, with enquiry and order counts. POST: New Customer, filed where the
+    person files new records (`home_for`).
+
+    Separate from `CustomerListView`, the enquiry form's picker: the same
+    customers, without the counts, on `dms.enquiry.view` (somebody raising an
+    enquiry may not hold `dms.customer.view`).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.customer.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.customer.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        customers = list(customer_selectors.list_customer_directory())
+        context = company_context(self.organization, customers)
+        return Response(CustomerRecordSerializer(customers, many=True, context=context).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = CustomerWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        customer = customer_services.create_customer(
+            territory_id=self.home_for(Customer),
+            actor_user_id=request.user.id,
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=self.home_for(Customer),
+            ),
+        )
+        record = customer_selectors.get_customer_record(customer_id=customer.id)
+        context = company_context(self.organization, [record])
+        return Response(
+            CustomerRecordSerializer(record, context=context).data, status=status.HTTP_201_CREATED
+        )
+
+
+def company_context(organization, companies) -> dict:
+    """
+    Where each company is filed, by name (2026-11-30: the list tells two
+    same-named companies apart by it). Territories live in the control plane,
+    so the names are looked up once here, never per row. Filtered by
+    organisation: every organisation's roots share one tree table.
+    """
+    ids = {company.territory_id for company in companies if company and company.territory_id}
+    names = dict(
+        Territory.objects.filter(organization=organization, pk__in=ids).values_list("pk", "name")
     )
+    return {"territory_names": names, "organisation_name": organization.name}
+
+
+class CustomerDetailView(TenantAPIView):
+    """One customer: GET to read, PATCH to edit. No delete yet (the owner, 2026-11-26)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.customer.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["dms.customer.update"]}
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        record = customer_selectors.get_customer_record(customer_id=pk)
+        if not record:
+            raise NotFound("Customer not found.")
+        context = company_context(self.organization, [record])
+        return Response(CustomerRecordSerializer(record, context=context).data)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        payload = CustomerWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        customer_services.update_customer(
+            customer_id=pk,
+            actor_user_id=request.user.id,
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(Customer, pk),
+            )
+        )
+        record = customer_selectors.get_customer_record(customer_id=pk)
+        context = company_context(self.organization, [record])
+        return Response(CustomerRecordSerializer(record, context=context).data)
+
+
+class ContactPickerView(TenantAPIView):
+    """
+    The enquiry form's contact-person picker: the people of every customer the
+    person may see, each with its customer, on `dms.enquiry.view` -- somebody
+    raising an enquiry may not hold `dms.customer.view`. There is no Contacts
+    page any more (2026-12-01): contact persons are edited on their customer.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        search = request.query_params.get("search", "").strip()
+        contacts = customer_selectors.list_contacts(search=search)
+        return Response(ContactPickerSerializer(contacts, many=True).data)
+
+
+def _get_enquiry_or_404(view: TenantAPIView, request: Request, pk: str):
+    # Out of either wall -- another territory, or somebody's not below you on
+    # the chart -- is "not found", never "forbidden" (CLAUDE.md).
+    enquiry = selectors.get_enquiry(enquiry_id=pk)
     if not enquiry:
         from rest_framework.exceptions import NotFound
         raise NotFound("Enquiry not found or access denied.")
@@ -88,7 +216,7 @@ class EnquiryDetailView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
         "PATCH": ["dms.enquiry.update"],
-        "DELETE": ["dms.enquiry.close"],
+        "DELETE": ["dms.enquiry.delete"],
     }
 
     def get(self, request: Request, org_slug: str, pk: str) -> Response:
@@ -102,9 +230,13 @@ class EnquiryDetailView(TenantAPIView):
         enquiry = services.update_enquiry(
             enquiry_id=pk,
             actor_user_id=request.user.id,
-            **payload.validated_data,
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(Enquiry, pk),
+            ),
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:
@@ -114,7 +246,7 @@ class EnquiryDetailView(TenantAPIView):
 
 
 class EnquiryFollowupCreateView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.update"]
+    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view", "dms.enquiry.add_followup"]
 
     def post(self, request: Request, org_slug: str, pk: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
@@ -122,16 +254,19 @@ class EnquiryFollowupCreateView(TenantAPIView):
         payload.is_valid(raise_exception=True)
         enquiry = services.add_followup(
             enquiry_id=pk,
-            unit_id=request.unit_id,  # type: ignore
             actor_user_id=request.user.id,
             **payload.validated_data,
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data, status=status.HTTP_201_CREATED)
 
 
 class EnquiryFollowupDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.update"]
+    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.enquiry.edit_followup"],
+        "DELETE": ["dms.enquiry.delete_followup"],
+    }
 
     def patch(self, request: Request, org_slug: str, pk: str, followup_id: str) -> Response:
         _get_enquiry_or_404(self, request, pk)
@@ -142,7 +277,7 @@ class EnquiryFollowupDetailView(TenantAPIView):
             followup_id=followup_id,
             **payload.validated_data
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
     def delete(self, request: Request, org_slug: str, pk: str, followup_id: str) -> Response:
@@ -151,52 +286,142 @@ class EnquiryFollowupDetailView(TenantAPIView):
             enquiry_id=pk,
             followup_id=followup_id
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
+        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id)
         return Response(EnquiryReadSerializer(enquiry_fetched).data)
 
 
-class EnquiryQuotationListCreateView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.quotation.create"]}
+def _quote_in_reach(pk: str | None, quote_id: str | None = None) -> None:
+    """
+    A quote is acted on only when the caller may see IT (piece 2-0,
+    2026-12-09): its own owner or creator, somebody above either, or whoever
+    sees its enquiry (`visible_quotes_q()`) -- and it must really be `pk`'s
+    (None: a quote with no enquiry). A NEW quote of an enquiry needs that
+    enquiry in reach. Out of reach is 404 (CLAUDE.md).
+    """
+    if quote_id is not None:
+        if not (
+            Quotation.objects.filter(selectors.visible_quotes_q())
+            .filter(id=quote_id, enquiry_id=pk)
+            .exists()
+        ):
+            raise NotFound("Quotation not found or access denied.")
+    elif pk is not None and not selectors.get_enquiry(enquiry_id=pk):
+        raise NotFound("Enquiry not found or access denied.")
 
-    def post(self, request: Request, org_slug: str, pk: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
+
+def _quote_data(quote_id) -> dict:
+    """One quote, read in full, as the screens show it."""
+    quote = (
+        Quotation.objects.select_related("customer")
+        .prefetch_related("items", "sales_orders", "payouts")
+        .get(pk=quote_id)
+    )
+    return QuotationReadSerializer(quote).data
+
+
+def _after_quote_action(pk: str | None, quote_id) -> Response:
+    """
+    What a quote action answers: the enquiry, refreshed, for a quote made from
+    one the caller may see; otherwise the quote itself -- one with no enquiry,
+    or one the caller reaches as its own owner without seeing its enquiry
+    (piece 2-0).
+    """
+    if pk is not None:
+        enquiry = selectors.get_enquiry(enquiry_id=pk)
+        if enquiry is not None:
+            return Response(EnquiryReadSerializer(enquiry).data)
+    return Response(_quote_data(quote_id))
+
+
+class EnquiryQuotationListCreateView(TenantAPIView):
+    """
+    Save a quote. Under `enquiries/<pk>/quotations/`: a quote made from that
+    enquiry. Under `quotations/` (2026-12-02): a quote with NO enquiry, for the
+    customer the form names (`customer_id`).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
+    # Create unless it names a quote: then update instead (checked in `post`).
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
+
+    def post(self, request: Request, org_slug: str, pk: str | None = None) -> Response:
+        # The quote form saves a new quote here, or over one it names.
+        existing_quote_id = request.query_params.get("quote_id")
+        _quote_in_reach(pk, existing_quote_id)
+
+        # ONE ENDPOINT, THREE ACTS (`permissions/0029`): a new quote is CREATE;
+        # saving over one is UPDATE (it was checked as create before); and a
+        # quote BECOMING sent -- new, or a draft -- rather than saved as a
+        # draft is SEND. Editing a quote already sent keeps it sent: update only.
+        # Checked before the form is validated: a refusal is a 403, not a 400.
+        was = None
+        if existing_quote_id:
+            self.require_permissions("dms.quotation.update")
+            was = (
+                Quotation.objects.filter(id=existing_quote_id)
+                .values_list("status", flat=True)
+                .first()
+            )
+        else:
+            self.require_permissions("dms.quotation.create")
         payload = QuotationCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
+        if (
+            payload.validated_data.get("status") == QuotationStatus.SENT
+            and was in (None, QuotationStatus.DRAFT)
+        ):
+            self.require_permissions("dms.quotation.send")
 
-        # Check if updating existing quote (frontend sends PUT logic as POST or separate endpoint)
-        # We handle it via query param or dedicated PUT, but frontend passes existingQuoteId.
-        existing_quote_id = request.query_params.get("quote_id")
-
-        enquiry = services.save_quotation(
+        quote = services.save_quotation(
             enquiry_id=pk,
-            unit_id=request.unit_id,  # type: ignore
             actor_user_id=request.user.id,
-            quote_data=payload.validated_data,
+            quote_data=with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=(
+                    territory_of(Quotation, existing_quote_id)
+                    or territory_of(Enquiry, pk)
+                    or territory_of(Customer, payload.validated_data.get("customer_id"))
+                ),
+            ),
             existing_quote_id=existing_quote_id,
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
-        return Response(
-            EnquiryReadSerializer(enquiry_fetched).data,
-            status=status.HTTP_200_OK if existing_quote_id else status.HTTP_201_CREATED,
-        )
+        response = _after_quote_action(pk, quote.id)
+        response.status_code = status.HTTP_200_OK if existing_quote_id else status.HTTP_201_CREATED
+        return response
+
+
+class QuotationListCreateView(EnquiryQuotationListCreateView):
+    """
+    `quotations/` -- Sales -> Quotations. GET lists EVERY quote the caller may
+    see, with or without an enquiry (piece 2-0, 2026-12-09; it listed only the
+    quotes with none before); POST saves a quote with no enquiry (the parent).
+    """
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        quotes = selectors.list_quotations()
+        return Response(QuotationReadSerializer(quotes, many=True).data)
 
 
 class EnquiryQuotationDetailView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"DELETE": ["dms.quotation.approve"]}
+    method_permissions: ClassVar[dict[str, list[str]]] = {"DELETE": ["dms.quotation.delete"]}
 
-    def delete(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
-        enquiry = services.delete_quotation(
+    def delete(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
+        services.delete_quotation(
             enquiry_id=pk,
             quote_id=quote_id,
             actor_user_id=request.user.id,
             # `?confirm=true` says the user has seen what depends on this quote.
             confirmed=request.query_params.get("confirm") == "true",
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
+        enquiry = selectors.get_enquiry(enquiry_id=pk) if pk is not None else None
+        if enquiry is not None:
+            return Response(EnquiryReadSerializer(enquiry).data)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class EnquiryQuotationDependenciesView(TenantAPIView):
@@ -204,198 +429,486 @@ class EnquiryQuotationDependenciesView(TenantAPIView):
 
     required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
 
-    def get(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
+    def get(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
         return Response(services.quotation_dependencies(enquiry_id=pk, quote_id=quote_id))
 
 
-class EnquiryConfirmView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+class QuotationRejectView(TenantAPIView):
+    """The customer turned a sent quote down (2026-11-28)."""
 
-    def post(self, request: Request, org_slug: str, pk: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
-        quote_id = request.data.get("quote_id")
-        enquiry = services.confirm_order(
+    required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.quotation.reject"]
+
+    def post(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
+        payload = ReasonSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        services.reject_quotation(
             enquiry_id=pk,
             quote_id=quote_id,
-            unit_id=request.unit_id,  # type: ignore
             actor_user_id=request.user.id,
+            reason=payload.validated_data["reason"],
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
+        return _after_quote_action(pk, quote_id)
 
 
-class EnquiryUnconfirmView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+class QuotationReviseView(TenantAPIView):
+    """
+    REVISE a sent or rejected quote (2026-11-30): a new draft version, the old
+    one kept as Revised. Changing a sent quote is editing it, so `update`.
+    Answers with the new draft, which the screen opens to edit.
+    """
 
-    def post(self, request: Request, org_slug: str, pk: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
-        enquiry = services.unconfirm_order(
+    required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.quotation.update"]
+
+    def post(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
+        payload = ReviseSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        revision = services.revise_quotation(
             enquiry_id=pk,
+            quote_id=quote_id,
             actor_user_id=request.user.id,
+            reason=payload.validated_data["reason"],
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
+        return Response(_quote_data(revision.pk), status=status.HTTP_201_CREATED)
 
 
-class BankAccountListView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.confirm"]}
+class QuotationReopenView(TenantAPIView):
+    """Mark a rejected quote as sent again -- sending it, so `send`."""
 
-    def get(self, request: Request, org_slug: str) -> Response:
-        is_org_admin = bool(
-            self.membership.role in ("owner", "admin") and self.membership.unit_id is None
-        )
-        unit_id_param = request.query_params.get("unit_id")
-        banks = selectors.list_banks(is_org_admin=is_org_admin, unit_id=unit_id_param)
-        return Response(BankAccountReadSerializer(banks, many=True).data)
+    required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.quotation.send"]
 
-    def post(self, request: Request, org_slug: str) -> Response:
-        payload = BankAccountWriteSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        is_org_admin = bool(
-            self.membership.role in ("owner", "admin") and self.membership.unit_id is None
-        )
-        unit_id = None if is_org_admin else request.unit_id
-        bank = services.create_bank_account(
-            unit_id=unit_id,
+    def post(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
+        services.reopen_quotation(enquiry_id=pk, quote_id=quote_id, actor_user_id=request.user.id)
+        return _after_quote_action(pk, quote_id)
+
+
+class QuotationConvertView(TenantAPIView):
+    """CONVERT TO SALES ORDER: a draft order from a sent quote."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.quotation.view", "dms.order.create"]
+
+    def post(
+        self, request: Request, org_slug: str, quote_id: str, pk: str | None = None
+    ) -> Response:
+        _quote_in_reach(pk, quote_id)
+        # A quote with no enquiry makes an order with none (2026-12-02, step B).
+        order = order_services.create_sales_order(
+            enquiry_id=pk,
+            quote_id=quote_id,
             actor_user_id=request.user.id,
-            **payload.validated_data,
-        )
-        return Response(BankAccountReadSerializer(bank).data, status=status.HTTP_201_CREATED)
-
-
-class BankAccountDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
-
-    def patch(self, request: Request, org_slug: str, pk: str) -> Response:
-        payload = BankAccountWriteSerializer(data=request.data, partial=True)
-        payload.is_valid(raise_exception=True)
-        is_org_admin = bool(
-            self.membership.role in ("owner", "admin") and self.membership.unit_id is None
-        )
-        bank = services.update_bank_account(
-            bank_id=pk,
-            actor_user_id=request.user.id,
-            request_unit_id=request.unit_id,
-            is_org_admin=is_org_admin,
-            **payload.validated_data,
-        )
-        return Response(BankAccountReadSerializer(bank).data)
-
-    def delete(self, request: Request, org_slug: str, pk: str) -> Response:
-        is_org_admin = bool(
-            self.membership.role in ("owner", "admin") and self.membership.unit_id is None
-        )
-        services.delete_bank_account(
-            bank_id=pk,
-            request_unit_id=request.unit_id,
-            is_org_admin=is_org_admin,
-        )
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class ProductPresetListView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.confirm"]}
-
-    def get(self, request: Request, org_slug: str) -> Response:
-        products = selectors.list_products()
-        return Response(
-            ProductPresetReadSerializer(products, many=True, context={"request": request}).data
-        )
-
-    def post(self, request: Request, org_slug: str) -> Response:
-        payload = ProductCatalogWriteSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-
-        is_org_admin = bool(
-            self.membership.role in ("owner", "admin") and self.membership.unit_id is None
-        )
-        is_global_param = payload.validated_data.pop("is_global", None)
-
-        if is_org_admin:
-            # Org owner/admin creates Global OEM item unless explicitly told otherwise
-            unit_id = None if is_global_param is not False else request.unit_id
-        else:
-            # Dealer user always creates a dealer item
-            unit_id = request.unit_id
-
-        product = services.create_product_catalog(
-            unit_id=unit_id,
-            actor_user_id=request.user.id,
-            **payload.validated_data,
+            confirm=_may_confirm(self),
         )
         return Response(
-            ProductPresetReadSerializer(product, context={"request": request}).data,
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order.id)).data,
             status=status.HTTP_201_CREATED,
         )
 
 
-class ProductPresetDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+def _may_confirm(view) -> bool:
+    """
+    NO DRAFT STEP (the owner, 2026-12-15): an order made by somebody who may
+    confirm one is confirmed as it is made; a sales representative's (create
+    only) waits as a draft for a manager's Confirm.
+    """
+    return "dms.order.confirm" in permissions_for(view.membership)
 
-    def patch(self, request: Request, org_slug: str, pk: str) -> Response:
-        payload = ProductCatalogWriteSerializer(data=request.data, partial=True)
+
+def _get_order_or_404(order_id: str):
+    # Out of either wall (its enquiry's) is "not found", never "forbidden".
+    order = order_selectors.get_sales_order(order_id=order_id)
+    if not order:
+        raise NotFound("Sales order not found or access denied.")
+    return order
+
+
+class SalesOrderListView(TenantAPIView):
+    """
+    Sales -> Sales Orders. GET the list; POST a DIRECT order (2026-12-02), with
+    no quote and no enquiry -- an order from a quote is made by converting it.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(
+            SalesOrderReadSerializer(order_selectors.list_sales_orders(), many=True).data
+        )
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = SalesOrderCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        is_org_admin = bool(
-            self.membership.role in ("owner", "admin") and self.membership.unit_id is None
+        data =with_checked_owner(
+            self.organization,
+            payload.validated_data,
+            territory_id=territory_of(Customer, payload.validated_data.get("customer_id")),
         )
-        product = services.update_product_catalog(
-            product_id=pk,
+        order = order_services.create_direct_sales_order(
+            customer_id=data.pop("customer_id"),
+            contact_id=data.pop("contact_id"),
+            order_type=data.pop("type"),
             actor_user_id=request.user.id,
-            request_unit_id=request.unit_id,
-            is_org_admin=is_org_admin,
-            **payload.validated_data,
+            confirm=_may_confirm(self),
+            **data,
         )
-        return Response(ProductPresetReadSerializer(product, context={"request": request}).data)
+        return Response(
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order.id)).data,
+            status=status.HTTP_201_CREATED,
+        )
 
-    def delete(self, request: Request, org_slug: str, pk: str) -> Response:
-        is_org_admin = bool(
-            self.membership.role in ("owner", "admin") and self.membership.unit_id is None
+
+class SalesOrderDetailView(TenantAPIView):
+    """One order: read; a draft's Edit (PATCH) and Delete."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.order.update"],
+        "DELETE": ["dms.order.delete"],
+    }
+
+    def get(self, request: Request, org_slug: str, order_id: str) -> Response:
+        order = _get_order_or_404(order_id)
+        data = SalesOrderReadSerializer(order).data
+        data["history"] = StatusChangeSerializer(
+            order_selectors.status_history(document_id=order.id), many=True
+        ).data
+        return Response(data)
+
+    def patch(self, request: Request, org_slug: str, order_id: str) -> Response:
+        _get_order_or_404(order_id)
+        payload = SalesOrderWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        order_services.update_sales_order(
+            order_id=order_id,
+            actor_user_id=request.user.id,
+            **with_checked_owner(
+                self.organization,
+                payload.validated_data,
+                territory_id=territory_of(SalesOrder, order_id),
+            )
         )
-        services.delete_product_catalog(
-            product_id=pk,
-            request_unit_id=request.unit_id,
-            is_org_admin=is_org_admin,
+        return Response(
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order_id)).data
         )
+
+    def delete(self, request: Request, org_slug: str, order_id: str) -> Response:
+        _get_order_or_404(order_id)
+        order_services.delete_sales_order(order_id=order_id, actor_user_id=request.user.id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class EnquiryConfirmAmcView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
+class SalesOrderConfirmView(TenantAPIView):
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
 
-    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
-        enquiry = services.confirm_amc_quote(
-            enquiry_id=pk,
-            quote_id=quote_id,
+    def post(self, request: Request, org_slug: str, order_id: str) -> Response:
+        _get_order_or_404(order_id)
+        payload = SalesOrderConfirmSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        order_services.confirm_sales_order(
+            order_id=order_id,
             actor_user_id=request.user.id,
+            site_id=payload.validated_data["site_id"],
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
+        return Response(
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order_id)).data
+        )
 
 
-class EnquiryUnconfirmAmcView(TenantAPIView):
-    """Unconfirm an AMC: back to "quote sent", so another can be confirmed."""
+class SalesOrderVoidView(TenantAPIView):
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.void"]
 
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
-
-    def post(self, request: Request, org_slug: str, pk: str, quote_id: str) -> Response:
-        _get_enquiry_or_404(self, request, pk)
-        enquiry = services.unconfirm_amc_quote(
-            enquiry_id=pk,
-            quote_id=quote_id,
+    def post(self, request: Request, org_slug: str, order_id: str) -> Response:
+        _get_order_or_404(order_id)
+        payload = ReasonSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        order_services.void_sales_order(
+            order_id=order_id,
             actor_user_id=request.user.id,
-            confirmed=bool(request.data.get("confirm")),
+            reason=payload.validated_data["reason"],
+            confirmed=payload.validated_data["confirm"],
         )
-        enquiry_fetched = selectors.get_enquiry(enquiry_id=enquiry.id, is_manager_or_admin=True)
-        return Response(EnquiryReadSerializer(enquiry_fetched).data)
+        return Response(
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order_id)).data
+        )
+
+
+# ---------------------------------------------------------------------------
+# Invoices (2026-11-30): review (preview, nothing saved) -> Create -> Void
+# ---------------------------------------------------------------------------
+
+
+class SalesOrderSiteChoicesView(TenantAPIView):
+    """The customer's sites an AMC order may cover (for Confirm's picker)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
+
+    def get(self, request: Request, org_slug: str, order_id: str) -> Response:
+        order = _get_order_or_404(order_id)
+        sites = [
+            {
+                "id": site.id,
+                "oc_number": site.oc_number,
+                "site_name": site.site_name,
+                "address": site.address,
+            }
+            for site in order_selectors.amc_site_choices(order=order)
+        ]
+        return Response(SiteChoiceSerializer(sites, many=True).data)
+
+
+class _BankAccountView(TenantAPIView):
+    """Masters -> Bank Accounts: each territory's own (R4, the owner 2026-12-19)."""
+
+    def out(self, banks, *, many: bool = False):
+        rows = list(banks) if many else [banks]
+        names = dict(
+            Territory.objects.of(self.organization)
+            .filter(pk__in={b.territory_id for b in rows if b.territory_id})
+            .values_list("pk", "name")
+        )
+        context = {"territory_names": names, "organisation_name": self.organization.name}
+        data = BankAccountReadSerializer(rows, many=True, context=context).data
+        return data if many else data[0]
+
+
+class BankAccountListView(_BankAccountView):
+    """
+    GET: the accounts of the territory the person works at (the owner: every
+    one). `?territory=<id>`: those of the territory a record is filed at, for
+    the quote, invoice and payment forms. POST: a new one; `territory` is the
+    owner's to choose.
+    """
+
+    # Read by the quote form's bank picker as well as Masters -> Bank Accounts,
+    # so reading stays on the enquiry's view (like the item picker).
+    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.bank_account.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        asked = request.query_params.get("territory")
+        if asked:
+            banks = bank_selectors.list_banks_at(
+                territory_id=record_territory(self.organization, asked), root_id=item_root()
+            )
+        else:
+            banks = bank_selectors.list_banks()
+        return Response(self.out(banks, many=True))
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = BankAccountWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        bank = bank_services.create_bank_account(
+            territory_id=filing_place(
+                self, request, data.pop("territory", None), what="a bank account"
+            ),
+            actor_user_id=request.user.id,
+            **data,
+        )
+        return Response(self.out(bank), status=status.HTTP_201_CREATED)
+
+
+class BankAccountDetailView(_BankAccountView):
+    required_permissions: ClassVar[list[str]] = ["dms.bank_account.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "PATCH": ["dms.bank_account.update"],
+        "DELETE": ["dms.bank_account.delete"],
+    }
+
+    def patch(self, request: Request, org_slug: str, pk: str) -> Response:
+        payload = BankAccountWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        data.pop("territory", None)  # fixed once made
+        bank = bank_services.update_bank_account(bank_id=pk, actor_user_id=request.user.id, **data)
+        return Response(self.out(bank))
+
+    def delete(self, request: Request, org_slug: str, pk: str) -> Response:
+        bank_services.delete_bank_account(bank_id=pk)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AmcTypeChoicesView(TenantAPIView):
+    """
+    The AMC types an AMC quotation or sales order may name (Q123, the owner
+    2026-12-19): `?territory=<id>`, the territory the record is filed at -- its
+    own active types and the organisation's shared ones. No territory (no
+    customer picked yet): none.
+
+    Read by whoever may open the quote or order form, so not on
+    `dms.amc_type.view`, which is Masters -> AMC Types.
+    """
+
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.enquiry.view",
+        "dms.quotation.view",
+        "dms.order.view",
+    ]
+    required_permissions: ClassVar[list[str]] = []
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        asked = request.query_params.get("territory")
+        if not asked:
+            return Response([])
+        types = offered_amc_types(record_territory(self.organization, asked))
+        return Response([{"id": str(t.id), "name": t.name} for t in types])
+
+
+class ProductPresetListView(TenantAPIView):
+    """
+    The quote form's item picker: active items the person may see, on
+    `dms.enquiry.view` (quoting needs no Items permission). Read only: items
+    are added and edited in DMS -> Items (`ItemListCreateView`, 2026-11-27).
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        products = item_selectors.list_products()
+        # R3: `?territory=<id>` -- only items that fit a record filed there.
+        fits = picker_fit(self.organization, request)
+        if fits is not None:
+            products = products.filter(fits)
+        return Response(
+            ProductPresetReadSerializer(products, many=True, context={"request": request}).data
+        )
+
+
+class _ItemView(TenantAPIView):
+    """What every Items endpoint needs: who is organisation-level, and names."""
+
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
+
+    def organisation_level(self, request: Request) -> bool:
+        # Filing at the top of DMS's tree is being organisation-level (the
+        # owner, an organisation admin, anyone placed at the root).
+        return at_the_organisation(request)
+
+    def item_context(self, request: Request, items) -> dict:
+        ids = {item.territory_id for item in items if item.territory_id}
+        names = dict(
+            Territory.objects.filter(organization=self.organization, pk__in=ids).values_list(
+                "pk", "name"
+            )
+        )
+        return {
+            "request": request,
+            "territory_names": names,
+            "organisation_name": self.organization.name,
+            "organisation_level": self.organisation_level(request),
+        }
+
+    def respond(self, request: Request, item_id, *, status_code=status.HTTP_200_OK) -> Response:
+        item = item_selectors.get_item(item_id=item_id)
+        if item is None:
+            raise NotFound("Item not found.")
+        context = self.item_context(request, [item])
+        return Response(ItemReadSerializer(item, context=context).data, status=status_code)
+
+
+class ItemListCreateView(_ItemView):
+    """
+    DMS -> Items (the owner, 2026-11-27). GET: every item the person may see.
+    POST: New Item -- filed at the organisation when the person is
+    organisation-level (company-wide, Public: Read), else at their territory.
+    """
+
+    required_permissions: ClassVar[list[str]] = ["dms.item.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.item.create"]}
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        items = list(item_selectors.list_items())
+        context = self.item_context(request, items)
+        return Response(ItemReadSerializer(items, many=True, context=context).data)
+
+    def post(self, request: Request, org_slug: str) -> Response:
+        payload = ItemWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        data.pop("remove_image", None)
+        item = item_services.create_item(
+            territory_id=filing_place(self, request, data.pop("territory", None), what="an item"),
+            actor_user_id=request.user.id,
+            **data,
+        )
+        return self.respond(request, item.id, status_code=status.HTTP_201_CREATED)
+
+
+class ItemDetailView(_ItemView):
+    """One item: GET to read, PATCH to edit (`dms.item.update`). No delete."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.item.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["dms.item.update"]}
+
+    def get(self, request: Request, org_slug: str, pk) -> Response:
+        return self.respond(request, pk)
+
+    def patch(self, request: Request, org_slug: str, pk) -> Response:
+        payload = ItemWriteSerializer(data=request.data, partial=True)
+        payload.is_valid(raise_exception=True)
+        data = dict(payload.validated_data)
+        data.pop("territory", None)  # fixed once made (R3)
+        item_services.update_item(
+            item_id=pk,
+            actor_user_id=request.user.id,
+            organisation_level=self.organisation_level(request),
+            **data,
+        )
+        return self.respond(request, pk)
+
+
+class ItemStatusView(_ItemView):
+    """Mark inactive / active again (`dms.item.deactivate`)."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.item.view", "dms.item.deactivate"]
+
+    def post(self, request: Request, org_slug: str, pk) -> Response:
+        payload = ItemStatusSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        item_services.set_item_active(
+            item_id=pk,
+            actor_user_id=request.user.id,
+            organisation_level=self.organisation_level(request),
+            active=payload.validated_data["active"],
+        )
+        return self.respond(request, pk)
+
+
+class TechnoCommercialChoicesView(TenantAPIView):
+    """GET: the customers and quotations a document can be uploaded to."""
+
+    # Nothing on its own: uploading a document or editing one opens it.
+    required_permissions: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.techno_commercial.create",
+        "dms.techno_commercial.update",
+    ]
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        customers, quotations = selectors.techno_commercial_choices()
+        return Response(
+            TechnoCommercialChoicesSerializer(
+                {"customers": customers, "quotations": quotations}
+            ).data
+        )
 
 
 class TechnoCommercialDocumentListCreateView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.quotation.create"]}
+    required_permissions: ClassVar[list[str]] = ["dms.techno_commercial.view"]
+    method_permissions: ClassVar[dict[str, list[str]]] = {
+        "POST": ["dms.techno_commercial.create"]
+    }
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
 
     def get(self, request: Request, org_slug: str) -> Response:
@@ -417,16 +930,19 @@ class TechnoCommercialDocumentListCreateView(TenantAPIView):
                 {"file": ["This field is required."]}, status=status.HTTP_400_BAD_REQUEST
             )
 
+        attached = {
+            "customer_id": payload.validated_data.get("customer"),
+            "quotation_id": payload.validated_data.get("quotation"),
+        }
+        home = services.techno_commercial_home(**attached) or request.territory_id
         doc = services.create_techno_commercial_document(
-            unit_id=request.unit_id,
+            territory_id=home,
             created_by_user_id=request.user.id,
             file=file,
             title=payload.validated_data["title"],
             notes=payload.validated_data.get("notes", ""),
-            site_id=payload.validated_data.get("site"),
-            site_name=payload.validated_data.get("site_name", ""),
-            quotation_id=payload.validated_data.get("quotation"),
-            quote_number=payload.validated_data.get("quote_number", ""),
+            **attached,
+            **owner_input(self.organization, dict(payload.validated_data), territory_id=home),
         )
         doc_fetched = selectors.get_techno_commercial_document(
             document_id=doc.id,
@@ -439,10 +955,12 @@ class TechnoCommercialDocumentListCreateView(TenantAPIView):
 
 
 class TechnoCommercialDocumentDetailView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
+    required_permissions: ClassVar[list[str]] = ["dms.techno_commercial.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PATCH": ["dms.quotation.update"],
-        "DELETE": ["dms.quotation.update"],
+        "PATCH": ["dms.techno_commercial.update"],
+        # Its own permission (`permissions/0029`): it was `quotation.update`
+        # plus `is_manager_or_admin`, which the built-in roles' grants copied.
+        "DELETE": ["dms.techno_commercial.delete"],
     }
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
 
@@ -461,11 +979,16 @@ class TechnoCommercialDocumentDetailView(TenantAPIView):
         payload.is_valid(raise_exception=True)
 
         file = request.FILES.get("file")
-        updates = {**payload.validated_data}
+        # Moved to another customer, it is filed where that one is.
+        home = services.techno_commercial_home(
+            customer_id=payload.validated_data.get("customer"),
+            quotation_id=payload.validated_data.get("quotation"),
+        ) or territory_of(TechnoCommercialDocument, pk)
+        updates = with_checked_owner(self.organization, payload.validated_data, territory_id=home)
         if file:
             updates["file"] = file
-        if "site" in updates:
-            updates["site_id"] = updates.pop("site")
+        if "customer" in updates:
+            updates["customer_id"] = updates.pop("customer")
         if "quotation" in updates:
             updates["quotation_id"] = updates.pop("quotation")
 
@@ -483,11 +1006,6 @@ class TechnoCommercialDocumentDetailView(TenantAPIView):
         return Response(TechnoCommercialDocumentReadSerializer(doc_fetched).data)
 
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:
-        if not self.is_manager_or_admin:
-            raise PermissionDenied(
-                "Only sales managers or dealership administrators can delete "
-                "techno-commercial documents."
-            )
         services.delete_techno_commercial_document(
             document_id=pk,
             actor_user_id=request.user.id,
@@ -505,11 +1023,11 @@ class CurrentDealerProfileView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        from core.organizations.models import BusinessUnit
+        from core.organizations.models import Territory
 
-        unit_id = request.unit_id
-        if unit_id:
-            unit = BusinessUnit.objects.using("default").filter(id=unit_id).first()
+        territory_id = request.territory_id
+        if territory_id:
+            unit = Territory.objects.using("default").filter(id=territory_id).first()
             if unit:
                 address_parts = [p for p in [unit.city, unit.state, unit.postal_code] if p]
                 return Response(
@@ -547,80 +1065,37 @@ class CurrentDealerProfileView(TenantAPIView):
         )
 
 
-class AgentCommissionListView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.quotation.view"]
+class SalesOwnerChoicesView(TenantAPIView):
+    """
+    GET: who a Sales form's OWNER picker offers (the owner, 2026-12-09) -- the
+    people who can see the record's territory, by name. For anybody who may make or change a
+    Sales record. The owner is one of the record's people in the people test.
+    """
+
+    # Nothing required on its own: any one of the Sales writes below opens it.
+    required_permissions: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.customer.create",
+        "dms.customer.update",
+        "dms.enquiry.create",
+        "dms.enquiry.update",
+        "dms.quotation.create",
+        "dms.quotation.update",
+        "dms.order.create",
+        "dms.order.update",
+        "dms.techno_commercial.create",
+        "dms.techno_commercial.update",
+    ]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        is_org_admin = bool(
-            self.membership.role in ("owner", "admin") and self.membership.unit_id is None
-        )
-        commissions = selectors.list_agent_commissions(
-            unit_id=request.unit_id,
-            is_org_admin=is_org_admin,
-        )
-        return Response(commissions)
-
-
-class RecordCommissionPaymentView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.confirm"]
-    parser_classes = (MultiPartParser, FormParser, JSONParser)
-
-    def post(self, request: Request, org_slug: str) -> Response:
-        comm_type = request.data.get("type", "COMMISSION")
-        reference_id = request.data.get("reference_id")
-        payment_ref = request.data.get("payment_ref", "").strip()
-        amount_raw = request.data.get("amount")
-        amount = (
-            float(amount_raw) if amount_raw is not None and str(amount_raw).strip() != "" else None
-        )
-        paid_at = request.data.get("paid_at") or None
-        notes = request.data.get("notes", "").strip()
-        proof_files = request.FILES.getlist("proofs") or request.FILES.getlist("proof_files") or []
-
-        if not reference_id:
-            return Response(
-                {"error": "reference_id is required"}, status=status.HTTP_400_BAD_REQUEST
-            )
-        if not payment_ref:
-            return Response(
-                {"error": "Payment reference / UTR is required"}, status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if comm_type == "LEAD_FEE":
-            enquiry = services.record_lead_fee_payment(
-                enquiry_id=reference_id,
-                payment_ref=payment_ref,
-                actor_user_id=request.user.id,
-                unit_id=request.unit_id,
-                amount=amount,
-                paid_at=paid_at,
-                notes=notes,
-                proof_files=proof_files,
-            )
-            return Response(
-                {
-                    "status": enquiry.lead_fee_status,
-                    "payment_ref": payment_ref,
-                    "paid_amount": enquiry.total_lead_fee_paid,
-                    "balance_amount": enquiry.lead_fee_balance,
-                }
-            )
-        else:
-            quote = services.record_commission_payment(
-                quote_id=reference_id,
-                payment_ref=payment_ref,
-                actor_user_id=request.user.id,
-                unit_id=request.unit_id,
-                amount=amount,
-                paid_at=paid_at,
-                notes=notes,
-                proof_files=proof_files,
-            )
-            return Response(
-                {
-                    "status": quote.commission_status,
-                    "payment_ref": payment_ref,
-                    "paid_amount": quote.total_commission_paid,
-                    "balance_amount": quote.commission_balance,
-                }
-            )
+        # WHO MAY OWN IT (2026-12-09): people who can see the record's territory
+        # -- the one it is filed at (`territory_id`: an existing record's, or its
+        # parent's), else where a new one of yours would be filed. Unsure where
+        # (several places, none chosen): every DMS person; the save checks.
+        territory_id = request.query_params.get("territory_id") or None
+        if territory_id is None:
+            try:
+                territory_id = self.home_for(Enquiry)
+            except ConflictError:
+                territory_id = None
+        return Response(owner_choices(self.organization, territory_id))

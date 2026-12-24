@@ -53,15 +53,15 @@ from core.accounts.models import User
 from core.api import TenantAPIView
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.models import (
-    BusinessUnit,
     Membership,
-    MembershipRole,
     MembershipStatus,
     Organization,
     OrganizationStatus,
+    Territory,
 )
 from core.organizations.selectors import permissions_for
-from core.permissions.models import AppAccess, AppCode, Role
+from core.organizations.services import grant_app_access
+from core.permissions.models import AppCode, Role
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
@@ -87,7 +87,7 @@ def make_org(slug="dms-authz-org") -> Organization:
         status=OrganizationStatus.ACTIVE,
     )
     AppSubscription.objects.create(
-        organization=org, app=AppCode.DMS, status=SubscriptionStatus.ACTIVE
+        organization=org, app_id=AppCode.DMS, status=SubscriptionStatus.ACTIVE
     )
     return org
 
@@ -103,16 +103,13 @@ def add_member(org, role_code, email, unit=None):
     """
     user = User.objects.create_user(email=email, password="correct horse battery staple")
     membership = Membership.objects.create(
-        user=user,
-        organization=org,
-        unit=unit,
-        role=MembershipRole.MEMBER,
-        status=MembershipStatus.ACTIVE,
+        user=user, organization=org, status=MembershipStatus.ACTIVE
     )
-    AppAccess.objects.create(
+    grant_app_access(
         membership=membership,
         app=AppCode.DMS,
-        role=Role.objects.get(app=AppCode.DMS, code=role_code),
+        role=Role.objects.get(app_id=AppCode.DMS, code=role_code),
+        territories=[unit or Territory.objects.root_for(org)],
     )
     return user
 
@@ -176,14 +173,6 @@ class TestTheDMSBaseClassDoesNotAnswerForYou:
 ROW = uuid.uuid4()
 
 GATED_WRITES = [
-    ("place a store order", "post", "dms/ecommerce/orders/", "dms.store_order.create"),
-    ("cancel a store order", "delete", f"dms/ecommerce/orders/{ROW}/", "dms.store_order.manage"),
-    (
-        "move a store order along",
-        "patch",
-        f"dms/ecommerce/orders/{ROW}/status/",
-        "dms.store_order.manage",
-    ),
     ("upload a user manual", "post", "dms/tech-support/manuals/", "dms.manual.manage"),
     ("delete a user manual", "delete", f"dms/tech-support/manuals/{ROW}/", "dms.manual.manage"),
     ("upload a machine video", "post", "dms/tech-support/videos/", "dms.video.manage"),
@@ -206,8 +195,6 @@ GATED_WRITES = [
 # Reads, which stay open to any member on purpose. Listed so that tightening
 # one by accident is a failing test rather than a support ticket.
 OPEN_READS = [
-    "dms/ecommerce/catalog/",
-    "dms/ecommerce/orders/",
     "dms/tech-support/manuals/",
     "dms/tech-support/videos/",
     "dms/tools/marketing/",
@@ -230,7 +217,7 @@ class TestASalesRepresentativeCannotWrite:
     )
     def test_each_write_is_403(self, label, method, suffix, code):
         org = make_org()
-        unit = BusinessUnit.objects.create(organization=org, name="Dealer A")
+        unit = Territory.objects.create(organization=org, name="Dealer A")
         rep = add_member(org, "dms.sales_representative", "rep@dms-authz.test", unit=unit)
 
         client = APIClient()
@@ -252,7 +239,7 @@ class TestASalesRepresentativeCannotWrite:
         or reading the calculator's constants, is the job.
         """
         org = make_org()
-        unit = BusinessUnit.objects.create(organization=org, name="Dealer A")
+        unit = Territory.objects.create(organization=org, name="Dealer A")
         rep = add_member(org, "dms.sales_representative", "rep@dms-authz.test", unit=unit)
 
         client = APIClient()
@@ -267,7 +254,7 @@ class TestTheGrantsMatchTheScopeOfTheData:
     """
     WHICH ROLE GETS WHAT, and the reason it is not seniority.
 
-    Store orders and saved calculations inherit `UnitScopedModel`, so they
+    Store orders and saved calculations inherit `TerritoryScopedModel`, so they
     belong to one dealership and a Manager is the right audience. Manuals,
     videos, marketing material and the calculator constants inherit
     `BaseModel` -- no `unit_id`, one copy per organisation, read by every
@@ -275,10 +262,8 @@ class TestTheGrantsMatchTheScopeOfTheData:
     change what all the others see.
     """
 
-    UNIT_LEVEL: ClassVar[list[str]] = [
-        "dms.store_order.create",
-        "dms.store_order.manage",
-    ]
+    # The unit-scoped pair, `dms.store_order.*`, went with DMS's retired
+    # E-commerce module (`permissions/0050`, 2026-12-17).
     ORG_LEVEL: ClassVar[list[str]] = [
         "dms.manual.manage",
         "dms.video.manage",
@@ -286,21 +271,13 @@ class TestTheGrantsMatchTheScopeOfTheData:
         "dms.calculator.manage",
     ]
 
-    def test_a_manager_holds_the_unit_scoped_codes(self):
-        org = make_org()
-        unit = BusinessUnit.objects.create(organization=org, name="Dealer A")
-        user = add_member(org, "dms.manager", "mgr@dms-authz.test", unit=unit)
-        held = permissions_for(Membership.objects.get(user=user, organization=org))
-
-        assert set(self.UNIT_LEVEL).issubset(held)
-
     def test_a_manager_does_not_hold_the_organisation_wide_ones(self):
         """
         The scope decision, pinned. A dealership's Manager editing a row that
         every other dealership reads is the reach C5 and C40 exist to prevent.
         """
         org = make_org()
-        unit = BusinessUnit.objects.create(organization=org, name="Dealer A")
+        unit = Territory.objects.create(organization=org, name="Dealer A")
         user = add_member(org, "dms.manager", "mgr@dms-authz.test", unit=unit)
         held = permissions_for(Membership.objects.get(user=user, organization=org))
 
@@ -316,7 +293,6 @@ class TestTheGrantsMatchTheScopeOfTheData:
         user = add_member(org, "dms.group_operations", "groupops@dms-authz.test")
         held = permissions_for(Membership.objects.get(user=user, organization=org))
 
-        assert set(self.UNIT_LEVEL).issubset(held)
         assert set(self.ORG_LEVEL).issubset(held)
 
     def test_a_dealer_admin_does_not_get_them_by_being_an_admin(self):
@@ -328,7 +304,7 @@ class TestTheGrantsMatchTheScopeOfTheData:
         is why the absence is asserted rather than left implied.
         """
         org = make_org()
-        unit = BusinessUnit.objects.create(organization=org, name="Dealer A")
+        unit = Territory.objects.create(organization=org, name="Dealer A")
         user = add_member(org, "dms.system_admin", "dealeradmin@dms-authz.test", unit=unit)
         held = permissions_for(Membership.objects.get(user=user, organization=org))
 
@@ -344,7 +320,6 @@ class TestTheGrantsMatchTheScopeOfTheData:
         user = add_member(org, "dms.fleet_viewer", "fleet@dms-authz.test")
         held = permissions_for(Membership.objects.get(user=user, organization=org))
 
-        assert set(self.UNIT_LEVEL).isdisjoint(held)
         assert set(self.ORG_LEVEL).isdisjoint(held)
 
 

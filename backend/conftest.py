@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import copy
 
+import pytest
 from django.conf import settings
 
 TEST_TENANT_ALIAS = "xpredict_test_tenant"
@@ -80,3 +81,361 @@ def _declare_test_tenant_database() -> None:
 # collection, after pytest-django has configured settings and before any test
 # class is constructed, which is the window the allowlist is built in.
 _declare_test_tenant_database()
+
+
+# A test GSTIN with a valid check digit: a dealer needs one (Territory Management).
+TEST_GSTIN = "27AAPFU0939F1ZV"
+
+
+def add_dealer(*, organization, name, parent_id=None, gstin=TEST_GSTIN, **details):
+    """
+    A dealership in DMS's tree, for tests. `create_dealer()` went with the
+    Admin panel's Dealers screen (2026-11-25); this is Territory Management's
+    `add_territory()` with the kind filled in and a valid GSTIN by default --
+    and a CODE, made from the name (2026-11-26: numbers carry it, and a
+    territory without one cannot have records numbered).
+    """
+    from core.organizations.services import add_territory
+
+    details.setdefault("code", code_for(name))
+    return add_territory(
+        organization=organization,
+        kind="dealer",
+        name=name,
+        parent_id=parent_id,
+        gstin=gstin,
+        **details,
+    )
+
+
+def a_dms_position(organization, name="Sales Executive"):
+    """
+    A position on the organisation's chart, for a test that gives somebody an
+    app: every flow that gives one needs a position, the Admin panel apart
+    (position chart step 5, 2026-11-27; every app since 2026-12-17). The name
+    says DMS because DMS was the only app with a chart. The same name gives
+    the same position. Its id, as a form sends it.
+    """
+    from core.organizations.models import Position
+
+    existing = Position.objects.of(organization).filter(name=name).first()
+    if existing:
+        return str(existing.pk)
+    from core.organizations.services import add_position
+
+    return str(add_position(organization=organization, name=name).pk)
+
+
+def kind_under(parent):
+    """
+    The kind a test's territory takes when it names none (no regions since
+    2026-12-22): a dealer at the top, a branch under a dealer, a warehouse
+    under a branch -- the one kind each place allows that holds the most.
+    """
+    from core.organizations.models import TerritoryKind
+
+    if parent is None or parent.kind == TerritoryKind.ORGANISATION:
+        return TerritoryKind.DEALER
+    if parent.kind == TerritoryKind.DEALER:
+        return TerritoryKind.BRANCH
+    return TerritoryKind.WAREHOUSE
+
+
+def an_app(organization, app="dms", role="dms.admin", can_see=()):
+    """
+    One app as a territory's Assign users gives it (the owner, 2026-12-22:
+    placing somebody GIVES them apps): `{app, role, position, can_see}`, the
+    position from `a_dms_position()` (every app but the Admin panel takes one).
+    `can_see` as ids or territories.
+    """
+    return {
+        "app": str(app),
+        "role": role,
+        "position": a_dms_position(organization),
+        "can_see": [str(getattr(t, "pk", t)) for t in can_see],
+    }
+
+
+def joined(organization, email):
+    """Somebody who has joined and holds nothing -- placing gives them apps."""
+    from core.accounts.models import User
+    from core.organizations.models import Membership
+
+    user = User.objects.create_user(email=email, password=None)
+    return Membership.objects.create(user=user, organization=organization)
+
+
+def a_customer(territory_id, name=None):
+    """
+    A customer at a territory, for a test that builds an enquiry by hand: every
+    enquiry is for a customer (`dms_sales/0021`, 2026-11-27). Named uniquely
+    unless told (one name per territory), and made through `all_territories`
+    so the test's own territory scope decides what the ENQUIRY may do, not this.
+    Call it inside the tenant database.
+    """
+    import uuid
+
+    from products.shared.models import Customer
+
+    return Customer.all_territories.create(
+        territory_id=territory_id, name=name or f"Customer {uuid.uuid4().hex[:8]}"
+    )
+
+
+def code_for(name: str) -> str:
+    """A territory code from a test territory's name: "Delhi Motors" -> DELHIMOTOR."""
+    return "".join(ch for ch in name.upper() if ch.isalnum())[:10] or "TEST"
+
+
+@pytest.fixture(autouse=True)
+def made_in_dms():
+    """
+    A TEST THAT CALLS A SERVICE ITSELF, with no request to say which app it is in, is in DMS, where
+    these tests began (2026-12-24, `products/shared/source.py`). One about another app says so:
+    `with app_scope("accounts"):`. A request through the client decides for itself, by its address.
+    """
+    from shared.base_models import app_scope
+
+    with app_scope("dms"):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def private_media(settings, tmp_path):
+    """
+    PRIVATE FILES (service reports' signatures and photos, Q48) land in a
+    throwaway folder for every test -- never the real `private_media/`.
+    """
+    settings.PRIVATE_MEDIA_ROOT = tmp_path / "private"
+
+
+# ---------------------------------------------------------------------------
+# THE EIGHT OLD BUILT-IN DMS ROLES, AS TEST-ONLY ROWS (2026-12-17).
+# `permissions/0050` deleted them from every real database: DMS ships DMS
+# Owner and DMS Admin. Hundreds of tests build people with PARTIAL permissions
+# (a manager, a sales representative...) to test refusals, scopes and the
+# people test, rules that do not depend on which roles ship -- so every test
+# that touches the database finds the eight again, made on demand with the
+# permissions they held the day they went (`tests/legacy_dms_roles.py`).
+# PRODUCTION HAS NO SUCH ROWS. Tests about the built-ins themselves read
+# `catalogue.ROLES` or name `dms.owner` / `dms.admin`.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def legacy_dms_roles(request):
+    uses_db = request.node.get_closest_marker("django_db") is not None or bool(
+        {"db", "transactional_db"} & set(request.fixturenames)
+    )
+    if not uses_db:
+        return
+    request.getfixturevalue("_django_db_helper")
+
+    from core.permissions.models import Permission, Role, RolePermission
+    from tests.legacy_dms_roles import LEGACY_DMS_ROLES, RETARGETED
+
+    if Role.objects.filter(code__in=LEGACY_DMS_ROLES).count() == len(LEGACY_DMS_ROLES):
+        return
+    # EVERY APP'S PERMISSIONS, not DMS's alone: System administrator also held
+    # the Admin panel's `admin.user.*` (a dealer admin, C40).
+    by_code = {p.code: p for p in Permission.objects.all()}
+    for code, (name, level, order, summary, codes) in LEGACY_DMS_ROLES.items():
+        role, _ = Role.objects.get_or_create(
+            code=code,
+            app_id="dms",
+            defaults={
+                "name": name,
+                "level": level,
+                "display_order": order,
+                "summary": summary,
+                "organization_id": None,
+            },
+        )
+        wanted = {code for c in codes for code in RETARGETED.get(c, [c])}
+        RolePermission.objects.bulk_create(
+            [RolePermission(role=role, permission=by_code[c]) for c in wanted if c in by_code],
+            ignore_conflicts=True,
+        )
+
+
+# ---------------------------------------------------------------------------
+# EVERY TERRITORY A TEST BUILDS RUNS DMS, as every territory did before T3
+# (apps per territory, 2026-12-14) -- `organizations/0035` switched DMS on at
+# all of them. Hundreds of tests build a dealer and place DMS people there;
+# this keeps them saying what they always said. PRODUCTION HAS NO SUCH HOOK:
+# a new territory runs only what is switched on. T3's own tests ask for
+# `territories_run_nothing` and switch apps on themselves.
+# ---------------------------------------------------------------------------
+
+_AUTO_DMS = {"on": True}
+
+
+def _new_territory_runs_dms(sender, instance, created, raw=False, **kwargs):
+    if not created or raw or instance.is_root or not _AUTO_DMS["on"]:
+        return
+    from core.organizations.models import TerritoryApp
+
+    TerritoryApp.objects.get_or_create(territory=instance, app_id="dms")
+
+
+@pytest.fixture(autouse=True)
+def territories_run_dms():
+    from django.db.models.signals import post_save
+
+    from core.organizations.models import Territory
+
+    post_save.connect(_new_territory_runs_dms, sender=Territory, dispatch_uid="tests-auto-dms")
+    _AUTO_DMS["on"] = True
+    yield
+    post_save.disconnect(sender=Territory, dispatch_uid="tests-auto-dms")
+
+
+# ---------------------------------------------------------------------------
+# EVERY TERRITORY A TEST BUILDS HAS A LOCATION, for the same reason as above:
+# since the geography tree (the owner, 2026-12-22) a territory with no location
+# takes no apps and no people, and hundreds of tests build a dealer and place
+# somebody there. Each organisation's test territories sit at one location,
+# "Test Location". PRODUCTION HAS NO SUCH HOOK: a territory is assigned its
+# location in Geography. The geography tests ask for `territories_unlocated`.
+# ---------------------------------------------------------------------------
+
+_AUTO_LOCATION = {"on": True}
+
+
+def _new_territory_has_a_location(sender, instance, created, raw=False, **kwargs):
+    if not created or raw or instance.is_root or not _AUTO_LOCATION["on"]:
+        return
+    if instance.location_id is not None:
+        return
+    from core.organizations.models import Location, Territory
+
+    root = Location.objects.root_for(instance.organization)
+    location = Location.objects.of(instance.organization).filter(name="Test Location").first()
+    if location is None:
+        location = Location.objects.add_child(
+            root, {"organization": instance.organization, "name": "Test Location"}
+        )
+    Territory.objects.filter(pk=instance.pk).update(location=location)
+    instance.location_id = location.pk
+
+
+@pytest.fixture(autouse=True)
+def territories_have_a_location():
+    from django.db.models.signals import post_save
+
+    from core.organizations.models import Territory
+
+    post_save.connect(
+        _new_territory_has_a_location, sender=Territory, dispatch_uid="tests-auto-location"
+    )
+    _AUTO_LOCATION["on"] = True
+    yield
+    post_save.disconnect(sender=Territory, dispatch_uid="tests-auto-location")
+
+
+@pytest.fixture
+def territories_unlocated():
+    """A territory built in this test has no location until the test assigns one."""
+    _AUTO_LOCATION["on"] = False
+    yield
+    _AUTO_LOCATION["on"] = True
+
+
+@pytest.fixture
+def territories_run_nothing():
+    """A territory built in this test runs no app until the test switches one on."""
+    _AUTO_DMS["on"] = False
+    yield
+    _AUTO_DMS["on"] = True
+
+
+# ---------------------------------------------------------------------------
+# A PLACE STILL COVERS EVERYTHING BELOW IT IN THE TESTS WRITTEN BEFORE T4, as it
+# did in production until `organizations/0036` (which ticked everything below
+# each place at switch-over). Hundreds of tests place somebody at a region and
+# expect its dealers' records; this keeps them saying what they always said by
+# TICKING what is below a place, wherever the app runs -- when the place is
+# made, and when a territory is added under it or the app is switched on there.
+# PRODUCTION HAS NO SUCH HOOK: ticks are exact and chosen. T4's own tests ask
+# for `exact_sight`.
+# ---------------------------------------------------------------------------
+
+_AUTO_SIGHT = {"on": True}
+
+
+def _tick(grant, territory) -> None:
+    from core.organizations.models import MembershipAppViewTerritory, TerritoryApp
+
+    if territory.is_root:
+        return
+    if not TerritoryApp.objects.filter(territory=territory, app_id=grant.app_id).exists():
+        return
+    if grant.territories.filter(territory=territory).exists():
+        return
+    MembershipAppViewTerritory.objects.get_or_create(app_access=grant, territory=territory)
+
+
+def _place_sees_below(sender, instance, created, raw=False, **kwargs):
+    if not created or raw or not _AUTO_SIGHT["on"]:
+        return
+    from core.organizations.models import Territory
+
+    place = instance.territory
+    for territory in Territory.objects.filter(
+        organization_id=place.organization_id, path__startswith=place.path
+    ).exclude(pk=place.pk):
+        _tick(instance.app_access, territory)
+
+
+def _seen_from_above(territory, app=None) -> None:
+    from core.organizations.models import MembershipAppTerritory, Territory
+
+    above = [
+        territory.path[:end]
+        for end in range(Territory.steplen, len(territory.path), Territory.steplen)
+    ]
+    placements = MembershipAppTerritory.objects.filter(
+        territory__organization_id=territory.organization_id, territory__path__in=above
+    ).select_related("app_access")
+    if app is not None:
+        placements = placements.filter(app_access__app_id=app)
+    for placement in placements:
+        _tick(placement.app_access, territory)
+
+
+def _new_territory_seen_from_above(sender, instance, created, raw=False, **kwargs):
+    if created and not raw and _AUTO_SIGHT["on"] and not instance.is_root:
+        _seen_from_above(instance)
+
+
+def _new_app_seen_from_above(sender, instance, created, raw=False, **kwargs):
+    if created and not raw and _AUTO_SIGHT["on"]:
+        _seen_from_above(instance.territory, instance.app_id)
+
+
+@pytest.fixture(autouse=True)
+def places_see_below(territories_run_dms):
+    from django.db.models.signals import post_save
+
+    from core.organizations.models import MembershipAppTerritory, Territory, TerritoryApp
+
+    post_save.connect(
+        _place_sees_below, sender=MembershipAppTerritory, dispatch_uid="tests-sight-place"
+    )
+    post_save.connect(
+        _new_territory_seen_from_above, sender=Territory, dispatch_uid="tests-sight-territory"
+    )
+    post_save.connect(_new_app_seen_from_above, sender=TerritoryApp, dispatch_uid="tests-sight-app")
+    _AUTO_SIGHT["on"] = True
+    yield
+    post_save.disconnect(sender=MembershipAppTerritory, dispatch_uid="tests-sight-place")
+    post_save.disconnect(sender=Territory, dispatch_uid="tests-sight-territory")
+    post_save.disconnect(sender=TerritoryApp, dispatch_uid="tests-sight-app")
+
+
+@pytest.fixture
+def exact_sight():
+    """A person in this test sees exactly their places and their ticks (T4)."""
+    _AUTO_SIGHT["on"] = False
+    yield
+    _AUTO_SIGHT["on"] = True

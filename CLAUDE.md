@@ -7,7 +7,7 @@ fresh clone is simply skipped):
 
 @context/01-PROJECT-STATE.md
 
-**Start a session with `/resume`; end it with `/session-wrap`.** Scope: these rules
+**Start a session with `/session-start` (not `/resume`, which is Claude Code's own command for reopening an old chat); end it with `/session-wrap`.** Scope: these rules
 apply only to work inside this repository — anything outside it is unrelated.
 
 > **`context/` and `.claude/` are local-only and deliberately not in version control.**
@@ -66,9 +66,19 @@ separate apps: **DMS** (dealership management), **CRM**, and **E-commerce**. The
 is the **Organization**, and each organization gets its **own MySQL database** (C39
 replaced PostgreSQL; nothing else about the tenancy model changed).
 Authentication is **JWT, issued by the platform layer (`core/`) — never by the apps.**
-DMS is **unit-aware**: an organization's dealerships are `BusinessUnit` rows, and
-dealers manage their own scoped users. CRM and E-commerce have no business units;
-their users belong to the organization directly.
+DMS is **unit-aware**: an organization's dealerships are **`Territory`** rows of kind
+`dealer`, in the organisation's one **territory tree** (regions, dealers, branches,
+warehouses — C72), and dealers manage their own scoped users. CRM and E-commerce have
+no territories yet; their users belong to the organization directly.
+
+**SAY "TERRITORY", NEVER "BUSINESS UNIT"** (the owner, 2026-11-06). The model was
+renamed from `BusinessUnit`. **DMS records carry `territory_id`** (C72 piece 3 step 1,
+was `unit_id`), scoped by `TerritoryScopedModel` / `allowed_territories` /
+`resolve_allowed_territories()` / `territory_scope()`. Where "unit" survives —
+`App.unit_aware`, `UnitStatus`, and the API's `unit_*` fields
+and `X-Unit-Id` header (piece 7) — it means territory. (`Membership.unit` is gone: 2d-3.)
+**Renaming the tenant column was a TENANT migration**: production needs
+`migrate_all_tenants` run by hand (C69) before or with that deploy.
 
 **Build order: DMS first.** CRM later. **E-commerce is deferred** — do not design its
 roles, permissions or models until it is explicitly picked up.
@@ -77,12 +87,165 @@ roles, permissions or models until it is explicitly picked up.
 each dealer's users are managed at the **dealer** level. An org admin reaching into a
 dealer's users is an audited override, not the normal path.
 
-Full rationale: `context/02-DECISIONS.md` C1–C67 — all `[Decided]`. Don't reopen them.
+Full rationale: `context/02-DECISIONS.md` C1–C72 — all `[Decided]`. Don't reopen them.
+
+**C72 IS BEING BUILT on `feat/app-access-model`, piece by piece** (it amends C71 and
+replaces its build list). Every person, in every app, has a **role** (WHAT — per app),
+a place in the **territory tree** (WHERE — one tree per organisation) and a position on
+that app's **reporting chart** (WHOSE). Built so far: the `App` table, **the territory
+tree** (piece 1 — `Territory` on django-treebeard, the organisation at its root,
+`/admin/territories/`), and **piece 2, per-app grants (steps 2a–2d done)**:
+`MembershipAppAccess` → `MembershipAppRole` + `MembershipAppTerritory` (one or more
+places), written only by `grant_app_access()`.
+
+**THE GRANTS ARE THE WHOLE RECORD (C72 step 2d).** `AppAccess`, `Membership.role` and
+`Membership.unit` are DROPPED (`permissions/0011`, `organizations/0021`, after
+`organizations/0020` refuses to go on unless every non-owner holds a grant). A membership
+is now who, which organisation, its status, and `is_owner`. Admin standing is an
+"Organisation admin" grant at the root; the owner holds everything by rule. The API
+still says `role` / `unit_id` — worked out by `standing()` and `dealership_of()`.
+**A test that builds a person by hand calls `grant_app_access()` with an explicit
+territory.** **An owner or admin is never placed at one dealership**: a 409 in the
+services (`_assert_organisation_wide`), not the database constraint it used to be.
+**`main` is production: never commit or push to it** --- work on the working branch.
 
 ## Status
 
 **The frontend ships Administration; the backend runs on MySQL and signs people in.**
 Keep this section current — it is the first thing a new developer reads.
+
+**START HERE (2026-12-24): THE LATEST CODE IS `nishanth/app-boundaries-techno-commercial`** (cut from
+`nishanth/apps-ecommerce-accounts-inventory-procurement`). It contains all of `feat/users-role-order` plus the apps beside DMS. Not on `main`, so not deployed. The notes further down are older:
+where they disagree with this block, this block is right.
+
+- **After pulling:** in `backend`, `pip install -r requirements.lock.txt` (reportlab makes the service report PDFs), then **`manage.py migrate`, then
+  `manage.py migrate_all_tenants`** (`--plan` first). Together they rename the old `dms_site_services` tables to `sms_services`
+  and DROP the old Site Services tables; `migrate` stops while any Region is left. Back up first.
+- **Twelve apps** (`AppCode`): `admin` (the Admin panel), `dms`, `sms`, `accounts`, `inventory`, `procurement`, `ecommerce`, `crm` (a stub), and four
+  EMPTY ones (Dashboard + Settings only): `hr`, `administration` (the office: help desk, reception -- NOT the Admin panel), `mis`, `rnd`.
+- **PERMISSIONS EXIST ONLY FOR DMS AND THE ADMIN PANEL** (CRM has a single code). In every other app anybody who may open the app may do everything in
+  it. That was the owner's decision (2026-12-16) until each app gets its own codes, and this is the next work. Each of those apps
+  has ONE base view (`HrBaseView`, `InventoryBaseView`, `ProcurementBaseView`, `EcommerceBaseView`, `AccountsBaseView`, `SmsAPIView`, ...) and
+  every view under it declares empty `required_permissions` / `method_permissions`: the new codes (`<app>.<leaf>.<action>`) go into
+  those slots, never DMS's. Seed them in a NEW `core/permissions` migration, plus the same edit to `catalogue.py`. On the screens,
+  `isOpenAppRoute()` and `useServiceAccess()` (`src/shared/appContext.ts`) are what let the screens in these apps skip every check.
+- **Services belongs to SMS** (`products/sms/site_services`, label `sms_services`; screens in `src/products/sms/services`). Invoices, Payments
+  Received and Commissions are Accounts'; Packaging, stock, receives and shipments are Inventory's. DMS's old links redirect.
+- **Every app has its own views**, even for a page two apps share; the tables and rules stay with the module that owns them.
+  Items, bank accounts and AMC types follow the territory rules (R3 / R4) in every app: `products/shared/item_places.py`.
+- **A page links only to its own app and asks only its own app's endpoints**; another app's record is named, not linked. An action that hands
+  work to another app uses `pathInApp()` (`src/shared/otherApp.ts`). `appBoundaries.test.tsx` fails on a new crossing.
+- **NOT DONE ON THE SERVER:** nothing checks that a member holds the app whose endpoint they call (only DMS and the Admin panel check), and
+  somebody given only e.g. Procurement sees no records there, because these apps' base views scope by `app_code = AppCode.DMS`.
+- **EVERY TENANT TABLE LIVES WITH THE APP THAT MAKES IT (2026-12-24), and is named after it**: `dms_quotation`, `accounts_invoice`,
+  `inventory_package`, `sms_work_order`. What two or more apps make with their own screens -- customers, vendors, items, bank accounts, sales
+  orders, purchase orders, AMC types, and the files kept with any record -- is in **`products/shared/`** (`shared_customer`, ...), one file per
+  subject in `models/`, `services/` and `selectors/`. A new table: give its model a `db_table` starting with its app's name.
+  - **Your branch still imports the old places?** `products.dms.sales.models` -> `products.shared.models` (Customer, Contact, ProductCatalog, BankAccount,
+    SalesOrder, ConfirmedSite, SalesStatusChange, QuoteType, TaxMode ...), `products.accounts.models` (Invoice, PaymentReceived, AgentPayout ...) or
+    `products.inventory.models` (Package). `products.dms.purchase` -> `products.shared` (Vendor, PurchaseOrder). `AmcPlanType` -> `products.shared.models`.
+    `products/dms/{numbering,owners,item_places,homes}.py` -> `products/shared/`. Functions: `products/shared/services/<subject>.py`,
+    `products/accounts/receivables/`, `products/inventory/packages/`.
+  - **After pulling: back up, then `manage.py migrate_all_tenants`.** Tables are renamed in place; six tables of files become `shared_file`.
+- **A SHARED RECORD SAYS WHICH APP IT WAS MADE IN: `source_app`** (`products/shared/source.py`, which also says which app's lists show it). The tenant
+  middleware reads the app from the address; no form sends it. A script or task that makes one wraps it in `app_scope("<app>")`, or it is refused.
+  A new shared model inherits `SourceAppRecord`, or says whose it follows (`source_follows`): `tests/test_source_app.py`.
+- **Stock is written only by `products/inventory/services.py` `post_movement()`**: whole numbers, never below 0.
+
+**`feat/admin-panel` NOW CONTAINS `main` (`450598a`, PRs #32-#35) -- merged 2026-11-23,
+pushed at `590a6fb`, NOT on `main`, so not deployed.** The territory ROOT is the head office
+(C82 amended): main's `is_head_office` rows stay until **`manage.py retire_head_offices`**
+(`--plan` first) folds them into each root AFTER that deploy. Migrations are ONE straight
+line, main's chains first and this branch's renames after -- **a laptop that ran this
+branch's old order cannot follow it: rebuild its databases** (drop every `xpredict_%`,
+recreate `xpredict_control`, `migrate`, sign up afresh; `npm ci` too, for `pdfjs-dist`).
+The PR into `main` waits for Nishanth's production checks and review.
+
+**ON `feat/admin-panel`: ADMINISTRATION IS NOW THE ADMIN PANEL (C78)** -- reached from the shield in the topbar, not the launcher; an
+accordion of the owner's modules (Organization, App Management, User Management); every
+list page shares `ListPage.module.css` / `ListFilter` / `RowMenu` and every side panel
+`RecordPanel.module.css`. **Its permissions hang off a section tree (C79):**
+`AppSection` (module / sub-module / tab), `Action` (basic or special), codes
+`<app>.<leaf>.<action>`; the people permissions are `admin.user.*`. **`/me` sends each
+app's TREE** (`modules`: module -> sub-module -> tab, C80) and screens gate on it
+(`Gate` / `allows()` in `shell/access.ts`). **A view that reads and writes must name
+every write in `method_permissions`, and a write-only view needs the page's `view`
+beside the action (C81).** **Add User invites a PERSON -- first name, last name, email,
+nothing else -- and a person may hold no app (C83, C73 retired); apps come from Assign
+applications (`POST /admin/users/<id>/apps/`).** `Invitation.role` and `Invitation.unit`
+are GONE (`organizations/0022`). **EVERY APP HAS ITS OWN TERRITORY TREE (C82 amended,
+built 2026-11-24 on `feat/dms-settings`)** -- see the Territory paragraph below. Read
+C78-C89 before touching any of it.
+
+**TERRITORY MANAGEMENT IS BUILT (2026-11-24, `feat/dms-settings`; C78/C82 amended):** DMS
+settings -> Security & Controls draws DMS's tree as a top-down chart; a box opens a side panel
+(Edit, Close / Reopen); **New Territory and Edit are their OWN PAGE** (Q78). Any kind carries
+code, GSTIN, PAN, contact and address; a DEALER still needs its GSTIN. Closing a box leaves what
+is under it open. `dms.territory.*` is held by NO role (`permissions/0024`, plain `migrate`):
+the owner alone. Services `add_territory()` / `update_territory()` / `close_territory()` /
+`reopen_territory()`, selector `territory_tree()`. The Admin panel's Dealers screen stays until
+its own step (Q79). **A territory MOVES IN EDIT** (its "Parent territory"; `edit_territory()`) --
+there is no separate Move. **DELETE TERRITORY transfers first:** every DMS record at it (all
+`TerritoryScopedModel` types, found automatically) and its people go to the chosen territory, then
+it is deleted -- refused while territories sit under it, never the organisation
+(`dms.territory.delete`, owner only). **A CLOSED TERRITORY'S RECORDS ARE READ-ONLY** (C63): any
+save/delete of a record filed there is refused (`TerritoryClosedError`, 409) until it is reopened.
+**THE ADMIN PANEL'S DEALERS SCREEN IS GONE** (Q79, 2026-11-25): no `/admin/dealers/`,
+`/admin/territories/`, `create_dealer()`, `dealers_for()` or `admin.dealer.*` / `admin.territory.*`
+(`permissions/0026`); tests build a dealer with `conftest.add_dealer()`. **`feat/dms-settings` IS PUSHED to GitHub (2026-11-25, at
+the owner's word) -- not merged, not `main`.** The Admin panel's Assign applications / Assign users /
+app-tile Edit offer every DMS role (`rolesFor()`: territory apps ignore role level). DMS settings' screens import Admin panel pieces that the
+eslint boundary refuses (Q81).
+
+**ASSIGNING PEOPLE TO TERRITORIES (2026-11-24, C82 amended): ONLY APP ROLES, and NO TERRITORY
+UNTIL ONE IS ASSIGNED.** Any DMS role sits at any territory; joining DMS places nobody, and a
+DMS grant with no place sees NO records (`resolve_allowed_territories()` -> empty set). Places
+change only through `set_app_places()` / `assign_to_territory()` / `remove_from_territory()` /
+`move_to_territory()` (all via `grant_app_access()`; C27 holds) -- the territory panel's People
+tab and DMS Users -> Edit's Territory field; permission `dms.user.update`.
+**`organizations/0027` unplaced every non-owner at DMS's root: after it deploys nobody but the
+owner sees DMS records until assigned.** A test building a DMS person with no territory now
+builds one who sees nothing -- pass the root to mean everywhere. **A TERRITORY'S PEOPLE HOLD DMS
+ONLY:** anyone placed below the organisation (region, dealer, branch, warehouse) holds no app that
+ignores territories -- `grant_app_access()` refuses it (`OtherAppsHeldError` names the apps); only
+the organisation (the root) leaves somebody free to hold the Admin panel or CRM.
+
+**Session 26 added (C84-C88):** Edit user is BASIC INFORMATION ONLY -- other fields refused
+(422), so a save cannot touch apps or standing; `update_person()` has no endpoint until
+Assign Admin replaces it. The app tile's **Edit | Disable | Unassign** work; a grant has a
+`status` and **a disabled grant opens and permits nothing** (skipped in
+`_membership_data()` and `resolve_allowed_territories()` -- anything new that turns a
+grant into capability must check `is_active` too). The tile's Edit is
+**`admin.user.edit_app`**, not `admin.user.update`. **Assign users** on Applications.
+**New Role** builds an organisation's own Admin panel roles from the section tree.
+**ROLES ARE ORGANISATION-SCOPED: `Role.organization_id` NULL = built-in; set = one
+organisation's. EVERY role lookup from a request goes through `roles_for_organization()`
+-- never a bare `Role.objects.get(code=...)`, or another organisation can grant a custom
+role by guessing its code.** A role opens in a side panel. Production needs a plain
+`migrate` for `organizations/0023` and `permissions/0019`-`0020`.
+
+**Session 27 (C88 amended): a custom role's Edit Role and Delete Role WORK**
+(`PUT`/`DELETE /admin/panel-roles/<code>/`). **New Role and Edit Role share ONE check
+helper, `_checked_admin_role()` -- a rule added to one and not the other is a way round
+it.** Delete is refused (409 `role_in_use`) while a member OR a pending invitation holds
+the role; built-ins are 409 `built_in_role_unchangeable`. Assign Users and Add
+Description are still drawn only; there is NO Clone Role (the owner). **A PROTECT foreign key firing is NOT a 500 here:**
+`ProtectedError` is an `IntegrityError`, which the handler answers with a generic 409 and
+an error in the log -- check first and raise a named domain error.
+
+**C89: A PERSON IS WHAT THEIR ADMIN PANEL ROLE SAYS.** `standing()` is `admin` only for the
+built-in `admin.org_admin`; somebody holding one of the organisation's own Admin panel
+roles is `member` and is NAMED by `admin_role {code, name}` (on `/me`, the Users list and
+the Admins tab). Never label or count "holds Administration at all" as Organization Admin.
+Reach is separate: ANY Admin panel role is organisation-wide (`_administers()`), with only
+that role's permissions. **Assign Admin** (`POST /admin/admins/`, page
+`admins-and-roles/assign-admin`) gives one. **ROLES ARE ORDERED, in the Admin
+panel and in DMS (2026-12-23): somebody gives, edits and moves only roles BELOW their own in
+that app, and acts only on people whose role is (`roles_below()`), never an equal one, and
+never beyond what they hold;** the owner is above all. FROM THE ADMIN PANEL any app role may be
+given to other people, never to oneself (`OwnAppAccessError`). The admin row's **Manage Roles / Unassign**
+(`PUT`/`DELETE /admin/admins/<id>/`) change or remove it -- never your own role, never
+somebody whose role is more than you hold.
 
 **Frontend — built, merged, and running on Django.** Sign-in, the app launcher, the
 shell and Administration (Users, Dealers, Roles) all work in a browser against the
@@ -101,18 +264,48 @@ their endpoints authorise properly (C66, C67).
 settings, the fail-closed `TenantRouter`, `shared/base_models.py`, Celery wiring and 15
 apps with unique labels (5 control-plane, 10 tenant). **Plain DRF** — drf-spectacular was removed (C43), so there is
 no schema endpoint and no generated client. **`migrate` has run** and `xpredict_control`
-holds **23 tables**, and each organisation gets its own database beside it.
+holds **28 tables** (measured 2026-11-23, after main's merge and a rebuild), and each organisation gets
+its own database beside it.
 
 Set the database up once, as a MySQL admin: `mysql -u root -p < backend/scripts/create_dev_db.sql`.
 
-**The control plane is BUILT and MIGRATED.** Eleven models: `Organization`,
-`BusinessUnit`, `Membership`, `Invitation`, `InvitationAppGrant` in `core/organizations`;
-`Permission`, `Role`, `RolePermission`, `AppAccess` in `core/permissions`;
-`AppSubscription` in `core/billing`; and `User`, which was already there. **55 permissions
-and nine roles are seeded** — 48 by `core/permissions/migrations/0002_seed_catalogue.py`
-from `core/permissions/catalogue.py`, and seven more by `0004` for the DMS reference
-library, tools and store orders (C67). Both are idempotent and reversible, and 0002
-withdraws a grant the catalogue no longer makes.
+**The control plane is BUILT and MIGRATED.** Models: `Organization`,
+`Territory` (was `BusinessUnit`), `Membership`, `Invitation`, `InvitationAppGrant` in
+`core/organizations`, with the grants `MembershipAppAccess`, `MembershipAppRole` and
+`MembershipAppTerritory`; `App`, `Permission`, `Role`, `RolePermission` in
+`core/permissions`; `AppSubscription` in `core/billing`; and `User`. **74 permissions and
+ten roles are seeded** (counted 2026-11-23) — 48 permissions by `permissions/0002`, seven by `0004` (C67),
+three by `0009` (`admin.territory.*`, C72), one each by `0012` and `0013` (C78),
+thirteen by `0018`, the owner's final Admin panel list (C79), and `admin.user.edit_app`
+by `0019` (C86); the tenth role,
+"Organisation admin" (`admin.org_admin`), by `0010` (Q60). **The Admin panel's people
+permissions are `admin.user.*`, not `admin.person.*`** (renamed by `0017`/`0018`), and
+its 22 permissions hang off the `AppSection` tree with an `Action` each (C79); DMS's do
+not, yet.
+
+**NO MIGRATION READS `catalogue.py`.** `0002` and `0003` read a frozen copy,
+`migrations/_catalogue_2026_10_03.py`; reading the live file replayed TODAY's catalogue
+on every database built from scratch, and it had already handed dealership Tech support
+the shared library (`permissions/0008` took it back). A change to roles or permissions
+is a NEW migration carrying its own data, plus the same edit to `catalogue.py` so people
+can read it. `tests/test_migration_history.py` enforces it.
+
+**`Territory` IS A django-treebeard TREE WITH THE ORGANISATION AT ITS ROOT** (C72, Q56) --
+**ONE TREE PER APP since 2026-11-24 (C82 amended; `organizations/0024`-`0026`)**:
+`Territory.app` says whose tree a box is in, each app has its own root per organisation,
+a box is in its parent's app's tree (`save()` refuses otherwise), and a person's places in
+an app are in THAT app's tree (`grant_app_access()` raises `TerritoryOfAnotherAppError`).
+Only DMS draws territories; the Admin panel's and CRM's roots hold people. Each root is
+of kind `organisation` — the database refuses a second per app, and anything else at the
+top — and shows the organisation's name, storing none of its own. Use the MANAGER:
+`root_for(org, app)` is that app's root (NO default app), `.of(org, app)` is one app's
+tree, `Territory.objects.create(...)` adds directly under DMS's root unless told,
+`.add_child(parent, {...})`,
+`.move(...)`, `.get_descendants(...)` — never the per-node methods treebeard 8 removes.
+`save()` refuses a territory with no `path`. The manager sorts by `path`, so ask for
+`.order_by("name")` when you want names. **Every tree query filters by `organization`**:
+all organisations' roots share one sequence, so an unfiltered tree question is a
+cross-tenant leak.
 
 **Permissions are ROWS, not a Python registry (C44)** — reversing the last part of C42,
 because the owner wants the list queryable in Workbench rather than readable only by
@@ -121,11 +314,11 @@ not a one-line diff. Everything else in C42 stands: the `app.resource.action` sh
 scope staying out of the name, export as its own action, and **modules derived from
 `Permission.module`** rather than stored anywhere.
 
-**Three rules the schema enforces itself, and they will bite you:** a membership with
-standing `owner` or `admin` must have `unit_id IS NULL` (C40); there is exactly one owner
-per organisation, via a nullable `owner_marker` and a unique pair, because **MySQL has no
-partial indexes**; and `admin` can never be granted on `AppAccess` or sold on
-`AppSubscription` (C44).
+**Two rules the schema enforces itself, and they will bite you:** there is exactly one
+owner per organisation, via `is_owner` (True or NULL, never False — a check says so) and
+a unique pair, because **MySQL has no partial indexes**; and `admin` can never be sold
+on `AppSubscription` (C44). The third, "an owner or admin has no dealership", moved into
+the services in step 2d-2 and its constraint went with `Membership.unit`.
 
 > **`Applying <app>.0001_initial... OK` does not mean tables were created.** Django
 > prints it whether it built them or the router refused every operation, so a migration
@@ -166,8 +359,8 @@ DMS view inherits `TenantAPIView`. A product base class needs its own assertion 
 inheriting a rule is not the same as being covered by its test.
 
 **WHICH ROLE MAY WRITE FOLLOWS THE SCOPE OF THE DATA, NOT SENIORITY (C67).** A
-`UnitScopedModel` row belongs to one dealership, so a Manager may write it and
-`allowed_units` confines them. A `BaseModel` row has no `unit_id` — one copy per
+`TerritoryScopedModel` row belongs to one dealership, so a Manager may write it and
+`allowed_territories` confines them. A `BaseModel` row has no `territory_id` — one copy per
 organisation, read by every dealership — so it is granted at organisation level only,
 to `dms.group_operations`. Notably **not** to `dms.system_admin`, which sounds like an
 admin and is unit-level; a test asserts that absence so reversing it is deliberate.
@@ -201,7 +394,8 @@ trap for whoever first moves an app between `CONTROL_PLANE_APPS` and
 `TENANT_APPS`.
 
 **TENANT APPS HAVE MODELS NOW, AND THIS FILE SAID OTHERWISE FOR MONTHS.** The five
-DMS modules bring **23 model classes and 19 tenant migrations**, so a freshly
+DMS modules brought **23 model classes and 19 tenant migrations** (44 migrations
+after main's merge, 2026-11-23), so a freshly
 provisioned organisation gets real tables --- it is no longer true that "a fresh
 tenant database has no tables at all", and a test that asserted exactly that had to
 be rewritten when the modules landed.
@@ -210,7 +404,9 @@ be rewritten when the modules landed.
 PAGES WILL 500.** `provision_tenant` only runs at signup, so existing tenant
 databases do not gain the new tables by themselves. Run **`manage.py
 migrate_all_tenants --plan`** first, then without `--plan`. This is the first time
-that command has ever had anything to apply.
+that command has ever had anything to apply. **Until `304fe60`, `--plan` said "up to
+date" for every database whatever its state** --- check for `dms_*` tables rather
+than trusting an older run.
 
 **A provision that failed for good is repaired with
 `manage.py reprovision_tenant <slug>`** (C50). The launcher refuses to open an
@@ -345,10 +541,20 @@ user row on every request and refuses an inactive one, so **disabling somebody t
 effect on their next request**, not after a token expires. The 15-minute access
 lifetime is how long a STOLEN token survives a logout.
 
-**Gates, all green:** `npm run test -w web` (194), `npm run typecheck -w web`,
-`npm run lint`, and in `backend/`: `pytest` (447), `ruff check .`, and
+**Gates:** `npm run test -w web` (516), `npm run typecheck -w web`, and in `backend/`:
+`pytest` (1214, 2026-11-25, Dealers screen removed), `ruff check .`, `manage.py makemigrations --check`, and
 `.venv/Scripts/lint-imports.exe` — **not** `python -m importlinter.cli`, which exits 0
-without running. Run them before pushing.
+without running. **Where Windows blocks the `.exe` ("Permission denied"), call the
+function:** `.venv/Scripts/python.exe -c "import sys; from importlinter.cli import
+lint_imports; sys.exit(lint_imports())"` -- it prints the contracts (6 kept on
+2026-11-23, its first real run on the owner's laptop). Run them before pushing. **`npm run lint` is NOT green and never has
+been on this code:** 139 errors in `apps/web`, inherited with the DMS modules and
+measured as deferrable in session 15. Do not quote it as passing.
+
+**RUN ONE PYTEST AT A TIME.** Two runs share one MySQL test database and produce
+phantom failures and deadlocks (it happened again in session 22). The backend venv must
+be **Python 3.13** on Windows: 3.12's clock ticks every 15.6 ms, `created_at` values
+tie, and three ordering tests turn random.
 
 **One branch per FEATURE, not per commit.** Commit as the work goes; the owner merges
 when the whole feature is done.
@@ -380,6 +586,9 @@ Every module has the same anatomy:
 | `handlers.py` | Reactions to other modules' events; **idempotent** | — |
 | `tasks.py` | Celery tasks; each takes `org_id` and sets its own context | — |
 | `migrations/` | This module's own history | — |
+
+**`products/shared/`** is the one module every app uses: the records several apps make. It has `models/`, `services/` and
+`selectors/` as folders, a file per subject, and imports no app from its models.
 
 Adding a module means adding it to `TENANT_APPS` (or `CONTROL_PLANE_APPS`) in
 `config/settings/base.py`. A module missing from those lists never migrates, silently.

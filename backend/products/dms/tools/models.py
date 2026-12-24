@@ -1,7 +1,7 @@
 """
 Tools models.
 
-MarketingAsset inherits ``BaseModel`` (org-level, no unit_id) — same
+MarketingAsset inherits ``BaseModel`` (org-level, no territory_id) — same
 reasoning as UserManual and MachineVideo (schema review #04).
 
 (TimerCalculation was removed on 2026-11-25 with the Timer Calculation
@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from django.db import models
 
-from shared.base_models import BaseModel, UnitScopedModel
+from products.shared.homes import DEALERSHIP_RECORD
+from shared.base_models import BaseModel, TerritoryScopedModel
 
 # ============================================================================
 # MarketingAsset
@@ -48,6 +49,7 @@ class MarketingAsset(BaseModel):
     format = models.CharField(max_length=50, blank=True, default="")
 
     class Meta:
+        db_table = "dms_marketing_material"
         indexes = [
             models.Index(fields=["material_type"]),
             models.Index(fields=["-created_at"]),
@@ -69,6 +71,7 @@ class CalculatorSettings(BaseModel):
     ec_constants = models.JSONField(default=dict, blank=True)
 
     class Meta:
+        db_table = "dms_calculator_settings"
         indexes = [
             models.Index(fields=["-created_at"]),
         ]
@@ -78,13 +81,23 @@ class CalculatorSettings(BaseModel):
 # Electrocoagulation (EC) Dosing & HRT Calculations (Saved Site Runs)
 # ============================================================================
 
-class ECDosingCalculation(UnitScopedModel):
+class ECDosingCalculation(TerritoryScopedModel):
     """
     Saved Electrocoagulation (EC) Dosing and Hydraulic Retention Time (HRT)
     calculation for a site or field bench test.
     """
+
+    # Filed where its author works: its site is optional (merge, 2026-11-23).
+    home_kinds = DEALERSHIP_RECORD
     site = models.ForeignKey(
-        "dms_sales.ConfirmedSite",
+        "shared.ConfirmedSite",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="ec_calculations",
+    )
+    asset = models.ForeignKey(
+        "sms_services.Asset",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -102,9 +115,10 @@ class ECDosingCalculation(UnitScopedModel):
     created_by_user_id = models.UUIDField(null=True, blank=True)
 
     class Meta:
+        db_table = "dms_ec_calculation"
         indexes = [
-            models.Index(fields=["unit_id", "-created_at"]),
-            models.Index(fields=["unit_id", "site_id"]),
+            models.Index(fields=["territory_id", "-created_at"]),
+            models.Index(fields=["territory_id", "site_id"]),
         ]
 
     def __str__(self) -> str:
@@ -125,13 +139,20 @@ class FeasibilityReport(BaseModel):
     """
 
     site = models.ForeignKey(
-        "dms_sales.ConfirmedSite",
+        "shared.ConfirmedSite",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="feasibility_reports",
     )
-    unit_id = models.UUIDField(null=True, blank=True, db_index=True)
+    asset = models.ForeignKey(
+        "sms_services.Asset",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="feasibility_reports",
+    )
+    territory_id = models.UUIDField(null=True, blank=True, db_index=True)
     proposal_number = models.CharField(max_length=50, blank=True, default="")
     site_name = models.CharField(max_length=255)
     site_location = models.CharField(max_length=255, blank=True, default="")
@@ -160,6 +181,7 @@ class FeasibilityReport(BaseModel):
     )
 
     class Meta:
+        db_table = "dms_feasibility_report"
         indexes = [
             models.Index(fields=["-created_at"]),
             models.Index(fields=["site_name"]),
@@ -199,6 +221,7 @@ class FeasibilityLineItem(BaseModel):
     display_order = models.PositiveIntegerField(default=0)
 
     class Meta:
+        db_table = "dms_feasibility_line"
         indexes = [
             models.Index(fields=["report_id", "display_order"]),
             models.Index(fields=["-created_at"]),
@@ -247,6 +270,7 @@ class FeasibilityAttachment(BaseModel):
     caption = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
+        db_table = "dms_feasibility_file"
         indexes = [
             models.Index(fields=["report_id", "category"]),
             models.Index(fields=["-created_at"]),

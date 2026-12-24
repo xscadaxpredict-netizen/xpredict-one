@@ -1,13 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { request } from "../../shared/api/request";
+import { request } from "../../../../shared/api/request";
 import type { UserManual, MachineVideo, RequestCall } from "./types";
 
-export function useTechSupport(orgSlug: string) {
+export function useTechSupport(orgSlug: string, { enabled = true }: { enabled?: boolean } = {}) {
   const queryClient = useQueryClient();
   const basePath = `/api/v1/orgs/${orgSlug}/dms/tech-support`;
 
   const manualsQuery = useQuery({
     queryKey: ["manuals", orgSlug],
+    enabled,
     queryFn: () => request<UserManual[]>(`${basePath}/manuals/`),
   });
 
@@ -26,6 +27,7 @@ export function useTechSupport(orgSlug: string) {
 
   const videosQuery = useQuery({
     queryKey: ["videos", orgSlug],
+    enabled,
     queryFn: () => request<MachineVideo[]>(`${basePath}/videos/`),
   });
 
@@ -44,6 +46,7 @@ export function useTechSupport(orgSlug: string) {
 
   const callsQuery = useQuery({
     queryKey: ["calls", orgSlug],
+    enabled,
     queryFn: () => request<RequestCall[]>(`${basePath}/calls/`),
   });
 

@@ -7,7 +7,7 @@ all, including an empty list, so the counts and the names are spelled out:
 nine roles (C35, C36), exactly one of which administers (C36 split that away
 from Manager), and `administers` derived rather than stored (C40, C44).
 
-THE INTERESTING TEST IS THE DEALER ADMIN. They hold `admin.person.invite` and
+THE INTERESTING TEST IS THE DEALER ADMIN. They hold `admin.user.create` and
 not `admin.role.view`, so gating this endpoint on `admin.role.view` alone -- the
 obvious reading -- would have given them an invite form with an empty role
 picker and no error to explain it (Q35).
@@ -22,12 +22,11 @@ from conftest import TEST_TENANT_ALIAS
 from core.accounts.models import User
 from core.organizations.models import (
     ActivationCode,
-    BusinessUnit,
     Membership,
-    MembershipRole,
+    Territory,
 )
-from core.organizations.services import sign_up
-from core.permissions.models import AppAccess, AppCode, Role
+from core.organizations.services import grant_app_access, sign_up
+from core.permissions.models import AppCode, Role
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS]),
@@ -59,13 +58,12 @@ def found(name="Acme Motors", email="owner@acme.test", code="CODE-ACME"):
 
 def add_with_role(organization, role_code, unit=None, email="person@acme.test"):
     user = User.objects.create_user(email=email, password="x")
-    membership = Membership.objects.create(
-        user=user, organization=organization, unit=unit, role=MembershipRole.MEMBER
-    )
-    AppAccess.objects.create(
+    membership = Membership.objects.create(user=user, organization=organization)
+    grant_app_access(
         membership=membership,
         app=AppCode.DMS,
-        role=Role.objects.get(app=AppCode.DMS, code=role_code),
+        role=Role.objects.get(app_id=AppCode.DMS, code=role_code),
+        territories=[unit or Territory.objects.root_for(organization)],
     )
     return user
 
@@ -79,8 +77,14 @@ class TestTheCatalogue:
 
         assert response.status_code == 200
         body = response.json()
-        # Nine: seven DMS (C35) plus two org-level, plus CRM's single default.
-        assert len(body) == Role.objects.count() == 9
+        # Every app role but the Admin panel's own ("Organisation admin", Q60)
+        # and DMS OWNER, which is the owner's alone and never offered
+        # (2026-12-17). The test database also holds the eight old DMS roles as
+        # test-only rows (`conftest.legacy_dms_roles`); they are app roles too.
+        offered = Role.objects.exclude(app_id=AppCode.ADMIN).exclude(code="dms.owner")
+        assert len(body) == offered.count()
+        assert "dms.owner" not in {role["code"] for role in body}
+        assert "dms.admin" in {role["code"] for role in body}
 
     def test_the_fields_are_exactly_what_roles_ts_declares(self, client):
         """
@@ -101,6 +105,9 @@ class TestTheCatalogue:
             "level",
             "summary",
             "administers",
+            # R2: whose role it is and whether the organisation shares it.
+            "territory_id",
+            "shared",
         }
 
     def test_system_administrator_is_the_only_role_that_administers(self, client):
@@ -182,10 +189,10 @@ class TestWhoMayAsk:
         """
         THE Q35 CASE. A dealer admin assigns roles at their own dealership and
         never sees the Roles reference page, so they need the names and not the
-        page. `admin.person.invite` is what lets them through.
+        page. `admin.user.create` is what lets them through.
         """
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         user = add_with_role(
             result.organization, "dms.system_admin", unit=unit, email="da@acme.test"
         )
@@ -194,11 +201,11 @@ class TestWhoMayAsk:
         response = client.get(ROLES_URL.format(slug=result.organization.slug))
 
         assert response.status_code == 200
-        assert len(response.json()) == 9
+        assert "dms.admin" in {role["code"] for role in response.json()}
 
     def test_a_sales_representative_is_refused_with_403(self, client):
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         user = add_with_role(
             result.organization, "dms.sales_representative", unit=unit, email="sales@acme.test"
         )

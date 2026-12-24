@@ -29,17 +29,28 @@ from rest_framework.test import APIClient
 from conftest import TEST_TENANT_ALIAS
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
+from core.organizations.exceptions import (
+    AdministrationNotGrantableError,
+    AppNotSubscribedError,
+    DealerScopedAppError,
+)
 from core.organizations.models import (
     ActivationCode,
-    BusinessUnit,
     Invitation,
     Membership,
     MembershipRole,
     MembershipStatus,
+    Territory,
 )
-from core.organizations.selectors import org_users
-from core.organizations.services import INVITATION_LIFETIME, sign_up
-from core.permissions.models import AppAccess, AppCode, Role
+from core.organizations.selectors import org_users, reach, standing
+from core.organizations.services import (
+    INVITATION_LIFETIME,
+    grant_app_access,
+    sign_up,
+    update_person,
+)
+from core.permissions.models import AppCode, Role
+from shared.exceptions import NotFoundError
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS]),
@@ -67,24 +78,38 @@ def found(name="Acme Motors", email="owner@acme.test", code="CODE-ACME"):
 
 
 def dms_role(code):
-    return Role.objects.get(app=AppCode.DMS, code=code)
+    return Role.objects.get(app_id=AppCode.DMS, code=code)
 
 
-def add_person(organization, *, unit=None, role_code="dms.sales_representative", email, standing=
-               MembershipRole.MEMBER, status=MembershipStatus.ACTIVE):
+def add_person(
+    organization,
+    *,
+    unit=None,
+    role_code="dms.sales_representative",
+    email,
+    status=MembershipStatus.ACTIVE,
+):
+    """Placed at `unit`, or at the organisation's root when there is none."""
     user = User.objects.create_user(email=email, password="x", first_name="A", last_name="B")
-    membership = Membership.objects.create(
-        user=user, organization=organization, unit=unit, role=standing, status=status
-    )
+    membership = Membership.objects.create(user=user, organization=organization, status=status)
     if role_code:
-        AppAccess.objects.create(membership=membership, app=AppCode.DMS, role=dms_role(role_code))
+        grant_app_access(
+            membership=membership,
+            app=AppCode.DMS,
+            role=dms_role(role_code),
+            territories=[unit or Territory.objects.root_for(organization)],
+        )
     return membership
 
 
-def add_invitation(organization, *, unit=None, email, role_code="dms.sales_representative"):
+def add_invitation(organization, *, email, role_code="dms.group_operations"):
+    """
+    A pending person (C83: no role, no place), holding DMS with `role_code`
+    unless it is None. An invitation's apps are organisation-wide, so the role
+    is an organisation-level one.
+    """
     invitation = Invitation.objects.create(
         organization=organization,
-        unit=unit,
         email=email,
         first_name="Pending",
         last_name="Person",
@@ -92,12 +117,28 @@ def add_invitation(organization, *, unit=None, email, role_code="dms.sales_repre
         expires_at=timezone.now() + timezone.timedelta(days=7),
     )
     if role_code:
-        invitation.app_grants.create(app=AppCode.DMS, role=dms_role(role_code))
+        invitation.app_grants.create(app_id=AppCode.DMS, role=dms_role(role_code))
     return invitation
 
 
+def invite_payload(**overrides) -> dict:
+    """Add User: a person, and nothing else (C83)."""
+    return {"first_name": "New", "last_name": "Person", "email": "new@acme.test", **overrides}
+
+
 def payload(**overrides) -> dict:
-    return {
+    """Edit user: basic information only (2026-11-20)."""
+    return {"first_name": "New", "last_name": "Person", "email": "new@acme.test", **overrides}
+
+
+def update_whole_person(actor, person, **overrides):
+    """
+    The old whole-person edit -- name, place, standing and apps in one -- which
+    no endpoint calls since Edit became basic information. Its rules are pinned
+    here, at the service, until Assign Admin and the app tile's Edit | Unassign
+    replace it.
+    """
+    fields = {
         "first_name": "New",
         "last_name": "Person",
         "email": "new@acme.test",
@@ -106,6 +147,9 @@ def payload(**overrides) -> dict:
         "apps": [{"app": "dms", "role": "dms.group_operations"}],
         **overrides,
     }
+    return update_person(
+        actor=actor, organization=person.organization, person_id=person.id, **fields
+    )
 
 
 class TestTheList:
@@ -142,9 +186,16 @@ class TestTheList:
             "unit_id",
             "unit_name",
             "role",
+            "admin_role",
             "status",
             "apps",
             "administers",
+            # Where they work, and what runs there (2026-12-16, TA2).
+            "territory",
+            "territory_apps",
+            "territory_is_root",
+            # Why the viewer may not act on them (2026-12-23).
+            "why_not",
         }
 
     def test_a_grant_carries_the_role_code_and_its_name(self, client):
@@ -160,12 +211,22 @@ class TestTheList:
         owner = next(p for p in response.json() if p["role"] == "owner")
 
         assert owner["apps"] == [
-            {"app": "dms", "role_code": "dms.group_operations", "role_name": "Group operations"}
+            {
+                "app": "dms",
+                # DMS Owner since 2026-12-17 (Group operations before).
+                "role_code": "dms.owner",
+                "role_name": "DMS Owner",
+                # The app tile's Disabled badge reads this (2026-11-20).
+                "status": "active",
+                # The app's chart position (step 5); this grant has none.
+                "position_id": None,
+                "position_name": None,
+            }
         ]
 
     def test_a_dealership_is_named_and_not_only_referenced(self, client):
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         add_person(result.organization, unit=unit, email="dealer@acme.test")
         client.force_authenticate(user=result.user)
 
@@ -236,7 +297,7 @@ class TestAdministersIsAFactNotAName:
         what makes them an admin is the DMS System administrator role.
         """
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         add_person(
             result.organization, unit=unit, email="da@acme.test", role_code="dms.system_admin"
         )
@@ -250,7 +311,7 @@ class TestAdministersIsAFactNotAName:
 
     def test_a_salesperson_administers_nothing(self, client):
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         add_person(result.organization, unit=unit, email="sales@acme.test")
         client.force_authenticate(user=result.user)
 
@@ -270,8 +331,8 @@ class TestDealerIsolation:
     @pytest.fixture
     def two_dealers(self):
         result = found()
-        mine = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
-        theirs = BusinessUnit.objects.create(organization=result.organization, name="Guindy")
+        mine = Territory.objects.create(organization=result.organization, name="Whitefield")
+        theirs = Territory.objects.create(organization=result.organization, name="Guindy")
         admin = add_person(
             result.organization, unit=mine, email="da@acme.test", role_code="dms.system_admin"
         )
@@ -290,22 +351,20 @@ class TestDealerIsolation:
         # The owner is organization-wide and therefore not theirs to see.
         assert "owner@acme.test" not in emails
 
-    def test_pending_people_at_another_dealership_are_hidden_too(self, client, two_dealers):
+    def test_a_dealer_admin_sees_no_pending_people(self, client, two_dealers):
         """
-        THE EASY HALF TO FORGET. Filtering the memberships and leaving the
-        invitations unscoped is the same leak one table over, and it only shows
-        up when somebody has an outstanding invitation.
+        THE EASY HALF TO FORGET, and simpler now: an invitation sits nowhere
+        (C83), so it is no dealership's, and only organisation-wide admins see
+        it. Leaving the invitations unscoped would be the same leak one table
+        over.
         """
-        result, mine, theirs, admin = two_dealers
-        add_invitation(result.organization, unit=mine, email="ourpending@acme.test")
-        add_invitation(result.organization, unit=theirs, email="theirpending@acme.test")
+        result, _mine, _theirs, admin = two_dealers
+        add_invitation(result.organization, email="pending@acme.test")
         client.force_authenticate(user=admin.user)
 
         response = client.get(LIST_URL.format(slug=result.organization.slug))
 
-        emails = {p["email"] for p in response.json()}
-        assert "ourpending@acme.test" in emails
-        assert "theirpending@acme.test" not in emails
+        assert "pending@acme.test" not in {p["email"] for p in response.json()}
 
     def test_editing_somebody_at_another_dealership_is_404(self, client, two_dealers):
         result, _mine, theirs, admin = two_dealers
@@ -314,8 +373,7 @@ class TestDealerIsolation:
 
         response = client.put(
             DETAIL_URL.format(slug=result.organization.slug, id=other.id),
-            payload(email="theirs@acme.test", unit_id=str(theirs.id),
-                    apps=[{"app": "dms", "role": "dms.manager"}]),
+            payload(email="theirs@acme.test"),
             format="json",
         )
 
@@ -323,9 +381,26 @@ class TestDealerIsolation:
         assert response.status_code == 404
         assert response.json()["code"] == "not_found"
 
-    def test_a_dealer_admin_cannot_move_their_person_to_another_dealership(
-        self, client, two_dealers
-    ):
+    def test_a_dealer_admin_can_rename_their_own_dealerships_person(self, client, two_dealers):
+        result, mine, _theirs, admin = two_dealers
+        person = add_person(result.organization, unit=mine, email="ours@acme.test")
+        client.force_authenticate(user=admin.user)
+
+        response = client.put(
+            DETAIL_URL.format(slug=result.organization.slug, id=person.id),
+            payload(first_name="Renamed", email="ours@acme.test"),
+            format="json",
+        )
+
+        assert response.status_code == 200
+        assert response.json()["first_name"] == "Renamed"
+        # Their place is untouched: Edit no longer carries one.
+        assert reach(Membership.objects.get(pk=person.pk)) == frozenset({mine.id})
+
+    # MOVING SOMEBODY is no longer an Edit (2026-11-20), so these two call the
+    # whole-person service, which still enforces it until it is replaced.
+
+    def test_a_dealer_admin_cannot_move_their_person_to_another_dealership(self, two_dealers):
         """
         CHECKED AT BOTH ENDS. The person is theirs to manage, so a check on the
         source alone passes -- and they would have handed somebody to a
@@ -333,52 +408,44 @@ class TestDealerIsolation:
         """
         result, mine, theirs, admin = two_dealers
         person = add_person(result.organization, unit=mine, email="ours@acme.test")
-        client.force_authenticate(user=admin.user)
 
-        response = client.put(
-            DETAIL_URL.format(slug=result.organization.slug, id=person.id),
-            payload(email="ours@acme.test", unit_id=str(theirs.id),
-                    apps=[{"app": "dms", "role": "dms.manager"}]),
-            format="json",
-        )
+        with pytest.raises(NotFoundError):
+            update_whole_person(
+                admin, person, email="ours@acme.test", unit_id=theirs.id,
+                apps=[{"app": "dms", "role": "dms.manager"}],
+            )
 
-        assert response.status_code == 404
-        person.refresh_from_db()
-        assert person.unit_id == mine.id
+        # Still at their own dealership -- by their GRANT, the only record
+        # since step 2d-2.
+        assert reach(Membership.objects.get(pk=person.pk)) == frozenset({mine.id})
 
-    def test_a_dealer_admin_cannot_pull_somebody_in_from_another_dealership(
-        self, client, two_dealers
-    ):
+    def test_a_dealer_admin_cannot_pull_somebody_in_from_another_dealership(self, two_dealers):
         """
         The mirror image, which a check on the TARGET alone would permit.
         """
         result, mine, theirs, admin = two_dealers
         person = add_person(result.organization, unit=theirs, email="theirs@acme.test")
-        client.force_authenticate(user=admin.user)
 
-        response = client.put(
-            DETAIL_URL.format(slug=result.organization.slug, id=person.id),
-            payload(email="theirs@acme.test", unit_id=str(mine.id),
-                    apps=[{"app": "dms", "role": "dms.manager"}]),
-            format="json",
-        )
+        with pytest.raises(NotFoundError):
+            update_whole_person(
+                admin, person, email="theirs@acme.test", unit_id=mine.id,
+                apps=[{"app": "dms", "role": "dms.manager"}],
+            )
 
-        assert response.status_code == 404
-        person.refresh_from_db()
-        assert person.unit_id == theirs.id
+        assert reach(Membership.objects.get(pk=person.pk)) == frozenset({theirs.id})
 
-    def test_a_dealer_admin_cannot_appoint_an_organisation_admin(self, client, two_dealers):
+    def test_a_dealer_admin_cannot_invite_anybody_for_now(self, client, two_dealers):
         """
-        The ladder. `admin` standing is organization-wide by definition -- the
-        check constraint refuses it with a unit -- so a dealer admin issuing
-        one would be promoting a stranger above themselves.
+        An invited person sits nowhere (C83), so only somebody who administers
+        everywhere can manage them. A 403 -- a capability answer that discloses
+        nothing -- until territories are redesigned per app (C82).
         """
         result, _mine, _theirs, admin = two_dealers
         client.force_authenticate(user=admin.user)
 
         response = client.post(
             INVITE_URL.format(slug=result.organization.slug),
-            payload(role="admin", unit_id=None),
+            invite_payload(),
             format="json",
         )
 
@@ -442,7 +509,7 @@ class TestInviting:
         client.force_authenticate(user=result.user)
 
         response = client.post(
-            INVITE_URL.format(slug=result.organization.slug), payload(), format="json"
+            INVITE_URL.format(slug=result.organization.slug), invite_payload(), format="json"
         )
 
         assert response.status_code == 201
@@ -460,7 +527,9 @@ class TestInviting:
         result = found()
         client.force_authenticate(user=result.user)
 
-        client.post(INVITE_URL.format(slug=result.organization.slug), payload(), format="json")
+        client.post(
+            INVITE_URL.format(slug=result.organization.slug), invite_payload(), format="json"
+        )
 
         assert Membership.objects.filter(organization=result.organization).count() == 1
         assert not User.objects.filter(email="new@acme.test").exists()
@@ -469,9 +538,9 @@ class TestInviting:
         result = found()
         client.force_authenticate(user=result.user)
         url = INVITE_URL.format(slug=result.organization.slug)
-        client.post(url, payload(), format="json")
+        client.post(url, invite_payload(), format="json")
 
-        response = client.post(url, payload(first_name="Again"), format="json")
+        response = client.post(url, invite_payload(first_name="Again"), format="json")
 
         assert response.status_code == 409
         assert response.json()["code"] == "email_taken"
@@ -482,7 +551,7 @@ class TestInviting:
 
         response = client.post(
             INVITE_URL.format(slug=result.organization.slug),
-            payload(email="owner@acme.test"),
+            invite_payload(email="owner@acme.test"),
             format="json",
         )
 
@@ -502,25 +571,67 @@ class TestInviting:
 
         response = client.post(
             INVITE_URL.format(slug=mine.organization.slug),
-            payload(email="shared@example.test"),
+            invite_payload(email="shared@example.test"),
             format="json",
         )
 
         assert response.status_code == 201
 
-    def test_nobody_can_be_invited_as_owner(self, client):
+    def test_an_invite_is_a_person_and_nothing_else(self, client):
+        """C83: the invited person holds no app, no standing and no place."""
+        result = found()
+        client.force_authenticate(user=result.user)
+
+        response = client.post(
+            INVITE_URL.format(slug=result.organization.slug), invite_payload(), format="json"
+        )
+
+        assert response.status_code == 201
+        assert response.json()["apps"] == []
+        assert response.json()["role"] == "member"
+        assert response.json()["unit_id"] is None
+        assert not Invitation.objects.get(email="new@acme.test").app_grants.exists()
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"role": "owner"},
+            {"role": "admin"},
+            {"unit_id": None},
+            {"apps": [{"app": "dms", "role": "dms.group_operations"}]},
+        ],
+    )
+    def test_a_role_a_place_or_apps_are_refused_not_ignored(self, client, extra):
+        """
+        A stale screen still sending them must not believe they were applied --
+        refused (422, like every validation failure here), and nobody is invited.
+        """
         result = found()
         client.force_authenticate(user=result.user)
 
         response = client.post(
             INVITE_URL.format(slug=result.organization.slug),
-            payload(role="owner"),
+            invite_payload(**extra),
             format="json",
         )
 
-        # The serializer refuses it before the service does -- "owner" is not
-        # one of the choices. Either way it never reaches the database.
-        assert response.status_code in (400, 422)
+        assert response.status_code == 422
+        assert not Invitation.objects.filter(email="new@acme.test").exists()
+
+
+def owner_of(result) -> Membership:
+    return Membership.objects.get(user=result.user, organization=result.organization)
+
+
+def edit(result, **overrides):
+    """
+    The whole-person service on somebody with no app yet, where the grant
+    rules (C16, C27, C40) are checked. Through the API these rules are now
+    reached by Assign applications (`test_assign_apps.py`); here they are
+    pinned on the service that still carries them.
+    """
+    person = add_person(result.organization, email="person@acme.test", role_code=None)
+    return update_whole_person(owner_of(result), person, email="person@acme.test", **overrides)
 
 
 class TestSubscriptionIsRequired:
@@ -535,83 +646,46 @@ class TestSubscriptionIsRequired:
     that never became clickable.
     """
 
-    def test_an_app_the_organisation_never_bought_is_refused(self, client):
+    def test_an_app_the_organisation_never_bought_is_refused(self):
         result = found()
-        client.force_authenticate(user=result.user)
 
         # A new organisation subscribes to DMS only (DEFAULT_SUBSCRIBED_APPS).
-        response = client.post(
-            INVITE_URL.format(slug=result.organization.slug),
-            payload(apps=[{"app": "crm", "role": "crm.member"}]),
-            format="json",
-        )
+        with pytest.raises(AppNotSubscribedError):
+            edit(result, apps=[{"app": "crm", "role": "crm.member"}])
 
-        assert response.status_code == 409
-        assert response.json()["code"] == "app_not_subscribed"
-        assert Invitation.objects.filter(email="new@acme.test").count() == 0
-
-    def test_a_cancelled_subscription_refuses_new_grants(self, client):
+    def test_a_cancelled_subscription_refuses_new_grants(self):
         """
         The grant is not revoked when billing lapses — C16 is explicit that a
         stale grant must simply open nothing — but no NEW one may be made.
         """
         result = found()
-        AppSubscription.objects.filter(organization=result.organization, app=AppCode.DMS).update(
+        AppSubscription.objects.filter(organization=result.organization, app_id=AppCode.DMS).update(
             status=SubscriptionStatus.CANCELLED
         )
-        client.force_authenticate(user=result.user)
 
-        response = client.post(
-            INVITE_URL.format(slug=result.organization.slug), payload(), format="json"
-        )
+        with pytest.raises(AppNotSubscribedError):
+            edit(result)
 
-        assert response.status_code == 409
-        assert response.json()["code"] == "app_not_subscribed"
-
-    def test_editing_somebody_is_held_to_the_same_rule(self, client):
-        """
-        Invite and edit go through one check, so this cannot drift — which is
-        how the C27 rule came to exist in one dialog and not the other.
-        """
-        result = found()
-        person = add_person(result.organization, email="person@acme.test", role_code=None)
-        client.force_authenticate(user=result.user)
-
-        response = client.put(
-            DETAIL_URL.format(slug=result.organization.slug, id=person.id),
-            payload(email="person@acme.test", apps=[{"app": "crm", "role": "crm.member"}]),
-            format="json",
-        )
-
-        assert response.status_code == 409
-        assert response.json()["code"] == "app_not_subscribed"
-
-    def test_re_granting_a_subscribed_app_is_allowed(self, client):
+    def test_re_granting_a_subscribed_app_is_allowed(self):
         """
         THE OWNER'S CASE, from the backend side. C41 lets them drop an app they
         never open; nothing about that may stop them taking it back, and the
         subscription is what says so.
         """
         result = found()
-        owner = Membership.objects.get(user=result.user, organization=result.organization)
-        owner.app_access.all().delete()
-        client.force_authenticate(user=result.user)
+        owner = owner_of(result)
+        owner.grants.all().delete()
 
-        response = client.put(
-            DETAIL_URL.format(slug=result.organization.slug, id=owner.id),
-            payload(
-                email="owner@acme.test",
-                apps=[{"app": "dms", "role": "dms.group_operations"}],
-            ),
-            format="json",
+        update_whole_person(
+            owner, owner, email="owner@acme.test",
+            apps=[{"app": "dms", "role": "dms.group_operations"}],
         )
 
-        assert response.status_code == 200
-        assert [a.app for a in owner.app_access.all()] == ["dms"]
+        assert [g.app_id for g in owner.grants.all()] == ["dms"]
 
 
 class TestC27DealerScopedGrants:
-    def test_a_dealer_scoped_person_cannot_be_given_crm(self, client):
+    def test_a_dealer_scoped_person_cannot_be_given_crm(self):
         """
         C27. CRM does no unit filtering and has no column to filter on, so this
         person would see every dealership's customers.
@@ -625,86 +699,60 @@ class TestC27DealerScopedGrants:
         result = found()
         AppSubscription.objects.create(
             organization=result.organization,
-            app=AppCode.CRM,
+            app_id=AppCode.CRM,
             status=SubscriptionStatus.ACTIVE,
         )
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
-        client.force_authenticate(user=result.user)
-
-        response = client.post(
-            INVITE_URL.format(slug=result.organization.slug),
-            payload(
-                unit_id=str(unit.id),
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
+        with pytest.raises(DealerScopedAppError):
+            edit(
+                result,
+                unit_id=unit.id,
                 apps=[
                     {"app": "dms", "role": "dms.manager"},
                     {"app": "crm", "role": "crm.member"},
                 ],
-            ),
-            format="json",
-        )
+            )
 
-        assert response.status_code == 409
-        assert response.json()["code"] == "dealer_scoped_app"
-        assert Invitation.objects.filter(email="new@acme.test").count() == 0
-
-    def test_a_dealer_scoped_person_cannot_hold_an_org_level_role(self, client):
+    def test_any_dms_role_at_a_dealership(self):
+        """ONLY APP ROLES (the owner, 2026-11-24): once refused as org-level."""
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
-        client.force_authenticate(user=result.user)
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
 
-        response = client.post(
-            INVITE_URL.format(slug=result.organization.slug),
-            payload(
-                unit_id=str(unit.id),
-                apps=[{"app": "dms", "role": "dms.group_operations"}],
-            ),
-            format="json",
-        )
+        edit(result, unit_id=unit.id, apps=[{"app": "dms", "role": "dms.group_operations"}])
 
-        assert response.status_code == 409
-        assert response.json()["code"] == "role_scope_mismatch"
-
-    def test_an_organisation_wide_person_cannot_hold_a_dealership_role(self, client):
+    def test_any_dms_role_with_no_place(self):
+        """And once refused as dealership-level for somebody not at a dealership."""
         result = found()
-        client.force_authenticate(user=result.user)
 
-        response = client.post(
-            INVITE_URL.format(slug=result.organization.slug),
-            payload(apps=[{"app": "dms", "role": "dms.manager"}]),
-            format="json",
-        )
+        edit(result, apps=[{"app": "dms", "role": "dms.manager"}])
 
-        assert response.status_code == 409
-        assert response.json()["code"] == "role_scope_mismatch"
-
-    def test_administration_cannot_be_granted_as_an_app(self, client):
+    def test_administration_cannot_be_granted_as_an_app(self):
         """
         C40, C44. It is never an `AppAccess` row and comes from standing or
         from a role granting `admin.*`. Refused rather than dropped, so a
         caller cannot believe it was granted.
         """
         result = found()
-        client.force_authenticate(user=result.user)
 
-        response = client.post(
-            INVITE_URL.format(slug=result.organization.slug),
-            payload(apps=[{"app": "admin", "role": "whatever"}]),
-            format="json",
-        )
-
-        assert response.status_code == 409
-        assert response.json()["code"] == "administration_not_grantable"
+        with pytest.raises(AdministrationNotGrantableError):
+            edit(result, apps=[{"app": "admin", "role": "whatever"}])
 
 
 class TestEditing:
-    def test_an_owner_can_change_somebodys_name_and_role(self, client):
+    """
+    Edit is BASIC INFORMATION ONLY (the owner, 2026-11-20): first name, last
+    name, email. Apps, place and standing each have their own action, so a
+    save here can never change them.
+    """
+
+    def test_renaming_somebody_changes_their_name_and_nothing_else(self, client):
         result = found()
-        person = add_person(result.organization, email="person@acme.test", role_code=None)
+        person = add_person(result.organization, email="person@acme.test")
         client.force_authenticate(user=result.user)
 
         response = client.put(
             DETAIL_URL.format(slug=result.organization.slug, id=person.id),
-            payload(first_name="Renamed", email="person@acme.test"),
+            payload(first_name="Renamed", last_name="Person", email="person@acme.test"),
             format="json",
         )
 
@@ -712,7 +760,60 @@ class TestEditing:
         assert response.json()["first_name"] == "Renamed"
         person.refresh_from_db()
         assert person.user.first_name == "Renamed"
-        assert person.app_access.count() == 1
+        assert person.user.last_name == "Person"
+        # Their DMS grant is exactly what it was: Edit carries no apps.
+        assert [(a["app"], a["role_code"]) for a in response.json()["apps"]] == [
+            ("dms", "dms.sales_representative")
+        ]
+        assert person.grants.count() == 1
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"role": "admin"},
+            {"unit_id": None},
+            {"apps": []},
+        ],
+    )
+    def test_anything_but_basic_information_is_refused(self, client, extra):
+        """
+        REFUSED, NOT IGNORED: a stale screen still sending its old fields must
+        not believe it set them. `apps: []` is the case that matters -- under
+        the old Edit it removed every app.
+        """
+        result = found()
+        person = add_person(result.organization, email="person@acme.test")
+        client.force_authenticate(user=result.user)
+
+        response = client.put(
+            DETAIL_URL.format(slug=result.organization.slug, id=person.id),
+            payload(email="person@acme.test", **extra),
+            format="json",
+        )
+
+        assert response.status_code == 422
+        assert person.grants.count() == 1
+
+    def test_an_admin_editing_themselves_stays_an_admin(self, client):
+        """
+        Q36 CLOSED BY CONSTRUCTION: the old Edit carried standing, so an admin
+        could demote themselves and lose the Admin panel. Edit has no standing
+        to send now.
+        """
+        result = found()
+        admin = add_person(result.organization, email="admin@acme.test", role_code=None)
+        update_whole_person(owner_of(result), admin, email="admin@acme.test", role="admin", apps=[])
+        assert standing(admin) == MembershipRole.ADMIN
+        client.force_authenticate(user=admin.user)
+
+        response = client.put(
+            DETAIL_URL.format(slug=result.organization.slug, id=admin.id),
+            payload(first_name="Me", email="admin@acme.test"),
+            format="json",
+        )
+
+        assert response.status_code == 200
+        assert standing(Membership.objects.get(pk=admin.pk)) == MembershipRole.ADMIN
 
     def test_a_members_sign_in_address_cannot_be_changed(self, client):
         """
@@ -740,55 +841,66 @@ class TestEditing:
         than about the field: nobody signs in with it yet.
         """
         result = found()
-        invitation = add_invitation(
-            result.organization, email="typo@acme.test", role_code=None
-        )
+        # Holding DMS: correcting the address must not touch the apps waiting
+        # on the invitation.
+        invitation = add_invitation(result.organization, email="typo@acme.test")
         client.force_authenticate(user=result.user)
 
         response = client.put(
             DETAIL_URL.format(slug=result.organization.slug, id=invitation.id),
-            payload(email="correct@acme.test"),
+            payload(first_name="Fixed", email="correct@acme.test"),
             format="json",
         )
 
         assert response.status_code == 200
         invitation.refresh_from_db()
         assert invitation.email == "correct@acme.test"
+        assert invitation.first_name == "Fixed"
+        assert [g.app_id for g in invitation.app_grants.all()] == ["dms"]
 
-    def test_an_owners_standing_survives_whatever_is_sent(self, client):
-        """
-        The form never offers "owner", so a payload saying `member` is a stale
-        screen rather than an instruction. Taking it would demote the owner and
-        leave the owner marker disagreeing with the role, which the check
-        constraint refuses outright.
-        """
+    def test_a_pending_persons_address_cannot_take_one_already_in_use(self, client):
         result = found()
-        owner = Membership.objects.get(user=result.user, organization=result.organization)
+        invitation = add_invitation(result.organization, email="typo@acme.test")
+        client.force_authenticate(user=result.user)
+
+        response = client.put(
+            DETAIL_URL.format(slug=result.organization.slug, id=invitation.id),
+            payload(email="owner@acme.test"),
+            format="json",
+        )
+
+        assert response.status_code == 409
+        invitation.refresh_from_db()
+        assert invitation.email == "typo@acme.test"
+
+    def test_the_owner_can_rename_themselves_and_stays_the_owner(self, client):
+        result = found()
+        owner = owner_of(result)
         client.force_authenticate(user=result.user)
 
         response = client.put(
             DETAIL_URL.format(slug=result.organization.slug, id=owner.id),
-            payload(email="owner@acme.test", role="member"),
+            payload(first_name="Founder", email="owner@acme.test"),
             format="json",
         )
 
         assert response.status_code == 200
         owner.refresh_from_db()
-        assert owner.role == MembershipRole.OWNER
+        assert owner.user.first_name == "Founder"
+        assert owner.is_owner is True
+        assert standing(owner) == MembershipRole.OWNER
 
-    def test_removing_an_app_takes_the_grant_away(self, client):
+    def test_removing_their_last_app_is_allowed(self):
+        """
+        C73 RETIRED (the owner, 2026-11-20): a person may hold no app. Pinned
+        on the whole-person service until Unassign replaces it.
+        """
         result = found()
         person = add_person(result.organization, email="person@acme.test")
-        client.force_authenticate(user=result.user)
 
-        response = client.put(
-            DETAIL_URL.format(slug=result.organization.slug, id=person.id),
-            payload(email="person@acme.test", apps=[]),
-            format="json",
-        )
+        update_whole_person(owner_of(result), person, email="person@acme.test", apps=[])
 
-        assert response.status_code == 200
-        assert person.app_access.count() == 0
+        assert person.grants.count() == 0
 
 
 class TestRemoving:
@@ -957,7 +1069,9 @@ class TestTheInvitationWindow:
         result = found()
         client.force_authenticate(user=result.user)
 
-        client.post(INVITE_URL.format(slug=result.organization.slug), payload(), format="json")
+        client.post(
+            INVITE_URL.format(slug=result.organization.slug), invite_payload(), format="json"
+        )
 
         invitation = Invitation.objects.get(email="new@acme.test")
         expected = timezone.now() + timezone.timedelta(days=7)
@@ -991,7 +1105,7 @@ class TestCapabilityRefusals:
 
     def test_a_salesperson_cannot_read_the_users_list(self, client):
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         person = add_person(result.organization, unit=unit, email="sales@acme.test")
         client.force_authenticate(user=person.user)
 
@@ -1002,12 +1116,12 @@ class TestCapabilityRefusals:
 
     def test_a_salesperson_cannot_invite_anybody(self, client):
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Whitefield")
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
         person = add_person(result.organization, unit=unit, email="sales@acme.test")
         client.force_authenticate(user=person.user)
 
         response = client.post(
-            INVITE_URL.format(slug=result.organization.slug), payload(), format="json"
+            INVITE_URL.format(slug=result.organization.slug), invite_payload(), format="json"
         )
 
         assert response.status_code == 403

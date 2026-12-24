@@ -9,13 +9,14 @@ path, not in the token (C2).
 from django.urls import path
 
 from .views import (
-    AgentCommissionListView,
+    AmcTypeChoicesView,
     BankAccountDetailView,
     BankAccountListView,
+    ContactPickerView,
     CurrentDealerProfileView,
+    CustomerDetailView,
+    CustomerDirectoryView,
     CustomerListView,
-    EnquiryConfirmAmcView,
-    EnquiryConfirmView,
     EnquiryDetailView,
     EnquiryFollowupCreateView,
     EnquiryFollowupDetailView,
@@ -23,11 +24,22 @@ from .views import (
     EnquiryQuotationDependenciesView,
     EnquiryQuotationDetailView,
     EnquiryQuotationListCreateView,
-    EnquiryUnconfirmAmcView,
-    EnquiryUnconfirmView,
-    ProductPresetDetailView,
+    ItemDetailView,
+    ItemListCreateView,
+    ItemStatusView,
     ProductPresetListView,
-    RecordCommissionPaymentView,
+    QuotationConvertView,
+    QuotationListCreateView,
+    QuotationRejectView,
+    QuotationReopenView,
+    QuotationReviseView,
+    SalesOrderConfirmView,
+    SalesOrderDetailView,
+    SalesOrderListView,
+    SalesOrderSiteChoicesView,
+    SalesOrderVoidView,
+    SalesOwnerChoicesView,
+    TechnoCommercialChoicesView,
     TechnoCommercialDocumentDetailView,
     TechnoCommercialDocumentListCreateView,
 )
@@ -35,6 +47,7 @@ from .views import (
 app_name = "dms_sales"
 
 urlpatterns = [
+    path("owner-choices/", SalesOwnerChoicesView.as_view(), name="owner-choices"),
     # Enquiries
     path("enquiries/", EnquiryListCreateView.as_view(), name="enquiry-list-create"),
     path("enquiries/<uuid:pk>/", EnquiryDetailView.as_view(), name="enquiry-detail"),
@@ -63,29 +76,101 @@ urlpatterns = [
         EnquiryQuotationDependenciesView.as_view(),
         name="enquiry-quotation-dependencies",
     ),
-    path("enquiries/<uuid:pk>/confirm/", EnquiryConfirmView.as_view(), name="enquiry-confirm"),
+    # Quote moves and Convert to sales order (2026-11-28).
     path(
-        "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/confirm-amc/",
-        EnquiryConfirmAmcView.as_view(),
-        name="enquiry-confirm-amc",
+        "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/reject/",
+        QuotationRejectView.as_view(),
+        name="quotation-reject",
     ),
     path(
-        "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/unconfirm-amc/",
-        EnquiryUnconfirmAmcView.as_view(),
-        name="enquiry-unconfirm-amc",
+        "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/revise/",
+        QuotationReviseView.as_view(),
+        name="quotation-revise",
     ),
     path(
-        "enquiries/<uuid:pk>/unconfirm/",
-        EnquiryUnconfirmView.as_view(),
-        name="enquiry-unconfirm",
+        "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/reopen/",
+        QuotationReopenView.as_view(),
+        name="quotation-reopen",
+    ),
+    path(
+        "enquiries/<uuid:pk>/quotations/<uuid:quote_id>/convert/",
+        QuotationConvertView.as_view(),
+        name="quotation-convert",
+    ),
+    # Invoices (2026-11-30). Every URL ends in a slash (CLAUDE.md).
+    # Payments Received
+    # QUOTES WITH NO ENQUIRY (the owner, 2026-12-02): the same acts as above,
+    # on a quote made on its own for a customer.
+    path("quotations/", QuotationListCreateView.as_view(), name="quotation-list-create"),
+    path(
+        "quotations/<uuid:quote_id>/",
+        EnquiryQuotationDetailView.as_view(),
+        name="quotation-detail",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/dependencies/",
+        EnquiryQuotationDependenciesView.as_view(),
+        name="quotation-dependencies",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/reject/",
+        QuotationRejectView.as_view(),
+        name="standalone-quotation-reject",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/revise/",
+        QuotationReviseView.as_view(),
+        name="standalone-quotation-revise",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/reopen/",
+        QuotationReopenView.as_view(),
+        name="standalone-quotation-reopen",
+    ),
+    path(
+        "quotations/<uuid:quote_id>/convert/",
+        QuotationConvertView.as_view(),
+        name="standalone-quotation-convert",
+    ),
+    # Sales Orders
+    path("sales-orders/", SalesOrderListView.as_view(), name="sales-order-list"),
+    path(
+        "sales-orders/<uuid:order_id>/",
+        SalesOrderDetailView.as_view(),
+        name="sales-order-detail",
+    ),
+    path(
+        "sales-orders/<uuid:order_id>/confirm/",
+        SalesOrderConfirmView.as_view(),
+        name="sales-order-confirm",
+    ),
+    path(
+        "sales-orders/<uuid:order_id>/void/",
+        SalesOrderVoidView.as_view(),
+        name="sales-order-void",
+    ),
+    path(
+        "sales-orders/<uuid:order_id>/site-choices/",
+        SalesOrderSiteChoicesView.as_view(),
+        name="sales-order-site-choices",
     ),
     # Static lookups for quotes and master data
     path("dealer-profile/", CurrentDealerProfileView.as_view(), name="dealer-profile"),
     path("customers/", CustomerListView.as_view(), name="customer-list"),
+    # Sales -> Customers (the picker above stays the enquiry form's).
+    path("customers/directory/", CustomerDirectoryView.as_view(), name="customer-directory"),
+    path("customers/<uuid:pk>/", CustomerDetailView.as_view(), name="customer-detail"),
+    # The enquiry form's contact-person picker. No Contacts page (2026-12-01):
+    # contact persons are edited on their customer.
+    path("contacts/picker/", ContactPickerView.as_view(), name="contact-picker"),
+    path("amc-types/", AmcTypeChoicesView.as_view(), name="sales-amc-type-choices"),
     path("banks/", BankAccountListView.as_view(), name="bank-list"),
     path("banks/<uuid:pk>/", BankAccountDetailView.as_view(), name="bank-detail"),
     path("products/", ProductPresetListView.as_view(), name="product-preset-list"),
-    path("products/<uuid:pk>/", ProductPresetDetailView.as_view(), name="product-preset-detail"),
+    # DMS -> Items (2026-11-27): the item list; products/ above is the quote picker.
+    path("items/", ItemListCreateView.as_view(), name="item-list-create"),
+    path("items/<uuid:pk>/", ItemDetailView.as_view(), name="item-detail"),
+    path("items/<uuid:pk>/status/", ItemStatusView.as_view(), name="item-status"),
     # Techno-Commercial Documents
     path(
         "techno-commercial/",
@@ -93,15 +178,14 @@ urlpatterns = [
         name="techno-commercial-list-create",
     ),
     path(
+        "techno-commercial/choices/",
+        TechnoCommercialChoicesView.as_view(),
+        name="techno-commercial-choices",
+    ),
+    path(
         "techno-commercial/<uuid:pk>/",
         TechnoCommercialDocumentDetailView.as_view(),
         name="techno-commercial-detail",
     ),
     # Agent Commissions & Dues
-    path("commissions/", AgentCommissionListView.as_view(), name="agent-commission-list"),
-    path(
-        "commissions/record-payment/",
-        RecordCommissionPaymentView.as_view(),
-        name="record-commission-payment",
-    ),
 ]

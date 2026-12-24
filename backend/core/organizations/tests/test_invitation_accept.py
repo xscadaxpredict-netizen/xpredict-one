@@ -33,14 +33,20 @@ from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.models import (
     ActivationCode,
-    BusinessUnit,
     Invitation,
     Membership,
     MembershipRole,
     MembershipStatus,
+    Territory,
 )
-from core.organizations.services import accept_invitation, invitation_link, sign_up
-from core.permissions.models import AppAccess, AppCode, Role
+from core.organizations.selectors import reach, standing
+from core.organizations.services import (
+    accept_invitation,
+    grant_app_access,
+    invitation_link,
+    sign_up,
+)
+from core.permissions.models import AppCode, Role
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS]),
@@ -70,7 +76,7 @@ def found(name="Acme Motors", email="owner@acme.test", code="CODE-ACME"):
 
 
 def dms_role(code):
-    return Role.objects.get(app=AppCode.DMS, code=code)
+    return Role.objects.get(app_id=AppCode.DMS, code=code)
 
 
 # THE ROLE HAS TO MATCH THE SCOPE, and accepting is where that gets checked
@@ -86,29 +92,26 @@ def invite(
     organization,
     *,
     email="pending@acme.test",
-    unit=None,
-    role=MembershipRole.MEMBER,
-    role_code="",
+    role_code=ORG_ROLE,
     token=TOKEN,
     expires_in_days=14,
     invited_by=None,
 ):
-    """`role_code=""` means "whichever role fits the scope"; None means no app."""
-    if role_code == "":
-        role_code = UNIT_ROLE if unit is not None else ORG_ROLE
+    """
+    A pending PERSON (C83: no role, no place), holding DMS with `role_code`
+    unless it is None -- the shape an app's own invite will make.
+    """
     invitation = Invitation.objects.create(
         organization=organization,
-        unit=unit,
         email=email,
         first_name="Pending",
         last_name="Person",
-        role=role,
         token=token,
         expires_at=timezone.now() + timezone.timedelta(days=expires_in_days),
         invited_by=invited_by,
     )
     if role_code:
-        invitation.app_grants.create(app=AppCode.DMS, role=dms_role(role_code))
+        invitation.app_grants.create(app_id=AppCode.DMS, role=dms_role(role_code))
     return invitation
 
 
@@ -162,15 +165,13 @@ class TestThePreview:
         of them are somebody's staffing arrangement.
         """
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Chennai North")
-        invite(result.organization, unit=unit)
+        invite(result.organization)
 
         body = client.get(PREVIEW_URL.format(token=TOKEN)).json()
 
         assert "unit_name" not in body
         assert "role" not in body
         assert "apps" not in body
-        assert "Chennai North" not in str(body)
 
     def test_an_unknown_token_is_404(self, client):
         found()
@@ -235,8 +236,10 @@ class TestAcceptingAsSomebodyNew:
         user = User.objects.get(email="pending@acme.test")
         membership = Membership.objects.get(user=user, organization=result.organization)
         assert membership.status == MembershipStatus.ACTIVE
-        assert membership.role == MembershipRole.MEMBER
-        assert [a.role.code for a in membership.app_access.all()] == [ORG_ROLE]
+        assert standing(membership) == MembershipRole.MEMBER
+        assert [r.role.code for g in membership.grants.all() for r in g.roles.all()] == [
+            ORG_ROLE
+        ]
 
     def test_the_name_comes_from_the_invitation(self, client):
         """
@@ -266,33 +269,51 @@ class TestAcceptingAsSomebodyNew:
         assert "xp_access" in response.cookies
         assert response.cookies["xp_access"]["httponly"] is True
 
-    def test_the_dealership_comes_across(self, client):
+    def test_the_apps_come_across_with_no_place(self, client):
+        """
+        An invitation has no place (C83), and since 2026-11-24 joining DMS places
+        nobody: no territory until one is assigned, so no DMS records.
+        """
         result = found()
-        unit = BusinessUnit.objects.create(organization=result.organization, name="Chennai North")
-        invite(result.organization, unit=unit)
+        invite(result.organization)
 
         client.post(ACCEPT_URL.format(token=TOKEN), {"password": PASSWORD}, format="json")
 
         membership = Membership.objects.get(user__email="pending@acme.test")
-        assert membership.unit_id == unit.id
+        grant = membership.grants.get()
+        assert grant.app_id == AppCode.DMS
+        assert not grant.territories.exists()
+        assert reach(membership) == frozenset()
+
+    def test_an_invitation_with_no_app_joins_with_none(self, client):
+        """C73 retired: a person may hold no app, and can open nothing yet."""
+        result = found()
+        invite(result.organization, role_code=None)
+
+        url = ACCEPT_URL.format(token=TOKEN)
+        response = client.post(url, {"password": PASSWORD}, format="json")
+
+        assert response.status_code == 201
+        assert not Membership.objects.get(user__email="pending@acme.test").grants.exists()
 
     def test_the_new_member_is_not_an_owner(self, client):
         """
         An owner is founded with the organisation and never invited into one
-        (C41). `owner_marker` must stay NULL or the one-owner-per-org
+        (C41). `is_owner` must stay NULL or the one-owner-per-org
         constraint is the thing that notices.
         """
         result = found()
-        invite(result.organization, role=MembershipRole.ADMIN)
+        invite(result.organization)
 
         client.post(ACCEPT_URL.format(token=TOKEN), {"password": PASSWORD}, format="json")
 
         membership = Membership.objects.get(user__email="pending@acme.test")
-        assert membership.role == MembershipRole.ADMIN
-        assert membership.owner_marker is None
+        # Never an admin from an invitation either (C83).
+        assert standing(membership) == MembershipRole.MEMBER
+        assert membership.is_owner is None
         assert (
             Membership.objects.filter(
-                organization=result.organization, role=MembershipRole.OWNER
+                organization=result.organization, is_owner=True
             ).count()
             == 1
         )
@@ -374,7 +395,6 @@ class TestAcceptingWhenTheAddressAlreadyHasAnAccount:
         Membership.objects.create(
             user=joiner,
             organization=second.organization,
-            role=MembershipRole.MEMBER,
             status=MembershipStatus.ACTIVE,
         )
         invite(first.organization)
@@ -494,7 +514,7 @@ class TestTheWorldMayHaveMovedOn:
         """
         result = found()
         invite(result.organization)
-        AppSubscription.objects.filter(organization=result.organization, app=AppCode.DMS).update(
+        AppSubscription.objects.filter(organization=result.organization, app_id=AppCode.DMS).update(
             status=SubscriptionStatus.CANCELLED
         )
 
@@ -530,7 +550,6 @@ class TestTheWorldMayHaveMovedOn:
         Membership.objects.create(
             user=existing,
             organization=result.organization,
-            role=MembershipRole.MEMBER,
             status=MembershipStatus.ACTIVE,
         )
         client.force_authenticate(user=existing)
@@ -591,7 +610,6 @@ class TestTheLinkAnAdminCopies:
         membership = Membership.objects.create(
             user=member,
             organization=result.organization,
-            role=MembershipRole.MEMBER,
             status=MembershipStatus.ACTIVE,
         )
         client.force_authenticate(user=result.user)
@@ -601,31 +619,27 @@ class TestTheLinkAnAdminCopies:
         assert response.status_code == 409
         assert response.json()["code"] == "not_an_invitation"
 
-    def test_another_dealerships_invitation_is_404_not_403(self, client):
+    def test_a_dealer_admin_gets_404_for_any_invitation(self, client):
         """
-        THE SAME LEAK AS EVERYWHERE ELSE IN ADMINISTRATION, one table over. A
-        dealer admin who gets 403 here learns the invitation exists; they must
-        get the answer they would get for an id that was never minted.
+        An invitation sits nowhere (C83), so only organisation-wide admins
+        reach it. A dealer admin gets the answer they would get for an id that
+        was never minted -- 404, never 403, which would confirm it exists.
         """
         result = found()
-        mine = BusinessUnit.objects.create(organization=result.organization, name="Mine")
-        theirs = BusinessUnit.objects.create(organization=result.organization, name="Theirs")
+        mine = Territory.objects.create(organization=result.organization, name="Mine")
 
         admin_user = User.objects.create_user(email="dealeradmin@acme.test", password=PASSWORD)
         admin_membership = Membership.objects.create(
-            user=admin_user,
-            organization=result.organization,
-            unit=mine,
-            role=MembershipRole.MEMBER,
-            status=MembershipStatus.ACTIVE,
+            user=admin_user, organization=result.organization, status=MembershipStatus.ACTIVE
         )
-        AppAccess.objects.create(
+        grant_app_access(
             membership=admin_membership,
             app=AppCode.DMS,
             role=dms_role("dms.system_admin"),
+            territories=[mine],
         )
 
-        other = invite(result.organization, unit=theirs, email="theirs@acme.test")
+        other = invite(result.organization, email="theirs@acme.test")
         client.force_authenticate(user=admin_user)
 
         response = client.get(LINK_URL.format(slug=result.organization.slug, id=other.id))
@@ -644,7 +658,7 @@ class TestTheLinkAnAdminCopies:
 
     def test_it_needs_more_than_permission_to_read_the_list(self, client):
         """
-        `admin.person.invite`, not `admin.person.view`. Reading the list tells
+        `admin.user.create`, not `admin.user.view`. Reading the list tells
         you somebody was invited; this hands over the credential that joins as
         them.
         """
@@ -653,13 +667,13 @@ class TestTheLinkAnAdminCopies:
 
         viewer = User.objects.create_user(email="viewer@acme.test", password=PASSWORD)
         viewer_membership = Membership.objects.create(
-            user=viewer,
-            organization=result.organization,
-            role=MembershipRole.MEMBER,
-            status=MembershipStatus.ACTIVE,
+            user=viewer, organization=result.organization, status=MembershipStatus.ACTIVE
         )
-        AppAccess.objects.create(
-            membership=viewer_membership, app=AppCode.DMS, role=dms_role("dms.fleet_viewer")
+        grant_app_access(
+            membership=viewer_membership,
+            app=AppCode.DMS,
+            role=dms_role("dms.fleet_viewer"),
+            territories=[Territory.objects.root_for(result.organization)],
         )
         client.force_authenticate(user=viewer)
 

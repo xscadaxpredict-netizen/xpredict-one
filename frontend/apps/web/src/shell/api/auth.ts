@@ -13,8 +13,24 @@
 
 import { ApiError, type Problem, request } from "@xpredict/api-client";
 
-/** The apps the suite can offer. Administration is one of them, not a settings page. */
-export type AppKey = "dms" | "crm" | "ecommerce" | "admin";
+/**
+ * The apps the suite knows. `admin` is the Admin panel: the server grants it
+ * like an app (C71), and the frontend draws it as a settings area reached from
+ * the topbar, not a launcher tile (C78).
+ */
+export type AppKey =
+  | "dms"
+  | "crm"
+  | "ecommerce"
+  | "accounts"
+  | "inventory"
+  | "procurement"
+  | "sms"
+  | "hr"
+  | "administration"
+  | "mis"
+  | "rnd"
+  | "admin";
 
 /**
  * Whether one app is available, and why not when it is not.
@@ -44,14 +60,46 @@ export interface AppAccess {
   summary: string | null;
 
   /**
-   * Module keys inside this app that this person may open — "sales",
-   * "service". A module they may not open is simply absent.
-   *
-   * Module keys are safe for the frontend to know because it already names
-   * them: they are URL segments and they are in the catalog. Contrast
-   * `permissions` below.
+   * THE ROLE THEY HOLD IN THIS APP (the owner, 2026-11-24: "each app will have
+   * their own role"), or null. The ADMIN app's is their Admin panel role --
+   * what `Membership.admin_role` said before it was removed (read it through
+   * `appRole()` / `adminPanelRole()` in `shell/appRole.ts`). Any other app's
+   * is their role there; the owner's is "Owner" in every app. Null for an app
+   * they cannot open, and for a dealer admin's Admin panel (they reach it
+   * through a DMS role, not an Admin panel one).
    */
-  modules: string[];
+  role: AdminRole | null;
+
+  /**
+   * Where this app places them, by name; the organisation's own name for its
+   * top. Empty for the owner (everywhere), the Admin panel, and an app they
+   * cannot open.
+   */
+  places: string[];
+
+  /**
+   * THEIR PLACE ON THIS APP'S REPORTING CHART (2026-11-27, position chart
+   * step 3). Null for the owner (above the chart), an app with no chart, an
+   * app they cannot open, and a DMS grant given before positions were
+   * required. Optional here only so the test fakes need not all spell it out;
+   * the server always sends it.
+   */
+  position?: AppPosition | null;
+
+  /**
+   * WHAT THIS PERSON MAY SEE, AS THE APP'S OWN TREE (C79, the owner
+   * 2026-11-19): modules, each with its sub-modules, each with its tabs, in
+   * menu order. Anything they may not see is simply absent — a tab is here if
+   * they hold its `view` permission, and everything above it comes with it.
+   *
+   * THE SAME SHAPE FOR EVERY APP. DMS is not on the section tree yet, so its
+   * modules ("sales", "service") come with no sub-modules until it moves.
+   *
+   * Codes are safe for the frontend to know because it already names them:
+   * they are in the catalog (`navigation.ts`). Contrast `permissions` below.
+   * Read it through `useAccess()` (`hasModule`, `canSee`), never directly.
+   */
+  modules: AppModule[];
 
   /**
    * What this person may DO, as opaque strings — "dms.enquiry.create".
@@ -69,6 +117,33 @@ export interface AppAccess {
    * is the one that matters. If the two ever disagree, this is the bug.
    */
   permissions: string[];
+}
+
+/** A module the person may see, with the sub-modules under it they may see. */
+export interface AppModule {
+  code: string;
+  sub_modules: AppSubModule[];
+}
+
+/** A sub-module the person may see, with its tabs they may see (often none). */
+export interface AppSubModule {
+  code: string;
+  tabs: string[];
+}
+
+/** An Admin panel role somebody holds (C89). Mirrors `AdminRoleSerializer`. */
+export interface AdminRole {
+  /** The Roles tab row's code: "owner", "admin.org_admin", "admin.custom_…". */
+  code: string;
+  /** "Organization Owner", "Organization Admin", or the custom role's own name. */
+  name: string;
+}
+
+/** A place on an app's reporting chart (2026-11-27). Mirrors `_PositionSerializer`. */
+export interface AppPosition {
+  id: string;
+  /** "Sales Manager". */
+  name: string;
 }
 
 export interface Membership {
@@ -93,6 +168,9 @@ export interface Membership {
    * and the reason lists must show what people do.
    */
   role: "owner" | "admin" | "member";
+
+  // NO `admin_role` (removed 2026-11-24, C89 amended): the Admin panel role
+  // they hold is the admin app's own `role` -- read it with `adminPanelRole()`.
 
   /**
    * The dealer this membership is scoped to, or null for organisation-wide.
@@ -138,6 +216,14 @@ export interface Membership {
    * lets the shell say which of the two it is.
    */
   unit_closed: boolean;
+
+  /** The one territory they work at, in every app (2026-12-16); null when nowhere. */
+  territory: { id: string; name: string } | null;
+  /**
+   * Their Admin panel role sits below the organisation (TB1): they manage
+   * that territory and what is ticked for them, and their own box is read-only.
+   */
+  territory_admin: boolean;
 }
 
 export interface Me {
@@ -239,6 +325,8 @@ const FAKE_ME: Me = {
       org_slug: "acme-motors",
       is_ready: true,
       unit_closed: false,
+      territory: null,
+      territory_admin: false,
       role: "owner",
       unit_id: null,
       unit_name: null,
@@ -247,8 +335,16 @@ const FAKE_ME: Me = {
           key: "dms",
           subscribed: true,
           accessible: true,
+          role: { code: "owner", name: "Owner" },
+          places: [],
           summary: "Sales · Service · Tech support · E-commerce · Tools across 12 dealers",
-          modules: ["sales", "service", "tech-support", "ecommerce", "tools"],
+          modules: [
+            { code: "sales", sub_modules: [] },
+            { code: "service", sub_modules: [] },
+            { code: "tech-support", sub_modules: [] },
+            { code: "ecommerce", sub_modules: [] },
+            { code: "tools", sub_modules: [] },
+          ],
           permissions: [
             "dms.enquiry.create",
             "dms.enquiry.assign",
@@ -259,6 +355,8 @@ const FAKE_ME: Me = {
           key: "crm",
           subscribed: true,
           accessible: true,
+          role: { code: "owner", name: "Owner" },
+          places: [],
           summary: "Organisation-wide — no dealer split",
           modules: [],
           permissions: [],
@@ -268,6 +366,8 @@ const FAKE_ME: Me = {
           key: "ecommerce",
           subscribed: false,
           accessible: false,
+          role: null,
+          places: [],
           summary: null,
           modules: [],
           permissions: [],
@@ -278,6 +378,8 @@ const FAKE_ME: Me = {
           key: "admin",
           subscribed: true,
           accessible: true,
+          role: { code: "owner", name: "Organization Owner" },
+          places: [],
           summary: "Organisation admins only",
           /*
            * NOT IN THE FIRST RELEASE: `billing` and `audit` (C38). Their
@@ -289,7 +391,21 @@ const FAKE_ME: Me = {
            * feature later is the backend adding a word to this list; no
            * frontend release, nothing to delete and re-add.
            */
-          modules: ["users", "dealers", "roles"],
+          // The Admin panel's whole tree, as the real `/me` sends an owner (C79).
+          modules: [
+            {
+              code: "organization",
+              sub_modules: [{ code: "profile", tabs: ["organization_info"] }],
+            },
+            { code: "app_management", sub_modules: [{ code: "application", tabs: [] }] },
+            {
+              code: "user_management",
+              sub_modules: [
+                { code: "user", tabs: [] },
+                { code: "admins_and_roles", tabs: ["admin", "app_admin", "role"] },
+              ],
+            },
+          ],
           /*
            * A SUBSET of the 11 `admin.*` permissions the real `/me` sends an
            * owner — but every string is a real one from the catalogue.
@@ -297,7 +413,7 @@ const FAKE_ME: Me = {
            * These read `org.dealer.create`, `org.person.invite` and
            * `org.role.assign` until 2026-10-04, and none of the three exists.
            * C42 put the scope OUT of permission names — there is one
-           * `admin.person.invite`, narrowed by `Membership.unit_id` — and C42
+           * `admin.user.create`, narrowed by `Membership.unit_id` — and C42
            * claimed only one frontend string needed changing. It was four.
            *
            * `org.role.assign` was the worst of them: it is not a rename but a
@@ -306,7 +422,7 @@ const FAKE_ME: Me = {
            * promising it is the same shape of bug as the role summary that
            * advertised a password capability the platform forbids.
            */
-          permissions: ["admin.person.invite", "admin.dealer.create", "admin.role.view"],
+          permissions: ["admin.user.create", "admin.role.view"],
         },
       ],
     },
@@ -337,6 +453,8 @@ const FAKE_ME: Me = {
       // same entry as the not-ready one: `unit_closed` is checked first, so it
       // would hide the guard the comment above exists to demonstrate.
       unit_closed: false,
+      territory: null,
+      territory_admin: false,
       /*
        * `member`, NOT `admin` (C40). This said `admin` with a dealership
        * attached, which was right under C31 and is now a row the database
@@ -356,12 +474,17 @@ const FAKE_ME: Me = {
           key: "dms",
           subscribed: true,
           accessible: true,
+          role: null,
+          places: [],
           summary: "Sales · Service across 3 dealers",
-          modules: ["sales", "service"],
+          modules: [
+            { code: "sales", sub_modules: [] },
+            { code: "service", sub_modules: [] },
+          ],
           permissions: ["dms.enquiry.create"],
         },
-        { key: "crm", subscribed: false, accessible: false, summary: null, modules: [], permissions: [] },
-        { key: "ecommerce", subscribed: false, accessible: false, summary: null, modules: [], permissions: [] },
+        { key: "crm", subscribed: false, accessible: false, summary: null, modules: [], permissions: [], role: null, places: [] },
+        { key: "ecommerce", subscribed: false, accessible: false, summary: null, modules: [], permissions: [], role: null, places: [] },
         /*
          * A DEALER ADMIN, and the reason this second organisation is worth
          * having in the fake. Administration is open to them, but with one
@@ -372,13 +495,16 @@ const FAKE_ME: Me = {
           key: "admin",
           subscribed: true,
           accessible: true,
+          role: null,
+          places: [],
           summary: "Your dealer’s people",
-          modules: ["users"],
+          // Users only, under User Management (C79): what `/me` sends a dealer admin.
+          modules: [{ code: "user_management", sub_modules: [{ code: "user", tabs: [] }] }],
           /*
-           * THE SAME SIX `admin.person.*` PERMISSIONS THE OWNER HOLDS, and
+           * THE SAME SIX `admin.user.*` PERMISSIONS THE OWNER HOLDS, and
            * that is the point of C42 rather than an oversight. One permission
            * set, narrowed by `Membership.unit_id`: a dealer admin and an org
-           * admin both hold `admin.person.invite`, and what differs is whose
+           * admin both hold `admin.user.create`, and what differs is whose
            * people they reach. Spelling the scope into the name would make two
            * things that have to agree.
            *
@@ -388,12 +514,12 @@ const FAKE_ME: Me = {
            * This read `unit.person.invite` — the one string C42 did flag.
            */
           permissions: [
-            "admin.person.view",
-            "admin.person.invite",
-            "admin.person.update",
-            "admin.person.remove",
-            "admin.person.set_status",
-            "admin.person.resend_invitation",
+            "admin.user.view",
+            "admin.user.create",
+            "admin.user.update",
+            "admin.user.delete",
+            "admin.user.deactivate",
+            "admin.user.resend_invitation",
           ],
         },
       ],

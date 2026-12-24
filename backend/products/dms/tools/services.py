@@ -146,7 +146,8 @@ DEFAULT_TERMS_CONDITIONS = [
 def create_feasibility_report(
     *,
     site_id: str | None = None,
-    unit_id: str | None = None,
+    asset_id: str | None = None,
+    territory_id: str | None = None,
     proposal_number: str = "",
     site_name: str,
     site_location: str = "",
@@ -186,7 +187,8 @@ def create_feasibility_report(
 
     report = FeasibilityReport(
         site_id=site_id,
-        unit_id=unit_id,
+        asset_id=asset_id,
+        territory_id=territory_id,
         proposal_number=proposal_number,
         site_name=site_name,
         site_location=site_location,
@@ -241,6 +243,8 @@ def update_feasibility_report(
     items_data = fields.pop("items", None)
     fields.pop("template", None)
     fields.pop("template_id", None)
+    if "asset" in fields:
+        report.asset_id = fields.pop("asset") or None
     if "model_name" in fields and not fields.get("proposed_model"):
         fields["proposed_model"] = fields["model_name"]
 
@@ -307,8 +311,9 @@ def delete_feasibility_attachment(attachment_id: str) -> None:
 
 def create_ec_calculation(
     *,
-    unit_id: str | None = None,
+    territory_id: str | None = None,
     site_id: str | None = None,
+    asset_id: str | None = None,
     site_name: str = "",
     title: str = "EC Dosing Calculation",
     calculation_mode: str = "TIME_FROM_DOSE",
@@ -321,8 +326,9 @@ def create_ec_calculation(
     created_by_user_id: str | None = None,
 ) -> ECDosingCalculation:
     return ECDosingCalculation.objects.create(
-        unit_id=unit_id,
+        territory_id=territory_id,
         site_id=site_id,
+        asset_id=asset_id,
         site_name=site_name,
         title=title,
         calculation_mode=calculation_mode,

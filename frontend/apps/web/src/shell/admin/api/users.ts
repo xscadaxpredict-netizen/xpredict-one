@@ -19,7 +19,9 @@
  * the backend settles on.
  */
 
-import { request } from "@xpredict/api-client";
+import { request, type WhyNot } from "@xpredict/api-client";
+
+import type { AdminRole } from "../../api/auth";
 
 /** Active, invited but not yet accepted, or switched off. */
 export type UserStatus = "active" | "invited" | "disabled";
@@ -28,7 +30,7 @@ export interface UserAppRole {
   /** Matches AppKey. A plain string so a new app does not need a frontend release. */
   app: string;
   /**
-   * The role's stable code — `dms.manager`. What the edit form matches on.
+   * The role's stable code — `dms.admin`. What the edit form matches on.
    *
    * IT USED TO BE THE NAME ALONE, and the edit dialog compared display strings
    * to work out which role somebody already held. That breaks the first time a
@@ -37,6 +39,15 @@ export interface UserAppRole {
   role_code: string;
   /** The role's display name, decided by the backend (C19). Never parsed. */
   role_name: string;
+  /**
+   * "disabled" after the app tile's Disable: the grant keeps its role and
+   * place but opens nothing until Enable. A pending person's apps are always
+   * "active" -- there is nothing to disable before they join.
+   */
+  status: "active" | "disabled";
+  /** Their position on the app's chart (step 5, 2026-11-27); null where it has none. */
+  position_id?: string | null;
+  position_name?: string | null;
 }
 
 /**
@@ -54,6 +65,8 @@ export interface UserAppRole {
 export interface AppGrant {
   app: string;
   role: string;
+  /** Its position on the app's chart: required for DMS (step 5, 2026-11-27). */
+  position?: string | null;
 }
 
 export interface OrgUser {
@@ -73,6 +86,12 @@ export interface OrgUser {
 
   /** Organisation-level standing, distinct from any per-app role below. */
   role: "owner" | "admin" | "member";
+  /**
+   * The Admin panel role they hold, by name, or null (C89) -- what the list and
+   * the panel CALL them. `role` is "admin" only for the built-in Organization
+   * Admin.
+   */
+  admin_role: AdminRole | null;
 
   status: UserStatus;
   /**
@@ -94,65 +113,57 @@ export interface OrgUser {
    * ("organisation"), or holding a role that grants `admin.*` at a dealership
    * ("dealer"). A dealer admin keeps `member` standing.
    */
-  administers: "organisation" | "dealer" | null;
+  administers: "organisation" | "dealer" | "territory" | null;
+
+  /**
+   * The one territory they work at, in every app (2026-12-16) -- null while
+   * placed nowhere, and for somebody pending.
+   */
+  territory: { id: string; name: string } | null;
+  /**
+   * The apps that run at their territory, by code: what Assign applications
+   * may give them. Empty while placed nowhere -- then any app.
+   */
+  territory_apps: string[];
+  /**
+   * They work at the organisation itself (TB2): only then may they be given an
+   * Admin panel role holding anything organisation-only.
+   */
+  territory_is_root: boolean;
+
+  /**
+   * Why YOU may not act on them, or null (the owner, 2026-12-23): only people
+   * whose Admin panel role is below yours -- somebody holding none is. The
+   * fact; `whyNotActOn()` has the words. The server refuses by the same rule.
+   */
+  why_not: WhyNot | null;
 }
 
 /**
- * The writable fields of a person's membership.
+ * Edit user (the owner, 2026-11-20): basic information only, as Zoho's.
+ * Apps, dealer and admin standing each have their own action, and the server
+ * REFUSES any other field rather than ignoring it.
  *
- * NOT THEIR ACCOUNT. `first_name` and `last_name` belong to the person and
- * change everywhere; the scope, the apps and the organisation role belong to
- * this organisation's relationship with them (C1 — identity lives in the
- * control database, the Membership is what ties it to one organisation).
- *
- * `email` is here but only accepted while an invitation is outstanding. Once
- * somebody has accepted, their address is how they sign in, and changing it
- * silently is an account takeover with extra steps — that needs its own flow
- * with confirmation sent to the new address.
- *
- * `role` deliberately excludes "owner". There is exactly one owner per
- * organisation (C14, a conditional unique constraint), so appointing a new
- * one is a transfer rather than an edit, and doing it through this form would
- * quietly leave the organisation with two or none.
+ * `email` is accepted only while an invitation is pending. Once somebody has
+ * joined it is how they sign in, and changing it from an admin screen is an
+ * account takeover with extra steps (C25).
  */
 export interface UserDetails {
   first_name: string;
   last_name: string;
   email: string;
-  unit_id: string | null;
-  /** Products and the role in each. Never "admin" — that follows from `role`. */
-  apps: AppGrant[];
-  role: "admin" | "member";
 }
 
+/**
+ * Add User (C83, the owner 2026-11-20): a PERSON -- first name, last name,
+ * email -- and nothing else, as Zoho's admin panel. No role, no dealership, no
+ * apps: those are assigned afterwards, or come from an app's own invite. The
+ * server REFUSES any other field rather than ignoring it.
+ */
 export interface NewInvitation {
   first_name: string;
   last_name: string;
   email: string;
-  /** Dealer id, or null for organisation-wide. */
-  unit_id: string | null;
-  /**
-   * The PRODUCTS this person may open and the role in each — dms, crm,
-   * ecommerce. Never "admin": Administration is not a product and is not
-   * granted here, it follows from `role` below (C17, C31).
-   */
-  apps: AppGrant[];
-  /**
-   * Standing in the organisation. Never "owner": there is exactly one per
-   * organisation (C14), so appointing one is a transfer, not an invitation.
-   *
-   * IT IS STANDING AND NOTHING MORE (C40). `admin` always means the whole
-   * organisation and is only valid with `unit_id` null — the database refuses
-   * anything else. `member` administers nothing BY STANDING, which is not the
-   * same as administering nothing: a dealer admin is `member` with a
-   * dealership, and what makes them an admin is the DMS System administrator
-   * role in `apps` above.
-   *
-   * This said `admin` with a unit administers that dealership, which was C31.
-   * C40 removed the write-back from app role into standing, so the two never
-   * touch and neither is derived from the other.
-   */
-  role: "admin" | "member";
 }
 
 /* ---------------------------- real shape -------------------------------- */
@@ -205,6 +216,42 @@ export async function resendInvitation(orgSlug: string, userId: string): Promise
   await request<void>(`/api/v1/orgs/${orgSlug}/admin/users/${userId}/resend-invitation/`, {
     method: "POST",
   });
+}
+
+/* --------------- the app tile: Edit | Disable | Unassign ---------------- */
+
+function appUrl(orgSlug: string, userId: string, app: string): string {
+  return `/api/v1/orgs/${orgSlug}/admin/users/${userId}/apps/${app}/`;
+}
+
+/** The app tile's Edit: the role they hold in that one app. Answers with their row. */
+export async function changeAppRole(
+  orgSlug: string,
+  userId: string,
+  app: string,
+  role: string,
+  /** Their position on the app's chart: required for DMS (step 5). */
+  position: string | null = null,
+): Promise<OrgUser> {
+  return request<OrgUser>(appUrl(orgSlug, userId, app), {
+    method: "PUT",
+    body: JSON.stringify({ role, position }),
+  });
+}
+
+/** The app tile's Disable, or Enable to undo it. Answers with their row. */
+export async function setAppStatus(
+  orgSlug: string,
+  userId: string,
+  app: string,
+  action: "disable" | "enable",
+): Promise<OrgUser> {
+  return request<OrgUser>(`${appUrl(orgSlug, userId, app)}${action}/`, { method: "POST" });
+}
+
+/** The app tile's Unassign: the app, its role and its places go. Answers with their row. */
+export async function unassignApp(orgSlug: string, userId: string, app: string): Promise<OrgUser> {
+  return request<OrgUser>(appUrl(orgSlug, userId, app), { method: "DELETE" });
 }
 
 export async function inviteUser(orgSlug: string, body: NewInvitation): Promise<OrgUser> {

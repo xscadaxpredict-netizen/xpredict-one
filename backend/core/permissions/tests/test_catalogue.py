@@ -22,26 +22,90 @@ pytestmark = pytest.mark.django_db
 
 
 class TestPermissions:
-    def test_there_are_54(self):
+    def test_there_are_111(self):
         """
-        C42 settled on 48 and C67 added seven. A number that drifts is a
-        decision nobody made -- which is exactly what this assertion is for,
-        and it did its job: the seven codes were added with a comment saying
-        the catalogue had grown and this test was not updated with them.
+        C42 settled on 48, C67 added seven, and C72 piece 1 added three
+        (`admin.territory.view/create/update`, `permissions/0009`), and C78 one
+        (`admin.organization_info.view`, `permissions/0012`) and one more
+        (`admin.application.view`, `permissions/0013`), C79's final list
+        thirteen (`0018`), and the app tile's Edit one more
+        (`admin.user.edit_app`, `0019`, 2026-11-20), and DMS settings' Users
+        page one (`dms.user.view`, `0021`, 2026-11-23, held by no role), and its
+        Invite User one (`dms.user.create`, `0022`, 2026-11-24), and its rows'
+        Edit, Deactivate and Delete three (`0023`, 2026-11-24), and Territory
+        Management's four (`dms.territory.*`, `0024`, 2026-11-24), and its Delete
+        (`dms.territory.delete`, `0025`) -- then the Dealers screen's seven went
+        (`admin.dealer.*`, `admin.territory.*`, `0026`, 2026-11-25), and the position
+        chart's four came (`dms.position.*`, `0027`, 2026-11-25), and `main`'s
+        `permissions/0005` withdrew `dms.timer_calculation.delete` with the Timer
+        Calculation feature (merged 2026-11-26), and Items' four came
+        (`dms.item.*`, `0028`, 2026-11-27, held by no role), and DMS joining the
+        section tree twenty-seven (`0029`, 2026-11-28), and Invoices' three
+        (`dms.invoice.*`, `0032`, 2026-11-30). A number
+        that drifts is a decision nobody made -- which is exactly what this
+        assertion is for, and it did its job: the seven codes were added with a
+        comment saying the catalogue had grown and this test was not updated
+        with them.
         """
-        assert Permission.objects.count() == 54
+        # 122: Services -> Assets' four (`0032`, 2026-12-01).
+        # 127: Services -> Requests' five (`0033`, 2026-12-01).
+        # 123: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
+        # 126: Invoices' three (`0035_invoices`).
+        # 131: Services -> Work Orders' five (`0035_services_work_orders`).
+        # 136: Services -> Service Appointments' five (`0037`).
+        # 141: Services -> AMC Plans' five (`0038`).
+        # 146: Services -> Scheduled Maintenance's five (`0039`).
+        # 150: Masters -> AMC Types' four (`0040`).
+        # 155: Services -> Service Reports' five (`0041`, 2026-12-08).
+        # 161: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
+        # 162: Territory Management's Assign people (T3, `0046`, 2026-12-14).
+        # 160: the position chart moves to the Admin panel (`0048`, 2026-12-17):
+        # four `admin.position.*` in, four `dms.position.*` and two
+        # `dms.sharing.*` out.
+        # 142: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
+        # 147: Geography's five (`0052`, 2026-12-22).
+        assert Permission.objects.count() == 147
 
     def test_split_by_app_as_decided(self):
         """
         DMS went 36 -> 43 with C67's seven: two for the reference library
         (manuals, videos), three for tools (marketing material, the calculator
         constants, deleting a saved calculation) and two for store orders.
-        Administration and CRM are untouched, which is the point of asserting
-        them separately -- a DMS change must not quietly reach either.
+        Administration went 11 -> 14 with C72's territory three, and to 16 with
+        C78's `admin.organization_info.view` and `admin.application.view`, to
+        29 with C79's final list and to 30 with `admin.user.edit_app`. DMS went
+        to 44 with `dms.user.view` (DMS settings' Users page, `0021`) and 45 with
+        `dms.user.create` (its Invite User, `0022`), and 48 with its rows' Edit,
+        Deactivate and Delete (`0023`), and 52 with Territory Management's four
+        (`0024`), 53 with its Delete (`0025`), 57 with the position chart's four
+        (`0027`), 56 when `main`'s `0005` took the timer calculation's, 60 with
+        Items' four (`0028`), 87 with the section tree's twenty-seven (`0029`), 97 with
+        Invoices' three (`0032`). Each app
+        is asserted separately so a change to one cannot quietly reach another.
         """
-        assert Permission.objects.filter(app=AppCode.ADMIN).count() == 11
-        assert Permission.objects.filter(app=AppCode.DMS).count() == 42
-        assert Permission.objects.filter(app=AppCode.CRM).count() == 1
+        # 28: Territory Management's five (T2b, `permissions/0045`, 2026-12-14).
+        # 29: its Assign people (T3, `permissions/0046`).
+        # 33: Security & Controls -> Position's four (`permissions/0048`).
+        # 38: Security & Controls -> Geography's five (`permissions/0052`).
+        assert Permission.objects.filter(app_id=AppCode.ADMIN).count() == 38
+        # 98: Services -> Assets' four (`0032`, 2026-12-01).
+        # 103: Services -> Requests' five (`0033`, 2026-12-01).
+        # 99: Sales -> Contacts' four folded into customers (`0034`, 2026-12-01).
+        # 102: Invoices' three (`0035_invoices`).
+        # 107: Services -> Work Orders' five (`0035_services_work_orders`).
+        # 112: Services -> Service Appointments' five (`0037`).
+        # 117: Services -> AMC Plans' five (`0038`).
+        # 122: Services -> Scheduled Maintenance's five (`0039`).
+        # 126: Masters -> AMC Types' four (`0040`).
+        # 131: Services -> Service Reports' five (`0041`, 2026-12-08).
+        # 137: Purchase -> Purchase Orders' six (`0044`, 2026-12-11).
+        # 132: Territory Management's five left for the Admin panel
+        # (T2b, `permissions/0045`, 2026-12-14).
+        # 126: the position chart's four went to the Admin panel and Sharing's
+        # two were retired (`permissions/0048`, 2026-12-17).
+        # 108: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
+        assert Permission.objects.filter(app_id=AppCode.DMS).count() == 108
+        assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):
         """
@@ -52,7 +116,7 @@ class TestPermissions:
         for permission in Permission.objects.all():
             segments = permission.code.split(".")
             assert len(segments) == 3, permission.code
-            assert segments[0] == permission.app, permission.code
+            assert segments[0] == permission.app_id, permission.code
 
     def test_export_is_its_own_action_on_five_resources(self):
         """
@@ -68,13 +132,10 @@ class TestPermissions:
             Permission.objects.filter(code__endswith=".export").values_list("code", flat=True)
         )
 
-        assert exports == {
-            "dms.enquiry.export",
-            "dms.quotation.export",
-            "dms.order.export",
-            "dms.jobcard.export",
-            "dms.ticket.export",
-        }
+        # ALL FIVE WENT with the car-dealer template (`permissions/0050`,
+        # 2026-12-17): no screen offered a download. A download added later
+        # comes back as its own action again.
+        assert exports == set()
 
     def test_scope_is_not_in_any_name(self):
         """
@@ -98,8 +159,24 @@ class TestPermissions:
 
 
 class TestRoles:
-    def test_there_are_nine(self):
-        assert Role.objects.count() == 9
+    def test_four_built_ins_ship(self):
+        """
+        DMS Owner and DMS Admin (2026-12-17; the eight old DMS roles went),
+        CRM user, and the Admin panel's Organisation admin (Q60, `0010`). The
+        test database also keeps the eight old DMS roles as TEST-ONLY rows
+        (`conftest.legacy_dms_roles`), so they are left out of the count.
+        """
+        from tests.legacy_dms_roles import LEGACY_DMS_ROLES
+
+        shipped = Role.objects.filter(organization_id__isnull=True).exclude(
+            code__in=LEGACY_DMS_ROLES
+        )
+        assert sorted(shipped.values_list("code", flat=True)) == [
+            "admin.org_admin",
+            "crm.member",
+            "dms.admin",
+            "dms.owner",
+        ]
 
     def test_the_six_dealer_roles_are_the_real_jobs(self):
         """C35/C36: the roles are the jobs people actually hold at a dealership."""
@@ -114,15 +191,16 @@ class TestRoles:
             "Tech support",
         }
 
-    def test_only_system_administrator_administers(self):
+    def test_only_the_two_admin_roles_administer(self):
         """
         `administers` is derived from holding any `admin.*` permission (C40), so
         this asserts the derivation AND the grant at once. Manager runs the
-        business; System administrator runs the software (C36).
+        business; System administrator runs the software at a dealership (C36);
+        Organisation admin runs the organisation (Q60).
         """
         administering = {role.code for role in Role.objects.all() if role.administers}
 
-        assert administering == {"dms.system_admin"}
+        assert administering == {"dms.system_admin", "admin.org_admin"}
 
     def test_manager_has_no_user_management(self):
         """
@@ -131,7 +209,7 @@ class TestRoles:
         """
         manager = Role.objects.get(code="dms.manager")
 
-        assert not manager.permissions.filter(app=AppCode.ADMIN).exists()
+        assert not manager.permissions.filter(app_id=AppCode.ADMIN).exists()
 
     def test_group_operations_is_managers_set_plus_the_organisation_wide_four(self):
         """
@@ -141,7 +219,7 @@ class TestRoles:
 
         The four resources in the difference have no dealership. `UserManual`,
         `MachineVideo`, `MarketingAsset` and `CalculatorSettings` inherit
-        `BaseModel`, so there is one copy per organisation and `allowed_units`
+        `BaseModel`, so there is one copy per organisation and `allowed_territories`
         does not confine them -- a unit-level grant would let one dealership's
         Manager change what every other dealership sees.
 
@@ -172,7 +250,8 @@ class TestRoles:
     def test_fleet_viewer_reads_and_exports_but_writes_nothing(self):
         """
         "Changes nothing" is about writes. Reporting across the group is the
-        role's whole purpose, so the exports belong.
+        role's whole purpose, so the exports belong -- and so does reading a
+        quotation's PDF or a document by downloading or printing it (`0029`).
         """
         codes = set(
             Role.objects.get(code="dms.fleet_viewer").permissions.values_list("code", flat=True)
@@ -180,7 +259,7 @@ class TestRoles:
 
         assert codes
         for code in codes:
-            assert code.endswith((".view", ".export")), code
+            assert code.endswith((".view", ".export", ".download", ".print")), code
 
     def test_system_administrator_can_see_the_app_it_arrives_through(self):
         """
@@ -192,7 +271,7 @@ class TestRoles:
         )
 
         assert "dms.enquiry.view" in codes
-        assert "admin.person.invite" in codes
+        assert "admin.user.create" in codes
 
     def test_a_dealer_role_never_grants_dealership_management(self):
         """
@@ -202,6 +281,32 @@ class TestRoles:
         for role in Role.objects.filter(level="unit"):
             granted = set(role.permissions.values_list("code", flat=True))
             assert not {code for code in granted if code.startswith("admin.dealer.")}, role.code
+
+    def test_no_dealer_role_can_edit_the_organisations_shared_library(self):
+        """
+        C67: the four library resources have no `unit_id`, so one copy serves
+        every dealership and `allowed_territories` cannot confine an edit to one. A
+        unit-level grant lets one dealership change what all of them see.
+
+        THIS FAILED ON EVERY DATABASE BUILT FROM SCRATCH until 2026-11-05, and
+        nothing noticed. `0002` imported the live `catalogue.py`, where the
+        library codes sit in the `tech-support` module that Tech support's
+        `_TICKETS` gathers whole -- so the test database, CI and any new
+        machine gave the dealership-level Tech support role
+        `dms.manual.manage` and `dms.video.manage`, while production (which ran
+        `0002` before those codes existed) did not. Every other test here
+        passed throughout: none of them asked this question of Tech support.
+        """
+        library = {
+            "dms.manual.manage",
+            "dms.video.manage",
+            "dms.marketing_asset.manage",
+            "dms.calculator.manage",
+        }
+
+        for role in Role.objects.filter(level="unit"):
+            granted = set(role.permissions.values_list("code", flat=True))
+            assert not granted & library, role.code
 
 
 class TestModulesAreDerived:
@@ -216,14 +321,16 @@ class TestModulesAreDerived:
 
         modules = set(sales_rep.permissions.values_list("module", flat=True))
 
-        assert modules == {"sales"}
+        # `home`: the Dashboard, every DMS role's since `0029`.
+        assert modules == {"home", "sales"}
 
     def test_the_system_administrator_sees_users_and_the_dms_modules(self):
         modules = set(
             Role.objects.get(code="dms.system_admin").permissions.values_list("module", flat=True)
         )
 
-        assert modules == {"users", "sales", "service", "tech-support"}
+        # Its job-card read is Service Reports' now (`legacy_dms_roles.RETARGETED`).
+        assert modules == {"users", "home", "sales", "services", "tech-support"}
 
     def test_every_module_is_reachable_by_somebody(self):
         """
@@ -247,25 +354,41 @@ class TestModulesAreDerived:
             for module in role.permissions.values_list("module", flat=True)
         }
         by_standing = set(
-            Permission.objects.filter(app=AppCode.ADMIN).values_list("module", flat=True)
+            Permission.objects.filter(app_id=AppCode.ADMIN).values_list("module", flat=True)
         )
+        # A THIRD WAY since DMS settings (2026-11-23/24): the owner holds every
+        # permission by rule, and DMS settings' are held by NO role until the
+        # app-admin role is designed (Q63). Named, not derived, so a module
+        # nobody can reach still fails here unless somebody decides it is the
+        # owner's alone. (`users` is also the Admin panel's module name.)
+        # Items too (2026-11-27), until DMS roles are re-mapped (C73 hold).
+        # Masters -> Bank Accounts too (`0029`), like the rest of the gear.
+        # Services -> Assets too (`0032`, 2026-12-01): the owner alone at first.
+        # Purchase too (`0044`, 2026-12-11): its own permissions, owner only.
+        # `territories` went to the Admin panel (T2b): held by Organisation admin there.
+        # `positions` went to the Admin panel too (`0048`, 2026-12-17).
+        by_owner_alone = {"items", "masters", "services", "purchase"}
 
-        assert all_modules == by_role | by_standing
+        assert all_modules == by_role | by_standing | by_owner_alone
 
-    def test_dealers_and_roles_belong_to_standing_alone(self):
+    def test_roles_belong_to_the_organisation_admin_alone(self):
         """
         Pinned explicitly, because it is the surprising half of the rule above:
-        no role may manage dealerships or read the role catalogue. Those are the
-        organisation's own jobs, and a dealer admin never gets them.
+        no APP role may read the role catalogue. That is the organisation's own
+        job, and a dealer admin never gets it. (Dealerships were here too until
+        the Dealers screen went, 2026-11-25.)
+
+        This said "standing alone" until C72 step 2c: the admin standing became
+        Administration's "Organisation admin" role (Q60), which is now the one
+        role that reaches them.
         """
-        by_role = {
-            module
+        reaching = {
+            role.code
             for role in Role.objects.all()
-            for module in role.permissions.values_list("module", flat=True)
+            if role.permissions.filter(module="roles").exists()
         }
 
-        assert "dealers" not in by_role
-        assert "roles" not in by_role
+        assert reaching == {"admin.org_admin"}
 
 
 class TestTheSeedCanBeRunAgain:
@@ -277,20 +400,72 @@ class TestTheSeedCanBeRunAgain:
 
     @staticmethod
     def _seed():
-        """Call the migration's own function, not a copy of it."""
+        """
+        Call the migration's own function, not a copy of it --- with the models
+        AS THEY WERE AT 0002, which is what Django hands a migration.
+
+        Passing today's registry instead worked until C71 made `app` a foreign
+        key: 0002 writes `app="admin"`, which the historical CharField takes and
+        today's ForeignKey refuses. Re-running a migration means re-running it
+        against its own schema, so that is what this does.
+        """
         import importlib
 
-        from django.apps import apps as django_apps
+        from django.db import connection
+        from django.db.migrations.loader import MigrationLoader
 
+        state = MigrationLoader(connection).project_state(("permissions", "0002_seed_catalogue"))
         module = importlib.import_module("core.permissions.migrations.0002_seed_catalogue")
-        module.seed(django_apps, None)
+        module.seed(state.apps, None)
 
     def test_running_it_again_changes_nothing(self):
-        before = (Permission.objects.count(), Role.objects.count())
+        """
+        EXCEPT THE RENAMED ROWS, BY DESIGN. `0002` still knows the Admin
+        panel's people permissions by their old names (renamed by `0017` and
+        `0018`, C79), so re-running it writes those names again. Django never
+        re-runs an applied migration; this test does, and the codes it may add
+        are exactly those -- and the Dealers screen's four, which `0002` seeded
+        and `0026` removed with the screen (2026-11-25).
+        """
+        before = set(Permission.objects.values_list("code", flat=True))
+        roles = Role.objects.count()
 
         self._seed()
 
-        assert (Permission.objects.count(), Role.objects.count()) == before
+        after = set(Permission.objects.values_list("code", flat=True))
+        assert after - before <= {
+            "admin.person.view",
+            "admin.person.invite",
+            "admin.person.update",
+            "admin.person.remove",
+            "admin.person.set_status",
+            "admin.person.resend_invitation",
+            "admin.dealer.view",
+            "admin.dealer.create",
+            "admin.dealer.update",
+            "admin.dealer.set_status",
+            # And the car-dealer ones `0002` seeded and `0050` removed (2026-12-17).
+            "dms.appointment.view",
+            "dms.appointment.create",
+            "dms.appointment.update",
+            "dms.appointment.cancel",
+            "dms.jobcard.view",
+            "dms.jobcard.create",
+            "dms.jobcard.update",
+            "dms.jobcard.close",
+            "dms.jobcard.export",
+            "dms.vehicle.view",
+            "dms.vehicle.create",
+            "dms.vehicle.update",
+            "dms.enquiry.export",
+            "dms.quotation.export",
+            "dms.order.export",
+            "dms.ticket.export",
+            "dms.store_order.create",
+            "dms.store_order.manage",
+        }
+        assert before <= after
+        assert Role.objects.count() == roles
 
     def test_it_repairs_a_half_applied_run(self):
         """
@@ -314,8 +489,8 @@ class TestTheSeedCanBeRunAgain:
         leaves a capability the catalogue says was removed.
         """
         technician = Role.objects.get(code="dms.technician")
-        technician.permissions.add(Permission.objects.get(code="admin.person.remove"))
+        technician.permissions.add(Permission.objects.get(code="admin.user.delete"))
 
         self._seed()
 
-        assert not technician.permissions.filter(code="admin.person.remove").exists()
+        assert not technician.permissions.filter(code="admin.user.delete").exists()

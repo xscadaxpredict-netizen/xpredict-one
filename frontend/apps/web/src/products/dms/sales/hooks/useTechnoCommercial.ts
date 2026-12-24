@@ -5,12 +5,22 @@
 import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 import {
   deleteTechnoCommercialDocument,
+  fetchTechnoCommercialChoices,
   fetchTechnoCommercialDocuments,
   updateTechnoCommercialDocument,
   uploadTechnoCommercialDocument,
   type ListTechnoCommercialFilters,
 } from "../api/technoCommercial";
 import { salesKeys } from "../api/keys";
+
+/** The upload form's customers and quotations; read afresh each time the form opens. */
+export function useTechnoCommercialChoices() {
+  return useOrgQuery({
+    key: salesKeys.technoCommercialChoices(),
+    queryFn: (orgSlug) => fetchTechnoCommercialChoices(orgSlug),
+    staleTime: 0,
+  });
+}
 
 export function useTechnoCommercialDocuments(filters?: ListTechnoCommercialFilters) {
   return useOrgQuery({

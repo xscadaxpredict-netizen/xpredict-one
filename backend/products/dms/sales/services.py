@@ -12,135 +12,137 @@ from __future__ import annotations
 import datetime
 import logging
 import uuid
-from decimal import Decimal
-from zoneinfo import ZoneInfo
-
-from django.db import IntegrityError
-from django.db.models import Q
-from django.utils import timezone
 
 from config.transactions import tenant_atomic
-from shared.exceptions import ConflictError, InvalidInputError, not_found
-
-from .models import (
-    AgentPayout,
-    AgentPayoutAttachment,
-    BankAccount,
-    ConfirmedSite,
-    Customer,
+from products.accounts.models import AgentPayout
+from products.dms.sales.models import (
     Enquiry,
     EnquiryStatus,
     Followup,
-    ProductCatalog,
     Quotation,
     QuotationItem,
     QuotationStatus,
-    QuoteType,
     TechnoCommercialDocument,
 )
-from .signals import amc_quote_unconfirmed
+from products.dms.sales.selectors import visible_quotes_q
+from products.shared.dates import quote_today
+from products.shared.models import (
+    WON_ORDER_STATUSES,
+    ConfirmedSite,
+    Contact,
+    Customer,
+    QuoteType,
+    SalesDocument,
+    SalesOrder,
+    SalesOrderStatus,
+    SalesStatusChange,
+)
+from products.shared.numbering import next_number
+from products.shared.owners import OWNER_FIELD, set_owner
+from products.shared.selectors.sales_orders import live_order
+from products.shared.services.amc_types import NO_AMC_TYPE, amc_type_fields
+from products.shared.services.banks import bank_for_record
+from products.shared.services.customers import get_contact, get_customer, get_or_create_customer
+from products.shared.services.history import move_status, record_change
+from products.shared.services.items import (
+    assert_lines_fit,
+    line_item_name,
+    line_unit,
+    locked_base_price,
+)
+from shared.base_models import whole_deal
+from shared.exceptions import ConflictError, InvalidInputError, not_found
 
 logger = logging.getLogger(__name__)
 
 
-def _get_or_create_customer(
-    *, unit_id: uuid.UUID, name: str, actor_user_id: uuid.UUID, defaults: dict
-) -> Customer:
+def _assert_party(customer: Customer | None, contact: Contact | None) -> None:
     """
-    The dealership's customer with this name (case-insensitive), created if new.
-
-    Two requests creating the same new name at once both miss the lookup; the
-    unique constraint (unit_id, name) lets only one insert win, and the other
-    falls back to reading the row the winner wrote.
+    AN ENQUIRY IS FOR A CUSTOMER (the owner, 2026-12-01), and may name one of
+    its contact persons.
     """
-    existing = Customer.objects.filter(unit_id=unit_id, name__iexact=name).first()
-    if existing:
-        return existing
-    try:
-        with tenant_atomic():
-            return Customer.objects.create(
-                unit_id=unit_id, name=name, created_by_user_id=actor_user_id, **defaults
-            )
-    except IntegrityError:
-        existing = Customer.objects.filter(unit_id=unit_id, name__iexact=name).first()
-        if existing:
-            return existing
-        raise
+    if customer is None:
+        raise InvalidInputError(message="Choose the customer this enquiry is for.")
+    if contact is not None and contact.customer_id != customer.id:
+        raise InvalidInputError(
+            message=f"{contact.name} is not a contact person of {customer.name}.",
+            contact_id=str(contact.id),
+        )
 
 
 @tenant_atomic
 def create_enquiry(
     *,
-    unit_id: uuid.UUID,
+    territory_id: uuid.UUID,
     created_by_user_id: uuid.UUID,
-    customer_name: str,
     customer_id: uuid.UUID | None = None,
-    contact_person: str = "",
-    address: str = "",
-    pincode: str = "",
-    phone: str = "",
+    customer_name: str = "",
+    contact_id: uuid.UUID | None = None,
     remarks: str = "",
     followup_remarks: str | None = "",
     followup_next_date: str | None = None,
     agent_id: uuid.UUID | None = None,
     agent_name: str = "",
     lead_fee: float = 0,
+    owner_user_id: uuid.UUID | None = None,
 ) -> Enquiry:
-    """Record a new enquiry for a dealer, and its initial followup."""
-    customer: Customer | None = None
-    clean_name = customer_name.strip()
+    """
+    Record a new enquiry, and its initial followup.
+
+    FOR A CUSTOMER (the owner, 2026-12-01). The customer is picked
+    (`customer_id`) or named (`customer_name`: the customer of that display name
+    at the territory, made -- as a Business -- if new); one of its contact
+    persons may be picked (`contact_id`), and a contact picked alone brings its
+    customer.
+    """
+    clean_name = (customer_name or "").strip()
+    contact = get_contact(contact_id)
 
     if customer_id:
-        customer = Customer.objects.filter(id=customer_id, unit_id=unit_id).first()
+        # Any customer the person may see (2026-11-27): their territory and
+        # everything below it. The manager applies that wall, so another
+        # dealership's customer is "not found", as on every other record. The
+        # customer may sit elsewhere in the person's area than the enquiry.
+        customer = Customer.objects.filter(id=customer_id).first()
         if not customer:
             raise not_found("Customer")
-        if not clean_name:
-            clean_name = customer.name
-        if not contact_person:
-            contact_person = customer.contact_person
-        if not phone:
-            phone = customer.phone
-        if not address:
-            address = customer.address
-        if not pincode:
-            pincode = customer.pincode
-    else:
-        # One customer per name per dealership (owner's rule): the same name typed
-        # again is the same customer, so link to it instead of creating another.
-        customer = _get_or_create_customer(
-            unit_id=unit_id,
+    elif clean_name:
+        customer = get_or_create_customer(
+            territory_id=territory_id,
             name=clean_name,
             actor_user_id=created_by_user_id,
-            defaults={
-                "contact_person": contact_person,
-                "address": address,
-                "pincode": pincode,
-                "phone": phone,
-            },
+            defaults={},
         )
+    else:
+        customer = contact.customer if contact is not None else None
+    _assert_party(customer, contact)
 
     lead_fee_status = "DUE" if lead_fee and float(lead_fee) > 0 else "NONE"
     enquiry = Enquiry.objects.create(
-        unit_id=unit_id,
-        enquiry_no=_generate_enquiry_number(unit_id),
+        territory_id=territory_id,
+        enquiry_no=_generate_enquiry_number(territory_id),
         created_by_user_id=created_by_user_id,
+        owner_user_id=owner_user_id or created_by_user_id,
         customer=customer,
-        customer_name=clean_name,
-        contact_person=contact_person,
-        address=address,
-        pincode=pincode,
-        phone=phone,
+        contact=contact,
         remarks=remarks,
-        status=EnquiryStatus.PENDING,
+        status=EnquiryStatus.OPEN,
         agent_id=agent_id,
         agent_name=agent_name,
         lead_fee=lead_fee,
         lead_fee_status=lead_fee_status,
     )
+    record_change(
+        enquiry=enquiry,
+        document=SalesDocument.ENQUIRY,
+        document_id=enquiry.id,
+        from_status="",
+        to_status=EnquiryStatus.OPEN,
+        actor_user_id=created_by_user_id,
+    )
 
     if followup_remarks or followup_next_date:
         Followup.objects.create(
-            unit_id=unit_id,
             enquiry=enquiry,
             created_by_user_id=created_by_user_id,
             remarks=followup_remarks or "",
@@ -150,6 +152,10 @@ def create_enquiry(
     return enquiry
 
 
+# What Edit enquiry may change besides the customer.
+ENQUIRY_EDITABLE = ("remarks", "agent_id", "agent_name", "lead_fee")
+
+
 @tenant_atomic
 def update_enquiry(
     *,
@@ -157,33 +163,96 @@ def update_enquiry(
     actor_user_id: uuid.UUID,
     **updates,
 ) -> Enquiry:
-    """Update general fields on an enquiry."""
+    """
+    Update general fields on an enquiry. A new `customer_id` re-points it to
+    another customer the person may see (its name is the customer's).
+    """
     enquiry = Enquiry.objects.filter(id=enquiry_id).first()
     if not enquiry:
         raise not_found("Enquiry")
+    set_owner(enquiry, updates.pop(OWNER_FIELD, None))
+
+    # Sent at all (even null) sets it; left out keeps it.
+    customer_given = "customer_id" in updates
+    customer_id = updates.pop("customer_id", None)
+    contact_given = "contact_id" in updates
+    contact_id = updates.pop("contact_id", None)
+    if (
+        customer_given
+        and str(customer_id or "") != str(enquiry.customer_id or "")
+        and _has_won_order(enquiry)
+    ):
+        # A WON ENQUIRY KEEPS ITS CUSTOMER (the owner, 2026-11-27): its order
+        # reads the customer through it, so changing it would hand the order,
+        # its service history and its AMC to somebody else.
+        raise ConflictError(
+            code="customer_locked",
+            message="This enquiry has a confirmed sales order, so its customer cannot change. "
+            "Void the order first.",
+        )
+    if customer_given:
+        customer = get_customer(customer_id)
+        if customer != enquiry.customer:
+            enquiry.customer = customer
+            # A contact person of the old customer is not one of the new one's.
+            if not contact_given and enquiry.contact and enquiry.contact.customer_id != customer.id:
+                enquiry.contact = None
+    if contact_given:
+        enquiry.contact = get_contact(contact_id)
+    _assert_party(enquiry.customer, enquiry.contact)
 
     for key, value in updates.items():
+        if key not in ENQUIRY_EDITABLE:
+            continue  # nothing else is the edit form's to change
         setattr(enquiry, key, value)
 
     enquiry.updated_by_user_id = actor_user_id
     enquiry.save()
+    # ITS QUOTES ARE FOR ITS CUSTOMER (2026-12-02): they carry the customer and
+    # contact themselves now, kept in step here as they used to be read through
+    # the enquiry. Their printed "To" block is a snapshot and is not touched.
+    # EVERY quote of the enquiry, also those the caller does not see (step 2).
+    with whole_deal():
+        Quotation.objects.filter(enquiry=enquiry).update(
+            customer=enquiry.customer, contact=enquiry.contact
+        )
+        TechnoCommercialDocument.objects.filter(quotation__enquiry=enquiry).update(
+            customer=enquiry.customer
+        )
     return enquiry
+
+
+def _has_won_order(enquiry: Enquiry) -> bool:
+    """Whether ANY order of the enquiry is won -- read whole, not through the caller's view."""
+    with whole_deal():
+        return SalesOrder.objects.filter(
+            enquiry=enquiry, status__in=WON_ORDER_STATUSES
+        ).exists()
 
 
 @tenant_atomic
 def delete_enquiry(*, enquiry_id: uuid.UUID) -> None:
-    """Delete an enquiry, enforcing dependency protections."""
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-    if not enquiry:
-        raise not_found("Enquiry")
+    """
+    Delete an enquiry that never became a sale. Refused once it has a confirmed
+    or void sales order (both are records), or money recorded against it; its
+    draft orders, quotes, follow-ups and status history go with it.
+    """
+    enquiry = locked_enquiry(enquiry_id)
+    # THE WHOLE DEAL from here (who-sees-what step 2): its orders, quotes,
+    # payouts and follow-ups are counted and deleted whoever's view they are in
+    # -- the caller may delete the enquiry, and what it holds goes with it.
+    with whole_deal():
+        _delete_whole_enquiry(enquiry)
 
-    if enquiry.status == EnquiryStatus.CONFIRMED:
+
+def _delete_whole_enquiry(enquiry: Enquiry) -> None:
+    if SalesOrder.objects.filter(enquiry=enquiry).exclude(
+        status=SalesOrderStatus.DRAFT
+    ).exists():
         raise ConflictError(
-            code="is_confirmed",
-            message=(
-                "Cannot delete a confirmed order. "
-                "Unconfirm it first if there are no service records."
-            ),
+            code="has_sales_order",
+            message="This enquiry has a confirmed or void sales order on record, "
+            "so it cannot be deleted.",
         )
 
     # Payment records cascade with their quote / enquiry (AgentPayout FKs are
@@ -200,30 +269,12 @@ def delete_enquiry(*, enquiry_id: uuid.UUID) -> None:
             ),
         )
 
-    site = ConfirmedSite.objects.filter(enquiry=enquiry).first()
-    if site:
-        has_reports = site.service_reports.exists()
-        has_water = site.water_reports.exists()
-        has_complaints = site.complaints.exists()
-        has_orders = site.ecommerce_orders.exists()
-        has_confirmed_amc = site.quotations.filter(
-            quote_type=QuoteType.AMC,
-            status=QuotationStatus.CONFIRMED,
-        ).exists()
-
-        if has_reports or has_water or has_complaints or has_orders or has_confirmed_amc:
-            raise ConflictError(
-                code="has_field_records",
-                message=(
-                    "Cannot delete this enquiry because its site has service reports, "
-                    "water reports, complaints, or store orders. "
-                    "These are legal customer records that must be preserved."
-                ),
-            )
-        # Safe to delete site because it has no field records
-        site.delete()
-
+    # Draft orders first, then quotes: each PROTECTs what it points at.
+    SalesOrder.objects.filter(enquiry=enquiry).delete()
     Quotation.objects.filter(enquiry=enquiry).delete()
+    # A site is made only by a confirmed order, refused above; this clears any
+    # left from before sales orders existed, which has no field records then.
+    ConfirmedSite.all_territories.filter(enquiry=enquiry, is_active=False).delete()
     Followup.objects.filter(enquiry=enquiry).delete()
     enquiry.delete()
 
@@ -232,7 +283,6 @@ def delete_enquiry(*, enquiry_id: uuid.UUID) -> None:
 def add_followup(
     *,
     enquiry_id: uuid.UUID,
-    unit_id: uuid.UUID | None = None,
     actor_user_id: uuid.UUID | None = None,
     remarks: str = "",
     next_followup_date: str | None = None,
@@ -242,7 +292,6 @@ def add_followup(
         raise not_found("Enquiry")
 
     Followup.objects.create(
-        unit_id=unit_id or enquiry.unit_id,
         enquiry=enquiry,
         created_by_user_id=actor_user_id,
         remarks=remarks or "",
@@ -290,9 +339,10 @@ def delete_followup(
     return enquiry
 
 
-#: Agent / channel-partner commission applies to machine quotes only. AMC and
-#: spares quotes never carry one (owner, 2026-11-13).
-COMMISSION_QUOTE_TYPES = frozenset({QuoteType.NORMAL})
+#: Agent / channel-partner commission applies to STANDARD quotes only; an AMC
+#: never carries one (owner, 2026-11-13). Spares quotes, which carried none,
+#: became STANDARD on 2026-11-27 (`0024`).
+COMMISSION_QUOTE_TYPES = frozenset({QuoteType.STANDARD})
 
 _NO_COMMISSION = {
     "agent_name": "",
@@ -308,169 +358,97 @@ def _drop_commission_unless_allowed(quote_data: dict, quote_type: str) -> None:
 
     The quote builder already hides the agent section for these types, but the
     rule lives here so no other caller can create a payable commission on an
-    AMC or spares quote.
+    AMC quote.
     """
     if quote_type not in COMMISSION_QUOTE_TYPES:
         quote_data.update(_NO_COMMISSION)
 
 
-def _locked_base_price(item: dict, previous_prices: dict) -> Decimal:
-    """
-    THE BASE PRICE OF A CATALOGUE ITEM IS NOT THE QUOTE-MAKER'S TO SET. It
-    comes from the product catalogue; whoever builds the quote sets only the
-    margin. Whatever the client sent for a catalogue item is ignored.
-
-    - Editing a quote keeps the price that product already had on this quote,
-      so a catalogue price change never re-prices a quote already sent.
-    - A product new to the quote takes today's catalogue price.
-    - A custom line (no product) has no catalogue price, so the typed price
-      stands.
-    """
-    product_id = item.get("product_id")
-    if not product_id:
-        return item.get("base_price", 0)
-    if product_id in previous_prices:
-        return previous_prices[product_id]
-    product = ProductCatalog.all_units.filter(id=product_id, is_active=True).first()
-    if product is None:
-        raise InvalidInputError(
-            message="A product on this quote no longer exists in the catalogue. "
-            "Pick it again or remove the line.",
-            product_id=str(product_id),
-        )
-    return product.base_price
-
-
-#: Quote types raised on an open enquiry (a sale not yet won).
-ENQUIRY_QUOTE_TYPES = (QuoteType.NORMAL, QuoteType.SPARES)
-
-
-def _quote_site(
-    *,
-    enquiry: Enquiry,
-    quote_type: str,
-    site_id: uuid.UUID | None,
-    existing: Quotation | None,
-) -> ConfirmedSite | None:
-    """
-    WHAT A QUOTE IS FOR decides what it references, and the server decides it.
-
-    - A sales quotation (NORMAL) or a spares quote is raised on an OPEN enquiry:
-      it references the enquiry only, never a site, and a confirmed enquiry
-      takes no new one (the customer has already ordered; a new sale is a new
-      enquiry).
-    - An AMC quote is raised EITHER on a confirmed site (an OC) --- it then
-      references that site, and the enquiry is the site's own --- OR on an OPEN
-      enquiry for a site we have not sold (no site yet). Confirming the second
-      kind is not set up yet: see confirm_amc_quote.
-    - Once saved, a quote's type and reference are fixed. An edit cannot move
-      it to another type, enquiry or site.
-
-    Returns the site to store on the quote (None for enquiry quotes).
-    """
-    if quote_type not in QuoteType.values:
-        raise InvalidInputError(message="Unknown quote type.", quote_type=quote_type)
-
-    if existing is not None:
-        if quote_type != existing.quote_type:
-            raise InvalidInputError(
-                message="The type of a saved quote cannot be changed. Create a new quote instead.",
-                quote_id=str(existing.id),
-            )
-        if site_id and existing.site_id and str(site_id) != str(existing.site_id):
-            raise InvalidInputError(
-                message="A saved quote cannot be moved to another site.",
-                quote_id=str(existing.id),
-            )
-        if existing.site_id or quote_type != QuoteType.AMC:
-            return existing.site
-        # A legacy AMC quote saved before sites were recorded: fill it in now.
-
-    if quote_type in ENQUIRY_QUOTE_TYPES:
-        if site_id:
-            raise InvalidInputError(
-                message="A sales or spares quotation is raised on an enquiry, not on a site.",
-            )
-        if existing is None and enquiry.status == EnquiryStatus.CONFIRMED:
-            raise ConflictError(
-                code="enquiry_confirmed",
-                message="This enquiry is already confirmed. Raise a new enquiry for a new sale.",
-            )
-        return None
-
-    # AMC on a confirmed order: the enquiry's own active site with an OC number.
-    site = (
-        ConfirmedSite.objects.filter(enquiry=enquiry, is_active=True)
-        .exclude(oc_number="")
-        .first()
-    )
-    if site_id and (site is None or str(site_id) != str(site.id)):
-        raise InvalidInputError(
-            message="The selected site does not belong to this enquiry.",
-            site_id=str(site_id),
-        )
-    if site is not None:
-        # A confirmed customer's AMC always references their site --- and while
-        # that site has a confirmed AMC, a new AMC quote has no purpose.
-        _refuse_if_amc_active(site=site, enquiry=enquiry)
-        return site
-    if enquiry.status == EnquiryStatus.CONFIRMED:
-        raise ConflictError(
-            code="no_confirmed_site",
-            message="This enquiry is confirmed but has no active site with an OC number.",
-        )
-    # AMC on an open enquiry: no site yet.
-    return None
-
-
-def _active_amc(*, site: ConfirmedSite | None, enquiry: Enquiry) -> Quotation | None:
-    """The confirmed AMC quote covering this site (or enquiry, before it has a site)."""
-    amc = Quotation.objects.filter(quote_type=QuoteType.AMC, status=QuotationStatus.CONFIRMED)
-    if site is not None:
-        return amc.filter(Q(site=site) | Q(enquiry=enquiry)).first()
-    return amc.filter(enquiry=enquiry).first()
-
-
-def _refuse_if_amc_active(*, site: ConfirmedSite | None, enquiry: Enquiry, except_id=None) -> None:
-    active = _active_amc(site=site, enquiry=enquiry)
-    if active is not None and active.id != except_id:
-        raise ConflictError(
-            code="amc_active",
-            message=f"This site already has a confirmed AMC ({active.quote_no}). "
-            "Unconfirm it first to quote or confirm another.",
-        )
-
-
 @tenant_atomic
 def save_quotation(
     *,
-    enquiry_id: uuid.UUID,
-    unit_id: uuid.UUID,
+    enquiry_id: uuid.UUID | None,
     actor_user_id: uuid.UUID,
     quote_data: dict,
     existing_quote_id: uuid.UUID | None = None,
-) -> Enquiry:
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-    if not enquiry:
-        raise not_found("Enquiry")
+) -> Quotation:
+    """
+    Save a quote: "Save as Draft" (`status` DRAFT) or "Save and Send" (SENT).
+    The status is the server's. ONLY A DRAFT IS EDITED (2026-11-30): a sent
+    quote is what the customer holds, so changing it is `revise_quotation()`;
+    a confirmed, rejected or revised one, or one with a sales order, is not
+    edited either.
+
+    MADE FROM AN ENQUIRY (`enquiry_id`): it is for the enquiry's customer and
+    contact, its reference is the enquiry's number, and the enquiry's status
+    follows (`sync_enquiry_status`). WITH NO ENQUIRY (the owner, 2026-12-02,
+    Zoho's way): `customer_id` (required) and `contact_id` (one of that
+    customer's people, optional) come with the form, and `reference_no` is
+    whatever was typed. A quote never moves between the two.
+    """
+    owner = quote_data.pop(OWNER_FIELD, None)
+    customer_id = quote_data.pop("customer_id", None)
+    contact_id = quote_data.pop("contact_id", None)
+    typed_reference = (quote_data.pop("reference_no", None) or "").strip() or None
+    if enquiry_id is not None:
+        # Saving over a quote: the QUOTE must be the caller's to see, and its
+        # deal is locked through it (piece 2-0). A new quote: the enquiry must be.
+        enquiry = (
+            locked_quote(enquiry_id, existing_quote_id)[1]
+            if existing_quote_id
+            else locked_enquiry(enquiry_id)
+        )
+        customer, contact = enquiry.customer, enquiry.contact
+        reference_no = enquiry.enquiry_no or None
+    else:
+        enquiry = None
+        customer = get_customer(customer_id)
+        if customer is None:
+            raise InvalidInputError(message="Choose the customer this quote is for.")
+        contact = get_contact(contact_id)
+        if contact is not None and contact.customer_id != customer.id:
+            raise InvalidInputError(message="That contact person is not one of this customer's.")
+        reference_no = typed_reference
+
+    requested = quote_data.pop("status", QuotationStatus.DRAFT)
+    if requested not in (QuotationStatus.DRAFT, QuotationStatus.SENT):
+        raise InvalidInputError(message="A quote is saved as a draft or sent.", status=requested)
+    quote_type = quote_data.get("type")
+    if quote_type not in QuoteType.values:
+        raise InvalidInputError(message="Unknown quote type.", quote_type=quote_type)
+    # AMC details belong to an AMC quote only.
+    amc_type_id = quote_data.pop("amc_type_id", None)
+    quote_data["service_interval"] = (
+        (quote_data.get("service_interval") or "") if quote_type == QuoteType.AMC else ""
+    )
 
     from_details = quote_data.pop("from_details")
     to_details = quote_data.pop("to_details")
     items_data = quote_data.pop("items")
 
-    # THE CUSTOMER IS THE ENQUIRY'S. A quote cannot be addressed to somebody
-    # else by editing a text box; to change the customer, change the enquiry.
-    to_details["company_name"] = enquiry.customer_name
+    # THE NAME IS THE CUSTOMER'S. A quote cannot be addressed to somebody else
+    # by editing a text box; to change the customer, change the enquiry (or,
+    # with no enquiry, pick another customer).
+    to_details["company_name"] = enquiry.party_name if enquiry is not None else customer.name
+    # Where the quote lives: its enquiry's territory, else its customer's.
+    home_territory_id = enquiry.territory_id if enquiry is not None else customer.territory_id
 
     # Resolve sender company name and details if missing or empty
     if not from_details.get("company_name"):
-        from core.organizations.models import BusinessUnit
-        effective_unit_id = unit_id or getattr(enquiry, "unit_id", None)
+        from core.organizations.models import Territory
+        # The sender is the territory the quote lives at -- the root
+        # (the head office) shows the organisation's name (`display_name`).
+        effective_unit_id = home_territory_id
         if effective_unit_id:
             try:
-                unit = BusinessUnit.objects.using("default").filter(id=effective_unit_id).first()
+                unit = (
+                    Territory.objects.using("default")
+                    .select_related("organization")
+                    .filter(id=effective_unit_id)
+                    .first()
+                )
                 if unit:
-                    from_details["company_name"] = unit.name
+                    from_details["company_name"] = unit.display_name
                     if not from_details.get("address"):
                         parts = [unit.city, unit.state, unit.postal_code]
                         from_details["address"] = ", ".join(p for p in parts if p)
@@ -494,14 +472,44 @@ def save_quotation(
 
     existing = None
     if existing_quote_id:
-        existing = Quotation.objects.filter(id=existing_quote_id, enquiry=enquiry).first()
-        if not existing:
-            raise not_found("Quotation")
-    site = _quote_site(
-        enquiry=enquiry,
-        quote_type=quote_data.get("type"),
-        site_id=quote_data.pop("site_id", None),
-        existing=existing,
+        existing, _ = locked_quote(enquiry_id, existing_quote_id)
+        if existing.status == QuotationStatus.SENT:
+            raise ConflictError(
+                code="quote_sent",
+                message="A sent quote cannot be edited: revise it. "
+                "The customer's copy stays as it was sent.",
+            )
+        if existing.status != QuotationStatus.DRAFT:
+            raise ConflictError(
+                code="quote_locked",
+                message="A confirmed, rejected or revised quote cannot be edited.",
+            )
+        if live_order(quote=existing) is not None:
+            raise ConflictError(
+                code="quote_has_order",
+                message="This quote has a sales order. Edit the order, or delete its draft first.",
+            )
+        if quote_type != existing.quote_type:
+            raise InvalidInputError(
+                message="The type of a saved quote cannot be changed. Create a new quote instead.",
+                quote_id=str(existing.id),
+            )
+    else:
+        # A new sale on a won enquiry is a new enquiry (recommendation B).
+        assert_enquiry_not_closed(enquiry)
+
+    # R4: the account it prints is one of its own territory's.
+    bank_for_record(
+        quote_data.get("selected_bank_id"),
+        home_territory_id,
+        field="selected_bank_id",
+        kept_id=existing.bank_account_id if existing is not None else None,
+    )
+
+    quote_data.update(
+        amc_type_fields(amc_type_id, home_territory_id, current=existing)
+        if quote_type == QuoteType.AMC
+        else NO_AMC_TYPE
     )
 
     # THE QUOTE NUMBER IS THE SERVER'S. A saved quote keeps its number; a new one
@@ -510,7 +518,9 @@ def save_quotation(
 
     if existing is not None:
         quote = existing
-        quote.site = site
+        quote.reference_no = reference_no
+        quote.customer = customer
+        quote.contact = contact
 
         # A legacy non-machine quote whose commission has already been (partly)
         # paid keeps it: wiping the amount would contradict the payouts on record.
@@ -534,11 +544,13 @@ def save_quotation(
 
         if quote.commission_amount and float(quote.commission_amount) > 0:
             if quote.commission_status in ("NONE", ""):
-                quote.commission_status = "PAYABLE" if quote.status == "CONFIRMED" else "PENDING"
+                # Payable only once its sales order is confirmed.
+                quote.commission_status = "PENDING"
         elif quote.commission_status != "PAID":
             quote.commission_status = "NONE"
 
         quote.updated_by_user_id = actor_user_id
+        set_owner(quote, owner)
         quote.save()
 
         # Recreate items (simplest approach for a draft). Remember what each
@@ -554,18 +566,20 @@ def save_quotation(
         previous_prices = {}
         _drop_commission_unless_allowed(quote_data, quote_data["type"])
         comm_amount = quote_data.get("commission_amount", 0)
-        comm_status = "NONE"
-        if comm_amount and float(comm_amount) > 0:
-            comm_status = "PAYABLE" if quote_data.get("status") == "CONFIRMED" else "PENDING"
+        comm_status = "PENDING" if comm_amount and float(comm_amount) > 0 else "NONE"
 
         quote = Quotation(
-            unit_id=unit_id,
-            quote_no=_generate_quote_number(unit_id, quote_data["type"]),
+            # The quote lives where its enquiry (else its customer) lives
+            # (`home_follows`), so it is numbered in that territory's sequence.
+            quote_no=_generate_quote_number(home_territory_id, quote_data["type"]),
             enquiry=enquiry,
+            customer=customer,
+            contact=contact,
             created_by_user_id=actor_user_id,
             bank_account_id=quote_data.pop("selected_bank_id"),
             quote_type=quote_data.pop("type"),
-            site=site,
+            reference_no=reference_no,
+            status=QuotationStatus.DRAFT,
             commission_status=comm_status,
             **quote_data,
         )
@@ -573,16 +587,34 @@ def save_quotation(
             setattr(quote, f"from_{key}", value)
         for key, value in to_details.items():
             setattr(quote, f"to_{key}", value)
+        set_owner(quote, owner)
         quote.save()
+        record_change(
+            enquiry=enquiry,
+            customer=customer,
+            document=SalesDocument.QUOTATION,
+            document_id=quote.id,
+            from_status="",
+            to_status=QuotationStatus.DRAFT,
+            actor_user_id=actor_user_id,
+        )
 
-    for item in items_data:
-        item["base_price"] = _locked_base_price(item, previous_prices)
+    # R3: an item new to this quote fits the territory the quote is filed at.
+    assert_lines_fit(
+        [item.get("product_id") for item in items_data],
+        quote.territory_id,
+        kept=previous_prices.keys(),
+    )
+    for index, item in enumerate(items_data):
+        item["base_price"] = locked_base_price(item, previous_prices)
         QuotationItem.objects.create(
-            unit_id=unit_id,
             quotation=quote,
             product_id=item.get("product_id"),
+            item_name=line_item_name(item, index),
             description=item.get("description", ""),
             hsn_code=item.get("hsn", ""),
+            # The item's unit as the line was written (Items, 2026-11-27).
+            unit=line_unit(item),
             locked_base_price=item.get("base_price", 0),
             locked_margin=item.get("margin", 0),
             locked_gst_rate=item.get("gst_rate", 18),
@@ -590,24 +622,37 @@ def save_quotation(
             created_by_user_id=actor_user_id,
         )
 
-    return enquiry
+    # "Save and Send" sends the draft -- and its validity starts (2026-11-30).
+    if requested == QuotationStatus.SENT and quote.status == QuotationStatus.DRAFT:
+        _stamp_validity(quote)
+        move_status(quote, QuotationStatus.SENT, actor_user_id=actor_user_id)
+    sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+    return quote
 
 
-#: Statuses of a visit that has not happened yet (site_services' ScheduleStatus;
-#: spelled out because sales may not import that module).
-_UPCOMING_VISIT_STATUSES = ("SCHEDULED", "IN_PROGRESS")
+def _stamp_validity(quote: Quotation) -> None:
+    """
+    THE DAY IT IS SENT IS ITS DATE (the owner, 2026-11-30): validity counts
+    from it, never from the day the draft was started. Stored once; marking a
+    rejected quote sent again keeps them -- fresh dates are a revision's.
+    """
+    quote.sent_on = quote_today()
+    quote.valid_until = quote.sent_on + datetime.timedelta(days=quote.validity_days)
+    quote.save(update_fields=["sent_on", "valid_until", "updated_at"])
 
 
-def _quotation_dependencies(enquiry: Enquiry, quote: Quotation) -> dict:
-    # Read through the reverse relation: counting needs no import of site_services.
-    visits = quote.service_schedules.all()
-    upcoming = visits.filter(status__in=_UPCOMING_VISIT_STATUSES).count()
-    visits = {"upcoming_visits": upcoming, "past_visits": visits.count() - upcoming}
+def _quotation_dependencies(enquiry: Enquiry | None, quote: Quotation) -> dict:
+    """What hangs off a quote, counted WHOLE -- also what the caller cannot see (step 2)."""
+    with whole_deal():
+        return _count_quotation_dependencies(enquiry, quote)
+
+
+def _count_quotation_dependencies(enquiry: Enquiry | None, quote: Quotation) -> dict:
+    # The old Site Services' visits went on 2026-12-16 (the owner): an AMC's
+    # service is SMS's AMC Plans now, which do not hang off the quote.
     deps = {
         "quote_type": quote.quote_type,
         "is_confirmed": quote.status == QuotationStatus.CONFIRMED,
-        "upcoming_visits": visits["upcoming_visits"],
-        "past_visits": visits["past_visits"],
         "techno_commercial_documents": quote.techno_commercial_documents.count(),
         "commission_payouts": quote.payouts.count(),
         "blocked_reason": None,
@@ -620,40 +665,53 @@ def _quotation_dependencies(enquiry: Enquiry, quote: Quotation) -> dict:
             "Commission payments are recorded against this quotation, "
             "so it cannot be deleted."
         )
-    # A confirmed machine sale is the order itself; it has its own unconfirm step.
-    elif quote.quote_type != QuoteType.AMC and enquiry.confirmed_quote_id == quote.id:
+    # AN EARLIER VERSION IS A RECORD (2026-11-30): what the customer was sent.
+    # Only the latest version may go, which brings the one before it back.
+    elif quote.status == QuotationStatus.REVISED:
         deps["blocked_reason"] = (
-            "This quotation is the confirmed order. Unconfirm the order before deleting it."
+            "This is an earlier version of a revised quote and stays on record. "
+            "Delete the latest version instead."
+        )
+    # A quote with a sales order on record -- draft, confirmed or void -- stays:
+    # the order points at it. Delete the draft first; the others are records.
+    elif quote.sales_orders.exists():
+        deps["blocked_reason"] = (
+            "This quotation has a sales order. Delete the draft order first; "
+            "a confirmed or void order keeps its quote."
         )
 
     deps["has_dependents"] = bool(
-        deps["is_confirmed"]
-        or deps["upcoming_visits"]
-        or deps["past_visits"]
-        or deps["techno_commercial_documents"]
+        deps["is_confirmed"] or deps["techno_commercial_documents"]
     )
     return deps
 
 
-def quotation_dependencies(*, enquiry_id: uuid.UUID, quote_id: uuid.UUID) -> dict:
-    """What deleting this quotation would affect --- shown before the user confirms."""
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-    if not enquiry:
-        raise not_found("Enquiry")
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
+def quotation_dependencies(*, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID) -> dict:
+    """
+    What deleting this quotation would affect --- shown before the user confirms.
+    `enquiry_id` None: a quote made with no enquiry (2026-12-02).
+    """
+    # The QUOTE must be the caller's to see (its own people or its enquiry's,
+    # `visible_quotes_q()`); its enquiry is then read whoever may see it.
+    quote = (
+        Quotation.objects.filter(visible_quotes_q())
+        .filter(id=quote_id, enquiry_id=enquiry_id)
+        .select_related("enquiry")
+        .first()
+    )
     if not quote:
         raise not_found("Quotation")
-    return _quotation_dependencies(enquiry, quote)
+    return _quotation_dependencies(quote.enquiry, quote)
 
 
 @tenant_atomic
 def delete_quotation(
     *,
-    enquiry_id: uuid.UUID,
+    enquiry_id: uuid.UUID | None,
     quote_id: uuid.UUID,
     actor_user_id: uuid.UUID,
     confirmed: bool = False,
-) -> Enquiry:
+) -> Enquiry | None:
     """
     Delete a quotation, after `quotation_dependencies` has been shown to the user.
 
@@ -661,15 +719,9 @@ def delete_quotation(
     must be handled first; refused with `has_dependents` when there are
     dependents the user has not confirmed. On delete, an AMC's upcoming visits
     are cancelled; its past visits and any techno-commercial documents are kept,
-    just unlinked.
+    just unlinked. `enquiry_id` None: a quote made with no enquiry.
     """
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-    if not enquiry:
-        raise not_found("Enquiry")
-
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
-    if not quote:
-        raise not_found("Quotation")
+    quote, enquiry = locked_quote(enquiry_id, quote_id)
 
     deps = _quotation_dependencies(enquiry, quote)
     if deps["blocked_reason"]:
@@ -680,669 +732,343 @@ def delete_quotation(
             message="This quotation has linked records. Review them and confirm to delete.",
         )
 
-    # An AMC's upcoming visits are cancelled by site_services, which owns them:
-    # its handler listens for this delete (pre_delete on dms_sales.Quotation).
+    record_change(
+        enquiry=enquiry,
+        customer=quote.customer,
+        document=SalesDocument.QUOTATION,
+        document_id=quote.id,
+        from_status=quote.status,
+        to_status="DELETED",
+        actor_user_id=actor_user_id,
+    )
+    previous = quote.revised_from
     quote.delete()
+    if previous is not None:
+        _restore_revised(previous, deleted=quote, actor_user_id=actor_user_id)
+    return sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
 
-    if enquiry.confirmed_quote_id == quote_id:
-        enquiry.status = EnquiryStatus.PENDING
-        enquiry.confirmed_quote_id = None
-        enquiry.oc_number = ""
-        enquiry.updated_by_user_id = actor_user_id
-        enquiry.save(
-            update_fields=["status", "confirmed_quote_id", "oc_number", "updated_by_user_id"]
+
+def _restore_revised(previous: Quotation, *, deleted: Quotation, actor_user_id) -> None:
+    """
+    Its revision was deleted, so the version before it is the live one again,
+    in the status it had when it was revised (Sent or Rejected, read from the
+    history). THE ONLY WAY OUT OF REVISED, which is why it is not in
+    `QUOTE_MOVES`: no action on a quote may take a revised one anywhere.
+    """
+    revised = (
+        SalesStatusChange.all_territories.filter(
+            document=SalesDocument.QUOTATION,
+            document_id=previous.id,
+            to_status=QuotationStatus.REVISED,
         )
-
-    return enquiry
-
-
-#: Indian financial year runs April to March; OC numbers restart each year.
-_FY_ZONE = ZoneInfo("Asia/Kolkata")
-
-
-def _financial_year_label(today: datetime.date) -> str:
-    """26-27 for any date from 1 Apr 2026 to 31 Mar 2027."""
-    start = today.year if today.month >= 4 else today.year - 1
-    return f"{start % 100:02d}-{(start + 1) % 100:02d}"
-
-
-def enquiry_number(fy_label: str, seq: int) -> str:
-    """ENQ/26-27/0042. Shared with the migration that numbers old enquiries."""
-    return f"ENQ/{fy_label}/{seq:04d}"
-
-
-def _generate_enquiry_number(unit_id: uuid.UUID) -> str:
-    """
-    The dealership's next enquiry number for the current financial year:
-    ENQ/26-27/0001, 0002, ... Runs inside create_enquiry's transaction and locks
-    the dealership's enquiry rows first, so two enquiries saved at the same
-    moment queue up instead of reading the same last number. The unique
-    constraint on (unit_id, enquiry_no) is the backstop.
-    """
-    fy = _financial_year_label(timezone.now().astimezone(_FY_ZONE).date())
-    prefix = f"ENQ/{fy}/"
-    # Evaluated for the lock it takes, not for the rows.
-    list(Enquiry.objects.select_for_update().filter(unit_id=unit_id).values_list("id", flat=True))
-    max_seq = 0
-    for no in Enquiry.objects.filter(unit_id=unit_id, enquiry_no__startswith=prefix).values_list(
-        "enquiry_no", flat=True
-    ):
-        tail = no[len(prefix):]
-        if tail.isdigit():
-            max_seq = max(max_seq, int(tail))
-    return enquiry_number(fy, max_seq + 1)
+        .order_by("-created_at")
+        .first()
+    )
+    was = revised.from_status if revised else QuotationStatus.SENT
+    if was not in (QuotationStatus.SENT, QuotationStatus.REJECTED):
+        was = QuotationStatus.SENT
+    previous.status = was
+    previous.updated_by_user_id = actor_user_id
+    previous.save(update_fields=["status", "updated_by_user_id", "updated_at"])
+    record_change(
+        enquiry=previous.enquiry,
+        customer=previous.customer,
+        document=SalesDocument.QUOTATION,
+        document_id=previous.id,
+        from_status=QuotationStatus.REVISED,
+        to_status=was,
+        actor_user_id=actor_user_id,
+        reason=f"Its revision {deleted.quote_no} was deleted.",
+    )
 
 
-#: Quote number prefix per quote type: QT/26-27/0001, AMC/26-27/0001, SPR/26-27/0001.
+def _generate_enquiry_number(territory_id: uuid.UUID) -> str:
+    """ENQ/DLM/26-27/0001, ... -- the enquiry's own number, never changed."""
+    return next_number(Enquiry, "enquiry_no", "ENQ", territory_id)
+
+
+#: Quote number prefix per quote type (the owner). A prefix is one count: AMC
+#: quotes share QT/ with standard quotes (2026-11-26), so they take turns from
+#: one sequence. (Spares had SPR/ until they became STANDARD, 2026-11-27; their
+#: old SPR/ numbers are kept.)
 QUOTE_NUMBER_PREFIX = {
-    QuoteType.NORMAL: "QT",
-    QuoteType.AMC: "AMC",
-    QuoteType.SPARES: "SPR",
+    QuoteType.STANDARD: "QT",
+    QuoteType.AMC: "QT",
 }
 
 
-def _generate_quote_number(unit_id: uuid.UUID, quote_type: str) -> str:
-    """
-    The dealership's next quote number for this type and financial year, e.g.
-    QT/26-27/0007. Short and sequential, so people can read it out and find it.
-    Runs inside save_quotation's transaction and locks the dealership's quote
-    rows first, so two quotes saved at once queue up; the unique constraint on
-    (unit_id, quote_no) is the backstop.
-    """
-    fy = _financial_year_label(timezone.now().astimezone(_FY_ZONE).date())
-    prefix = f"{QUOTE_NUMBER_PREFIX.get(quote_type, 'QT')}/{fy}/"
-    # Evaluated for the lock it takes, not for the rows.
-    list(Quotation.objects.select_for_update().filter(unit_id=unit_id).values_list("id", flat=True))
-    max_seq = 0
-    for no in Quotation.objects.filter(unit_id=unit_id, quote_no__startswith=prefix).values_list(
-        "quote_no", flat=True
-    ):
-        tail = no[len(prefix):]
-        if tail.isdigit():
-            max_seq = max(max_seq, int(tail))
-    return f"{prefix}{max_seq + 1:04d}"
-
-
-def _generate_sequential_oc_number(unit_id: uuid.UUID) -> str:
-    """
-    The dealership's next OC number for the current financial year, e.g.
-    STP/OC/26-27/001, then 002, ...
-
-    Must run inside the confirm transaction. It locks the dealership's site rows
-    first, so two people confirming at the same moment queue up instead of both
-    reading the same "last number" --- the (unit_id, oc_number) unique constraint
-    is conditional, and MySQL does not enforce conditional constraints at all.
-    """
-    prefix = f"STP/OC/{_financial_year_label(timezone.now().astimezone(_FY_ZONE).date())}/"
-    # Evaluated for the lock it takes, not for the rows.
-    list(
-        ConfirmedSite.objects.select_for_update()
-        .filter(unit_id=unit_id)
-        .values_list("id", flat=True)
+def _generate_quote_number(territory_id: uuid.UUID, quote_type: str) -> str:
+    """QT/DLM/26-27/0007, standard and AMC alike: short, sequential, read out."""
+    return next_number(
+        Quotation, "quote_no", QUOTE_NUMBER_PREFIX.get(quote_type, "QT"), territory_id
     )
-    existing_ocs = ConfirmedSite.objects.filter(
-        unit_id=unit_id,
-        oc_number__startswith=prefix,
-    ).values_list("oc_number", flat=True)
-
-    max_seq = 0
-    for oc in existing_ocs:
-        tail = oc[len(prefix):].strip()
-        if tail.isdigit():
-            max_seq = max(max_seq, int(tail))
-    return f"{prefix}{max_seq + 1:03d}"
 
 
-@tenant_atomic
-def confirm_order(
-    *,
-    enquiry_id: uuid.UUID,
-    quote_id: uuid.UUID,
-    unit_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-) -> Enquiry:
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-    if not enquiry:
-        raise not_found("Enquiry")
-
-    if enquiry.status == EnquiryStatus.CONFIRMED:
-        raise ConflictError(code="already_confirmed", message="Enquiry is already confirmed.")
-
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
-    if not quote:
-        raise not_found("Quotation")
-    if quote.quote_type == QuoteType.AMC:
-        raise ConflictError(
-            code="amc_not_an_order",
-            message="An AMC quote cannot confirm the order. Confirm the machine quote instead.",
+def enquiry_status_for(enquiry: Enquiry) -> str:
+    """
+    THE ENQUIRY'S STATUS, worked out from its documents (the owner, 2026-11-28):
+    Closed if it has a confirmed sales order; Lost if it has quotes and every
+    one is rejected; Quoted if any is a draft or sent; Open otherwise. Only
+    each quote's LATEST version counts (2026-11-30): a revised one is history.
+    Read WHOLE (step 2): every quote and order of the enquiry, seen or not.
+    """
+    if _has_won_order(enquiry):
+        return EnquiryStatus.CLOSED
+    with whole_deal():
+        statuses = set(
+            Quotation.objects.filter(enquiry=enquiry)
+            .exclude(status=QuotationStatus.REVISED)
+            .values_list("status", flat=True)
         )
+    if not statuses:
+        return EnquiryStatus.OPEN
+    if statuses == {QuotationStatus.REJECTED}:
+        return EnquiryStatus.LOST
+    return EnquiryStatus.QUOTED
 
-    # THE ORDER BELONGS TO THE ENQUIRY'S UNIT, not to whoever clicks Confirm.
-    # An organisation admin confirming a dealer's enquiry must produce that
-    # dealer's site and that dealer's OC number, not the head office's.
-    unit_id = enquiry.unit_id
 
-    # Reuse existing OC number if this enquiry or site was previously confirmed
-    existing_site = ConfirmedSite.objects.filter(enquiry=enquiry).first()
-    if existing_site and existing_site.oc_number:
-        oc_number = existing_site.oc_number
-    elif enquiry.oc_number:
-        oc_number = enquiry.oc_number
-    else:
-        oc_number = _generate_sequential_oc_number(unit_id)
+def sync_enquiry_status(
+    enquiry: Enquiry | None, *, actor_user_id: uuid.UUID | None
+) -> Enquiry | None:
+    """
+    Set the enquiry's status from its documents, recording the change if it
+    moved. None (a quote with no enquiry) has no status to follow.
+    """
+    if enquiry is None:
+        return None
+    # A SYSTEM CONSEQUENCE: acting on a quote one may see (its own people,
+    # piece 2-0) may move an enquiry one does not see -- so the status is
+    # worked out over the WHOLE deal, every quote and order of it.
+    with whole_deal():
+        return _sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
 
-    enquiry.status = EnquiryStatus.CONFIRMED
-    enquiry.confirmed_quote_id = quote_id
-    enquiry.oc_number = oc_number
-    enquiry.updated_by_user_id = actor_user_id
-    enquiry.save(update_fields=["status", "confirmed_quote_id", "oc_number", "updated_by_user_id"])
 
-    quote.status = QuotationStatus.CONFIRMED
-    if (
-        quote.commission_amount
-        and float(quote.commission_amount) > 0
-        and quote.commission_status != "PAID"
-    ):
-        quote.commission_status = "PAYABLE"
-        quote.save(update_fields=["status", "commission_status"])
-    else:
-        quote.save(update_fields=["status"])
-
-    # Ensure customer is linked to enquiry
-    if not enquiry.customer_id:
-        customer = _get_or_create_customer(
-            unit_id=unit_id,
-            name=enquiry.customer_name.strip(),
-            actor_user_id=actor_user_id,
-            defaults={
-                "contact_person": enquiry.contact_person,
-                "phone": enquiry.phone,
-                "address": enquiry.address,
-                "pincode": enquiry.pincode,
-            },
-        )
-        enquiry.customer = customer
-        enquiry.save(update_fields=["customer_id"])
-    else:
-        customer = enquiry.customer
-
-    # Create or reactivate the 1:1 ConfirmedSite pivot (never duplicate)
-    if existing_site:
-        existing_site.is_active = True
-        existing_site.confirmed_quote = quote
-        existing_site.customer = customer
-        existing_site.oc_number = oc_number
-        existing_site.address = enquiry.address
-        existing_site.pincode = enquiry.pincode
-        existing_site.save(
-            update_fields=[
-                "is_active",
-                "confirmed_quote_id",
-                "customer_id",
-                "oc_number",
-                "address",
-                "pincode",
-            ]
-        )
-    else:
-        ConfirmedSite.objects.create(
-            unit_id=unit_id,
+def _sync_enquiry_status(enquiry: Enquiry, *, actor_user_id: uuid.UUID | None) -> Enquiry:
+    status = enquiry_status_for(enquiry)
+    if status != enquiry.status:
+        was = enquiry.status
+        enquiry.status = status
+        enquiry.updated_by_user_id = actor_user_id
+        enquiry.save(update_fields=["status", "updated_by_user_id", "updated_at"])
+        record_change(
             enquiry=enquiry,
-            customer=customer,
-            confirmed_quote=quote,
-            oc_number=oc_number,
-            address=enquiry.address,
-            pincode=enquiry.pincode,
-            created_by_user_id=actor_user_id,
+            document=SalesDocument.ENQUIRY,
+            document_id=enquiry.id,
+            from_status=was,
+            to_status=status,
+            actor_user_id=actor_user_id,
         )
-
     return enquiry
 
 
-@tenant_atomic
-def unconfirm_order(
-    *,
-    enquiry_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-) -> Enquiry:
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
+def locked_enquiry(enquiry_id: uuid.UUID) -> Enquiry:
+    """
+    The enquiry, LOCKED for the rest of the transaction. Every quote and order
+    action takes this lock first, so two people acting on one deal queue up:
+    "one live order per enquiry" is checked and kept under it.
+    """
+    enquiry = Enquiry.objects.select_for_update().filter(id=enquiry_id).first()
     if not enquiry:
         raise not_found("Enquiry")
-
-    if enquiry.status != EnquiryStatus.CONFIRMED:
-        raise ConflictError(code="not_confirmed", message="Enquiry is not currently confirmed.")
-
-    site = ConfirmedSite.objects.filter(enquiry=enquiry).first()
-    if site:
-        # Check for dependent field records that must be preserved
-        has_reports = site.service_reports.exists()
-        has_water = site.water_reports.exists()
-        has_complaints = site.complaints.exists()
-        has_orders = site.ecommerce_orders.exists()
-        has_confirmed_amc = site.quotations.filter(
-            quote_type=QuoteType.AMC,
-            status=QuotationStatus.CONFIRMED,
-        ).exists()
-
-        if has_reports or has_water or has_complaints or has_orders or has_confirmed_amc:
-            reasons = []
-            if has_reports:
-                reasons.append("service reports")
-            if has_water:
-                reasons.append("water reports")
-            if has_complaints:
-                reasons.append("complaints")
-            if has_orders:
-                reasons.append("store orders")
-            if has_confirmed_amc:
-                reasons.append("confirmed AMC contracts")
-            joined_reasons = ", ".join(reasons)
-            raise ConflictError(
-                code="has_field_records",
-                message=(
-                    f"Cannot unconfirm this order because the site has {joined_reasons} on record. "
-                    "These are legal customer records that must be preserved."
-                ),
-            )
-
-        # Deactivate all sites associated with this enquiry
-        ConfirmedSite.objects.filter(enquiry=enquiry).update(is_active=False)
-
-    # Revert the confirmed quotation status if attached
-    if enquiry.confirmed_quote_id:
-        quote = Quotation.objects.filter(id=enquiry.confirmed_quote_id).first()
-        if quote:
-            if quote.commission_status == "PAID" or quote.total_commission_paid > 0:
-                raise ConflictError(
-                    code="commission_paid",
-                    message=(
-                        "Cannot unconfirm this order because commission has already been paid out."
-                    ),
-                )
-            quote.status = QuotationStatus.QUOTE_SENT
-            if quote.commission_status == "PAYABLE":
-                quote.commission_status = "PENDING"
-            quote.save(update_fields=["status", "commission_status"])
-
-    enquiry.status = EnquiryStatus.PENDING
-    enquiry.confirmed_quote_id = None
-    enquiry.oc_number = ""
-    enquiry.updated_by_user_id = actor_user_id
-    enquiry.save(update_fields=["status", "confirmed_quote_id", "oc_number", "updated_by_user_id"])
-
     return enquiry
 
 
-@tenant_atomic
-def confirm_amc_quote(
-    *,
-    enquiry_id: uuid.UUID,
-    quote_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-) -> Enquiry:
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-    if not enquiry:
-        raise not_found("Enquiry")
-
-    quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
+def locked_quote(
+    enquiry_id: uuid.UUID | None, quote_id: uuid.UUID
+) -> tuple[Quotation, Enquiry | None]:
+    """
+    The quote an action is about, and its enquiry. Made from an enquiry: the
+    ENQUIRY is locked (as every quote and order action on a deal does) and the
+    quote must be one of its own. With no enquiry (2026-12-02): the QUOTE itself
+    is locked, and it must really have none -- a quote of an enquiry is always
+    acted on through its enquiry.
+    """
+    # THE QUOTE MUST BE THE CALLER'S TO SEE (piece 2-0, 2026-12-09): its own
+    # owner or creator, or somebody above either -- or whoever sees its enquiry.
+    # Its enquiry is then locked WHOEVER may see it: the lock keeps the deal
+    # whole, it is not a second visibility test.
+    if not Quotation.objects.filter(visible_quotes_q()).filter(
+        id=quote_id, enquiry_id=enquiry_id
+    ).exists():
+        raise not_found("Quotation")
+    if enquiry_id is not None:
+        enquiry = locked_deal_enquiry(enquiry_id)
+        quote = Quotation.objects.filter(id=quote_id, enquiry=enquiry).first()
+    else:
+        enquiry = None
+        quote = (
+            Quotation.objects.select_for_update()
+            .filter(id=quote_id, enquiry__isnull=True)
+            .first()
+        )
     if not quote:
         raise not_found("Quotation")
+    return quote, enquiry
 
-    if quote.quote_type != QuoteType.AMC:
+
+def locked_deal_enquiry(enquiry_id: uuid.UUID) -> Enquiry:
+    """
+    The enquiry of a quote or order the caller may act on, LOCKED -- read past
+    both walls, because the quote or order has already passed them and a deal
+    lives at one territory (`home_follows`: a quote and an order take their
+    enquiry's every time they are saved). A quote's owner may work it without seeing the
+    enquiry it came from (piece 2-0); the lock still queues everybody acting
+    on that deal.
+    """
+    enquiry = Enquiry.all_territories.select_for_update().filter(
+        id=enquiry_id
+    ).first()
+    if not enquiry:
+        raise not_found("Enquiry")
+    return enquiry
+
+
+# ---------------------------------------------------------------------------
+# Quote moves
+# ---------------------------------------------------------------------------
+
+
+@tenant_atomic
+def reject_quotation(
+    *, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID, actor_user_id: uuid.UUID, reason: str = ""
+) -> Enquiry | None:
+    """The customer turned a sent quote down. The enquiry is Lost once all are."""
+    quote, enquiry = locked_quote(enquiry_id, quote_id)
+    if live_order(quote=quote) is not None:
         raise ConflictError(
-            code="not_amc",
-            message="Only AMC quotes can be confirmed via this endpoint.",
+            code="quote_has_order",
+            message="This quote has a sales order. Delete the draft order or void it first.",
+        )
+    move_status(quote, QuotationStatus.REJECTED, actor_user_id=actor_user_id, reason=reason)
+    return sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+
+
+@tenant_atomic
+def reopen_quotation(
+    *, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID, actor_user_id: uuid.UUID
+) -> Enquiry | None:
+    """Mark a rejected quote as sent again -- only while its enquiry is not closed."""
+    quote, enquiry = locked_quote(enquiry_id, quote_id)
+    assert_enquiry_not_closed(enquiry)
+    if quote.status != QuotationStatus.REJECTED:
+        raise ConflictError(code="not_rejected", message="Only a rejected quote can be reopened.")
+    move_status(quote, QuotationStatus.SENT, actor_user_id=actor_user_id)
+    return sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+
+
+#: Copied from a quote into its revision: everything it says, nothing about
+#: where it stands (status, number, who made it, its own revision fields).
+_NOT_COPIED_ON_REVISE = {
+    "id",
+    "quote_no",
+    "status",
+    "revised_from",
+    "revision_no",
+    "revision_reason",
+    "created_at",
+    "updated_at",
+    "created_by_user_id",
+    "updated_by_user_id",
+    # Its own dates come when IT is sent (the term is copied).
+    "sent_on",
+    "valid_until",
+}
+
+
+def _base_quote_no(quote: Quotation) -> str:
+    """The original's number: QT/DLM/26-27/0005 for 0005, 0005-R1, 0005-R2."""
+    if quote.revision_no == 0:
+        return quote.quote_no
+    return quote.quote_no.rsplit("-R", 1)[0]
+
+
+@tenant_atomic
+def revise_quotation(
+    *, enquiry_id: uuid.UUID | None, quote_id: uuid.UUID, actor_user_id: uuid.UUID, reason: str
+) -> Quotation:
+    """
+    REVISE A QUOTE (the owner, 2026-11-30): a sent or rejected quote is copied
+    into a new DRAFT on the same enquiry -- its lines, terms, addresses,
+    commission -- numbered as the original plus "-R1", "-R2", and the quote it
+    replaced becomes REVISED, kept exactly as the customer received it. The
+    reason is required and kept on the revision and in the history.
+
+    Refused: a draft (edit it instead), a confirmed quote (void its order
+    first), a revised one (revise the latest), on a closed enquiry, while the
+    quote has a draft sales order, or once commission has been paid on it.
+    """
+    quote, enquiry = locked_quote(enquiry_id, quote_id)
+    reason = (reason or "").strip()
+    if not reason:
+        raise InvalidInputError(message="Say why the quote is being revised.")
+    refusals = {
+        QuotationStatus.DRAFT: "A draft is not sent yet: edit it instead of revising it.",
+        QuotationStatus.CONFIRMED: "A confirmed quote has its sales order. Void the order first.",
+        QuotationStatus.REVISED: "This version has already been revised. Revise the latest one.",
+    }
+    if quote.status in refusals:
+        raise ConflictError(code="quote_not_revisable", message=refusals[quote.status])
+    assert_enquiry_not_closed(enquiry)
+    if live_order(quote=quote) is not None:
+        raise ConflictError(
+            code="quote_has_order",
+            message="This quote has a draft sales order. Delete the draft first.",
+        )
+    with whole_deal():
+        has_payouts = quote.payouts.exists()
+    if has_payouts:
+        raise ConflictError(
+            code="quote_has_payouts",
+            message="Commission has been paid on this quote, so it cannot be revised.",
         )
 
-    if quote.status == QuotationStatus.CONFIRMED:
-        raise ConflictError(code="already_confirmed", message="Quotation is already confirmed.")
+    revision_no = quote.revision_no + 1
+    copied = {
+        field.attname: getattr(quote, field.attname)
+        for field in Quotation._meta.concrete_fields
+        if field.name not in _NOT_COPIED_ON_REVISE
+    }
+    revision = Quotation(
+        **copied,
+        quote_no=f"{_base_quote_no(quote)}-R{revision_no}",
+        status=QuotationStatus.DRAFT,
+        revised_from=quote,
+        revision_no=revision_no,
+        revision_reason=reason,
+        created_by_user_id=actor_user_id,
+    )
+    revision.save()
+    for item in quote.items.all():
+        # The same line on the revision: a new row, the prices as they were.
+        item.pk = uuid.uuid4()
+        item._state.adding = True
+        item.quotation = revision
+        item.created_by_user_id = actor_user_id
+        item.updated_by_user_id = None
+        item.save()
 
-    _refuse_if_amc_active(
-        site=quote.site or ConfirmedSite.objects.filter(enquiry=enquiry, is_active=True).first(),
+    move_status(quote, QuotationStatus.REVISED, actor_user_id=actor_user_id, reason=reason)
+    record_change(
         enquiry=enquiry,
-        except_id=quote.id,
+        customer=quote.customer,
+        document=SalesDocument.QUOTATION,
+        document_id=revision.id,
+        from_status="",
+        to_status=QuotationStatus.DRAFT,
+        actor_user_id=actor_user_id,
+        reason=f"Revision of {quote.quote_no}: {reason}",
     )
+    sync_enquiry_status(enquiry, actor_user_id=actor_user_id)
+    return revision
 
-    if quote.site_id is None and not ConfirmedSite.objects.filter(
-        enquiry=enquiry, is_active=True
-    ).exclude(oc_number="").exists():
-        # An AMC raised on an open enquiry: there is no site for it to cover
-        # yet. How that site is created on confirmation is still to be decided,
-        # so it is refused rather than confirmed onto nothing.
+
+def assert_enquiry_not_closed(enquiry: Enquiry | None) -> None:
+    if enquiry is not None and enquiry.status == EnquiryStatus.CLOSED:
         raise ConflictError(
-            code="amc_without_site",
-            message="This AMC quote is for an enquiry with no confirmed site yet. "
-            "Confirming it (and creating the site) is not set up yet.",
+            code="enquiry_closed",
+            message="This enquiry is closed: its sales order is confirmed. "
+            "Raise a new enquiry for a new sale or an AMC renewal.",
         )
-
-    quote.status = QuotationStatus.CONFIRMED
-    quote.save(update_fields=["status"])
-
-    if quote.site_id is None:
-        # Legacy AMC quote saved before its site was recorded.
-        site = ConfirmedSite.objects.filter(enquiry=enquiry).first()
-        if site:
-            quote.site = site
-            quote.save(update_fields=["site_id"])
-
-    return enquiry
-
-
-
-#: Visit statuses that mean the service was (being) carried out.
-_DELIVERED_VISIT_STATUSES = ("IN_PROGRESS", "COMPLETED")
-
-
-@tenant_atomic
-def unconfirm_amc_quote(
-    *,
-    enquiry_id: uuid.UUID,
-    quote_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    confirmed: bool = False,
-) -> Enquiry:
-    """
-    Take a confirmed AMC back to "quote sent", like unconfirming a sales order,
-    so another AMC quote for the site can be confirmed instead.
-
-    - REFUSED once service has been carried out under it (a visit in progress
-      or completed): that work happened under this contract.
-    - Its upcoming (scheduled) visits are cancelled, with the reason recorded
-      on each visit. The caller is told how many first and must confirm.
-    """
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-    if not enquiry:
-        raise not_found("Enquiry")
-    quote = (
-        Quotation.objects.select_for_update()
-        .filter(id=quote_id, enquiry=enquiry, quote_type=QuoteType.AMC)
-        .first()
-    )
-    if not quote:
-        raise not_found("Quotation")
-    if quote.status != QuotationStatus.CONFIRMED:
-        raise ConflictError(code="not_confirmed", message="This AMC quote is not confirmed.")
-
-    # Read through the reverse relation: counting needs no import of site_services.
-    visits = quote.service_schedules.all()
-    delivered = visits.filter(status__in=_DELIVERED_VISIT_STATUSES).count()
-    if delivered:
-        raise ConflictError(
-            code="amc_has_service",
-            message=f"{delivered} visit(s) under this AMC have already been carried out, "
-            "so it cannot be unconfirmed.",
-        )
-    upcoming = visits.filter(status="SCHEDULED").count()
-    if upcoming and not confirmed:
-        raise ConflictError(
-            code="has_dependents",
-            message=f"{upcoming} scheduled visit(s) under this AMC will be cancelled.",
-        )
-
-    quote.status = QuotationStatus.QUOTE_SENT
-    quote.updated_by_user_id = actor_user_id
-    quote.save(update_fields=["status", "updated_by_user_id", "updated_at"])
-    amc_quote_unconfirmed.send(sender=Quotation, quote_id=quote.id, actor_user_id=actor_user_id)
-    return enquiry
-
-# ============================================================================
-# Master Data (Bank Accounts & Products)
-# ============================================================================
-
-
-@tenant_atomic
-def create_bank_account(
-    *,
-    unit_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    bank_name: str,
-    account_no: str,
-    ifsc_code: str,
-    branch_name: str = "",
-    is_default: bool = False,
-    is_active: bool = True,
-) -> BankAccount:
-    if is_default:
-        if unit_id is None:
-            BankAccount.all_units.filter(unit_id__isnull=True, is_default=True).update(
-                is_default=False
-            )
-        else:
-            BankAccount.all_units.filter(unit_id=unit_id, is_default=True).update(is_default=False)
-
-    bank = BankAccount.objects.create(
-        unit_id=unit_id,
-        created_by_user_id=actor_user_id,
-        bank_name=bank_name,
-        account_no=account_no,
-        ifsc_code=ifsc_code,
-        branch_name=branch_name,
-        is_default=is_default,
-        is_active=is_active,
-    )
-    return bank
-
-
-@tenant_atomic
-def update_bank_account(
-    *,
-    bank_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-    **updates,
-) -> BankAccount:
-    bank = BankAccount.all_units.filter(id=bank_id).first()
-    if not bank:
-        raise not_found("Bank Account")
-
-    # Protection: Dealers cannot modify Org banks
-    if bank.unit_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot modify organization bank accounts.")
-
-    # Protection: Dealers cannot modify other dealers' banks
-    if bank.unit_id is not None and not is_org_admin and str(bank.unit_id) != str(request_unit_id):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied(
-            "You do not have permission to modify this dealership's bank accounts."
-        )
-
-    if updates.get("is_default"):
-        if bank.unit_id is None:
-            BankAccount.all_units.filter(unit_id__isnull=True, is_default=True).exclude(
-                id=bank_id
-            ).update(is_default=False)
-        else:
-            BankAccount.all_units.filter(unit_id=bank.unit_id, is_default=True).exclude(
-                id=bank_id
-            ).update(is_default=False)
-
-    for key, value in updates.items():
-        setattr(bank, key, value)
-
-    bank.updated_by_user_id = actor_user_id
-    bank.save()
-    return bank
-
-
-@tenant_atomic
-def delete_bank_account(
-    *,
-    bank_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-) -> None:
-    bank = BankAccount.all_units.filter(id=bank_id).first()
-    if not bank:
-        raise not_found("Bank Account")
-
-    if bank.unit_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot delete organization bank accounts.")
-
-    if bank.unit_id is not None and not is_org_admin and str(bank.unit_id) != str(request_unit_id):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied(
-            "You do not have permission to delete this dealership's bank accounts."
-        )
-
-    bank.delete()
-
-
-@tenant_atomic
-def create_product_catalog(
-    *,
-    unit_id: uuid.UUID | None,
-    actor_user_id: uuid.UUID,
-    product_type: str,
-    base_price: float,
-    name: str = "",
-    description: str = "",
-    hsn_code: str = "",
-    gst_rate: float = 18,
-    category: str = "",
-    specs: str = "",
-    image=None,
-    is_global: bool | None = None,
-) -> ProductCatalog:
-    if is_global is True:
-        unit_id = None
-
-    if not name and description:
-        name = description[:255]
-
-    product = ProductCatalog.objects.create(
-        unit_id=unit_id,
-        created_by_user_id=actor_user_id,
-        product_type=product_type,
-        name=name,
-        description=description,
-        hsn_code=hsn_code,
-        base_price=base_price,
-        gst_rate=gst_rate,
-        category=category,
-    )
-
-    if image:
-        product.image = image
-        product.save()
-
-    if specs:
-        spec_list = [s.strip() for s in specs.split(",") if s.strip()]
-        for idx, spec in enumerate(spec_list):
-            from .models import ProductSpec
-
-            ProductSpec.objects.create(
-                unit_id=unit_id,
-                product=product,
-                spec_value=spec,
-                sort_order=idx,
-            )
-
-    return product
-
-
-@tenant_atomic
-def update_product_catalog(
-    *,
-    product_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-    **updates,
-) -> ProductCatalog:
-    product = ProductCatalog.all_units.filter(id=product_id).first()
-    if not product:
-        raise not_found("Product")
-
-    # Protection: Dealers cannot edit OEM global items
-    if product.unit_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot modify standard OEM catalog items.")
-
-    # Protection: Dealers cannot edit other dealers' items
-    if (
-        product.unit_id is not None
-        and not is_org_admin
-        and str(product.unit_id) != str(request_unit_id)
-    ):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("You do not have permission to modify this dealership's items.")
-
-    is_global = updates.pop("is_global", None)
-    if is_org_admin and is_global is True:
-        product.unit_id = None
-
-    if "description" in updates and not updates.get("name") and not product.name:
-        updates["name"] = updates["description"][:255]
-
-    image = updates.pop("image", None)
-    specs = updates.pop("specs", None)
-
-    for key, value in updates.items():
-        setattr(product, key, value)
-
-    product.updated_by_user_id = actor_user_id
-
-    if image is not None:
-        if image:
-            product.image = image
-        else:
-            product.image = ""
-
-    product.save()
-
-    if specs is not None:
-        from .models import ProductSpec
-
-        product.specs.all().delete()
-        spec_list = [s.strip() for s in specs.split(",") if s.strip()]
-        for idx, spec in enumerate(spec_list):
-            ProductSpec.objects.create(
-                unit_id=product.unit_id,
-                product=product,
-                spec_value=spec,
-                sort_order=idx,
-            )
-
-    return product
-
-
-@tenant_atomic
-def delete_product_catalog(
-    *,
-    product_id: uuid.UUID,
-    request_unit_id: uuid.UUID | None = None,
-    is_org_admin: bool = False,
-) -> None:
-    product = ProductCatalog.all_units.filter(id=product_id).first()
-    if not product:
-        raise not_found("Product")
-
-    # Protection: Dealers cannot delete OEM global items
-    if product.unit_id is None and not is_org_admin:
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("Dealers cannot delete standard OEM catalog items.")
-
-    # Protection: Dealers cannot delete other dealers' items
-    if (
-        product.unit_id is not None
-        and not is_org_admin
-        and str(product.unit_id) != str(request_unit_id)
-    ):
-        from rest_framework.exceptions import PermissionDenied
-
-        raise PermissionDenied("You do not have permission to delete this dealership's items.")
-
-    product.delete()
 
 
 def _format_file_size(size_bytes: int) -> str:
@@ -1353,51 +1079,68 @@ def _format_file_size(size_bytes: int) -> str:
     return f"{size_bytes} B"
 
 
+def _document_for(
+    customer_id: uuid.UUID | str | None, quotation_id: uuid.UUID | str | None
+) -> tuple[Customer | None, Quotation | None]:
+    """
+    Who a techno-commercial document is for (the owner, 2026-12-24): one of the customer's
+    quotations, or the customer alone, or (neither) nobody. The quotation decides the
+    customer; naming somebody else's quotation is refused.
+    """
+    customer = get_customer(customer_id)
+    if not quotation_id:
+        return customer, None
+    quotation = (
+        Quotation.objects.filter(visible_quotes_q())
+        .filter(id=quotation_id)
+        .select_related("customer")
+        .first()
+    )
+    if quotation is None:
+        raise not_found("Quotation")
+    if customer is not None and customer.id != quotation.customer_id:
+        raise InvalidInputError(
+            message=f"{quotation.quote_no} is not a quotation of {customer.name}."
+        )
+    return quotation.customer, quotation
+
+
+def techno_commercial_home(
+    *, customer_id: uuid.UUID | str | None, quotation_id: uuid.UUID | str | None
+) -> uuid.UUID | None:
+    """Where a document for them is filed: where the customer is. None: a general one."""
+    customer, _ = _document_for(customer_id, quotation_id)
+    return customer.territory_id if customer else None
+
+
 @tenant_atomic
 def create_techno_commercial_document(
     *,
-    unit_id: uuid.UUID,
+    territory_id: uuid.UUID,
     created_by_user_id: uuid.UUID,
     file,
     title: str,
     notes: str = "",
-    site_id: uuid.UUID | str | None = None,
-    site_name: str = "",
+    customer_id: uuid.UUID | str | None = None,
     quotation_id: uuid.UUID | str | None = None,
-    quote_number: str = "",
+    owner_user_id: uuid.UUID | None = None,
 ) -> TechnoCommercialDocument:
-    file_name = getattr(file, "name", "document")
-    file_size_bytes = getattr(file, "size", 0)
-    file_size = _format_file_size(file_size_bytes)
-    mime_type = getattr(file, "content_type", "")
-
-    site = None
-    if site_id:
-        site = ConfirmedSite.objects.filter(id=site_id).first()
-        if site and not site_name:
-            site_name = site.site_name or (site.customer.name if site.customer else "")
-
-    quotation = None
-    if quotation_id:
-        quotation = Quotation.objects.filter(id=quotation_id).first()
-        if quotation and not quote_number:
-            quote_number = quotation.quote_number
-
-    doc = TechnoCommercialDocument.objects.create(
-        unit_id=unit_id,
+    """`territory_id` is where a GENERAL document goes; one for a customer goes to theirs."""
+    customer, quotation = _document_for(customer_id, quotation_id)
+    return TechnoCommercialDocument.objects.create(
+        territory_id=customer.territory_id if customer else territory_id,
         created_by_user_id=created_by_user_id,
+        owner_user_id=owner_user_id or created_by_user_id,
         file=file,
         title=title,
-        file_name=file_name,
-        file_size=file_size,
-        mime_type=mime_type,
+        file_name=getattr(file, "name", "document"),
+        file_size=_format_file_size(getattr(file, "size", 0)),
+        mime_type=getattr(file, "content_type", ""),
         notes=notes,
-        site=site,
-        site_name=site_name,
+        customer=customer,
         quotation=quotation,
-        quote_number=quote_number,
+        quote_number=quotation.quote_no if quotation else "",
     )
-    return doc
 
 
 @tenant_atomic
@@ -1408,11 +1151,20 @@ def update_techno_commercial_document(
     is_manager_or_admin: bool = True,
     **updates,
 ) -> TechnoCommercialDocument:
+    """
+    `customer_id` / `quotation_id`: sent (even None) sets it, left out keeps it -- and what is
+    kept is not looked up, so a colleague who cannot see the quotation may edit the title.
+    """
     doc = TechnoCommercialDocument.objects.filter(id=document_id).first()
     if not doc:
         raise not_found("TechnoCommercialDocument")
 
+    # First, as it may refuse: the old file is deleted from the disk below.
+    if "customer_id" in updates or "quotation_id" in updates:
+        _change_who_it_is_for(doc, updates)
+
     file = updates.pop("file", None)
+    owner = updates.pop(OWNER_FIELD, None)
     if file:
         if doc.file:
             try:
@@ -1424,33 +1176,41 @@ def update_techno_commercial_document(
         doc.file_size = _format_file_size(getattr(file, "size", 0))
         doc.mime_type = getattr(file, "content_type", doc.mime_type)
 
-    if "site_id" in updates:
-        s_id = updates.pop("site_id")
-        if s_id:
-            doc.site = ConfirmedSite.objects.filter(id=s_id).first()
-            if doc.site and not updates.get("site_name"):
-                doc.site_name = doc.site.site_name or (
-                    doc.site.customer.name if doc.site.customer else ""
-                )
-        else:
-            doc.site = None
-
-    if "quotation_id" in updates:
-        q_id = updates.pop("quotation_id")
-        if q_id:
-            doc.quotation = Quotation.objects.filter(id=q_id).first()
-            if doc.quotation and not updates.get("quote_number"):
-                doc.quote_number = doc.quotation.quote_number
-        else:
-            doc.quotation = None
-
-    for key, value in updates.items():
-        if hasattr(doc, key):
-            setattr(doc, key, value)
+    for key in ("title", "notes"):
+        if key in updates:
+            setattr(doc, key, updates[key])
 
     doc.updated_by_user_id = actor_user_id
+    set_owner(doc, owner)
     doc.save()
     return doc
+
+
+def _change_who_it_is_for(doc: TechnoCommercialDocument, updates: dict) -> None:
+    before = doc.customer_id
+    customer_given, quotation_given = "customer_id" in updates, "quotation_id" in updates
+    customer_id, quotation_id = updates.pop("customer_id", None), updates.pop("quotation_id", None)
+
+    if quotation_given:
+        customer, quotation = _document_for(customer_id, quotation_id)
+        if quotation is None and not customer_given:
+            customer = doc.customer
+        doc.quote_number = quotation.quote_no if quotation else ""
+    else:
+        customer, quotation = get_customer(customer_id), doc.quotation
+        if quotation is not None and (customer is None or customer.id != quotation.customer_id):
+            raise InvalidInputError(
+                message=f"This document is on {quotation.quote_no}. Take it off that quotation "
+                "to change its customer."
+            )
+
+    doc.customer, doc.quotation = customer, quotation
+    if customer_given or doc.customer_id != before:
+        # The old site, or a typed name, was the old customer's.
+        if doc.customer_id != before or customer is None:
+            doc.site, doc.site_name = None, ""
+        if customer is not None:
+            doc.territory_id = customer.territory_id
 
 
 @tenant_atomic
@@ -1471,200 +1231,3 @@ def delete_techno_commercial_document(
             logger.warning("Could not delete file for document %s", doc.id, exc_info=True)
 
     doc.delete()
-
-
-@tenant_atomic
-def record_commission_payment(
-    *,
-    quote_id: uuid.UUID,
-    payment_ref: str,
-    actor_user_id: uuid.UUID,
-    unit_id: uuid.UUID | None = None,
-    amount: Decimal | float | None = None,
-    paid_at=None,
-    notes: str = "",
-    proof_files: list | None = None,
-) -> Quotation:
-    import datetime
-
-    from django.utils import timezone
-    from django.utils.dateparse import parse_date, parse_datetime
-
-    quote = Quotation.objects.filter(id=quote_id).first()
-    if not quote:
-        raise not_found("Quotation")
-
-    if isinstance(paid_at, str):
-        parsed = parse_datetime(paid_at) or parse_date(paid_at)
-        if parsed:
-            if isinstance(parsed, datetime.date) and not isinstance(parsed, datetime.datetime):
-                now = timezone.make_aware(datetime.datetime.combine(parsed, datetime.time.min))
-            elif timezone.is_naive(parsed):
-                now = timezone.make_aware(parsed)
-            else:
-                now = parsed
-        else:
-            now = timezone.now()
-    else:
-        now = paid_at or timezone.now()
-
-    already_paid = sum((p.amount for p in quote.payouts.all()), Decimal("0"))
-    remaining_balance = max(Decimal("0"), quote.commission_amount - already_paid)
-
-    if remaining_balance <= 0:
-        raise ConflictError(code="already_paid", message="This commission is already fully paid.")
-
-    if amount is not None:
-        installment_amount = Decimal(str(amount))
-    else:
-        installment_amount = remaining_balance
-
-    if installment_amount > remaining_balance:
-        installment_amount = remaining_balance
-
-    if installment_amount <= 0:
-        raise ConflictError(code="invalid_amount", message="Payment amount must be greater than 0.")
-
-    # Create the payout installment
-    payout = AgentPayout.objects.create(
-        unit_id=unit_id or quote.unit_id,
-        quotation=quote,
-        payout_type="COMMISSION",
-        agent_id=quote.agent_id,
-        agent_name=quote.agent_name,
-        amount=installment_amount,
-        payment_ref=payment_ref,
-        paid_at=now,
-        notes=notes,
-        created_by_user_id=actor_user_id,
-    )
-
-    # Attach proof files if any
-    if proof_files:
-        for f in proof_files:
-            AgentPayoutAttachment.objects.create(
-                unit_id=unit_id or quote.unit_id,
-                payout=payout,
-                file=f,
-                file_name=getattr(f, "name", ""),
-                file_size=getattr(f, "size", 0),
-                mime_type=getattr(f, "content_type", ""),
-            )
-
-    # Re-calculate total paid so far
-    total_paid = sum((p.amount for p in quote.payouts.all()), Decimal("0"))
-    quote.commission_payment_ref = payment_ref
-    quote.commission_paid_at = now
-    quote.updated_by_user_id = actor_user_id
-
-    if total_paid >= quote.commission_amount:
-        quote.commission_status = "PAID"
-    else:
-        quote.commission_status = "PARTIALLY_PAID"
-
-    quote.save(
-        update_fields=[
-            "commission_status",
-            "commission_payment_ref",
-            "commission_paid_at",
-            "updated_by_user_id",
-        ]
-    )
-    return quote
-
-
-@tenant_atomic
-def record_lead_fee_payment(
-    *,
-    enquiry_id: uuid.UUID,
-    payment_ref: str,
-    actor_user_id: uuid.UUID,
-    unit_id: uuid.UUID | None = None,
-    amount: Decimal | float | None = None,
-    paid_at=None,
-    notes: str = "",
-    proof_files: list | None = None,
-) -> Enquiry:
-    import datetime
-
-    from django.utils import timezone
-    from django.utils.dateparse import parse_date, parse_datetime
-
-    enquiry = Enquiry.objects.filter(id=enquiry_id).first()
-    if not enquiry:
-        raise not_found("Enquiry")
-
-    if isinstance(paid_at, str):
-        parsed = parse_datetime(paid_at) or parse_date(paid_at)
-        if parsed:
-            if isinstance(parsed, datetime.date) and not isinstance(parsed, datetime.datetime):
-                now = timezone.make_aware(datetime.datetime.combine(parsed, datetime.time.min))
-            elif timezone.is_naive(parsed):
-                now = timezone.make_aware(parsed)
-            else:
-                now = parsed
-        else:
-            now = timezone.now()
-    else:
-        now = paid_at or timezone.now()
-
-    already_paid = sum((p.amount for p in enquiry.lead_fee_payouts.all()), Decimal("0"))
-    remaining_balance = max(Decimal("0"), enquiry.lead_fee - already_paid)
-
-    if remaining_balance <= 0:
-        raise ConflictError(code="already_paid", message="This lead fee is already fully paid.")
-
-    if amount is not None:
-        installment_amount = Decimal(str(amount))
-    else:
-        installment_amount = remaining_balance
-
-    if installment_amount > remaining_balance:
-        installment_amount = remaining_balance
-
-    if installment_amount <= 0:
-        raise ConflictError(code="invalid_amount", message="Payment amount must be greater than 0.")
-
-    payout = AgentPayout.objects.create(
-        unit_id=unit_id or enquiry.unit_id,
-        enquiry=enquiry,
-        payout_type="LEAD_FEE",
-        agent_id=enquiry.agent_id,
-        agent_name=enquiry.agent_name,
-        amount=installment_amount,
-        payment_ref=payment_ref,
-        paid_at=now,
-        notes=notes,
-        created_by_user_id=actor_user_id,
-    )
-
-    if proof_files:
-        for f in proof_files:
-            AgentPayoutAttachment.objects.create(
-                unit_id=unit_id or enquiry.unit_id,
-                payout=payout,
-                file=f,
-                file_name=getattr(f, "name", ""),
-                file_size=getattr(f, "size", 0),
-                mime_type=getattr(f, "content_type", ""),
-            )
-
-    total_paid = sum((p.amount for p in enquiry.lead_fee_payouts.all()), Decimal("0"))
-    enquiry.lead_fee_payment_ref = payment_ref
-    enquiry.lead_fee_paid_at = now
-    enquiry.updated_by_user_id = actor_user_id
-
-    if total_paid >= enquiry.lead_fee:
-        enquiry.lead_fee_status = "PAID"
-    else:
-        enquiry.lead_fee_status = "PARTIALLY_PAID"
-
-    enquiry.save(
-        update_fields=[
-            "lead_fee_status",
-            "lead_fee_payment_ref",
-            "lead_fee_paid_at",
-            "updated_by_user_id",
-        ]
-    )
-    return enquiry

@@ -233,7 +233,7 @@ class TestProvisioning:
 
         tables = tables_in(register_tenant_connection(organization))
         assert "django_migrations" in tables
-        assert "dms_sales_enquiry" in tables
+        assert "dms_enquiry" in tables
         for forbidden in (
             "accounts_user",
             "organizations_organization",
@@ -332,7 +332,7 @@ class TestWhatGetsMigratedIntoATenant:
         ):
             assert control_app not in targets, control_app
 
-    def test_the_tenant_apps_are_the_eight_expected_ones(self):
+    def test_the_tenant_apps_are_the_expected_ones(self):
         """
         Spelled out rather than compared to the setting, which would pass for
         any content at all. Product-prefixed labels are the reason this comes
@@ -342,13 +342,28 @@ class TestWhatGetsMigratedIntoATenant:
             "audit",
             "contacts",
             "crm",
-            "dms_ecommerce",
+            # The records several apps share (2026-12-24).
+            "shared",
+            "dms_purchase",
             "dms_sales",
-            "dms_site_services",
+            "sms_services",
             "dms_tech_support",
             "dms_tools",
             "events",
             "notifications",
+            # Nishanth's separate product apps (2026-12-11), skeletons for now.
+            "product_accounts",
+            "product_ecommerce",
+            "product_inventory",
+            "product_procurement",
+            # SMS (2026-12-15); it owns Services since 2026-12-16, whose app
+            # is `sms_services` above (was `dms_site_services`).
+            "product_sms",
+            # HR, Administration, MIS, Research & Development (2026-12-21), empty for now.
+            "product_administration",
+            "product_hr",
+            "product_mis",
+            "product_rnd",
         }
 
     def test_nothing_is_migratable_yet(self):
@@ -380,7 +395,7 @@ class TestSignupSchedulesIt:
         assert organization.provisioned_at is not None
         tables = tables_in(register_tenant_connection(organization))
         assert "django_migrations" in tables
-        assert "dms_sales_enquiry" in tables
+        assert "dms_enquiry" in tables
 
     def test_it_is_scheduled_on_commit_and_not_called_inline(self):
         """

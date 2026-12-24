@@ -1,5 +1,5 @@
 import { XIcon, MessageCircleIcon, PhoneIcon, MailIcon, UserIcon, CheckCircleIcon } from "lucide-react";
-import { FileAttachmentCell } from "../../site-services/components/FileAttachmentCell";
+import { FileAttachmentCell } from "../../../../shared/components/FileAttachmentCell";
 import type { RequestCall } from "../api/types";
 import styles from "./CallDetailDialog.module.css";
 

@@ -1,31 +1,50 @@
 /**
- * One person, in full: scope, app access, and what you can do to them.
+ * One person, opened beside the Users list — in the same shape as an app's
+ * panel (C78, `RecordPanel.module.css`): a header with their initials, name,
+ * email and ⋮, then tabs that stay put while the tab's content scrolls.
  *
- * WHY THIS EXISTS. The list used to carry scope and apps as columns, which
- * made it 720px wide and pushed a phone into sideways scrolling. Scanning a
- * list and reading one record are different jobs — the list answers "who is
- * here and are they switched on", and everything else belongs to the row you
- * picked.
+ * FOUR TABS, the Zoho set. "Info" (status, standing, scope, and the invitation
+ * while they have not joined) and "Applications" (what they hold in each app)
+ * work; "Groups" and "Account Activity" are planned and greyed out, with
+ * `aria-disabled` rather than `disabled` so a keyboard still reaches them.
+ *
+ * The ⋮ is `UserActions`, the same one their row in the list carries.
  *
  * The chrome — beside the list or over it, Escape, focus — is `DetailPanel`
- * in packages/ui, shared with Dealers. Only the content is here.
+ * in packages/ui, shared with Dealers and Applications. Only the content is
+ * here.
  */
 
-import { useState } from "react";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { useState, type ReactNode } from "react";
 import { asProblem } from "@xpredict/api-client";
-import { DetailPanel } from "@xpredict/ui";
+import { DetailPanel, InvitationActions } from "@xpredict/ui";
+import {
+  ChevronDownIcon,
+  CircleCheckIcon,
+  MailIcon,
+  MapPinIcon,
+  ShieldIcon,
+  UserRoundIcon,
+} from "lucide-react";
 
 import type { Membership } from "../../api/auth";
-import { administersLabel } from "../administers";
-import type { OrgUser } from "../api/users";
+import { useAccess } from "../../access";
 import { APP_CATALOG } from "../../navigation";
-import { useResendInvitation, useSetUserStatus } from "../hooks/useUsers";
-import { EditUserDialog } from "./EditUserDialog";
-import { InviteLinkPanel } from "./InviteLinkPanel";
-import { RemoveUserDialog } from "./RemoveUserDialog";
-import { initials } from "./UserTable";
+import { adminRoleLabel, whyNotActOn } from "../administers";
+import type { OrgUser, UserAppRole } from "../api/users";
+import {
+  useInviteLink,
+  useResendInvitation,
+  useSetAppStatus,
+  useUnassignApp,
+} from "../hooks/useUsers";
+import { ConfirmAppDialog } from "./ConfirmAppDialog";
+import { EditAppDialog } from "./EditAppDialog";
+import { describeProblem } from "./InviteLinkPanel";
+import { recordPanelStyles as panel } from "@xpredict/ui";
+import { UserActions, displayName } from "./UserActions";
 import styles from "./UserDetailPanel.module.css";
+import { initials } from "./UserTable";
 
 interface UserDetailPanelProps {
   user: OrgUser;
@@ -34,256 +53,495 @@ interface UserDetailPanelProps {
   onClose: () => void;
 }
 
+type Tab = "info" | "apps";
+
+const LATER_TABS = ["Groups", "Account Activity"];
+
 export function UserDetailPanel({ user, membership, onClose }: UserDetailPanelProps) {
-  const { mutate: setStatus, isPending: statusPending, error: statusError } = useSetUserStatus();
-  const { mutate: resend, isPending: resendPending, isSuccess: resent } = useResendInvitation();
-
-  /*
-   * The link is not shown until an admin asks for it. It carries the token
-   * that joins the organisation as this person, so it is fetched on a press
-   * rather than sitting in the panel for everybody who clicks a row.
-   */
-  const [showLink, setShowLink] = useState(false);
-
-  // Bumped by Resend so the link panel refetches. It also tells the panel to
-  // say "New link ready" rather than repeating the first-time instruction.
-  const [linkVersion, setLinkVersion] = useState(0);
-
-  const isDisabled = user.status === "disabled";
-  const fullName = `${user.first_name} ${user.last_name}`;
+  const [tab, setTab] = useState<Tab>("info");
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const name = displayName(user);
 
   return (
     <DetailPanel
-      label={fullName}
+      label={name}
       onClose={onClose}
       header={
         <>
-          <span className={styles.avatar} aria-hidden="true">
+          <span className={panel.badge} aria-hidden="true">
             {initials(user)}
           </span>
-
-          <div className={styles.identity}>
-            <h2 className={styles.name}>{fullName}</h2>
-            <p className={styles.email}>{user.email}</p>
+          <div className={panel.heading}>
+            <h2 className={panel.name}>{name}</h2>
+            <p className={panel.description}>{user.email}</p>
           </div>
-        </>
-      }
-      footer={
-        <>
-          <EditUserDialog user={user} membership={membership} />
-
-          {user.status === "invited" && (
-            <>
-              {/*
-                SHOW AND RESEND ARE DIFFERENT VERBS (C56). Show reveals the
-                SAME link as often as you like -- the common case, because
-                there is no email and the admin sends it by hand. Resend mints
-                a new token and kills the old one, so it is for "that went to
-                the wrong person" and nothing else.
-
-                NEITHER LABEL CHANGES INTO A DEAD BUTTON. "New link ready" used
-                to replace Resend and stay disabled, which read as a broken
-                control and wrapped onto two lines in a 360px panel. The
-                acknowledgement belongs with the link it describes, so that is
-                where it went.
-              */}
-              <button
-                type="button"
-                className={styles.secondaryAction}
-                onClick={() => setShowLink((shown) => !shown)}
-                aria-expanded={showLink}
-              >
-                {showLink ? "Hide link" : "Show link"}
-              </button>
-
-              <button
-                type="button"
-                className={styles.secondaryAction}
-                disabled={resendPending}
-                onClick={() => {
-                  /*
-                   * Reveal the new link rather than hiding the old one. The
-                   * token has changed, so showing the replacement IS the
-                   * acknowledgement -- and `linkVersion` is what makes the
-                   * panel refetch instead of displaying a link that stopped
-                   * working the instant this was pressed.
-                   */
-                  resend(user.id, {
-                    onSuccess: () => {
-                      setLinkVersion((version) => version + 1);
-                      setShowLink(true);
-                    },
-                  });
-                }}
-              >
-                {resendPending ? "Working…" : "Resend"}
-              </button>
-            </>
-          )}
-
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger className={styles.moreTrigger} aria-label="More actions">
-              <MoreIcon />
-            </DropdownMenu.Trigger>
-
-            <DropdownMenu.Portal>
-              <DropdownMenu.Content className={styles.menu} align="end" sideOffset={6}>
-                <DropdownMenu.Item
-                  className={styles.menuItem}
-                  disabled={statusPending || user.role === "owner"}
-                  onSelect={() =>
-                    setStatus({ userId: user.id, status: isDisabled ? "active" : "disabled" })
-                  }
-                >
-                  {isDisabled ? "Reactivate" : "Mark as inactive"}
-                </DropdownMenu.Item>
-
-                {/*
-                  The owner cannot be switched off from here. An organisation
-                  with no owner has nobody who can appoint one, and the backend
-                  refuses it anyway (C14) — so the control is disabled rather
-                  than offered and then rejected.
-                */}
-                {user.role === "owner" ? (
-                  /*
-                   * An organisation with no owner has nobody who can appoint
-                   * one (C14), so neither switching them off nor removing them
-                   * is offered — and the reason is given rather than leaving
-                   * an inert menu.
-                   */
-                  <p className={styles.menuNote}>
-                    The owner cannot be deactivated or removed. Transfer ownership first.
-                  </p>
-                ) : (
-                  <>
-                    <DropdownMenu.Separator className={styles.menuSeparator} />
-
-                    {/*
-                      `onSelect` prevented: the menu must stay long enough to
-                      open the confirmation, and Radix closes it on select by
-                      default — taking the dialog's trigger with it.
-                    */}
-                    <DropdownMenu.Item
-                      className={styles.menuItemPlain}
-                      onSelect={(event) => {
-                        event.preventDefault();
-                      }}
-                      asChild
-                    >
-                      <div>
-                        <RemoveUserDialog
-                          user={user}
-                          orgName={membership.org_name}
-                          onRemoved={onClose}
-                        />
-                      </div>
-                    </DropdownMenu.Item>
-                  </>
-                )}
-              </DropdownMenu.Content>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Root>
+          <UserActions
+            user={user}
+            membership={membership}
+            onRemoved={onClose}
+            onStatusError={setStatusError}
+          />
         </>
       }
     >
-      <div className={styles.pills}>
-        <span className={styles.status} data-status={user.status}>
-          {user.status === "active"
-            ? "Active"
-            : user.status === "invited"
-              ? "Invitation sent"
-              : "Disabled"}
-        </span>
-        <span className={styles.role}>
-          {user.role === "owner" ? "Owner" : user.role === "admin" ? "Admin" : "Member"}
-        </span>
+      <div className={panel.tabs} role="tablist" aria-label={`${name} details`}>
+        <TabButton id="info" label="Info" current={tab} onSelect={setTab} />
+        <TabButton id="apps" label="Applications" current={tab} onSelect={setTab} />
+        {LATER_TABS.map((label) => (
+          <button
+            key={label}
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-disabled="true"
+            title="Coming later"
+            className={panel.tab}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {showLink && user.status === "invited" && (
-        /*
-          NO `key` HERE, and that is not an oversight. `UsersScreen` already
-          keys this whole panel by person, so selecting a different row
-          remounts everything inside it -- `showLink` resets to false and the
-          link is refetched when asked for again.
-
-          A second key was written here first, on the reasoning that showing
-          one person's link under another person's name is the worst version of
-          this bug because it WORKS. Reverting it proved the test still passed:
-          the outer key was already doing the job, which makes a key here a
-          check that cannot fail. The guard is one level up and has its own
-          test; this comment is what keeps the next person from assuming
-          otherwise.
-        */
-        <InviteLinkPanel
-          userId={user.id}
-          email={user.email}
-          version={linkVersion}
-          isFresh={resent}
-        />
-      )}
-
-      <dl className={styles.facts}>
-        <dt>Scope</dt>
-        <dd>
-          {user.unit_name ? (
-            <>
-              <span className={styles.unit}>{user.unit_name}</span>
-              {/* Says which app the scope applies to. A dealer name on its own
-                  reads as though it limits everything they can do. */}
-              <span className={styles.note}>Their DMS records are limited to this dealer.</span>
-            </>
-          ) : (
-            <>
-              <span className={styles.orgScope}>Organisation</span>
-              <span className={styles.note}>Not limited to any one dealer.</span>
-            </>
+      <div
+        role="tabpanel"
+        id={`user-panel-${tab}`}
+        aria-labelledby={`user-tab-${tab}`}
+        className={panel.panel}
+      >
+        {/* THE ONLY PART THAT SCROLLS: header and tabs stay where they are. */}
+        <div className={panel.scroll}>
+          {statusError && (
+            <p className={styles.error} role="alert">
+              {statusError}
+            </p>
           )}
-        </dd>
+          {tab === "info" ? <InfoTab user={user} /> : <ApplicationsTab user={user} />}
+        </div>
+      </div>
+    </DetailPanel>
+  );
+}
 
-        <dt>Apps</dt>
-        <dd>
-          {user.apps.length === 0 && user.administers === null ? (
-            <span className={styles.note}>No apps yet. They cannot open anything.</span>
-          ) : (
-            <ul className={styles.appList}>
-              {user.apps.map((entry) => (
-                <li key={entry.app} className={styles.appEntry}>
-                  <span className={styles.appName}>{appName(entry.app)}</span>
-                  <span className={styles.appRole}>{entry.role_name}</span>
-                </li>
-              ))}
-              {/*
-                Administration last, and not from `apps` — it is never granted
-                as an app (C53). An org admin with no products holds nothing in
-                `apps` and still administers, which is why the empty case above
-                checks both.
-              */}
-              {user.administers !== null && (
-                <li key="admin" className={styles.appEntry}>
-                  <span className={styles.appName}>Administration</span>
-                  <span className={styles.appRole}>
-                    {administersLabel(user.administers)}
-                  </span>
-                </li>
-              )}
-            </ul>
-          )}
-        </dd>
-      </dl>
+interface TabButtonProps {
+  id: Tab;
+  label: string;
+  current: Tab;
+  onSelect: (tab: Tab) => void;
+}
 
-      {statusError && (
+function TabButton({ id, label, current, onSelect }: TabButtonProps) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      id={`user-tab-${id}`}
+      aria-selected={current === id}
+      aria-controls={`user-panel-${id}`}
+      className={panel.tab}
+      onClick={() => onSelect(id)}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * Info, Zoho's way: a "Basic Information" section that folds away, one row
+ * per fact -- an icon, a small label, the value. The same look as the
+ * Organization Profile's facts, so the Admin panel reads as one thing.
+ */
+function InfoTab({ user }: { user: OrgUser }) {
+  const [open, setOpen] = useState(true);
+
+  return (
+    <>
+      <section className={styles.section}>
+        <h3 className={styles.sectionHeading}>
+          <button
+            type="button"
+            className={styles.sectionToggle}
+            aria-expanded={open}
+            aria-controls="user-basic-info"
+            onClick={() => setOpen((shown) => !shown)}
+          >
+            <ChevronDownIcon size={16} aria-hidden="true" className={styles.chevron} />
+            Basic Information
+          </button>
+        </h3>
+
+        {open && (
+          <dl id="user-basic-info" className={styles.facts}>
+            <Fact icon={<CircleCheckIcon size={18} />} label="Status">
+              <span className={styles.status} data-status={user.status}>
+                {user.status === "active"
+                  ? "Active"
+                  : user.status === "invited"
+                    ? "Invitation sent"
+                    : "Inactive"}
+              </span>
+            </Fact>
+
+            {/* Their Admin panel role; an app's own roles are on Applications. */}
+            <Fact icon={<ShieldIcon size={18} />} label="Role">
+              <span className={styles.role}>{adminRoleLabel(user) ?? "User"}</span>
+            </Fact>
+
+            <Fact icon={<UserRoundIcon size={18} />} label="First name">
+              <Value text={user.first_name} />
+            </Fact>
+
+            <Fact icon={<UserRoundIcon size={18} />} label="Last name">
+              <Value text={user.last_name} />
+            </Fact>
+
+            <Fact icon={<MailIcon size={18} />} label="Email">
+              <Value text={user.email} />
+            </Fact>
+
+            {/* WHERE THEY WORK (2026-12-16): one territory, the same in every
+                app they hold -- changed on the territory's People tab. */}
+            <Fact icon={<MapPinIcon size={18} />} label="Territory">
+              <Value
+                text={
+                  user.territory?.name ??
+                  (user.status === "invited" ? "Placed once they have joined" : "Not placed yet")
+                }
+              />
+            </Fact>
+          </dl>
+        )}
+      </section>
+
+      {user.status === "invited" && <Invitation user={user} />}
+    </>
+  );
+}
+
+interface FactProps {
+  icon: ReactNode;
+  label: string;
+  children: ReactNode;
+}
+
+/**
+ * One row: the icon, then the label over the value. The icon sits INSIDE the
+ * <dt> and is placed by CSS, because a <dl> row may hold only <dt> and <dd>.
+ */
+function Fact({ icon, label, children }: FactProps) {
+  return (
+    <div className={styles.fact}>
+      <dt className={styles.factLabel}>
+        <span className={styles.factIcon} aria-hidden="true">
+          {icon}
+        </span>
+        {label}
+      </dt>
+      <dd className={styles.factValue}>{children}</dd>
+    </div>
+  );
+}
+
+/** A value, or a dash when there is none (a last name is optional). */
+function Value({ text }: { text: string | null | undefined }) {
+  return text ? <span>{text}</span> : <span className={styles.unset}>—</span>;
+}
+
+/**
+ * The invitation, while they have not joined.
+ *
+ * SHOW AND RESEND ARE DIFFERENT VERBS (C56). Show reveals the SAME link as
+ * often as you like — the common case, because there is no email and the
+ * admin sends it by hand. Resend mints a new token and kills the old one, so
+ * it is for "that went to the wrong person" and nothing else.
+ *
+ * The link is not shown until an admin asks for it: it carries the token that
+ * joins the organisation as this person, so it is fetched on a press rather
+ * than sitting in the panel for everybody who clicks a row.
+ *
+ * EACH ON ITS ENDPOINT'S PERMISSION (the 2026-11-23 audit): Show link is
+ * `admin.user.create` OR `admin.user.resend_invitation` (2026-12-16), Resend
+ * `admin.user.resend_invitation`. Greyed without them. The buttons themselves
+ * are `InvitationActions`, shared with DMS's Users page.
+ */
+function Invitation({ user }: { user: OrgUser }) {
+  const access = useAccess();
+  // Whoever may add people -- or resend their link, which makes a new one
+  // anyway (2026-12-16; a territory admin never holds `admin.user.create`).
+  const canShow = access.can("admin.user.create") || access.can("admin.user.resend_invitation");
+  const canResend = access.can("admin.user.resend_invitation");
+  const { mutate: resend, isPending: resendPending, isSuccess: resent } = useResendInvitation();
+  const { mutateAsync: loadLink } = useInviteLink();
+
+  return (
+    <InvitationActions
+      loadLink={loadLink}
+      describeError={describeProblem}
+      userId={user.id}
+      email={user.email}
+      canShow={canShow}
+      canResend={canResend}
+      onResend={(onDone) => resend(user.id, { onSuccess: onDone })}
+      resendPending={resendPending}
+      resent={resent}
+    />
+  );
+}
+
+/**
+ * The Applications tab, Zoho's way: a tile per app — its badge, name, their
+ * role in it, and Edit | Disable | Unassign underneath.
+ *
+ * NO "+" ANY MORE (the owner, 2026-12-22): apps are given by placing somebody
+ * in a territory (Territory Management -> People -> Assign users), so nobody
+ * can hold an app their territory does not run. The tab says where to go.
+ *
+ * EACH PRODUCT TILE'S Edit | Disable | Unassign WORK (the owner, 2026-11-20):
+ * `TileActions`. The owner's tiles and the Admin panel tile keep them greyed.
+ */
+function ApplicationsTab({ user }: { user: OrgUser }) {
+  const name = displayName(user);
+  // A refusal from any tile's action, shown above the tiles.
+  const [problem, setProblem] = useState<string | null>(null);
+  const isOwner = user.role === "owner";
+
+  const empty = user.apps.length === 0 && user.administers === null;
+
+  return (
+    <>
+      {problem && (
         <p className={styles.error} role="alert">
-          {asProblem(statusError).detail}
+          {problem}
         </p>
       )}
+      {!isOwner && (
+        <p className={styles.note}>
+          Apps are given where somebody works: Security &amp; Controls → Territory Management → a
+          territory → People → Assign users.
+        </p>
+      )}
+      <div className={styles.apps}>
+        {empty ? (
+          <p className={styles.note}>No apps yet. They cannot open anything.</p>
+        ) : (
+          <ul className={styles.appList} aria-label={`${name}'s applications`}>
+            {user.apps.map((grant) => (
+              <AppTile
+                key={grant.app}
+                name={appName(grant.app)}
+                initials={appInitials(grant.app)}
+                role={grant.role_name}
+                disabled={grant.status === "disabled"}
+              >
+                {/*
+                  THE OWNER HOLDS EVERY APP BY RULE: there is nothing of theirs
+                  to edit, disable or take away, so their tiles stay greyed.
+                */}
+                {isOwner ? (
+                  <LaterActions appName={appName(grant.app)} personName={name} />
+                ) : (
+                  <TileActions user={user} grant={grant} onProblem={setProblem} />
+                )}
+              </AppTile>
+            ))}
+            {/*
+              The Admin panel last, and not from `apps` -- it is never granted
+              as an app (C53). Its actions stay greyed: making or unmaking an
+              admin is Assign Admin's job, not this tile's.
+            */}
+            {user.administers !== null && (
+              <AppTile
+                name="Admin panel"
+                initials={appInitials("admin")}
+                role={adminRoleLabel(user)}
+                disabled={false}
+              >
+                <LaterActions appName="Admin panel" personName={name} />
+              </AppTile>
+            )}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
 
-      {/*
-        Deliberately no Edit button yet. What is editable is not settled: name
-        and email are straightforward, but role and app access are exactly what
-        Q11 and Q12 are about, and an Edit that changes only a name would be
-        the wrong shape to grow from.
-      */}
-    </DetailPanel>
+interface AppTileProps {
+  name: string;
+  initials: string;
+  role: string | null;
+  disabled: boolean;
+  children: ReactNode;
+}
+
+/** One app: its badge, name (and Disabled, if so), their role, and the actions. */
+function AppTile({ name, initials, role, disabled, children }: AppTileProps) {
+  return (
+    <li className={styles.appTile} data-disabled={disabled ? "" : undefined}>
+      <span className={styles.appBadge} aria-hidden="true">
+        {initials}
+      </span>
+      <div className={styles.appText}>
+        <span className={styles.appNameRow}>
+          <span className={styles.appName}>{name}</span>
+          {disabled && <span className={styles.disabledTag}>Disabled</span>}
+        </span>
+        {role && (
+          <span className={styles.appRole} title={role}>
+            {role}
+          </span>
+        )}
+        <div className={panel.memberActions}>{children}</div>
+      </div>
+    </li>
+  );
+}
+
+/** Edit | Disable | Unassign drawn only, greyed: the owner's tiles and the Admin panel's. */
+function LaterActions({ appName, personName }: { appName: string; personName: string }) {
+  return (
+    <>
+      {(["Edit", "Disable", "Unassign"] as const).map((action) => (
+        <button
+          key={action}
+          type="button"
+          className={panel.memberAction}
+          aria-disabled="true"
+          aria-label={`${action} ${appName} for ${personName}`}
+          title="Not available here"
+        >
+          {action}
+        </button>
+      ))}
+    </>
+  );
+}
+
+interface TileActionsProps {
+  user: OrgUser;
+  grant: UserAppRole;
+  onProblem: (message: string | null) => void;
+}
+
+/**
+ * The app tile's Edit | Disable | Unassign (the owner, 2026-11-20, as Zoho's).
+ *
+ * EACH ON ITS OWN PERMISSION -- `admin.user.edit_app`, `.disable_app`,
+ * `.unassign_app` -- and greyed without it. Disable and Unassign ask first
+ * (`ConfirmAppDialog`, which shows its own refusals); Disable becomes Enable
+ * on a disabled app, which needs no question -- a refusal from Enable shows
+ * above the tiles. A pending person's apps open nothing yet, so there is
+ * nothing to disable: that button stays greyed.
+ *
+ * ONLY PEOPLE UNDER YOU (the owner, 2026-12-23), as on the Admins tab: all three
+ * are greyed, with why, on your own tiles and on somebody whose Admin panel
+ * role is not below yours. To anybody under you, any role of the app may be
+ * given from here. The server refuses the same.
+ */
+function TileActions({ user, grant, onProblem }: TileActionsProps) {
+  const access = useAccess();
+  const name = displayName(user);
+  const label = appName(grant.app);
+  const isPending = user.status === "invited";
+  const isDisabled = grant.status === "disabled";
+  const whyNot = whyNotActOn(user) ?? undefined;
+
+  const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState<"disable" | "unassign" | null>(null);
+  const { mutateAsync: setStatus } = useSetAppStatus();
+  const { mutateAsync: unassign } = useUnassignApp();
+
+  // The role in this app -- not `admin.user.update`, which is Edit user.
+  const canEdit = access.can("admin.user.edit_app") && !whyNot;
+  const canToggle = access.can("admin.user.disable_app") && !isPending && !whyNot;
+  const canUnassign = access.can("admin.user.unassign_app") && !whyNot;
+
+  async function run(action: () => Promise<unknown>) {
+    onProblem(null);
+    try {
+      await action();
+    } catch (failure) {
+      onProblem(asProblem(failure).detail);
+    }
+  }
+
+  return (
+    <>
+      <TileButton
+        label="Edit"
+        target={`${label} for ${name}`}
+        allowed={canEdit}
+        why={whyNot}
+        onPress={() => setEditing(true)}
+      />
+      <TileButton
+        label={isDisabled ? "Enable" : "Disable"}
+        target={`${label} for ${name}`}
+        allowed={canToggle}
+        why={isPending ? "Not until they join" : whyNot}
+        onPress={() =>
+          isDisabled
+            ? // Enabling gives back what they had: nothing to confirm.
+              void run(() => setStatus({ userId: user.id, app: grant.app, action: "enable" }))
+            : setConfirming("disable")
+        }
+      />
+      <TileButton
+        label="Unassign"
+        target={`${label} for ${name}`}
+        allowed={canUnassign}
+        why={whyNot}
+        onPress={() => setConfirming("unassign")}
+      />
+
+      {canEdit && (
+        <EditAppDialog user={user} grant={grant} open={editing} onOpenChange={setEditing} />
+      )}
+      <ConfirmAppDialog
+        open={confirming === "disable"}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title={`Disable ${label} for ${name}`}
+        question="Are you sure you want to disable the application for this user?"
+        verb="Disable"
+        onConfirm={() => setStatus({ userId: user.id, app: grant.app, action: "disable" })}
+      />
+      <ConfirmAppDialog
+        open={confirming === "unassign"}
+        onOpenChange={(open) => !open && setConfirming(null)}
+        title={`Unassign ${label} for ${name}`}
+        question="Are you sure you want to unassign the application?"
+        verb="Unassign"
+        onConfirm={() => unassign({ userId: user.id, app: grant.app })}
+      />
+    </>
+  );
+}
+
+interface TileButtonProps {
+  label: string;
+  /** "DMS for Ravi S" -- so a screen reader hears which app and whose. */
+  target: string;
+  allowed: boolean;
+  /** Why it is greyed, when the reason is not a missing permission. */
+  why?: string;
+  onPress: () => void;
+}
+
+/**
+ * Live, or greyed with `aria-disabled` -- not `disabled` -- so a keyboard still
+ * reaches it and its reason can be read.
+ */
+function TileButton({ label, target, allowed, why, onPress }: TileButtonProps) {
+  return (
+    <button
+      type="button"
+      className={`${panel.memberAction} ${allowed ? styles.liveAction : ""}`}
+      aria-disabled={allowed ? undefined : "true"}
+      aria-label={`${label} ${target}`}
+      title={allowed ? undefined : (why ?? "You do not have permission")}
+      onClick={allowed ? onPress : undefined}
+    >
+      {label}
+    </button>
   );
 }
 
@@ -292,12 +550,8 @@ function appName(key: string): string {
   return APP_CATALOG.find((app) => app.key === key)?.name ?? key;
 }
 
-function MoreIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-      <circle cx="3.5" cy="8" r="1.3" fill="currentColor" />
-      <circle cx="8" cy="8" r="1.3" fill="currentColor" />
-      <circle cx="12.5" cy="8" r="1.3" fill="currentColor" />
-    </svg>
-  );
+/** The app's two letters from the catalogue — "DM", "CR" — as on its own panel. */
+function appInitials(key: string): string {
+  return APP_CATALOG.find((app) => app.key === key)?.initials ?? key.slice(0, 2).toUpperCase();
 }
+
