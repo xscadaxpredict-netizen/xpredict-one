@@ -29,6 +29,7 @@ from shared.base_models import (
     TerritoryScopeMissingError,
     allowed_territories,
     item_place,
+    people_scope,
 )
 
 from .models import (
@@ -60,6 +61,22 @@ from .models import (
 
 #: How many rows a picker sends: enough to choose from, never the whole table.
 PICKER_LIMIT = 50
+
+
+def assets_for_other_apps() -> QuerySet[Asset]:
+    """
+    THE ASSETS ANOTHER APP MAY CHOOSE FROM (the owner, 2026-12-24) -- SMS's
+    answer to DMS Tools (EC Dosing, Feasibility), whose people need not hold SMS.
+    Read only: assets are made and changed in SMS alone, and a caller shows only
+    what its own page needs.
+
+    BY TERRITORY, WHOEVER MADE THEM: the caller's request has already set which
+    territories the person sees IN THAT APP (`allowed_territories`; the manager
+    raises if nobody did). Not the people test: service staff record the assets,
+    so a salesperson would find almost none of their own.
+    """
+    with people_scope(None):
+        return Asset.objects.select_related("item", "customer").order_by("name")
 
 
 def list_assets(

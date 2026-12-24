@@ -16,7 +16,7 @@
  * instead of loading anything.
  */
 
-import { useServiceAccess } from "../../../../shared/appContext";
+import { isAccountsRoute } from "../../../../shared/appContext";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { DetailPanel, listPageStyles as listStyles, recordPanelStyles as panel } from "@xpredict/ui";
@@ -28,6 +28,7 @@ import { CUSTOMER_TYPE_LABEL, GST_TREATMENT_LABEL, PAYMENT_TERMS_LABEL } from ".
 import { useEnquiries, useQuotations } from "../hooks/useEnquiries";
 import { useSalesOrders } from "../hooks/useSalesOrders";
 import { formatDate } from "../../../../shared/format/date";
+import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
 import styles from "../screens/Sales.module.css";
 import {
@@ -225,7 +226,7 @@ function QuotationsTab({ customer }: { customer: CustomerRecord }) {
   // The customer's quotes from the quote list (2026-12-09: with or without an
   // enquiry, and those the person sees as their owner); without the
   // permission to list quotes, those of the enquiries they see.
-  const canSeeQuotes = useServiceAccess().can("dms.quotation.view");
+  const canSeeQuotes = useDmsAccess().can("dms.quotation.view");
   const quoteList = useQuotations({ enabled: canSeeQuotes });
   if (enquiries.state !== "ready") return <Waiting state={enquiries.state} what="quotations" />;
   if (canSeeQuotes && !quoteList.data && !quoteList.isError) return <Waiting state="loading" what="quotations" />;
@@ -309,9 +310,18 @@ type Loaded<T> =
   | { state: "forbidden" | "loading" | "error"; list?: undefined }
   | { state: "ready"; list: T[] };
 
+/**
+ * Enquiries and quotations are DMS's, whichever app this panel is open in (SMS
+ * and Accounts show it too): DMS answers only somebody who holds DMS, so ask
+ * their DMS role, never the open app (2026-12-24).
+ */
+function useDmsAccess() {
+  return accessFor(useShellContext().membership, "dms");
+}
+
 /** The customer's enquiries, from the Enquiries list the person may read. */
 function useCompanyEnquiries(companyId: string): Loaded<Enquiry> {
-  const allowed = useServiceAccess().can("dms.enquiry.view");
+  const allowed = useDmsAccess().can("dms.enquiry.view");
   const query = useEnquiries({ enabled: allowed });
   if (!allowed) return { state: "forbidden" };
   if (query.isError) return { state: "error" };
@@ -320,15 +330,15 @@ function useCompanyEnquiries(companyId: string): Loaded<Enquiry> {
 }
 
 /**
- * The company's sales orders: those whose enquiry is the company's. Needs both
- * lists, since an order names its enquiry, not its company.
+ * The company's sales orders. Inside Accounts they are Accounts' own list
+ * (`useSalesOrders()` asks it there), open to whoever holds Accounts; anywhere
+ * else they are DMS's.
  */
 function useCompanyOrders(companyId: string): Loaded<SalesOrder> {
-  const allowed = useServiceAccess().can("dms.order.view");
-  const enquiries = useCompanyEnquiries(companyId);
+  const dms = useDmsAccess();
+  const allowed = isAccountsRoute() || dms.can("dms.order.view");
   const query = useSalesOrders({ enabled: allowed });
   if (!allowed) return { state: "forbidden" };
-  if (enquiries.state !== "ready") return { state: enquiries.state };
   if (query.isError) return { state: "error" };
   if (!query.data) return { state: "loading" };
   // Every order is for a customer now (2026-12-02), with or without an enquiry.

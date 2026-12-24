@@ -10,6 +10,26 @@ from ..models import (
 )
 
 
+class CustomerAssetSerializer(serializers.Serializer):
+    """
+    A customer's machine in EC Dosing's and Feasibility's picker (2026-12-24):
+    only what those two pages show or fill in. Its AMC, warranty and notes are
+    SMS's, for people who hold SMS.
+    """
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    serial_number = serializers.CharField(allow_null=True)
+    item_name = serializers.CharField(source="item.name")
+    customer_name = serializers.CharField(source="party_name")
+    address = serializers.SerializerMethodField()
+    installed_on = serializers.DateField(allow_null=True)
+
+    def get_address(self, obj) -> dict:
+        parts = ("street1", "street2", "city", "state", "zip_code", "country")
+        return {part: getattr(obj, part) for part in parts}
+
+
 class MarketingAssetSerializer(serializers.ModelSerializer):
     class Meta:
         model = MarketingAsset

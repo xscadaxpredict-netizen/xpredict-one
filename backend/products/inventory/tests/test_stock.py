@@ -14,7 +14,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, subscribe
 from core.accounts.models import User
 from core.organizations.models import ActivationCode, Organization
 from core.organizations.services import sign_up
@@ -303,6 +303,7 @@ def org():
         password=PASSWORD,
     )
     Organization.objects.filter(pk=result.organization.pk).update(db_name=TEST_TENANT_ALIAS)
+    subscribe(result.organization, "inventory")
     return Organization.objects.get(pk=result.organization.pk)
 
 

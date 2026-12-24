@@ -9,18 +9,27 @@ permission checks on these endpoints went with DMS's views.)
 # ruff: noqa: F811 -- pytest fixtures are re-declared as arguments
 from __future__ import annotations
 
+from conftest import also_give
+from core.organizations.models import Membership
 from products.dms.sales.models import Customer, Invoice
 from products.dms.sales.tests.test_sales_permissions import (  # noqa: F401 -- `org` is a fixture
     enquiry_of,
     invoice_on,
     order_on,
     org,
-    person,
     pytestmark,
     quote_on,
     tenant_db,
 )
+from products.dms.sales.tests.test_sales_permissions import person as dms_person
 from shared.base_models import people_scope, territory_scope
+
+
+def person(org, *codes):
+    """Somebody holding DMS (whose territories Accounts follows) and Accounts."""
+    client = dms_person(org, *codes)
+    also_give(Membership.objects.get(user_id=client.user_id), "accounts")
+    return client
 
 
 def acc_base(org) -> str:

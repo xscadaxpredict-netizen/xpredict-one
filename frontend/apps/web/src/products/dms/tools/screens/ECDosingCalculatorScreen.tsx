@@ -13,9 +13,7 @@ import {
   LayersIcon,
 } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
-import { useTools } from "../api/tools";
-import { useAssets } from "../../../sms/services/assets/hooks/useAssets";
-import type { Asset } from "../../../sms/services/assets/api/assets";
+import { useCustomerAssets, useTools, type CustomerAsset } from "../api/tools";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
@@ -43,11 +41,11 @@ export function ECDosingCalculatorScreen() {
     deleteEcCalculation,
   } = useTools(orgSlug || "");
 
-  const { data: assets = [] } = useAssets();
+  const { data: assets = [] } = useCustomerAssets();
   const pageQuery = usePageSearch((state) => state.query);
 
   // Target Asset selection
-  const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
+  const [selectedAsset, setSelectedAsset] = useState<CustomerAsset | null>(null);
   const [siteName, setSiteName] = useState<string>("");
 
   // Master Constants (from server or fallback defaults)
@@ -361,8 +359,8 @@ export function ECDosingCalculatorScreen() {
                   setSelectedAsset(picked);
                   setSiteName(picked.name);
                 }}
-                meta={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" · ")}
-                searchText={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" ")}
+                meta={(a) => [a.customer_name, a.serial_number, a.item_name].filter(Boolean).join(" · ")}
+                searchText={(a) => [a.customer_name, a.serial_number, a.item_name].filter(Boolean).join(" ")}
                 noun={{ one: "asset", many: "assets" }}
                 emptyHint="Leave blank for general/bench evaluation, or type a prospective asset/site name."
               />
@@ -835,8 +833,8 @@ export function ECDosingCalculatorScreen() {
                   setSelectedAsset(picked);
                   setSiteName(picked.name);
                 }}
-                meta={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" · ")}
-                searchText={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" ")}
+                meta={(a) => [a.customer_name, a.serial_number, a.item_name].filter(Boolean).join(" · ")}
+                searchText={(a) => [a.customer_name, a.serial_number, a.item_name].filter(Boolean).join(" ")}
                 noun={{ one: "asset", many: "assets" }}
                 emptyHint="Leave blank for general/bench evaluation, or type a prospective asset/site name."
               />

@@ -27,13 +27,15 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
-from core.organizations.exceptions import UnitClosedError
+from core.organizations.exceptions import AppNotHeldError, UnitClosedError
 from core.organizations.models import Membership, MembershipStatus, Organization
 from core.organizations.selectors import (
     GRANTS_PREFETCH,
+    apps_open_to,
     is_shut_out_by_closure,
     permissions_for,
 )
+from core.permissions.models import AppCode
 from shared.exceptions import AuthorizationError, not_found
 
 WRITE_METHODS: tuple[str, ...] = ("POST", "PUT", "PATCH", "DELETE")
@@ -55,6 +57,26 @@ def undeclared_writes(view_class: type) -> list[str]:
         for method in WRITE_METHODS
         if hasattr(view_class, method.lower()) and method not in declared
     ]
+
+
+def app_of(route: str) -> str | None:
+    """
+    WHICH APP AN ADDRESS BELONGS TO: the word after the organisation's slug
+    (`orgs/<slug>/sms/assets/` is SMS's), read from the matched route.
+
+    None for the platform's own addresses (`provisioning/`) and for the Admin
+    panel (`admin/`), which is never granted as an app: every one of its
+    endpoints names an `admin.*` permission (C81).
+
+    FROM THE ADDRESS, NOT AN ATTRIBUTE EACH APP'S BASE VIEW SETS, so a new app
+    is covered the day its routes are mounted and no view can forget.
+    `tests/test_app_access.py` walks every route: a product mounted under a
+    word that is not its `AppCode` fails there.
+    """
+    _, found, rest = route.partition("org_slug>/")
+    word = rest.split("/", 1)[0] if found else ""
+    return word if word in AppCode.values and word != AppCode.ADMIN else None
+
 
 # Where `config.middleware.TenantMiddleware` leaves the resolved organization.
 #
@@ -149,6 +171,7 @@ class OrgScopedAPIView(APIView):
         super().initial(request, *args, **kwargs)
         self._membership = self._require_membership(request)
         self._organization = self._membership.organization
+        self._require_app(request)
         self._require_permissions(request)
 
     @property
@@ -173,6 +196,22 @@ class OrgScopedAPIView(APIView):
         where a filter gets forgotten.
         """
         return self._membership
+
+    def _require_app(self, request: Request) -> None:
+        """
+        AN APP'S ADDRESSES ARE FOR THE PEOPLE WHO HOLD IT (the owner,
+        2026-12-24): an active grant, or being the owner -- what puts the app
+        in their launcher.
+
+        BESIDE THE PERMISSIONS, NOT INSTEAD: an app whose own permissions are
+        not built yet (SMS, Accounts, Inventory, Procurement, E-commerce)
+        declares `[]` everywhere, which let ANY member of the organisation
+        make customers and bank accounts through it.
+        """
+        match = request.resolver_match
+        app = app_of(match.route) if match is not None else None
+        if app is not None and app not in apps_open_to(self._membership):
+            raise AppNotHeldError(app)
 
     def _require_permissions(self, request: Request) -> None:
         if self.required_permissions is None:

@@ -165,6 +165,44 @@ def joined(organization, email):
     return Membership.objects.create(user=user, organization=organization)
 
 
+def subscribe(organization, *apps):
+    """The organisation buys these apps too -- sign-up subscribes DMS alone."""
+    from core.billing.models import AppSubscription, SubscriptionStatus
+
+    for app in apps:
+        AppSubscription.objects.update_or_create(
+            organization=organization, app_id=app, defaults={"status": SubscriptionStatus.ACTIVE}
+        )
+
+
+def also_give(membership, app):
+    """
+    Somebody who holds DMS is given `app` as well, as its Admin, at the same
+    territory and position. An app's addresses refuse whoever does not hold it
+    (`OrgScopedAPIView._require_app()`, 2026-12-24), and SMS, Accounts,
+    Inventory, Procurement and E-commerce still read which records a person
+    sees from their DMS grant -- so a test using one of them gives both.
+    """
+    from core.organizations.models import Territory, TerritoryApp
+    from core.organizations.services import grant_app_access
+    from core.permissions.models import Role
+
+    subscribe(membership.organization, app)
+    dms = membership.grants.get(app_id="dms")
+    places = [placed.territory for placed in dms.territories.select_related("territory")]
+    # It runs there and at everything above (each runs only its parent's apps).
+    for here in Territory.objects.filter(organization=membership.organization, is_root=None):
+        if any(place.path.startswith(here.path) for place in places):
+            TerritoryApp.objects.get_or_create(territory=here, app_id=app)
+    return grant_app_access(
+        membership=membership,
+        app=app,
+        role=Role.objects.get(code=f"{app}.admin"),
+        territories=places,
+        position=dms.position,
+    )
+
+
 def a_customer(territory_id, name=None):
     """
     A customer at a territory, for a test that builds an enquiry by hand: every

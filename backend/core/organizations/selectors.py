@@ -1136,6 +1136,28 @@ def _summary(app: str, membership: Membership) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def apps_open_to(membership: Membership) -> frozenset[str]:
+    """
+    The apps this membership may open right now: the ones the launcher shows.
+
+    THE SAME DERIVATION AS `/me` AND `permissions_for()`, for the reason given
+    above, so a tile and the addresses behind it cannot disagree: an ACTIVE
+    grant (or the owner, by rule) AND the organisation's subscription (C16).
+
+    THE CATALOGUE IS NOT READ ([]): only Administration opens by permission,
+    and its endpoints name theirs. So `admin` in this answer means nothing for
+    the owner -- `OrgScopedAPIView` never asks about it. One query.
+    """
+    active_subscriptions = set(
+        AppSubscription.objects.filter(
+            organization_id=membership.organization_id,
+            status=SubscriptionStatus.ACTIVE,
+        ).values_list("organization_id", "app")
+    )
+    data = _membership_data(membership, [], None, active_subscriptions)
+    return frozenset(app.key for app in data.apps if app.accessible)
+
+
 def permissions_for(membership: Membership) -> frozenset[str]:
     """
     Every permission code this membership holds right now.

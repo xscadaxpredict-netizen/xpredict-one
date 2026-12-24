@@ -23,7 +23,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, add_dealer
+from conftest import TEST_TENANT_ALIAS, add_dealer, also_give, subscribe
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.models import (
@@ -62,6 +62,7 @@ def _org() -> Organization:
     AppSubscription.objects.create(
         organization=org, app_id=AppCode.DMS, status=SubscriptionStatus.ACTIVE
     )
+    subscribe(org, "sms")
     return org
 
 
@@ -88,6 +89,7 @@ def _person(org, territory, email, role, position, first_name=""):
         membership=membership, app=AppCode.DMS, role=role, territories=[territory],
         position=position,
     )
+    also_give(membership, "sms")
     return user
 
 

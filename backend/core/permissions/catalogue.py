@@ -633,6 +633,20 @@ ROLES: dict[str, tuple[str, str, str, str, list[str]]] = {
         # May be given at any territory (the owner, 2026-12-17).
         _ALL_DMS,
     ),
+    # THE OTHER WORKING APPS' ADMIN (the owner, 2026-12-24, `permissions/0055`):
+    # an app is given with a role, and these had none (Q146). No permissions of
+    # their own exist yet, so holding the app is holding everything in it --
+    # which is what this role says. Each app's permissions join it when built.
+    **{
+        f"{app}.admin": (f"{name} Admin", app, "org", f"Runs {name}: everything in it.", [])
+        for app, name in (
+            ("sms", "SMS"),
+            ("accounts", "Accounts"),
+            ("inventory", "Inventory"),
+            ("procurement", "Procurement"),
+            ("ecommerce", "E-commerce"),
+        )
+    },
     "crm.member": (
         "CRM user",
         "crm",

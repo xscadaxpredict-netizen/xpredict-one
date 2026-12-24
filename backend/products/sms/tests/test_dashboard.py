@@ -10,7 +10,7 @@ import datetime
 import pytest
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, subscribe
 from core.accounts.models import User
 from products.sms import selectors
 from products.sms.site_services import services
@@ -126,6 +126,7 @@ def test_the_number_of_queries_does_not_grow_with_the_schedules(sm, django_asser
 
 
 def test_the_endpoint_answers_a_member_and_hides_from_a_stranger(sm):
+    subscribe(sm["org"], "sms")  # ME owns it, and an owner opens what it buys
     member = APIClient()
     member.force_authenticate(user=User.objects.get(id=ME))
     url = "/api/v1/orgs/requests-org/sms/dashboard/"

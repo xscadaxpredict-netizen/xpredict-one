@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.permissions.models import AppCode, Permission, Role
+from core.permissions.models import AppCode, Permission, Role, RolePermission
 
 pytestmark = pytest.mark.django_db
 
@@ -159,10 +159,11 @@ class TestPermissions:
 
 
 class TestRoles:
-    def test_four_built_ins_ship(self):
+    def test_nine_built_ins_ship(self):
         """
         DMS Owner and DMS Admin (2026-12-17; the eight old DMS roles went),
-        CRM user, and the Admin panel's Organisation admin (Q60, `0010`). The
+        CRM user, the Admin panel's Organisation admin (Q60, `0010`), and an
+        Admin for each other working app (`0055`, 2026-12-24, Q146). The
         test database also keeps the eight old DMS roles as TEST-ONLY rows
         (`conftest.legacy_dms_roles`), so they are left out of the count.
         """
@@ -172,11 +173,22 @@ class TestRoles:
             code__in=LEGACY_DMS_ROLES
         )
         assert sorted(shipped.values_list("code", flat=True)) == [
+            "accounts.admin",
             "admin.org_admin",
             "crm.member",
             "dms.admin",
             "dms.owner",
+            "ecommerce.admin",
+            "inventory.admin",
+            "procurement.admin",
+            "sms.admin",
         ]
+
+    def test_the_other_apps_admins_hold_no_permission_yet(self):
+        """None exist for those apps; each app's own join its Admin when built."""
+        apps = ["sms", "accounts", "inventory", "procurement", "ecommerce"]
+        assert not RolePermission.objects.filter(role__app_id__in=apps).exists()
+        assert not Permission.objects.filter(app_id__in=apps).exists()
 
     def test_the_six_dealer_roles_are_the_real_jobs(self):
         """C35/C36: the roles are the jobs people actually hold at a dealership."""

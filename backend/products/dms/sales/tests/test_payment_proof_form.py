@@ -11,7 +11,8 @@ import json
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from conftest import TEST_TENANT_ALIAS, a_customer
+from conftest import TEST_TENANT_ALIAS, a_customer, also_give
+from core.organizations.models import Membership
 from products.dms.sales import services
 from products.dms.sales.models import InvoiceStatus
 from products.dms.sales.tests.test_sales_permissions import (
@@ -32,6 +33,7 @@ def media(settings, tmp_path):
 @pytest.mark.usefixtures("media")
 def test_a_payment_with_a_proof_file_is_recorded(org):  # noqa: F811
     client = person(org, "dms.invoice.view", "dms.invoice.create")
+    also_give(Membership.objects.get(user_id=client.user_id), "accounts")
     org.dealer.code = "DLM"  # an invoice number needs a 3-letter code
     org.dealer.save()
     with territory_scope(None), people_scope(None):

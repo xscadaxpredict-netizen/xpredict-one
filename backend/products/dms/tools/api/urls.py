@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     CalculatorSettingsView,
+    CustomerAssetListView,
     ECDosingCalculationDetailView,
     ECDosingCalculationListView,
     FeasibilityAttachmentDetailView,
@@ -18,6 +19,8 @@ urlpatterns = [
     path("marketing/", MarketingAssetListView.as_view(), name="marketing-asset-list"),
     path("marketing/<uuid:pk>/", MarketingAssetDetailView.as_view(), name="marketing-asset-detail"),
     path("calculator-settings/", CalculatorSettingsView.as_view(), name="calculator-settings"),
+    # The customers' machines both pages below may be for (2026-12-24).
+    path("customer-assets/", CustomerAssetListView.as_view(), name="customer-asset-list"),
     # EC Dosing & HRT calculation endpoints
     path("ec-calculations/", ECDosingCalculationListView.as_view(), name="ec-calculation-list"),
     path(

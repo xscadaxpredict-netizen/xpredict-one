@@ -19,7 +19,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_GSTIN, TEST_TENANT_ALIAS
+from conftest import TEST_GSTIN, TEST_TENANT_ALIAS, also_give, subscribe
 from core.accounts.models import User
 from core.organizations.models import ActivationCode, Membership, Organization, TerritoryKind
 from core.organizations.services import add_position, add_territory, grant_app_access, sign_up
@@ -54,6 +54,7 @@ def org():
         password="correct horse battery staple",
     )
     Organization.objects.filter(pk=result.organization.pk).update(db_name=TEST_TENANT_ALIAS)
+    subscribe(result.organization, "accounts", "inventory", "procurement", "ecommerce")
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:
         yield Organization.objects.get(pk=result.organization.pk)
@@ -241,7 +242,7 @@ class TestStandalone:
 
 
 def person(org, place):
-    """A DMS member placed at `place` -- Accounts is open to any member (the owner)."""
+    """A DMS member placed at `place`, who holds Accounts too (its Admin)."""
     role = Role.objects.create(
         app_id=AppCode.DMS,
         code=f"dms.test_{uuid.uuid4().hex[:8]}",
@@ -258,6 +259,7 @@ def person(org, place):
         territories=[place],
         position=add_position(organization=org, name=f"P {uuid.uuid4().hex[:6]}"),
     )
+    also_give(membership, "accounts")
     client = APIClient()
     client.force_authenticate(user=user)
     client.user_id = user.id

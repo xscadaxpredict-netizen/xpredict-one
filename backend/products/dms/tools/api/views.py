@@ -10,6 +10,7 @@ from ..feasibility_engine import calculate_reclaimer_feasibility
 from ..models import CalculatorSettings
 from ..selectors import (
     get_active_feasibility_template,
+    get_customer_assets,
     get_ec_calculation,
     get_ec_calculations,
     get_feasibility_attachments,
@@ -30,6 +31,7 @@ from ..services import (
 )
 from .serializers import (
     CalculatorSettingsSerializer,
+    CustomerAssetSerializer,
     ECDosingCalculationSerializer,
     FeasibilityAttachmentSerializer,
     FeasibilityReportSerializer,
@@ -286,6 +288,20 @@ class CalculatorSettingsView(TenantAPIView):
             with open("error_log.txt", "w") as f:
                 traceback.print_exc(file=f)
             raise e
+
+
+class CustomerAssetListView(TenantAPIView):
+    """
+    GET: the customers' machines EC Dosing and Feasibility may be for -- DMS's
+    own address for them (the owner, 2026-12-24), since SMS's refuses whoever
+    has not been given SMS. Read only; assets are managed in SMS.
+    """
+
+    # Open to everybody who holds DMS, as the two pages it serves are.
+    required_permissions: ClassVar[list[str]] = []
+
+    def get(self, request, org_slug: str):
+        return Response(CustomerAssetSerializer(get_customer_assets(), many=True).data)
 
 
 class ECDosingCalculationListView(TenantAPIView):
