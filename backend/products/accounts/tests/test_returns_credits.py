@@ -22,15 +22,16 @@ from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS
 from core.organizations.models import Organization, OrganizationStatus, Territory
 from products.accounts import services
-from products.accounts.models import CreditNoteStatus, SalesReturnStatus
-from products.dms.sales import services as sales_services
-from products.dms.sales.models import (
-    Customer,
+from products.accounts.models import (
+    CreditNoteStatus,
     DepositKind,
     InvoiceReturnStatus,
     InvoiceStatus,
     PaymentMode,
+    SalesReturnStatus,
 )
+from products.accounts.receivables import services as receivable_services
+from products.shared.models import Customer
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import ConflictError, InvalidInputError
 
@@ -80,7 +81,7 @@ def company(place, name=None):
 
 def invoice(place, comp):
     """Three lines, two of each: 2x1000 + 2x500 + 2x250 = 3500 + 18% = 4130."""
-    return sales_services.create_invoice(
+    return receivable_services.create_invoice(
         actor_user_id=ACTOR,
         territory_id=place.pk,
         company_id=comp.id,
@@ -89,7 +90,7 @@ def invoice(place, comp):
 
 
 def pay_in_full(inv):
-    sales_services.record_payment(
+    receivable_services.record_payment(
         actor_user_id=ACTOR,
         amount=inv.total,
         mode=PaymentMode.CASH,

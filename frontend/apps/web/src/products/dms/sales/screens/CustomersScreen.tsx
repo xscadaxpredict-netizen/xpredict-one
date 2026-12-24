@@ -21,6 +21,7 @@ import { ErrorState, RowMenu, TableSkeleton, listPageStyles as listStyles } from
 
 import { useShellContext } from "../../../../shell/context";
 import { useServiceAccess } from "../../../../shared/appContext";
+import { MADE_BY, appName, useCreatedIn } from "../../../../shared/createdIn";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { useCustomerDirectory } from "../hooks/useCustomerDirectory";
 import type { CustomerRecord } from "../api/customers";
@@ -56,7 +57,10 @@ export function CustomersScreen() {
    * is OPEN, looked up in the FULL list -- a search is no reason to close the
    * customer somebody is reading.
    */
-  const shown = customers?.filter((customer) => matches(customer, query));
+  const createdIn = useCreatedIn(customers, MADE_BY.customers);
+  const shown = customers?.filter(
+    (customer) => matches(customer, query) && createdIn.matches(customer),
+  );
   const selected = customerId ? customers?.find((customer) => customer.id === customerId) : undefined;
 
   /** The ⋮ of a row, and of the open customer's panel. */
@@ -81,6 +85,7 @@ export function CustomersScreen() {
       </div>
 
       <div className={listStyles.toolbar}>
+        {createdIn.filter}
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 customer" : `${String(shown.length)} customers`}
@@ -128,6 +133,7 @@ export function CustomersScreen() {
                     <th scope="col">Contact</th>
                     <th scope="col">Phone</th>
                     <th scope="col">Email</th>
+                    {createdIn.shown && <th scope="col">Created in</th>}
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
                     </th>
@@ -142,6 +148,7 @@ export function CustomersScreen() {
                       isOpen={customer.id === selected?.id}
                       onSelect={() => void navigate(`${basePath}/${customer.id}`)}
                       menu={menu(customer)}
+                      showCreatedIn={createdIn.shown}
                     />
                   ))}
                 </tbody>
@@ -151,7 +158,9 @@ export function CustomersScreen() {
                 <p className={listStyles.empty}>
                   {customers && customers.length === 0
                     ? "No customers yet. Add one here, or they are added when an enquiry names a new one."
-                    : `No customers match “${query.trim()}”.`}
+                    : query.trim()
+                      ? `No customers match “${query.trim()}”.`
+                      : "No customers created in that app."}
                 </p>
               )}
             </div>
@@ -193,12 +202,14 @@ function CustomerRow({
   isOpen,
   onSelect,
   menu,
+  showCreatedIn,
 }: {
   customer: CustomerRecord;
   basePath: string;
   isOpen: boolean;
   onSelect: () => void;
   menu: ReactNode;
+  showCreatedIn: boolean;
 }) {
   return (
     <tr className={listStyles.row} data-open={isOpen || undefined} onClick={onSelect}>
@@ -216,6 +227,7 @@ function CustomerRow({
       <td>{primaryContact(customer)?.name || "—"}</td>
       <td className={styles.nowrap}>{primaryContact(customer)?.phone || "—"}</td>
       <td>{customer.email || "—"}</td>
+      {showCreatedIn && <td className={styles.nowrap}>{appName(customer.source_app)}</td>}
       {/* Stops clicks from the ⋮ and its dialog reaching the row and opening it. */}
       <td className={listStyles.actions} onClick={(event) => event.stopPropagation()}>
         {menu}

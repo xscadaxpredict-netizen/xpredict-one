@@ -12,6 +12,7 @@ import {
   longDate,
   money,
 } from "./purchaseWords";
+import { appName } from "../../../../shared/createdIn";
 import styles from "../../sales/screens/Sales.module.css";
 
 type Tab = "details" | "items" | "history";
@@ -128,6 +129,7 @@ function DetailsTab({ order }: { order: PurchaseOrder }) {
         <POStatusCell order={order} />
       </Fact>
       <Fact label="PO Date">{longDate(order.po_date)}</Fact>
+      <Fact label="Created in">{appName(order.source_app)}</Fact>
       <Fact label="Owner">{order.owner?.name ?? ""}</Fact>
       <Fact label="Reference #">{order.reference_no}</Fact>
       <Fact label="Credit period">
@@ -216,7 +218,12 @@ function HistoryTab({ order }: { order: PurchaseOrder }) {
             <span>{longDate(h.created_at.slice(0, 10))}</span>
           </div>
           <div className={styles.lineMeta}>
-            {[h.actor_name, h.to_status ? `Status: ${h.to_status}` : "", h.reason]
+            {[
+              h.actor_name,
+              h.source_app ? `In ${appName(h.source_app)}` : "",
+              h.to_status ? `Status: ${h.to_status}` : "",
+              h.reason,
+            ]
               .filter(Boolean)
               .join(" · ")}
           </div>

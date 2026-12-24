@@ -233,7 +233,7 @@ class TestProvisioning:
 
         tables = tables_in(register_tenant_connection(organization))
         assert "django_migrations" in tables
-        assert "dms_sales_enquiry" in tables
+        assert "dms_enquiry" in tables
         for forbidden in (
             "accounts_user",
             "organizations_organization",
@@ -342,6 +342,8 @@ class TestWhatGetsMigratedIntoATenant:
             "audit",
             "contacts",
             "crm",
+            # The records several apps share (2026-12-24).
+            "shared",
             "dms_purchase",
             "dms_sales",
             "sms_services",
@@ -393,7 +395,7 @@ class TestSignupSchedulesIt:
         assert organization.provisioned_at is not None
         tables = tables_in(register_tenant_connection(organization))
         assert "django_migrations" in tables
-        assert "dms_sales_enquiry" in tables
+        assert "dms_enquiry" in tables
 
     def test_it_is_scheduled_on_commit_and_not_called_inline(self):
         """

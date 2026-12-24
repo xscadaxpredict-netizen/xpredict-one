@@ -221,7 +221,7 @@ def _root():
 def _at_the_root(name, *, shared):
     """One of the organisation's types, made directly; its id."""
     from config.routers import current_tenant_db
-    from products.sms.site_services.models import AmcPlanType
+    from products.shared.models import AmcPlanType
 
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:

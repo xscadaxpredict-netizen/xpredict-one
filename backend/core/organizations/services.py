@@ -163,9 +163,8 @@ from core.organizations.selectors import (
 )
 from core.organizations.tasks import schedule_provisioning
 from core.organizations.territory_records import (
+    apps_with_records_at,
     count_territory_records,
-    count_territory_settings,
-    record_apps,
 )
 from core.permissions.models import (
     OWNER_ROLE_CODES,
@@ -1216,13 +1215,7 @@ def apps_in_use_at(territory: Territory) -> set[str]:
     must run every one; its dialog greys the territories that do not.
     """
     needed = {grant.app_id for grant in _people_at(territory)}
-    needed |= {
-        app
-        for app in record_apps()
-        if count_territory_records(territory.pk, app=app)
-        or count_territory_settings(territory.pk, app=app)
-    }
-    return needed
+    return needed | apps_with_records_at(territory.pk)
 
 
 def people_placed_at(territory: Territory) -> int:

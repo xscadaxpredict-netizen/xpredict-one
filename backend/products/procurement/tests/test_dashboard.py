@@ -21,13 +21,13 @@ from products.accounts.tests.test_bills import (  # noqa: F401 -- fixtures
     org,
     pune,
 )
-from products.dms.purchase import services as purchase_services
-from products.dms.purchase.models import PurchaseOrder
-from products.dms.sales.models import quote_today
 from products.ecommerce.services import place_store_order
 from products.inventory.tests.test_receives import order, receive
 from products.inventory.tests.test_sales_stock import sell, tracked
 from products.procurement import selectors
+from products.shared.dates import quote_today
+from products.shared.models import PurchaseOrder
+from products.shared.services import purchase_orders as po_services
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS]),
@@ -68,7 +68,7 @@ def test_ordered_value_counts_sent_orders_of_the_period_not_drafts_or_store_orde
     PurchaseOrder.all_territories.filter(id=old.id).update(
         po_date=new.po_date - datetime.timedelta(days=40)
     )
-    purchase_services.create_purchase_order(
+    po_services.create_purchase_order(
         territory_id=pune.pk,
         actor_user_id=ACTOR,
         data={
@@ -115,3 +115,12 @@ def test_the_endpoint(org, pune):
         user=User.objects.create_user(email="stranger@else.test", password="x" * 20)
     )
     assert client.get(url).status_code == 404
+
+
+def test_vendors_with_the_same_value_keep_one_order(pune):
+    """A tie goes by name, so the list does not change by itself (2026-12-24)."""
+    names = {order(pune, (None, 1)).vendor.name for _ in range(4)}
+
+    rows = dashboard()["top_vendors"]
+
+    assert [row["name"] for row in rows] == sorted(names)

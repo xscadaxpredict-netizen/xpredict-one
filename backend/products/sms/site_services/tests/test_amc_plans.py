@@ -22,8 +22,9 @@ import uuid
 import pytest
 
 from conftest import TEST_TENANT_ALIAS
+from products.shared.models import AmcPlanType
 from products.sms.site_services import services
-from products.sms.site_services.models import AmcPlan, AmcPlanStatus, AmcPlanType
+from products.sms.site_services.models import AmcPlan, AmcPlanStatus
 from products.sms.site_services.services import (
     add_months,
     amc_end_date,

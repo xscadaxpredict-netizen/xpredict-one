@@ -166,6 +166,44 @@ def whole_deal() -> Iterator[None]:
         yield
 
 
+# ---------------------------------------------------------------------------
+# WHICH APP THE REQUEST CAME TO (the owner, 2026-12-24): `/orgs/<slug>/<app>/...`.
+# A record several apps share remembers the app it was made in, and some lists
+# show only the open app's (`products/shared/source.py`). Set by the tenant
+# middleware for the one request and reset after it, like the scopes above.
+# NOT_SET until somebody decides: a script or a task says it with `app_scope()`.
+# ---------------------------------------------------------------------------
+
+current_app: ContextVar[str | _NotSet] = ContextVar("current_app", default=NOT_SET)
+
+
+class AppNotKnownError(RuntimeError):
+    """
+    Code made, or listed, a record that says which app it belongs to, with no app
+    decided. A programming mistake, and refused rather than guessed.
+    """
+
+
+def app_now() -> str:
+    app = current_app.get()
+    if app is NOT_SET:
+        raise AppNotKnownError(
+            "No app was decided for this code. Under a request the address decides; "
+            "anywhere else, wrap it in `app_scope(...)`."
+        )
+    return app
+
+
+@contextmanager
+def app_scope(app: str) -> Iterator[None]:
+    """Run a block of code as `app`: a task, a command, a test."""
+    token = current_app.set(app)
+    try:
+        yield
+    finally:
+        current_app.reset(token)
+
+
 class TimestampMixin(models.Model):
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -344,7 +382,8 @@ class TerritoryScopedModel(BaseModel):
         # Following a ForeignKey upwards uses Django's base manager, so this
         # works whatever `allowed_territories` says (see the manager above).
         for name in self.home_follows or ():
-            parent = getattr(self, name)
+            # `None` for a link nobody set: a required one RAISES when it is read empty.
+            parent = getattr(self, name, None)
             if parent is not None:
                 return parent.territory_id
         raise HomeMissingError(

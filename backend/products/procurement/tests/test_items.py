@@ -12,9 +12,9 @@ from rest_framework.test import APIClient
 from conftest import TEST_TENANT_ALIAS
 from core.accounts.models import User
 from products.accounts.tests.test_bills import everywhere, org, person, pune  # noqa: F401
-from products.dms.sales.models import ProductCatalog
 from products.inventory.tests.test_receives import order
 from products.inventory.tests.test_sales_stock import sell, tracked
+from products.shared.models import ProductCatalog
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS]),

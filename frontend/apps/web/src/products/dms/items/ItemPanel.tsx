@@ -17,6 +17,7 @@ import {
   rupees,
   taxCodeName,
 } from "./itemWords";
+import { appName } from "../../../shared/createdIn";
 import styles from "./Items.module.css";
 
 interface ItemPanelProps {
@@ -131,6 +132,7 @@ export function ItemPanel({ item, menu, onClose, stockTab }: ItemPanelProps) {
                   ? " · Shared with every territory"
                   : " · Shared by the organisation: you can use it, not change it")}
             </Fact>
+            <Fact label="Created in">{appName(item.source_app)}</Fact>
             <Fact label="Used in">
               {item.quote_count === 1
                 ? "1 quote"

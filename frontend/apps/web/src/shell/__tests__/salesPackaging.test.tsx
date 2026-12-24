@@ -3,8 +3,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
-import type * as packagesApi from "../../products/dms/sales/api/packages";
-import { voidPackage } from "../../products/dms/sales/api/packages";
+import type * as packagesApi from "../../products/inventory/packages/packages";
+import { voidPackage } from "../../products/inventory/packages/packages";
 import type { PackageRecord } from "../../products/dms/sales/api/types";
 import DmsRoutes from "../../products/dms/routes";
 import InventoryRoutes from "../../products/inventory/routes";
@@ -67,7 +67,7 @@ const PACKAGES: PackageRecord[] = [
   }),
 ];
 
-vi.mock("../../products/dms/sales/api/packages", async (importOriginal) => ({
+vi.mock("../../products/inventory/packages/packages", async (importOriginal) => ({
   ...(await importOriginal<typeof packagesApi>()),
   fetchPackages: vi.fn(() => Promise.resolve(PACKAGES)),
   fetchPackage: vi.fn(() => Promise.resolve(PACKAGES[0])),

@@ -31,6 +31,7 @@ import { ItemPanel } from "./ItemPanel";
 import { ITEM_TYPE_LABEL, isLowStock, quantity, rupees } from "./itemWords";
 import { itemFormPath } from "./itemFormPath";
 import { apiErrorMessage } from "../../../shared/api/errorMessage";
+import { MADE_BY, appName, useCreatedIn } from "../../../shared/createdIn";
 import styles from "./Items.module.css";
 
 type Filter =
@@ -141,8 +142,9 @@ export function ItemsScreen({
    * `shown` is the LIST's view (filter, search); `selected` is what the URL
    * says is OPEN, looked up in the FULL list.
    */
+  const createdIn = useCreatedIn(items, MADE_BY.items);
   const shown = items?.filter(
-    (item) => keeps(item, filter) && matches(item, query),
+    (item) => keeps(item, filter) && matches(item, query) && createdIn.matches(item),
   );
   const selected = itemId
     ? items?.find((item) => item.id === itemId)
@@ -198,6 +200,7 @@ export function ItemsScreen({
           options={showStock ? STOCK_FILTERS : FILTERS}
           onChange={setFilter}
         />
+        {createdIn.filter}
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 item" : `${String(shown.length)} items`}
@@ -270,6 +273,7 @@ export function ItemsScreen({
                         Stock value
                       </th>
                     )}
+                    {createdIn.shown && <th scope="col">Created in</th>}
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -287,6 +291,7 @@ export function ItemsScreen({
                       menu={menu(item)}
                       showTerritory={showTerritory}
                       showStock={showStock}
+                      showCreatedIn={createdIn.shown}
                     />
                   ))}
                 </tbody>
@@ -356,6 +361,7 @@ function ItemRow({
   menu,
   showTerritory,
   showStock,
+  showCreatedIn,
 }: {
   item: Item;
   basePath: string;
@@ -364,6 +370,7 @@ function ItemRow({
   onSelect: () => void;
   menu: ReactNode;
   showStock: boolean;
+  showCreatedIn: boolean;
 }) {
   const name = item.name;
   return (
@@ -442,6 +449,7 @@ function ItemRow({
           {item.track_inventory && item.stock_value != null ? rupees(item.stock_value) : "—"}
         </td>
       )}
+      {showCreatedIn && <td>{appName(item.source_app)}</td>}
       <td>
         <span className={styles.status} data-active={String(item.is_active)}>
           {item.is_active ? "Active" : "Inactive"}

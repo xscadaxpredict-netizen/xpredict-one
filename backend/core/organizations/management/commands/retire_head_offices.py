@@ -21,9 +21,10 @@ Run it ONCE, by hand, after the merged release's `migrate` and
 `migrate_all_tenants` (`--plan` first). Safe to run again: an organisation with
 no head office left is skipped. A later release drops `is_head_office`.
 
-`core` NEVER IMPORTS `products` (import-linter's layers): the DMS models are
-found through the app registry, as every model of a `dms_*` app with a
-`territory_id` field.
+`core` NEVER IMPORTS `products` (import-linter's layers): the models are found
+through the app registry, as every tenant model with a `territory_id` field.
+(It was every model of a `dms_*` app, until what DMS made moved to `shared`,
+Accounts and Inventory, 2026-12-24.)
 """
 
 from __future__ import annotations
@@ -35,14 +36,15 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from core.organizations.models import MembershipAppTerritory, Organization, Territory
-from core.organizations.tenancy import register_tenant_connection
+from core.organizations.tenancy import register_tenant_connection, tenant_app_labels
 
 
-def _dms_models_with_territory() -> list:
+def _models_with_territory() -> list:
+    labels = tenant_app_labels()
     return [
         model
         for config in apps.get_app_configs()
-        if config.label.startswith("dms_")
+        if config.label in labels
         for model in config.get_models()
         if any(field.name == "territory_id" for field in model._meta.get_fields())
     ]
@@ -61,7 +63,7 @@ class Command(BaseCommand):
         organizations = Organization.objects.order_by("slug")
         if options["slugs"]:
             organizations = organizations.filter(slug__in=options["slugs"])
-        models = _dms_models_with_territory()
+        models = _models_with_territory()
         failures = 0
 
         for organization in organizations:

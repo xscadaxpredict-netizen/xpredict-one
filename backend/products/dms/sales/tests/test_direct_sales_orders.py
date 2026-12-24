@@ -18,14 +18,6 @@ import uuid
 import pytest
 
 from conftest import TEST_TENANT_ALIAS, a_customer
-from products.dms.sales import services
-from products.dms.sales.models import (
-    Contact,
-    Customer,
-    QuoteType,
-    SalesOrderStatus,
-    SalesStatusChange,
-)
 from products.dms.sales.tests.test_sales_order_flow import (
     ACTOR,
     FY,
@@ -42,6 +34,8 @@ from products.dms.sales.tests.test_sales_permissions import (
     person,
     tenant_db,  # noqa: F401 -- a fixture
 )
+from products.shared.models import Contact, Customer, QuoteType, SalesOrderStatus, SalesStatusChange
+from products.shared.services import sales_orders as order_services
 from shared.exceptions import ConflictError, InvalidInputError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -49,7 +43,7 @@ pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 def direct(customer, **extra):
     extra.setdefault("items", [dict(LINE)])
-    return services.create_direct_sales_order(
+    return order_services.create_direct_sales_order(
         customer_id=customer.id, actor_user_id=ACTOR, **extra
     )
 
@@ -109,22 +103,26 @@ class TestItsLife:
     def test_confirmed_with_no_site_then_voided(self, delhi):  # noqa: F811
         order = direct(a_customer(delhi.pk))
 
-        services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
         fresh(order)
         assert order.status == SalesOrderStatus.CONFIRMED
         assert order.site_id is None
 
-        services.void_sales_order(order_id=order.id, actor_user_id=ACTOR, reason="Wrong customer")
+        order_services.void_sales_order(
+            order_id=order.id, actor_user_id=ACTOR, reason="Wrong customer"
+        )
         fresh(order)
         assert order.status == SalesOrderStatus.VOID
 
     def test_a_draft_is_edited_with_its_reference_and_deleted(self, delhi):  # noqa: F811
         order = direct(a_customer(delhi.pk))
-        services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, reference_no="PO-2")
+        order_services.update_sales_order(
+            order_id=order.id, actor_user_id=ACTOR, reference_no="PO-2"
+        )
         fresh(order)
         assert order.reference_no == "PO-2"
 
-        services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR)
         assert not type(order).objects.filter(pk=order.pk).exists()
 
     def test_an_amc_one_must_cover_one_of_the_customers_sites(self, delhi):  # noqa: F811
@@ -139,14 +137,14 @@ class TestItsLife:
             amc_end=datetime.date(2027, 12, 31),
         )
         with pytest.raises(InvalidInputError):
-            services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+            order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
 
 
 class TestConvertingStaysOnePerEnquiry:
     def test_an_order_from_a_quote_carries_its_enquiry_and_quote(self, delhi):  # noqa: F811
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
         assert order.enquiry_id == enquiry.id
@@ -155,17 +153,17 @@ class TestConvertingStaysOnePerEnquiry:
 
         another = save_quote(enquiry)
         with pytest.raises(ConflictError):
-            services.create_sales_order(
+            order_services.create_sales_order(
                 enquiry_id=enquiry.id, quote_id=another.id, actor_user_id=ACTOR
             )
 
     def test_an_order_from_a_quote_ignores_a_typed_reference(self, delhi):  # noqa: F811
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
-        services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, reference_no="X")
+        order_services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, reference_no="X")
         fresh(order)
         assert order.reference_no == ""
 
@@ -240,7 +238,7 @@ class TestFromAndTo:
             from_details={"company_name": "Xpredict Automation", "gst": "29AAAAA0000A1Z5"},
             to_details={"pan": "ABCDE1234F", "state": "Kerala"},
         )
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
         assert order.from_company_name == "Xpredict Automation"
@@ -250,7 +248,7 @@ class TestFromAndTo:
 
     def test_a_draft_edits_them(self, delhi):  # noqa: F811
         order = direct(a_customer(delhi.pk))
-        services.update_sales_order(
+        order_services.update_sales_order(
             order_id=order.id, actor_user_id=ACTOR, from_phone="080-1234", place_of_supply="Goa"
         )
         fresh(order)

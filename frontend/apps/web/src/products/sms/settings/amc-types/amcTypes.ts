@@ -39,6 +39,7 @@ export interface AmcTypeDocument {
 
 export interface AmcTypeRecord {
   id: string;
+  source_app?: string;
   /** Where it is filed. */
   territory_id: string;
   /** The territory's name; the organisation's for the root. */

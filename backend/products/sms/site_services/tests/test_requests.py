@@ -22,9 +22,10 @@ from django.utils import timezone
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS, add_dealer
 from core.organizations.models import Organization, OrganizationStatus
-from products.dms.numbering import FY_ZONE, financial_year_label
-from products.dms.sales import services as sales
-from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog, quote_today
+from products.shared.dates import quote_today
+from products.shared.models import Contact, Customer, ItemType, ProductCatalog
+from products.shared.numbering import FY_ZONE, financial_year_label
+from products.shared.services import customers as customer_services
 from products.sms.site_services import services
 from products.sms.site_services.models import (
     AssetStatus,
@@ -333,7 +334,9 @@ class TestWhatARequestProtects:
         )
         _request(world, customer_id=lone.id, contact_id=person.id)
         with pytest.raises(ConflictError) as refused:
-            sales.update_customer(customer_id=lone.id, actor_user_id=ME, contact_persons=[])
+            customer_services.update_customer(
+                customer_id=lone.id, actor_user_id=ME, contact_persons=[]
+            )
         assert refused.value.code == "contact_has_requests"
 
 

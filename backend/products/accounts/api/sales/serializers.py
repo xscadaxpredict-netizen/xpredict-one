@@ -5,25 +5,28 @@ from __future__ import annotations
 from rest_framework import serializers
 
 from core.organizations.identifiers import is_valid_gstin
-from products.dms.owners import owner_of
-from products.dms.sales import selectors, services
-from products.dms.sales.models import (
-    BankAccount,
-    Contact,
+from products.accounts.models import (
     DepositKind,
     Invoice,
     InvoiceItem,
     InvoiceStatus,
     PaymentAllocation,
-    PaymentAttachment,
     PaymentMode,
     PaymentReceived,
+)
+from products.inventory.packages import selectors as package_selectors
+from products.shared.models import (
+    BankAccount,
+    Contact,
     PaymentTerms,
     QuoteType,
+    RecordFile,
     SalesOrder,
     SalesOrderItem,
     SalesStatusChange,
 )
+from products.shared.owners import owner_of
+from products.shared.services import sales_orders as order_services
 
 
 def validated_gstin(value: str) -> str:
@@ -49,6 +52,7 @@ class BankAccountReadSerializer(serializers.ModelSerializer):
     class Meta:
         model = BankAccount
         fields = [
+            "source_app",
             "id",
             "unit_id",
             "bank_name",
@@ -115,7 +119,16 @@ class StatusChangeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = SalesStatusChange
-        fields = ["id", "document", "from_status", "to_status", "reason", "at", "by_user_id"]
+        fields = [
+            "id",
+            "source_app",
+            "document",
+            "from_status",
+            "to_status",
+            "reason",
+            "at",
+            "by_user_id",
+        ]
         read_only_fields = fields
 
 
@@ -173,6 +186,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
     class Meta:
         model = SalesOrder
         fields = [
+            "source_app",
             "id",
             "order_no",
             "type",
@@ -239,7 +253,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
         return {"id": str(invoice.id), "invoice_no": invoice.invoice_no, "status": invoice.status}
 
     def get_packing_status(self, obj: SalesOrder) -> str:
-        return selectors.packing_status_for_order(obj)
+        return package_selectors.packing_status_for_order(obj)
 
     def get_from_details(self, obj: SalesOrder) -> dict:
         # The order's own "From" (2026-12-02) once it has one.
@@ -256,7 +270,7 @@ class SalesOrderReadSerializer(serializers.ModelSerializer):
         quote = obj.quotation
         if quote is None:
             # A DIRECT order (2026-12-02): the seller is the territory it lives at.
-            return services.seller_details(obj.territory_id)
+            return order_services.seller_details(obj.territory_id)
         return {
             "company_name": quote.from_company_name,
             "address": quote.from_address,
@@ -364,6 +378,8 @@ class InvoiceReadSerializer(serializers.ModelSerializer):
     `context["items"]` (an unsaved invoice has no related rows). Money goes out
     as strings with two decimals (DRF's Decimal), never floats: paise survive.
     """
+    # The screens' word for the customer.
+    company_id = serializers.UUIDField(source="customer_id", read_only=True, allow_null=True)
 
     items = serializers.SerializerMethodField()
     order_no = serializers.SerializerMethodField()
@@ -575,15 +591,17 @@ class PaymentAttachmentReadSerializer(serializers.ModelSerializer):
     url = serializers.SerializerMethodField()
 
     class Meta:
-        model = PaymentAttachment
+        model = RecordFile
         fields = ["id", "file_name", "file_size", "mime_type", "url", "created_at"]
         read_only_fields = fields
 
-    def get_url(self, obj: PaymentAttachment) -> str:
+    def get_url(self, obj: RecordFile) -> str:
         return obj.file.url if obj.file else ""
 
 
 class PaymentReceivedReadSerializer(serializers.ModelSerializer):
+    # The screens' word for the customer.
+    company_id = serializers.UUIDField(source="customer_id", read_only=True, allow_null=True)
     allocations = PaymentAllocationReadSerializer(many=True, read_only=True)
     attachments = PaymentAttachmentReadSerializer(many=True, read_only=True)
     bank = serializers.SerializerMethodField()

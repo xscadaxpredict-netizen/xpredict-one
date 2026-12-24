@@ -21,9 +21,10 @@ from conftest import TEST_TENANT_ALIAS
 from products.accounts import selectors, services
 from products.accounts.exceptions import InvalidPaymentMadeError
 from products.accounts.models import BillStatus, PaymentMade
-from products.dms.purchase import services as purchase_services
 from products.procurement import selectors as procurement_selectors
 from products.procurement import services as procurement_services
+from products.shared.services import purchase_orders as po_services
+from products.shared.services import vendors as vendor_services
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import ConflictError, InvalidInputError
 
@@ -45,7 +46,7 @@ LINE = {"item_name": "Pump", "quantity": 1, "rate": "1000.00", "gst_rate": "0"} 
 
 def vendor_with(place, days, *, name=None, priority="NORMAL"):
     with territory_scope(None), people_scope(None):
-        return purchase_services.create_vendor(
+        return vendor_services.create_vendor(
             territory_id=place.pk,
             actor_user_id=ACTOR,
             data={"name": name or f"V{days}", "credit_days": days, "payment_priority": priority},
@@ -70,21 +71,21 @@ class TestCreditDays:
         assert (v.credit_days, v.payment_terms) == (20, "")
         v = vendor_with(pune, 30, name="Thirty")
         assert v.payment_terms == "NET_30"
-        v = purchase_services.update_vendor(vendor_id=v.pk, data={"payment_terms": "NET_15"})
+        v = vendor_services.update_vendor(vendor_id=v.pk, data={"payment_terms": "NET_15"})
         assert v.credit_days == 15
-        v = purchase_services.update_vendor(vendor_id=v.pk, data={"credit_days": 25})
+        v = vendor_services.update_vendor(vendor_id=v.pk, data={"credit_days": 25})
         assert (v.credit_days, v.payment_terms) == (25, "")
 
     def test_order_copies_the_vendor_and_may_change_it(self, pune):
         v = vendor_with(pune, 20)
-        po = purchase_services.create_purchase_order(
+        po = po_services.create_purchase_order(
             territory_id=pune.pk,
             actor_user_id=ACTOR,
             data={"vendor_id": v.pk, "items": [LINE]},
             send_now=True,
         )
         assert po.credit_days == 20
-        own = purchase_services.create_purchase_order(
+        own = po_services.create_purchase_order(
             territory_id=pune.pk,
             actor_user_id=ACTOR,
             data={"vendor_id": v.pk, "items": [LINE], "credit_days": 10},
@@ -93,7 +94,7 @@ class TestCreditDays:
 
     def test_bill_is_due_on_bill_date_plus_the_orders_credit(self, pune):
         v = vendor_with(pune, 45)
-        po = purchase_services.create_purchase_order(
+        po = po_services.create_purchase_order(
             territory_id=pune.pk,
             actor_user_id=ACTOR,
             data={"vendor_id": v.pk, "items": [LINE], "credit_days": 20},

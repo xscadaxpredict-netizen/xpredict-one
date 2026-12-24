@@ -31,6 +31,8 @@ export interface VendorPurchaseOrderSummary {
 
 export interface Vendor {
   id: string;
+  /** The app it was made in (2026-12-24). */
+  source_app?: string;
   name: string;
   company_name: string;
   salutation: string;
@@ -142,6 +144,8 @@ export interface PurchaseOrderItem {
 
 export interface PurchaseOrderHistoryItem {
   id: string;
+  /** The app it was done in. */
+  source_app?: string;
   action: string;
   from_status: string;
   to_status: string;
@@ -155,6 +159,8 @@ export type ReceiveStatus = "" | "NOT_RECEIVED" | "PARTIALLY_RECEIVED" | "RECEIV
 
 export interface PurchaseOrder {
   id: string;
+  /** The app it was made in (2026-12-24). */
+  source_app?: string;
   /** What has arrived (Inventory, 2026-12-23): "" when there is nothing to receive. */
   receive_status?: ReceiveStatus;
   /** Per goods line: `item_id` is the order line's id. */

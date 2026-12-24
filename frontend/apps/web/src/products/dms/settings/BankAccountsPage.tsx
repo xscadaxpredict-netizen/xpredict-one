@@ -29,6 +29,7 @@ import { useAccess } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { BankAccountModal } from "./BankAccountModal";
 import { PlusIcon } from "../../../shared/components/icons";
+import { appName } from "../../../shared/createdIn";
 import styles from "./Masters.module.css";
 
 type Filter = "all" | "org" | "dealer";
@@ -115,6 +116,7 @@ export function BankAccountsPage() {
                   <th scope="col">IFSC</th>
                   <th scope="col">Branch</th>
                   {showTerritory && <th scope="col">Territory</th>}
+                  <th scope="col">Created in</th>
                   <th scope="col" className={listStyles.actions}>
                     <span className={listStyles.visuallyHidden}>Actions</span>
                   </th>
@@ -133,6 +135,7 @@ export function BankAccountsPage() {
                     <td>{bank.ifsc_code}</td>
                     <td>{bank.branch_name || <span className={listStyles.none}>—</span>}</td>
                     {showTerritory && <td>{bank.territory_name}</td>}
+                    <td>{appName(bank.source_app)}</td>
                     <td className={listStyles.actions}>
                       <RowMenu
                         label={`More actions for ${bank.bank_name}`}

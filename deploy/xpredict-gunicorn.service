@@ -62,8 +62,11 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 # The only paths it may write to: the socket directory, and staticfiles when
-# `collectstatic` runs under this unit's user.
-ReadWritePaths=/srv/xpredict/backend/staticfiles /srv/xpredict/backend/media
+# `collectstatic` runs under this unit's user, and the two upload folders. WITHOUT
+# `private_media` HERE every service report's signature and photo fails to save: the
+# folder is there and owned right, and `ProtectSystem=strict` still makes it read-only.
+# The `-` lets the service start on a box where that folder is not made yet.
+ReadWritePaths=/srv/xpredict/backend/staticfiles /srv/xpredict/backend/media -/srv/xpredict/private_media
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

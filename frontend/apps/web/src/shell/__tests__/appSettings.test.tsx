@@ -132,12 +132,15 @@ describe("the gear in the topbar", () => {
     expect(screen.queryByRole("link", { name: /settings/ })).not.toBeInTheDocument();
   });
 
-  it("is not in an app without settings, nor in the Admin panel", async () => {
+  it("is in every app (2026-12-15), and not in the Admin panel", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
 
     const { router } = renderRoute({ path: "/acme-motors/crm", children: screens });
     await screen.findByText("CRM home");
-    expect(screen.queryByRole("link", { name: /settings/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /settings/ })).toHaveAttribute(
+      "href",
+      expect.stringContaining("/acme-motors/crm/settings"),
+    );
 
     await router.navigate("/acme-motors/admin");
     await screen.findByText("Admin panel home");

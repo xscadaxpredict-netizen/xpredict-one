@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from products.sms.site_services.models import (
-    AmcPlanType,
-)
+from products.shared.models import AmcPlanType
 from shared.base_models import ItemPlace, item_place
 
 
@@ -83,6 +81,7 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
     class Meta:
         model = AmcPlanType
         fields = [
+            "source_app",
             "id",
             "territory_id",
             "territory_name",

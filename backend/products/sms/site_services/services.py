@@ -21,37 +21,21 @@ from core.organizations.selectors import (
     dms_people_seeing_territory,
     dms_place_within,
 )
-from products.dms.amc_types import amc_type_for_record, root_above
-from products.dms.numbering import next_number
-from products.dms.owners import OWNER_FIELD, set_owner
-from products.dms.sales.models import (
+from products.shared.dates import quote_today
+from products.shared.models import (
+    AmcPlanType,
     ConfirmedSite,
     Contact,
     Customer,
     ItemType,
     ProductCatalog,
-    quote_today,
 )
-from products.dms.sales.services import amc_type_use, assert_item_fits, assert_lines_fit
-from shared.base_models import (
-    NOT_SET,
-    ItemPlace,
-    closed_territories,
-    item_place,
-    people_scope,
-    territory_scope,
-    visible_people,
-)
-from shared.exceptions import (
-    AuthorizationError,
-    ConflictError,
-    DomainError,
-    FieldError,
-    InvalidInputError,
-)
-
-from .exceptions import AssetSerialTakenError, not_found
-from .models import (
+from products.shared.numbering import next_number
+from products.shared.owners import OWNER_FIELD, set_owner
+from products.shared.services.amc_types import amc_type_for_record, clean_clauses
+from products.shared.services.items import assert_item_fits, assert_lines_fit
+from products.sms.site_services.exceptions import AssetSerialTakenError, not_found
+from products.sms.site_services.models import (
     AMC_FREQUENCY_MONTHS,
     ASSET_ADDRESS_PARTS,
     AmcFrequency,
@@ -59,9 +43,6 @@ from .models import (
     AmcPlanAsset,
     AmcPlanClause,
     AmcPlanStatus,
-    AmcPlanType,
-    AmcPlanTypeClause,
-    AmcPlanTypeDocument,
     AmcTenure,
     AppointmentReport,
     AppointmentReportItem,
@@ -88,6 +69,20 @@ from .models import (
     WorkOrderItem,
     WorkOrderLineType,
     WorkOrderStatus,
+)
+from shared.base_models import (
+    NOT_SET,
+    closed_territories,
+    people_scope,
+    territory_scope,
+    visible_people,
+)
+from shared.exceptions import (
+    AuthorizationError,
+    ConflictError,
+    DomainError,
+    FieldError,
+    InvalidInputError,
 )
 
 logger = logging.getLogger(__name__)
@@ -2405,11 +2400,6 @@ def _set_amc_fields(plan: AmcPlan, fields: dict) -> None:
     plan.end_date = amc_end_date(plan.start_date, plan.tenure_months)
 
 
-def _clean_clauses(clauses) -> list[str]:
-    """Clauses as sent: each stripped, empty ones dropped, in the order given."""
-    return [text for text in ((c or "").strip() for c in clauses or ()) if text]
-
-
 def _write_plan_clauses(plan: AmcPlan, clauses: list[str], actor_user_id) -> None:
     """The plan's clauses become exactly these, in this order."""
     AmcPlanClause.all_territories.filter(plan=plan).delete()
@@ -2476,7 +2466,7 @@ def create_amc_plan(
     # sent its own (edited from them).
     _write_plan_clauses(
         plan,
-        _clean_clauses(clauses) if clauses is not None else _type_clauses(plan.plan_type),
+        clean_clauses(clauses) if clauses is not None else _type_clauses(plan.plan_type),
         actor_user_id,
     )
     return plan
@@ -2553,7 +2543,7 @@ def update_amc_plan(*, plan_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fie
                 )
     # Clauses sent replace the plan's; a NEW TYPE with none sent brings its own.
     if fields.get("clauses") is not None:
-        _write_plan_clauses(plan, _clean_clauses(fields["clauses"]), actor_user_id)
+        _write_plan_clauses(plan, clean_clauses(fields["clauses"]), actor_user_id)
     elif type_changed:
         _write_plan_clauses(plan, _type_clauses(plan.plan_type), actor_user_id)
     return plan
@@ -2628,168 +2618,6 @@ def delete_amc_plan(*, plan_id: uuid.UUID | str) -> None:
             "deleting it.",
         )
     plan.delete()
-
-
-# ============================================================================
-# AMC types -- the organisation's own (DMS settings -> Masters, 2026-12-07)
-# ============================================================================
-
-
-def _get_amc_type(type_id: uuid.UUID | str) -> AmcPlanType:
-    """
-    A type this person may CHANGE (R4): one filed where they work; the owner,
-    any. A shared one is read-only elsewhere, and looks missing here.
-    """
-    types = AmcPlanType.objects.all()
-    place = item_place.get()
-    if isinstance(place, ItemPlace) and not place.sees_everything:
-        types = AmcPlanType.all_territories.filter(territory_id=place.territory_id)
-    plan_type = types.filter(id=type_id).first()
-    if plan_type is None:
-        raise not_found("AMC type")
-    return plan_type
-
-
-def _set_amc_type_fields(plan_type: AmcPlanType, fields: dict) -> None:
-    """
-    Name (required), description, covers parts, shared (R4: only on the
-    organisation's own). NAMES, ignoring case, as items: unique at a territory;
-    a territory's type never takes a SHARED organisation type's name; and one
-    is not shared under a name a territory uses.
-    """
-    if "name" in fields:
-        plan_type.name = (fields["name"] or "").strip()[:100]
-    if "description" in fields:
-        plan_type.description = (fields["description"] or "").strip()[:255]
-    if "covers_parts" in fields:
-        plan_type.covers_parts = bool(fields["covers_parts"])
-    if "shared" in fields:
-        plan_type.shared = bool(fields["shared"])
-    if not plan_type.name:
-        raise InvalidInputError(message="Give the AMC type a name.")
-    root_id = root_above(plan_type.territory_id)
-    at_the_root = plan_type.territory_id == root_id
-    if plan_type.shared and not at_the_root:
-        raise InvalidInputError(
-            message="Only the organisation's AMC types can be shared with territories."
-        )
-    same_name = AmcPlanType.all_territories.filter(name__iexact=plan_type.name).exclude(
-        id=plan_type.id
-    )
-    refusal = None
-    if same_name.filter(territory_id=plan_type.territory_id).exists():
-        refusal = f"There is already an AMC type called {plan_type.name} at this territory."
-    elif not at_the_root and same_name.filter(territory_id=root_id, shared=True).exists():
-        refusal = (
-            f"The organisation shares an AMC type called {plan_type.name}: use that one."
-        )
-    elif at_the_root and plan_type.shared and same_name.exists():
-        refusal = (
-            f"A territory already has an AMC type called {plan_type.name}, so it cannot be "
-            "shared under that name."
-        )
-    if refusal:
-        raise ConflictError(code="amc_type_name_taken", message=refusal)
-
-
-def _write_type_clauses(plan_type: AmcPlanType, clauses: list[str], actor_user_id) -> None:
-    """The type's clauses become exactly these, in this order. Plans keep their own copies."""
-    AmcPlanTypeClause.objects.filter(plan_type=plan_type).delete()
-    for position, text in enumerate(clauses, start=1):
-        AmcPlanTypeClause.objects.create(
-            plan_type=plan_type, text=text, position=position, created_by_user_id=actor_user_id
-        )
-
-
-@tenant_atomic
-def create_amc_type(
-    *, territory_id: uuid.UUID, actor_user_id: uuid.UUID, clauses=(), **fields
-) -> AmcPlanType:
-    """
-    NEW AMC TYPE (the owner, 2026-12-07): a name, a description, whether it
-    covers parts, and its clauses in order. Documents are added to it after.
-    FILED AT `territory_id`, fixed; `shared` offers it everywhere (R4).
-    """
-    plan_type = AmcPlanType(territory_id=territory_id, created_by_user_id=actor_user_id)
-    _set_amc_type_fields(plan_type, fields)
-    plan_type.save()
-    _write_type_clauses(plan_type, _clean_clauses(clauses), actor_user_id)
-    return plan_type
-
-
-@tenant_atomic
-def update_amc_type(
-    *, type_id: uuid.UUID | str, actor_user_id: uuid.UUID, **fields
-) -> AmcPlanType:
-    """
-    Edit a type; only the keys given change (never its territory). `clauses` replaces its list --
-    PLANS ALREADY MADE KEEP THE CLAUSES THEY WERE MADE WITH. `is_active` makes
-    it offered (or not) on new plans; plans already on it keep it.
-    """
-    plan_type = _get_amc_type(type_id)
-    _set_amc_type_fields(plan_type, fields)
-    if "is_active" in fields:
-        plan_type.is_active = bool(fields["is_active"])
-    plan_type.updated_by_user_id = actor_user_id
-    plan_type.save()
-    if fields.get("clauses") is not None:
-        _write_type_clauses(plan_type, _clean_clauses(fields["clauses"]), actor_user_id)
-    return plan_type
-
-
-@tenant_atomic
-def delete_amc_type(*, type_id: uuid.UUID | str) -> None:
-    """
-    Delete a type made by mistake -- refused while ANY plan, quotation or sales
-    order is on it (every territory's, seen or not): make it inactive instead.
-    """
-    plan_type = _get_amc_type(type_id)
-    quotes, orders = amc_type_use().get(plan_type.id, (0, 0))
-    used = [
-        (AmcPlan.all_territories.filter(plan_type=plan_type).count(), "AMC plan"),
-        (quotes, "quotation"),
-        (orders, "sales order"),
-    ]
-    parts = [f"{count} {what}{'s' if count != 1 else ''}" for count, what in used if count]
-    if parts:
-        listed = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}"
-        verb = "is" if sum(count for count, _ in used) == 1 else "are"
-        raise ConflictError(
-            code="amc_type_in_use",
-            message=f"{listed} {verb} on {plan_type.name}, "
-            "so it cannot be deleted. Make it inactive instead.",
-        )
-    for document in plan_type.documents.all():
-        document.file.delete(save=False)
-    plan_type.delete()
-
-
-@tenant_atomic
-def add_amc_type_document(
-    *, type_id: uuid.UUID | str, actor_user_id: uuid.UUID, file, title: str = ""
-) -> AmcPlanTypeDocument:
-    """
-    A document for a type: the file and a title (the file's name unless given).
-    NOTE (Q48, open): anybody with an uploaded file's address can open it today.
-    """
-    plan_type = _get_amc_type(type_id)
-    if not file:
-        raise InvalidInputError(message="Choose the file to upload.")
-    title = (title or "").strip() or getattr(file, "name", "") or "Document"
-    return AmcPlanTypeDocument.objects.create(
-        plan_type=plan_type, title=title[:255], file=file, created_by_user_id=actor_user_id
-    )
-
-
-@tenant_atomic
-def delete_amc_type_document(*, type_id: uuid.UUID | str, document_id: uuid.UUID | str) -> None:
-    """Take a document off a type, and its file with it."""
-    plan_type = _get_amc_type(type_id)
-    document = plan_type.documents.filter(id=document_id).first()
-    if document is None:
-        raise not_found("Document")
-    document.file.delete(save=False)
-    document.delete()
 
 
 # ============================================================================
@@ -3700,4 +3528,3 @@ def _assign_complaint(complaint, *, organization, site, user_id, actor_user_id) 
     complaint.assigned_service_person_name = name
     complaint.assigned_by_user_id = actor_user_id
     complaint.assigned_at = timezone.now()
-

@@ -7,9 +7,9 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.api import TenantAPIView
-from products.dms.purchase.api.serializers import PurchaseOrderReadSerializer
-from products.dms.purchase.models import PurchaseOrder
 from products.inventory import selectors as inventory_selectors
+from products.shared.api.serializers import PurchaseOrderReadSerializer
+from products.shared.models import PurchaseOrder
 
 from .. import selectors, services
 from .serializers import StoreCheckoutSerializer, StoreItemSerializer

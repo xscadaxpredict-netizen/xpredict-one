@@ -231,7 +231,8 @@ class TestSwitchOff:
         result = found()
         north = box(result, "North", apps=["dms", "crm"])
 
-        switch_off_app(territory=north, app="crm")
+        with tenant():
+            switch_off_app(territory=north, app="crm")
 
         assert runs(north) == {"dms"}
 
@@ -276,7 +277,8 @@ class TestSwitchOff:
         member(result, email="a@acme.test", places=[north])
         an_enquiry_at(north)
 
-        switch_off_app(territory=north, app="crm")
+        with tenant():
+            switch_off_app(territory=north, app="crm")
 
         assert runs(north) == {"dms"}
 
@@ -345,7 +347,8 @@ class TestUnsubscribing:
     def test_allowed_once_no_territory_runs_it(self):
         result = found()
         north = box(result, "North", apps=["crm"])
-        switch_off_app(territory=north, app="crm")
+        with tenant():
+            switch_off_app(territory=north, app="crm")
         subscription = AppSubscription.objects.get(
             organization=result.organization, app_id=AppCode.CRM
         )

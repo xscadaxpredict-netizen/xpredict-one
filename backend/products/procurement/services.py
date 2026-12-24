@@ -6,19 +6,20 @@ import uuid
 
 from config.transactions import tenant_atomic
 from products.accounts.models import Bill, BillStatus
-from products.dms.purchase import services as purchase_services
-from products.dms.purchase.models import Vendor
+from products.shared.models import Vendor
+from products.shared.services import purchase_orders as po_services
+from products.shared.services import vendors as vendor_services
 from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
 
 from .models import SCORE_FIELDS, VendorRating
 
-create_purchase_order = purchase_services.create_purchase_order
-update_purchase_order = purchase_services.update_purchase_order
-send_purchase_order = purchase_services.send_purchase_order
-cancel_purchase_order = purchase_services.cancel_purchase_order
-delete_purchase_order = purchase_services.delete_purchase_order
-create_vendor = purchase_services.create_vendor
-update_vendor = purchase_services.update_vendor
+create_purchase_order = po_services.create_purchase_order
+update_purchase_order = po_services.update_purchase_order
+send_purchase_order = po_services.send_purchase_order
+cancel_purchase_order = po_services.cancel_purchase_order
+delete_purchase_order = po_services.delete_purchase_order
+create_vendor = vendor_services.create_vendor
+update_vendor = vendor_services.update_vendor
 
 
 # ---- Vendor ratings (the owner, 2026-12-19) ---------------------------------------

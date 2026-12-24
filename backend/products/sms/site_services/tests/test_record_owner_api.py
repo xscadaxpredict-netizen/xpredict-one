@@ -23,8 +23,8 @@ import pytest
 from rest_framework import status
 
 from conftest import TEST_TENANT_ALIAS
-from products.dms.sales import services as sales_services
-from products.dms.sales.models import Customer
+from products.shared.models import Customer
+from products.shared.services import customers as customer_services
 from products.sms.site_services.tests.test_appointments_api import (  # noqa: F401 -- fixtures
     _make,
     world,
@@ -127,12 +127,12 @@ class TestTheOwner:
         coord, tech = world["coord_a"], world["tech_a"]
 
         def made():
-            customer = sales_services.create_customer(
+            customer = customer_services.create_customer(
                 territory_id=world["branch_a"].id,
                 actor_user_id=coord.id,
                 name="Owner Test Co",
             )
-            sales_services.update_customer(
+            customer_services.update_customer(
                 customer_id=customer.id, actor_user_id=coord.id, owner_user_id=tech.id
             )
             return customer.id

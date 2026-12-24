@@ -22,6 +22,7 @@ import { POStatusCell, PurchaseOrderPanel } from "../components/PurchaseOrderPan
 import { PurchaseOrderDocument } from "../components/PurchaseOrderDocument";
 import { CancelPODialog, SendPODialog } from "../components/PurchaseOrderDialogs";
 import { longDate, money } from "../components/purchaseWords";
+import { MADE_BY, appName, listsEveryAppsOrders, useCreatedIn } from "../../../../shared/createdIn";
 import styles from "../../sales/screens/Sales.module.css";
 
 type Filter = "all" | "TO_RECEIVE" | PurchaseOrderStatus;
@@ -75,8 +76,11 @@ export function PurchaseOrdersScreen({
     onConfirm?: () => void;
   } | null>(null);
 
+  const createdIn = useCreatedIn(orders, MADE_BY.purchaseOrders, {
+    everyApps: listsEveryAppsOrders(),
+  });
   const shown = orders?.filter(
-    (po) => keeps(po, filter) && matches(po, query),
+    (po) => keeps(po, filter) && matches(po, query) && createdIn.matches(po),
   );
   const selected = poId ? orders?.find((po) => po.id === poId) : undefined;
 
@@ -178,6 +182,7 @@ export function PurchaseOrdersScreen({
 
       <div className={listStyles.toolbar}>
         <ListFilter id="po-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        {createdIn.filter}
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 purchase order" : `${String(shown.length)} purchase orders`}
@@ -237,6 +242,7 @@ export function PurchaseOrdersScreen({
                       Amount
                     </th>
                     <th scope="col">PO Date</th>
+                    {createdIn.shown && <th scope="col">Created in</th>}
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -275,6 +281,9 @@ export function PurchaseOrdersScreen({
                           <span className={styles.amount}>{money(po.total_amount)}</span>
                         </td>
                         <td className={styles.nowrap}>{longDate(po.po_date)}</td>
+                        {createdIn.shown && (
+                          <td className={styles.nowrap}>{appName(po.source_app)}</td>
+                        )}
                         <td>
                           <POStatusCell order={po} />
                         </td>

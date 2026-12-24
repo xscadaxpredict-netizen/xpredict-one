@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from products.dms.owners import owner_of
-from products.dms.sales.models import Contact, quote_today
+from products.shared.dates import quote_today
+from products.shared.models import AmcPlanType, Contact
+from products.shared.owners import owner_of
 from products.sms.site_services.models import (
     ASSET_ADDRESS_PARTS,
     AmcFrequency,
     AmcPlan,
     AmcPlanStatus,
-    AmcPlanType,
     AmcTenure,
     AppointmentReport,
     AppointmentStatus,
@@ -314,6 +314,7 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
     class Meta:
         model = AmcPlanType
         fields = [
+            "source_app",
             "id",
             "territory_id",
             "territory_name",
@@ -691,7 +692,7 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
         return next_maintenance_date(obj)
 
     def get_visits(self, obj: MaintenanceSchedule) -> list[dict]:
-        from products.dms.sales.models import quote_today
+        from products.shared.dates import quote_today
         from products.sms.site_services.services import maintenance_dates, schedule_makes_visits
 
         today = quote_today()

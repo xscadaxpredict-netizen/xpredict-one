@@ -11,7 +11,6 @@ from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from products.dms.sales import selectors as sales_selectors
 from products.inventory import selectors, services
 from products.inventory.api.manage.base import InventoryBaseView
 from products.inventory.api.serializers import (
@@ -26,11 +25,12 @@ from products.inventory.api.serializers import (
     StockRowSerializer,
     VoidSerializer,
 )
+from products.shared.selectors import items as item_selectors
 from shared.query_params import date_param
 
 
 def _item_or_404(item_id):
-    item = sales_selectors.get_item(item_id=item_id)
+    item = item_selectors.get_item(item_id=item_id)
     if item is None:
         raise NotFound("Item not found.")
     return item

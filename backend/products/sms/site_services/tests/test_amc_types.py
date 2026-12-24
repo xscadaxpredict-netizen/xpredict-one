@@ -22,13 +22,11 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from conftest import TEST_TENANT_ALIAS
+from products.shared.models import AmcPlanType, AmcPlanTypeDocument
+from products.shared.selectors import amc_types as amc_type_selectors
+from products.shared.services import amc_types as amc_type_services
 from products.sms.site_services import services
-from products.sms.site_services.models import (
-    AmcPlan,
-    AmcPlanClause,
-    AmcPlanType,
-    AmcPlanTypeDocument,
-)
+from products.sms.site_services.models import AmcPlan, AmcPlanClause
 from products.sms.site_services.tests.test_amc_plans import amc_type, dms_root
 from products.sms.site_services.tests.test_requests import (  # noqa: F401 -- fixtures
     ME,
@@ -36,6 +34,7 @@ from products.sms.site_services.tests.test_requests import (  # noqa: F401 -- fi
     world,
 )
 from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
+from tests.old_places import apps_before_the_move
 
 # THE TWO STARTING TYPES (Comprehensive, Non-Comprehensive) are made by
 # `0030`'s data step, which the test database does not keep: it is checked on
@@ -76,7 +75,7 @@ def _type(name="Gold", **fields) -> AmcPlanType:
     data.update(fields)
     # The organisation's are shared unless said (R4), as the form ticks it.
     data.setdefault("shared", "territory_id" not in fields)
-    return services.create_amc_type(**data)
+    return amc_type_services.create_amc_type(**data)
 
 
 def _plan(world, plan_type, **overrides) -> AmcPlan:  # noqa: F811
@@ -111,21 +110,21 @@ class TestTheType:
         assert refused.value.code == "amc_type_name_taken"
         silver = _type(name="Silver")
         with pytest.raises(ConflictError):
-            services.update_amc_type(type_id=silver.id, actor_user_id=ME, name="GOLD")
+            amc_type_services.update_amc_type(type_id=silver.id, actor_user_id=ME, name="GOLD")
         # Its own name again is fine.
-        services.update_amc_type(type_id=silver.id, actor_user_id=ME, name="Silver")
+        amc_type_services.update_amc_type(type_id=silver.id, actor_user_id=ME, name="Silver")
 
     def test_edits_only_what_is_sent_and_clauses_replace(self):
         gold = _type()
-        services.update_amc_type(type_id=gold.id, actor_user_id=ME, covers_parts=False)
+        amc_type_services.update_amc_type(type_id=gold.id, actor_user_id=ME, covers_parts=False)
         gold.refresh_from_db()
         assert (gold.covers_parts, gold.clauses.count()) == (False, 2)
-        services.update_amc_type(type_id=gold.id, actor_user_id=ME, clauses=["Only this."])
+        amc_type_services.update_amc_type(type_id=gold.id, actor_user_id=ME, clauses=["Only this."])
         assert list(gold.clauses.values_list("text", flat=True)) == ["Only this."]
 
     def test_documents_come_and_go_with_their_files(self):
         gold = _type()
-        doc = services.add_amc_type_document(
+        doc = amc_type_services.add_amc_type_document(
             type_id=gold.id,
             actor_user_id=ME,
             file=SimpleUploadedFile("terms.pdf", b"%PDF-1.4 terms"),
@@ -133,14 +132,14 @@ class TestTheType:
         assert doc.title == "terms.pdf"  # the file's name unless given
         stored = doc.file.path
         with pytest.raises(InvalidInputError):
-            services.add_amc_type_document(type_id=gold.id, actor_user_id=ME, file=None)
-        services.delete_amc_type_document(type_id=gold.id, document_id=doc.id)
+            amc_type_services.add_amc_type_document(type_id=gold.id, actor_user_id=ME, file=None)
+        amc_type_services.delete_amc_type_document(type_id=gold.id, document_id=doc.id)
         assert not AmcPlanTypeDocument.objects.filter(id=doc.id).exists()
         import os
 
         assert not os.path.exists(stored)
         with pytest.raises(NotFoundError):
-            services.delete_amc_type_document(type_id=gold.id, document_id=doc.id)
+            amc_type_services.delete_amc_type_document(type_id=gold.id, document_id=doc.id)
 
 
 class TestPlansAndTheirClauses:
@@ -150,7 +149,9 @@ class TestPlansAndTheirClauses:
         assert _clauses_of(plan) == ["Two preventive visits a year.", "Response within 48 hours."]
 
         # The type changes later: a plan already made keeps what it was made with.
-        services.update_amc_type(type_id=gold.id, actor_user_id=ME, clauses=["New wording."])
+        amc_type_services.update_amc_type(
+            type_id=gold.id, actor_user_id=ME, clauses=["New wording."]
+        )
         assert _clauses_of(plan) == ["Two preventive visits a year.", "Response within 48 hours."]
         assert _clauses_of(_plan(world, gold, asset_ids=[world["ravis_ro"].id],
                                  customer_id=world["walk_in"].id)) == ["New wording."]
@@ -180,7 +181,7 @@ class TestPlansAndTheirClauses:
     def test_an_inactive_type_is_not_picked_but_a_plan_keeps_it(self, world):  # noqa: F811
         gold = _type()
         plan = _plan(world, gold)
-        services.update_amc_type(type_id=gold.id, actor_user_id=ME, is_active=False)
+        amc_type_services.update_amc_type(type_id=gold.id, actor_user_id=ME, is_active=False)
         with pytest.raises(InvalidInputError, match="inactive"):
             _plan(world, gold, asset_ids=[world["ravis_ro"].id], customer_id=world["walk_in"].id)
         # The plan on it can still be edited, and say it again.
@@ -192,23 +193,23 @@ class TestPlansAndTheirClauses:
 
     def test_a_type_in_use_is_not_deleted(self, world):  # noqa: F811
         gold = _type()
-        services.add_amc_type_document(
+        amc_type_services.add_amc_type_document(
             type_id=gold.id, actor_user_id=ME, file=SimpleUploadedFile("t.pdf", b"x")
         )
         plan = _plan(world, gold)
         with pytest.raises(ConflictError) as refused:
-            services.delete_amc_type(type_id=gold.id)
+            amc_type_services.delete_amc_type(type_id=gold.id)
         assert refused.value.code == "amc_type_in_use"
         assert "1 AMC plan is on Gold" in str(refused.value)
 
         services.delete_amc_plan(plan_id=plan.id)
-        services.delete_amc_type(type_id=gold.id)
+        amc_type_services.delete_amc_type(type_id=gold.id)
         assert not AmcPlanType.objects.filter(id=gold.id).exists()
         assert not AmcPlanTypeDocument.objects.filter(plan_type_id=gold.id).exists()
 
     def test_another_types_plan_counts_but_unused_types_delete(self):
         unused = amc_type("Bronze")
-        services.delete_amc_type(type_id=unused.id)
+        amc_type_services.delete_amc_type(type_id=unused.id)
         assert not AmcPlanType.objects.filter(name="Bronze").exists()
 
 
@@ -234,7 +235,7 @@ class TestWhereATypeIsUsed:
     def test_a_dealers_types_stay_at_the_dealer(self, world):  # noqa: F811
         from conftest import add_dealer
         from core.organizations.services import add_territory
-        from products.sms.site_services import selectors
+
 
         org = world["here"].organization
         south = add_dealer(organization=org, name="South")
@@ -247,7 +248,7 @@ class TestWhereATypeIsUsed:
         _type("Chennai only", territory_id=chennai.id)
 
         def offered(place):
-            return {t.name for t in selectors.amc_type_choices(territory_id=place.id)}
+            return {t.name for t in amc_type_selectors.amc_type_choices(territory_id=place.id)}
 
         assert offered(chennai) == {"Everywhere", "Chennai only"}
         assert offered(south) == {"Everywhere", "South only"}
@@ -258,7 +259,7 @@ class TestWhereATypeIsUsed:
     ):
         gold = _type()
         plan = _plan(world, gold)
-        services.update_amc_type(type_id=gold.id, actor_user_id=ME, shared=False)
+        amc_type_services.update_amc_type(type_id=gold.id, actor_user_id=ME, shared=False)
         with pytest.raises(InvalidInputError, match="no longer exists"):
             _plan(world, gold, start_date=datetime.date(2028, 4, 1))
         saved = services.update_amc_plan(
@@ -278,7 +279,7 @@ class TestWhereATypeIsUsed:
         # The organisation may have its own, not share it under that name...
         head_office = _type("Gold", shared=False)
         with pytest.raises(ConflictError, match="cannot be shared"):
-            services.update_amc_type(type_id=head_office.id, actor_user_id=ME, shared=True)
+            amc_type_services.update_amc_type(type_id=head_office.id, actor_user_id=ME, shared=True)
         # ...and a territory never takes a shared one's.
         _type("Silver")
         with pytest.raises(ConflictError, match="use that one"):
@@ -295,7 +296,7 @@ class TestWhereATypeIsUsed:
         assert refused.value.code == "amc_type_name_clash_at_target"
         moving.refresh_from_db()
         assert moving.territory_id == here.id
-        services.update_amc_type(type_id=clash.id, actor_user_id=ME, name="Platinum")
+        amc_type_services.update_amc_type(type_id=clash.id, actor_user_id=ME, name="Platinum")
         transfer_territory_records(from_id=here.id, to_id=there.id)
         moving.refresh_from_db()
         assert moving.territory_id == there.id
@@ -305,7 +306,6 @@ def test_the_organisations_types_start_shared(world):  # noqa: F811
     """`0038`: those at the root, as every territory had them; a territory's own not."""
     import importlib
 
-    from django.apps import apps as django_apps
     from django.db import connections
 
     from conftest import TEST_TENANT_ALIAS as ALIAS
@@ -320,7 +320,7 @@ def test_the_organisations_types_start_shared(world):  # noqa: F811
     org.save(update_fields=["db_name"])
     with connections[ALIAS].cursor():
         migration.share_the_organisations_types(
-            django_apps, type("Editor", (), {"connection": connections[ALIAS]})()
+            apps_before_the_move, type("Editor", (), {"connection": connections[ALIAS]})()
         )
     ours.refresh_from_db()
     theirs.refresh_from_db()

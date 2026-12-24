@@ -32,17 +32,24 @@ from config.routers import current_tenant_db
 from core.organizations.api.base import REQUEST_ORGANIZATION_ATTR
 from core.organizations.models import Organization, OrganizationStatus
 from core.organizations.tenancy import register_tenant_connection
+from core.permissions.models import AppCode
 from shared.base_models import (
     NOT_SET,
     allowed_territories,
     closed_territories,
+    current_app,
     item_place,
     visible_people,
 )
 
 # Everything org-scoped lives under /api/v1/orgs/<slug>/. Auth and /me do not,
 # because they are what tell the browser which slugs exist.
-_ORG_PATH = re.compile(r"^/api/v1/orgs/(?P<slug>[^/]+)/")
+_ORG_PATH = re.compile(r"^/api/v1/orgs/(?P<slug>[^/]+)/(?P<app>[^/]*)")
+
+#: The first word after the organisation is the app, for every product app (each is mounted at its
+#: own code in `config/urls.py`; `tests/test_source_app.py` holds that). The Admin panel's
+#: addresses and the platform's own make no shared record, so for them no app is decided.
+_PRODUCT_APPS = frozenset(AppCode.values) - {AppCode.ADMIN}
 
 ERROR_TYPE_BASE = "https://api.xpredict.one/errors"
 
@@ -135,6 +142,9 @@ class TenantMiddleware:
         closed_token = closed_territories.set(frozenset())
         # WHERE THEY WORK, for items (R3): NOT_SET until `TenantAPIView` decides.
         place_token = item_place.set(NOT_SET)
+        # WHICH APP (the owner, 2026-12-24): what a shared record made here says it came from.
+        app = match.group("app")
+        app_token = current_app.set(app if app in _PRODUCT_APPS else NOT_SET)
 
         # STOWED UNDER A PRIVATE NAME, not as `request.organization` (C49).
         # Reading it directly would skip the membership check, so the public
@@ -155,6 +165,7 @@ class TenantMiddleware:
             visible_people.reset(people_token)
             closed_territories.reset(closed_token)
             item_place.reset(place_token)
+            current_app.reset(app_token)
 
     def _resolve(self, slug: str) -> Organization | None:
         """

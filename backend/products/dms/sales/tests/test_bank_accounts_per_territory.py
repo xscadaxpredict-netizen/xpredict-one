@@ -22,8 +22,9 @@ from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS, a_customer, add_dealer
 from core.organizations.models import MembershipAppAccess, Territory
 from core.permissions.models import AppCode
-from products.dms.sales import services
-from products.dms.sales.models import BankAccount, Enquiry, ProductCatalog, Quotation
+from products.dms.sales.models import Enquiry, Quotation
+from products.shared.models import BankAccount, ProductCatalog
+from products.shared.services import banks as bank_services
 from shared.base_models import ItemPlace, item_scope, people_scope, territory_scope
 from shared.exceptions import InvalidInputError
 
@@ -251,12 +252,12 @@ class TestRecordsNameTheirOwnTerritorysAccount:
     def test_the_check_invoices_and_payments_share(self, world, banks, field):  # noqa: F811
         place = ItemPlace(territory_id=world["a"].pk, root_id=world["root"].pk)
         with Tenant(), item_scope(place):
-            mine = services._bank_for_record(banks["a"].pk, world["a"].pk, field=field)
+            mine = bank_services.bank_for_record(banks["a"].pk, world["a"].pk, field=field)
             assert mine.pk == banks["a"].pk
-            ours = services._bank_for_record(banks["org"].pk, world["root"].pk, field=field)
+            ours = bank_services.bank_for_record(banks["org"].pk, world["root"].pk, field=field)
             assert ours.pk == banks["org"].pk
             with pytest.raises(InvalidInputError):
-                services._bank_for_record(banks["b"].pk, world["a"].pk, field=field)
+                bank_services.bank_for_record(banks["b"].pk, world["a"].pk, field=field)
 
 
 class TestDeleteTerritoryTakesThemAlong:

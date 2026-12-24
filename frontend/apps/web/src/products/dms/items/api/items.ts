@@ -27,6 +27,8 @@ import type { ProductPreset } from "../../sales/api/types";
 export type ItemType = "GOODS" | "SERVICE";
 
 export interface Item extends ProductPreset {
+  /** The app it was made in (2026-12-24). */
+  source_app?: string;
   item_code: string | null;
   item_type: ItemType;
   unit: string;

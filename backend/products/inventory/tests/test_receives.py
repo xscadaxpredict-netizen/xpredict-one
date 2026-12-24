@@ -25,14 +25,14 @@ from products.accounts.tests.test_bills import (  # noqa: F401 -- fixtures
     person,
     pune,
 )
-from products.dms.purchase import receiving
-from products.dms.purchase import services as purchase_services
-from products.dms.purchase.exceptions import PurchaseOrderInvalidTransitionError
-from products.dms.purchase.models import PurchaseOrder
 from products.inventory import selectors, services
 from products.inventory.exceptions import NotEnoughStockError
 from products.inventory.models import GoodsReceive, MovementKind, StockBalance, StockMovement
 from products.inventory.tests.test_sales_stock import sell, tracked
+from products.shared import receiving
+from products.shared.exceptions import PurchaseOrderInvalidTransitionError
+from products.shared.models import PurchaseOrder
+from products.shared.services import purchase_orders as po_services
 from shared.base_models import territory_scope
 from shared.exceptions import ConflictError, InvalidInputError
 
@@ -48,7 +48,7 @@ def on_hand(item) -> int:
 
 def order(place, *lines):
     """`lines`: (item or None, quantity). A sent purchase order."""
-    return purchase_services.create_purchase_order(
+    return po_services.create_purchase_order(
         territory_id=place.pk,
         actor_user_id=ACTOR,
         data={
@@ -158,7 +158,7 @@ class TestReceiving:
         po = order(pune, (tracked(opening=0), 5))
         receive(po, 1)
         with pytest.raises(PurchaseOrderInvalidTransitionError, match="Void the receive"):
-            purchase_services.cancel_purchase_order(po_id=po.id, actor_user_id=ACTOR)
+            po_services.cancel_purchase_order(po_id=po.id, actor_user_id=ACTOR)
 
     def test_an_online_store_order_brings_nothing_in(self, pune):
         """Its checkout files the customer's order as a purchase order."""

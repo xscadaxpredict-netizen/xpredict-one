@@ -15,15 +15,15 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from products.dms.item_places import at_the_organisation, filing_place
-from products.dms.sales import selectors as sales_selectors
-from products.dms.sales.api.serializers import ItemStatusSerializer
 from products.inventory import selectors, services
 from products.inventory.api.manage.base import InventoryBaseView
 from products.inventory.api.serializers import (
     InventoryItemReadSerializer,
     InventoryItemWriteSerializer,
 )
+from products.shared.api.serializers import ItemStatusSerializer
+from products.shared.item_places import at_the_organisation, filing_place
+from products.shared.selectors import items as item_selectors
 
 
 class _InventoryItemView(InventoryBaseView):
@@ -43,7 +43,7 @@ class _InventoryItemView(InventoryBaseView):
         }
 
     def respond(self, request: Request, item_id, *, status_code=status.HTTP_200_OK) -> Response:
-        item = sales_selectors.get_item(item_id=item_id)
+        item = item_selectors.get_item(item_id=item_id)
         if item is None:
             raise NotFound("Item not found.")
         return Response(
@@ -54,7 +54,7 @@ class _InventoryItemView(InventoryBaseView):
 
 class InventoryItemListCreateView(_InventoryItemView):
     def get(self, request: Request, org_slug: str) -> Response:
-        items = list(sales_selectors.list_items())
+        items = list(item_selectors.list_items())
         return Response(
             InventoryItemReadSerializer(
                 items, many=True, context=self.item_context(request, items)

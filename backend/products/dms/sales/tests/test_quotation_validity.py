@@ -25,6 +25,7 @@ from products.dms.sales.api.serializers import QuotationCreateSerializer, Quotat
 from products.dms.sales.models import QuotationStatus
 from products.dms.sales.tests.test_quotation_revisions import delhi  # noqa: F401 -- the fixture
 from products.dms.sales.tests.test_sales_order_flow import ACTOR, fresh, new_enquiry, save_quote
+from products.shared.services import sales_orders as order_services
 from shared.exceptions import ConflictError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -128,7 +129,7 @@ class TestExpiry:
         quote = save_quote(enquiry, validity_days=15)
         today.set(datetime.date(2026, 12, 17))
         with pytest.raises(ConflictError) as refused:
-            services.create_sales_order(
+            order_services.create_sales_order(
                 enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
             )
         assert refused.value.code == "quote_expired"
@@ -137,7 +138,7 @@ class TestExpiry:
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry, validity_days=15)
         today.set(datetime.date(2026, 12, 16))
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
         assert order.quotation_id == quote.id
@@ -145,11 +146,11 @@ class TestExpiry:
     def test_a_draft_order_made_in_time_may_still_be_confirmed(self, delhi, today):  # noqa: F811
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry, validity_days=15)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
         today.set(datetime.date(2027, 1, 5))
-        services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
         fresh(order)
         assert order.status == "CONFIRMED"
 

@@ -29,13 +29,10 @@ import {
   createBank,
   updateBank,
   deleteBank,
-  createProductPreset,
-  updateProductPreset,
-  deleteProductPreset,
   fetchCustomers,
 } from "../api/enquiries";
 import { salesKeys } from "../api/keys";
-import type { NewEnquiry, NewFollowup, NewQuotation, BankAccount, NewBankAccount, ProductPreset } from "../api/types";
+import type { NewEnquiry, NewFollowup, NewQuotation, BankAccount, NewBankAccount } from "../api/types";
 
 // ---- Queries ---------------------------------------------------------------
 
@@ -257,28 +254,5 @@ export function useDeleteBank() {
   return useOrgMutation({
     mutationFn: (orgSlug, bankId: string) => deleteBank(orgSlug, bankId),
     invalidates: [salesKeys.banks()],
-  });
-}
-
-export function useCreateProductPreset() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, body: Partial<ProductPreset> | FormData) =>
-      createProductPreset(orgSlug, body),
-    invalidates: [salesKeys.products()],
-  });
-}
-
-export function useUpdateProductPreset() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, variables: { productId: string; body: Partial<ProductPreset> | FormData }) =>
-      updateProductPreset(orgSlug, variables.productId, variables.body),
-    invalidates: [salesKeys.products()],
-  });
-}
-
-export function useDeleteProductPreset() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, productId: string) => deleteProductPreset(orgSlug, productId),
-    invalidates: [salesKeys.products()],
   });
 }

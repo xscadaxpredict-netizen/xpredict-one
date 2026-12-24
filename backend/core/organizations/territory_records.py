@@ -39,22 +39,39 @@ def record_app(model) -> str:
     return parts[1] if parts[0] == "products" and len(parts) > 1 else ""
 
 
-def record_apps() -> list[str]:
-    """The apps that have records living at territories (today: DMS)."""
-    return sorted({record_app(model) for model in territory_record_models()} - {""})
+def _of_app(model, rows, app: str):
+    """
+    Those of `rows` that are `app`'s. A record several apps share says itself which one it was made
+    in (`source_app`, the owner 2026-12-24); a part of one (an order's line) is counted with it.
+    """
+    if _says_its_app(model):
+        return rows.filter(source_app=app)
+    return rows if record_app(model) == app else rows.none()
+
+
+def _says_its_app(model) -> bool:
+    return any(field.name == "source_app" for field in model._meta.fields)
+
+
+def apps_with_records_at(territory_id: uuid.UUID) -> set[str]:
+    """The apps whose records, items or bank accounts are filed here."""
+    found = set()
+    for model in [*territory_record_models(), *territory_setting_models()]:
+        rows = model.all_territories.filter(territory_id=territory_id)
+        if _says_its_app(model):
+            found |= set(rows.order_by().values_list("source_app", flat=True).distinct())
+        elif not hasattr(model, "source_follows") and rows.exists():
+            found.add(record_app(model))
+    return found - {""}
 
 
 def count_territory_records(territory_id: uuid.UUID, app: str | None = None) -> int:
     """
     How many records live at this territory -- every app's for Delete's
-    summary, one app's (`app`) for switching that app off there. An app with
-    no record types counts 0 without touching the database.
+    summary, one app's (`app`) for switching that app off there. EVERY app is
+    looked up, also one with no tables of its own: it may have made shared ones.
     """
-    return sum(
-        model.all_territories.filter(territory_id=territory_id).count()
-        for model in territory_record_models()
-        if app is None or record_app(model) == app
-    )
+    return _count(territory_record_models(), territory_id, app)
 
 
 def territory_setting_models() -> list[type]:
@@ -72,11 +89,15 @@ def count_territory_settings(territory_id: uuid.UUID, app: str | None = None) ->
     How many of those this territory has. Apart from the records on purpose: they
     go along on Delete, but do not keep an app from being switched off there.
     """
-    return sum(
-        model.all_territories.filter(territory_id=territory_id).count()
-        for model in territory_setting_models()
-        if app is None or record_app(model) == app
-    )
+    return _count(territory_setting_models(), territory_id, app)
+
+
+def _count(models, territory_id: uuid.UUID, app: str | None) -> int:
+    total = 0
+    for model in models:
+        rows = model.all_territories.filter(territory_id=territory_id)
+        total += (rows if app is None else _of_app(model, rows, app)).count()
+    return total
 
 
 def transfer_territory_records(

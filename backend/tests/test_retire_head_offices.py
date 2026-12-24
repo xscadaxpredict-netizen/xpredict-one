@@ -18,7 +18,7 @@ from django.utils import timezone
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS
 from core.organizations.models import Organization, Territory, TerritoryKind
-from products.dms.sales.models import Customer
+from products.shared.models import Customer
 from shared.base_models import people_scope, territory_scope
 from tests.test_subtrees import build_tree, found, person
 

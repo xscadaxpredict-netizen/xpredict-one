@@ -83,6 +83,8 @@ export interface RecordOwner {
 }
 
 export interface Customer {
+  /** The app it was made in (2026-12-24). */
+  source_app?: string;
   /** The record's owner (2026-12-09): the creator unless changed on Edit; sees the record. */
   owner?: RecordOwner | null;
   /** Where it is filed (2026-12-09): the Owner picker offers who can see it. */
@@ -136,8 +138,6 @@ export interface Enquiry {
   agent_name?: string;
   lead_fee?: number;
   lead_fee_status?: "NONE" | "DUE" | "PAID";
-  lead_fee_payment_ref?: string;
-  lead_fee_paid_at?: string | null;
   followups: Followup[];
   quotes: Quotation[];
   site_details?: SiteDetails | null;
@@ -334,8 +334,6 @@ export interface Quotation {
   commission_rate?: number;
   commission_amount?: number;
   commission_status?: "NONE" | "PENDING" | "PAYABLE" | "PARTIALLY_PAID" | "PAID";
-  commission_payment_ref?: string;
-  commission_paid_at?: string | null;
   paid_amount?: number;
   balance_amount?: number;
   payouts?: AgentPayoutItem[];
@@ -416,6 +414,7 @@ export interface AgentCommissionRecord {
 
 export interface BankAccount {
   id: string;
+  source_app?: string;
   unit_id?: string | null;
   is_org_bank?: boolean;
   ownership?: "ORGANIZATION" | "DEALER";
@@ -497,6 +496,8 @@ export interface SalesOrderItem extends QuotationItem {
 
 export interface StatusChange {
   id: string;
+  /** The app the change was made in. */
+  source_app?: string;
   document: "ENQUIRY" | "QUOTATION" | "SALES_ORDER" | "INVOICE";
   from_status: string;
   to_status: string;
@@ -506,6 +507,8 @@ export interface StatusChange {
 }
 
 export interface SalesOrder {
+  /** The app it was made in (2026-12-24). */
+  source_app?: string;
   owner?: RecordOwner | null;
   territory_id?: string;
   id: string;

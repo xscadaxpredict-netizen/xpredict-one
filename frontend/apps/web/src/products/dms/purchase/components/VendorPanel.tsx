@@ -8,6 +8,7 @@ import { Stars } from "../../../../shared/components/Stars";
 import { ratingsShown } from "../../../procurement/ratings/ratings";
 import { VendorRatingsTab } from "../../../procurement/ratings/VendorRatingsTab";
 import { PAYMENT_TERMS_LABEL, VENDOR_STATUS_LABEL, longDate, money } from "./purchaseWords";
+import { appName } from "../../../../shared/createdIn";
 import styles from "../../sales/screens/Sales.module.css";
 
 type Tab = "details" | "contacts" | "orders" | "ratings";
@@ -147,6 +148,7 @@ function DetailsTab({ vendor }: { vendor: Vendor }) {
           (vendor.payment_terms ? (PAYMENT_TERMS_LABEL[vendor.payment_terms] ?? vendor.payment_terms) : "")}
       </Fact>
       <Fact label="Payment priority">{PRIORITY_LABEL[vendor.payment_priority] ?? ""}</Fact>
+      <Fact label="Created in">{appName(vendor.source_app)}</Fact>
       <Fact label="Billing address" wide>
         <span style={{ whiteSpace: "pre-line" }}>{vendor.billing_address || "—"}</span>
       </Fact>

@@ -23,16 +23,9 @@ from core.accounts.models import User
 from core.organizations.models import ActivationCode, Membership, Organization, TerritoryKind
 from core.organizations.services import add_position, add_territory, grant_app_access, sign_up
 from core.permissions.models import AppCode, Permission, Role, RolePermission
-from products.dms.sales.models import (
-    BankAccount,
-    ConfirmedSite,
-    Customer,
-    Enquiry,
-    Followup,
-    Invoice,
-    Quotation,
-    SalesOrder,
-)
+from products.accounts.models import Invoice
+from products.dms.sales.models import Enquiry, Followup, Quotation
+from products.shared.models import BankAccount, ConfirmedSite, Customer, SalesOrder
 from shared.base_models import people_scope, territory_scope
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
@@ -402,7 +395,7 @@ def invoice_on(order=None, company=None, by=None):
         return Invoice.objects.create(
             enquiry=order.enquiry if order else None,
             sales_order=order,
-            company=company or (order.enquiry.customer if order else None),
+            customer=company or (order.enquiry.customer if order else None),
             territory_id=(order.enquiry if order else company).territory_id,
             created_by_user_id=by,
             invoice_no=f"IN/T/{uuid.uuid4().hex[:8]}",

@@ -22,10 +22,10 @@ from products.accounts.tests.test_bills import (  # noqa: F401 -- fixtures
     person,
     pune,
 )
-from products.dms.purchase import services as purchase_services
-from products.dms.purchase.models import PurchaseOrder
 from products.ecommerce import selectors, services
 from products.inventory.tests.test_sales_stock import sell, tracked
+from products.shared.models import PurchaseOrder
+from products.shared.services import purchase_orders as po_services
 
 pytestmark = [
     pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS]),
@@ -45,7 +45,7 @@ def test_counts_online_orders_only_and_a_cancelled_one_apart(pune):
     pump = tracked("Pump", opening=9)
     first = buy(pune, pump, 2)
     cancelled = buy(pune, pump, 5)
-    purchase_services.cancel_purchase_order(
+    po_services.cancel_purchase_order(
         po_id=cancelled.id, actor_user_id=ACTOR, reason="Changed mind"
     )
     a_sent_order(pune)  # bought from a vendor: not an online order

@@ -21,9 +21,9 @@ from django.db import IntegrityError
 
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS
-from products.dms.sales import services as sales
-from products.dms.sales.exceptions import ItemNotForThisTerritoryError
-from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
+from products.shared.exceptions import ItemNotForThisTerritoryError
+from products.shared.models import Contact, Customer, ItemType, ProductCatalog
+from products.shared.services import customers as customer_services
 from products.sms.site_services import services
 from products.sms.site_services.exceptions import AssetSerialTakenError
 from products.sms.site_services.models import Asset, AssetStatus
@@ -301,14 +301,16 @@ class TestContactPersonsAnAssetNames:
     def test_cannot_be_removed_from_their_customer(self, world):
         _asset(world, customer_id=world["walk_in"].id, contact_id=world["ravi"].id)
         with pytest.raises(ConflictError) as refused:
-            sales.update_customer(
+            customer_services.update_customer(
                 customer_id=world["walk_in"].id, actor_user_id=ME, contact_persons=[]
             )
         assert refused.value.code == "contact_has_assets"
 
     def test_a_person_no_asset_names_is_removed(self, world):
         _asset(world, customer_id=world["walk_in"].id)
-        sales.update_customer(customer_id=world["walk_in"].id, actor_user_id=ME, contact_persons=[])
+        customer_services.update_customer(
+            customer_id=world["walk_in"].id, actor_user_id=ME, contact_persons=[]
+        )
         assert not Contact.all_territories.filter(id=world["ravi"].id).exists()
 
 

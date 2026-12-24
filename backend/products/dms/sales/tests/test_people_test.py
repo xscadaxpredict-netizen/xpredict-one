@@ -45,8 +45,10 @@ from core.organizations.models import (
 from core.organizations.selectors import GRANTS_PREFETCH, resolve_visible_people
 from core.organizations.services import add_position, add_territory, grant_app_access, sign_up
 from core.permissions.models import AppCode, Role
-from products.dms.sales import selectors, services
-from products.dms.sales.models import Customer, Enquiry, Quotation
+from products.accounts.receivables import selectors as receivable_selectors
+from products.accounts.receivables import services as receivable_services
+from products.dms.sales.models import Enquiry, Quotation
+from products.shared.models import Customer
 from shared.base_models import (
     NOT_SET,
     PeopleScopeMissingError,
@@ -352,7 +354,7 @@ class TestCommissions:
         sunils = quote_on(enquiry_by(w, w.sunil), w.sunil, commission=Decimal("500"))
 
         with territory_scope(None), people_scope(frozenset({w.ravi.user_id})):
-            listed = {row["reference_id"] for row in selectors.list_agent_commissions()}
+            listed = {row["reference_id"] for row in receivable_selectors.list_agent_commissions()}
 
         assert str(ravis.pk) in listed
         assert str(sunils.pk) not in listed
@@ -363,7 +365,7 @@ class TestCommissions:
 
         with territory_scope(None), people_scope(frozenset({w.ravi.user_id})):
             with pytest.raises(NotFoundError):
-                services.record_commission_payment(
+                receivable_services.record_commission_payment(
                     quote_id=sunils.pk, payment_ref="UTR-1", actor_user_id=w.ravi.user_id
                 )
 

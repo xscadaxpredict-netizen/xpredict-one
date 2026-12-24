@@ -14,20 +14,20 @@ from rest_framework.exceptions import NotFound
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from products.dms.sales import selectors as sales_selectors
-from products.dms.sales import services as sales_services
-from products.dms.sales.api.serializers import (
+from products.inventory import services
+from products.inventory.api.manage.base import InventoryBaseView
+from products.inventory.api.package_serializers import (
     CreatePackageSerializer,
     PackableOrderSerializer,
     PackageReadSerializer,
-    ReasonSerializer,
 )
-from products.inventory import services
-from products.inventory.api.manage.base import InventoryBaseView
+from products.inventory.packages import selectors as package_selectors
+from products.inventory.packages import services as package_services
+from products.shared.api.serializers import ReasonSerializer
 
 
 def _get_package_or_404(package_id: str):
-    package = sales_selectors.get_package(package_id=package_id)
+    package = package_selectors.get_package(package_id=package_id)
     if not package:
         raise NotFound("Package not found.")
     return package
@@ -39,7 +39,7 @@ class InventoryPackableOrdersView(InventoryBaseView):
     required_permissions: ClassVar[list[str]] = []
 
     def get(self, request: Request, org_slug: str) -> Response:
-        orders = sales_selectors.list_packable_orders(
+        orders = package_selectors.list_packable_orders(
             customer_id=request.query_params.get("customer_id") or None,
         )
         return Response(PackableOrderSerializer(orders, many=True).data)
@@ -52,16 +52,16 @@ class InventoryPackageListView(InventoryBaseView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(PackageReadSerializer(sales_selectors.list_packages(), many=True).data)
+        return Response(PackageReadSerializer(package_selectors.list_packages(), many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = CreatePackageSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        package = sales_services.create_package(
+        package = package_services.create_package(
             actor_user_id=request.user.id,
             **payload.validated_data,
         )
-        fresh = sales_selectors.get_package(package_id=package.id) or package
+        fresh = package_selectors.get_package(package_id=package.id) or package
         return Response(PackageReadSerializer(fresh).data, status=status.HTTP_201_CREATED)
 
 

@@ -16,12 +16,12 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from products.dms.item_places import at_the_organisation, filing_place
-from products.dms.sales import selectors as sales_selectors
-from products.dms.sales import services as sales_services
-from products.dms.sales.api.serializers import ItemReadSerializer, ItemWriteSerializer
 from products.procurement import selectors
 from products.procurement.api.manage.base import ProcurementBaseView
+from products.shared.api.serializers import ItemReadSerializer, ItemWriteSerializer
+from products.shared.item_places import at_the_organisation, filing_place
+from products.shared.selectors import items as item_selectors
+from products.shared.services import items as item_services
 
 
 class ProcurementReorderItemListView(ProcurementBaseView):
@@ -41,12 +41,12 @@ class ProcurementItemCreateView(ProcurementBaseView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("remove_image", None)
-        created = sales_services.create_item(
+        created = item_services.create_item(
             territory_id=filing_place(self, request, data.pop("territory", None), what="an item"),
             actor_user_id=request.user.id,
             **data,
         )
-        item = sales_selectors.get_item(item_id=created.id)
+        item = item_selectors.get_item(item_id=created.id)
         context = {
             "request": request,
             "organisation_level": at_the_organisation(request),

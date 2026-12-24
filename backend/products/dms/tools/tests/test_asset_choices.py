@@ -10,8 +10,8 @@ import pytest
 
 from conftest import TEST_TENANT_ALIAS
 from products.accounts.tests.test_bills import nashik, org, person, pune  # noqa: F401
-from products.dms.sales.models import Customer
 from products.inventory.tests.test_sales_stock import tracked
+from products.shared.models import Customer
 from products.sms.site_services import services
 from shared.base_models import people_scope, territory_scope
 

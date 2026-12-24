@@ -16,7 +16,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from django.apps import apps as django_apps
 from rest_framework.test import APIClient
 
 from conftest import TEST_GSTIN, TEST_TENANT_ALIAS
@@ -24,13 +23,15 @@ from core.accounts.models import User
 from core.organizations.models import Membership, TerritoryKind
 from core.organizations.services import add_position, add_territory, grant_app_access
 from core.permissions.models import AppCode, Permission, Role, RolePermission
-from products.dms.purchase import services
-from products.dms.purchase.models import PurchaseOrder
 from products.dms.purchase.tests.test_purchase_permissions import (  # noqa: F401 -- fixtures
     org,
     pune,
 )
+from products.shared.models import PurchaseOrder
+from products.shared.services import purchase_orders as po_services
+from products.shared.services import vendors as vendor_services
 from shared.base_models import people_scope, territory_scope
+from tests.old_places import apps_before_the_move
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
 
@@ -78,12 +79,12 @@ def w(org, pune):  # noqa: F811
 
 def made_by(w, client, **extra) -> PurchaseOrder:
     with territory_scope(None), people_scope(None):
-        vendor = services.create_vendor(
+        vendor = vendor_services.create_vendor(
             territory_id=w.pune.pk,
             actor_user_id=client.user_id,
             data={"name": f"V {uuid.uuid4().hex[:6]}"},
         )
-        return services.create_purchase_order(
+        return po_services.create_purchase_order(
             territory_id=w.pune.pk,
             actor_user_id=client.user_id,
             data={
@@ -185,7 +186,7 @@ class TestTheMigration:
         # The migration runs on historical models (plain managers); the live
         # ones here need the scope said out loud.
         with territory_scope(None), people_scope(None):
-            migration.maker_is_owner(django_apps, editor)
+            migration.maker_is_owner(apps_before_the_move, editor)
         assert PurchaseOrder.all_territories.get(pk=ravis.pk).owner_user_id == w.ravi.user_id
 
 
@@ -206,7 +207,7 @@ class TestItKeepsWhatItNames:
         )
         with territory_scope(None), people_scope(None):
             return [
-                services.create_vendor(
+                vendor_services.create_vendor(
                     territory_id=mumbai.pk, actor_user_id=w.meera.user_id, data={"name": name}
                 )
                 for name in ("Far Pumps", "Far Valves")

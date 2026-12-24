@@ -69,6 +69,8 @@ TENANT_APPS = [
     "core.notifications",
     "core.audit",
     "core.events",
+    # The records several apps share: customers, items, orders, ... (2026-12-24).
+    "products.shared",
     # DMS --- the only unit-aware product (C5).
     "products.dms.sales",
     "products.dms.purchase",

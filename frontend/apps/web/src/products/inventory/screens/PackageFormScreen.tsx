@@ -1,5 +1,5 @@
 import { useShellContext } from "../../../shell/context";
-import { PackageFormScreen as DmsPackageFormScreen } from "../../dms/sales/screens/PackageFormScreen";
+import { PackageFormScreen as DmsPackageFormScreen } from "../packages/PackageFormScreen";
 
 export function PackageFormScreen() {
   const { membership } = useShellContext();

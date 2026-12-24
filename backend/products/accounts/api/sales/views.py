@@ -44,17 +44,18 @@ from products.accounts.api.sales.serializers import (
     StatusChangeSerializer,
 )
 from products.accounts.api.views import AccountsBaseView
-from products.dms.amc_types import offered_amc_types
-from products.dms.item_places import filing_place, item_root, record_territory
-from products.dms.owners import territory_of, with_checked_owner
-from products.dms.sales import selectors as sales_selectors
-from products.dms.sales import services as sales_services
-from products.dms.sales.models import (
-    Customer,
-    Invoice,
-    PaymentReceived,
-    SalesOrder,
-)
+from products.accounts.models import Invoice, PaymentReceived
+from products.accounts.receivables import selectors as receivable_selectors
+from products.accounts.receivables import services as receivable_services
+from products.shared.item_places import filing_place, item_root, record_territory
+from products.shared.models import Customer, SalesOrder
+from products.shared.owners import territory_of, with_checked_owner
+from products.shared.selectors import banks as bank_selectors
+from products.shared.selectors import customers as customer_selectors
+from products.shared.selectors import sales_orders as order_selectors
+from products.shared.selectors.amc_types import offered_amc_types
+from products.shared.services import banks as bank_services
+from products.shared.services import sales_orders as order_services
 
 
 def _may_confirm(view) -> bool:
@@ -68,7 +69,7 @@ def _may_confirm(view) -> bool:
 
 def _get_order_or_404(order_id: str):
     # Out of either wall (its enquiry's) is "not found", never "forbidden".
-    order = sales_selectors.get_sales_order(order_id=order_id)
+    order = order_selectors.get_sales_order(order_id=order_id)
     if not order:
         raise NotFound("Sales order not found or access denied.")
     return order
@@ -85,7 +86,7 @@ class AccountsSalesOrderListView(AccountsBaseView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         return Response(
-            SalesOrderReadSerializer(sales_selectors.list_sales_orders(), many=True).data
+            SalesOrderReadSerializer(order_selectors.list_sales_orders(), many=True).data
         )
 
     def post(self, request: Request, org_slug: str) -> Response:
@@ -96,7 +97,7 @@ class AccountsSalesOrderListView(AccountsBaseView):
             payload.validated_data,
             territory_id=territory_of(Customer, payload.validated_data.get("customer_id")),
         )
-        order = sales_services.create_direct_sales_order(
+        order = order_services.create_direct_sales_order(
             customer_id=data.pop("customer_id"),
             contact_id=data.pop("contact_id"),
             order_type=data.pop("type"),
@@ -105,7 +106,7 @@ class AccountsSalesOrderListView(AccountsBaseView):
             **data,
         )
         return Response(
-            SalesOrderReadSerializer(sales_selectors.get_sales_order(order_id=order.id)).data,
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order.id)).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -123,7 +124,7 @@ class AccountsSalesOrderDetailView(AccountsBaseView):
         order = _get_order_or_404(order_id)
         data = SalesOrderReadSerializer(order).data
         data["history"] = StatusChangeSerializer(
-            sales_selectors.status_history(document_id=order.id), many=True
+            order_selectors.status_history(document_id=order.id), many=True
         ).data
         return Response(data)
 
@@ -131,7 +132,7 @@ class AccountsSalesOrderDetailView(AccountsBaseView):
         _get_order_or_404(order_id)
         payload = SalesOrderWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        sales_services.update_sales_order(
+        order_services.update_sales_order(
             order_id=order_id,
             actor_user_id=request.user.id,
             **with_checked_owner(
@@ -141,12 +142,12 @@ class AccountsSalesOrderDetailView(AccountsBaseView):
             ),
         )
         return Response(
-            SalesOrderReadSerializer(sales_selectors.get_sales_order(order_id=order_id)).data
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order_id)).data
         )
 
     def delete(self, request: Request, org_slug: str, order_id: str) -> Response:
         _get_order_or_404(order_id)
-        sales_services.delete_sales_order(order_id=order_id, actor_user_id=request.user.id)
+        order_services.delete_sales_order(order_id=order_id, actor_user_id=request.user.id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -157,13 +158,13 @@ class AccountsSalesOrderConfirmView(AccountsBaseView):
         _get_order_or_404(order_id)
         payload = SalesOrderConfirmSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        sales_services.confirm_sales_order(
+        order_services.confirm_sales_order(
             order_id=order_id,
             actor_user_id=request.user.id,
             site_id=payload.validated_data["site_id"],
         )
         return Response(
-            SalesOrderReadSerializer(sales_selectors.get_sales_order(order_id=order_id)).data
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order_id)).data
         )
 
 
@@ -174,27 +175,27 @@ class AccountsSalesOrderVoidView(AccountsBaseView):
         _get_order_or_404(order_id)
         payload = ReasonSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        sales_services.void_sales_order(
+        order_services.void_sales_order(
             order_id=order_id,
             actor_user_id=request.user.id,
             reason=payload.validated_data["reason"],
             confirmed=payload.validated_data["confirm"],
         )
         return Response(
-            SalesOrderReadSerializer(sales_selectors.get_sales_order(order_id=order_id)).data
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order_id)).data
         )
 
 
 def _get_invoice_or_404(invoice_id: str):
     # Out of reach (its enquiry's walls, or its company's) is "not found".
-    invoice = sales_selectors.get_invoice(invoice_id=invoice_id)
+    invoice = receivable_selectors.get_invoice(invoice_id=invoice_id)
     if not invoice:
         raise NotFound("Invoice not found or access denied.")
     return invoice
 
 
 def _invoice_data(invoice_id) -> dict:
-    return InvoiceReadSerializer(sales_selectors.get_invoice(invoice_id=invoice_id)).data
+    return InvoiceReadSerializer(receivable_selectors.get_invoice(invoice_id=invoice_id)).data
 
 
 def _invoice_choices(view: TenantAPIView, data: dict) -> dict:
@@ -216,7 +217,7 @@ class AccountsInvoiceListView(AccountsBaseView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": []}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(InvoiceReadSerializer(sales_selectors.list_invoices(), many=True).data)
+        return Response(InvoiceReadSerializer(receivable_selectors.list_invoices(), many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = InvoiceChoicesSerializer(data=request.data)
@@ -242,11 +243,11 @@ class AccountsInvoicePreviewView(AccountsBaseView):
     def post(self, request: Request, org_slug: str) -> Response:
         payload = InvoiceChoicesSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        invoice, items = sales_services.prepare_invoice(
+        invoice, items = receivable_services.prepare_invoice(
             **_invoice_choices(self, payload.validated_data)
         )
         data = InvoiceReadSerializer(invoice, context={"items": items}).data
-        data["missing"] = sales_services.missing_for_invoice(invoice)
+        data["missing"] = receivable_services.missing_for_invoice(invoice)
         return Response(data)
 
 
@@ -289,7 +290,7 @@ class AccountsSalesOrderSiteChoicesView(AccountsBaseView):
                 "site_name": site.site_name,
                 "address": site.address,
             }
-            for site in sales_selectors.amc_site_choices(order=order)
+            for site in order_selectors.amc_site_choices(order=order)
         ]
         return Response(SiteChoiceSerializer(sites, many=True).data)
 
@@ -324,18 +325,18 @@ class AccountsBankAccountListView(_AccountsBankAccountView):
             places = [record_territory(self.organization, paying)] if paying else []
             banks = accounts_selectors.list_paying_banks(*places)
         elif asked:
-            banks = sales_selectors.list_banks_at(
+            banks = bank_selectors.list_banks_at(
                 territory_id=record_territory(self.organization, asked), root_id=item_root()
             )
         else:
-            banks = sales_selectors.list_banks()
+            banks = bank_selectors.list_banks()
         return Response(self.out(banks, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = BankAccountWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
-        bank = sales_services.create_bank_account(
+        bank = bank_services.create_bank_account(
             territory_id=filing_place(
                 self, request, data.pop("territory", None), what="a bank account"
             ),
@@ -357,11 +358,11 @@ class AccountsBankAccountDetailView(_AccountsBankAccountView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("territory", None)  # fixed once made
-        bank = sales_services.update_bank_account(bank_id=pk, actor_user_id=request.user.id, **data)
+        bank = bank_services.update_bank_account(bank_id=pk, actor_user_id=request.user.id, **data)
         return Response(self.out(bank))
 
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:
-        sales_services.delete_bank_account(bank_id=pk)
+        bank_services.delete_bank_account(bank_id=pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -387,7 +388,7 @@ class AccountsAgentCommissionListView(AccountsBaseView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         is_org_admin = bool(self.is_org_admin)
-        commissions = sales_selectors.list_agent_commissions(
+        commissions = receivable_selectors.list_agent_commissions(
             territory_id=request.territory_id,
             is_org_admin=is_org_admin,
         )
@@ -421,7 +422,7 @@ class AccountsRecordCommissionPaymentView(AccountsBaseView):
             )
 
         if comm_type == "LEAD_FEE":
-            enquiry = sales_services.record_lead_fee_payment(
+            enquiry = receivable_services.record_lead_fee_payment(
                 enquiry_id=reference_id,
                 payment_ref=payment_ref,
                 actor_user_id=request.user.id,
@@ -440,7 +441,7 @@ class AccountsRecordCommissionPaymentView(AccountsBaseView):
                 }
             )
         else:
-            quote = sales_services.record_commission_payment(
+            quote = receivable_services.record_commission_payment(
                 quote_id=reference_id,
                 payment_ref=payment_ref,
                 actor_user_id=request.user.id,
@@ -461,7 +462,7 @@ class AccountsRecordCommissionPaymentView(AccountsBaseView):
 
 
 def _get_payment_or_404(payment_id: str) -> PaymentReceived:
-    payment = sales_selectors.get_payment(payment_id=payment_id)
+    payment = receivable_selectors.get_payment(payment_id=payment_id)
     if not payment:
         raise NotFound("Payment not found.")
     return payment
@@ -473,7 +474,7 @@ class AccountsOpenInvoicesView(AccountsBaseView):
     required_permissions: ClassVar[list[str]] = []
 
     def get(self, request: Request, org_slug: str) -> Response:
-        invoices = sales_selectors.list_open_invoices(
+        invoices = receivable_selectors.list_open_invoices(
             company_id=request.query_params.get("company_id") or None,
             contact_id=request.query_params.get("contact_id") or None,
             invoice_id=request.query_params.get("invoice_id") or None,
@@ -490,7 +491,7 @@ class AccountsPaymentListView(AccountsBaseView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         return Response(
-            PaymentReceivedReadSerializer(sales_selectors.list_payments(), many=True).data
+            PaymentReceivedReadSerializer(receivable_selectors.list_payments(), many=True).data
         )
 
     def post(self, request: Request, org_slug: str) -> Response:
@@ -513,13 +514,13 @@ class AccountsPaymentListView(AccountsBaseView):
         payload = RecordPaymentSerializer(data=raw)
         payload.is_valid(raise_exception=True)
         proof_files = request.FILES.getlist("proofs") or request.FILES.getlist("attachments") or []
-        payment = sales_services.record_payment(
+        payment = receivable_services.record_payment(
             actor_user_id=request.user.id,
             territory_id=self.home_for(PaymentReceived),
             proof_files=proof_files,
             **payload.validated_data,
         )
-        fresh = sales_selectors.get_payment(payment_id=payment.id) or payment
+        fresh = receivable_selectors.get_payment(payment_id=payment.id) or payment
         return Response(PaymentReceivedReadSerializer(fresh).data, status=status.HTTP_201_CREATED)
 
 
@@ -540,7 +541,7 @@ class AccountsPaymentVoidView(AccountsBaseView):
         _get_payment_or_404(payment_id)
         payload = ReasonSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        sales_services.void_payment(
+        receivable_services.void_payment(
             payment_id=payment_id,
             actor_user_id=request.user.id,
             reason=payload.validated_data["reason"],
@@ -558,7 +559,7 @@ class AccountsPaymentAttachmentCreateView(AccountsBaseView):
         file_obj = request.FILES.get("file")
         if not file_obj:
             return Response({"detail": "file is required."}, status=status.HTTP_400_BAD_REQUEST)
-        attachment = sales_services.add_payment_attachment(
+        attachment = receivable_services.add_payment_attachment(
             payment_id=payment_id,
             actor_user_id=request.user.id,
             file=file_obj,
@@ -578,5 +579,5 @@ class AccountsContactPickerView(AccountsBaseView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         search = request.query_params.get("search", "").strip()
-        contacts = sales_selectors.list_contacts(search=search)
+        contacts = customer_selectors.list_contacts(search=search)
         return Response(ContactPickerSerializer(contacts, many=True).data)

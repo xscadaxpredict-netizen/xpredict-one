@@ -32,6 +32,7 @@ import { useEnquiries, useQuotations } from "../hooks/useEnquiries";
 import { useSalesOrders } from "../hooks/useSalesOrders";
 import { formatDate } from "../../../../shared/format/date";
 import { useShellContext } from "../../../../shell/context";
+import { appName } from "../../../../shared/createdIn";
 import styles from "../screens/Sales.module.css";
 import {
   ENQUIRY_STATUS_LABEL,
@@ -148,6 +149,7 @@ function DetailsTab({ customer, tabs }: { customer: CustomerRecord; tabs: TabSpe
       {keeps("enquiries") && <Fact label="Enquiries">{customer.enquiry_count}</Fact>}
       {keeps("orders") && <Fact label="Sales orders">{customer.order_count}</Fact>}
       <Fact label="Territory">{customer.territory_name}</Fact>
+      <Fact label="Created in">{appName(customer.source_app)}</Fact>
       <Fact label="Added">{formatDate(customer.created_at)}</Fact>
     </dl>
   );

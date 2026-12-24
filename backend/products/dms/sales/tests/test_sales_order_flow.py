@@ -23,25 +23,26 @@ from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS, a_customer
 from core.organizations.models import Organization, OrganizationStatus, Territory
 from products.dms.sales import selectors, services
-from products.dms.sales.exceptions import InvalidStatusMoveError
-from products.dms.sales.models import (
+from products.dms.sales.models import Enquiry, EnquiryStatus, Quotation, QuotationStatus
+from products.shared import numbering
+from products.shared.exceptions import InvalidStatusMoveError
+from products.shared.models import (
+    AmcPlanType,
     ConfirmedSite,
-    Enquiry,
-    EnquiryStatus,
-    Quotation,
-    QuotationStatus,
     QuoteType,
     SalesDocument,
     SalesOrder,
     SalesOrderStatus,
     SalesStatusChange,
 )
+from products.shared.services import customers as customer_services
+from products.shared.services import sales_orders as order_services
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import ConflictError, InvalidInputError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
-FY = services._financial_year_label(timezone.now().astimezone(services._FY_ZONE).date())
+FY = numbering.financial_year_label(timezone.now().astimezone(numbering.FY_ZONE).date())
 ACTOR = uuid.uuid4()
 Y27 = (datetime.date(2027, 1, 1), datetime.date(2027, 12, 31))
 MID_27 = (datetime.date(2027, 6, 1), datetime.date(2028, 5, 31))
@@ -77,9 +78,7 @@ def new_enquiry(territory, customer=None) -> Enquiry:
 
 def an_amc_type(territory_id, name="Comprehensive", **fields):
     """An AMC type filed at this territory (Masters -> AMC Types), made if missing."""
-    from django.apps import apps
-
-    made, _ = apps.get_model("sms_services", "AmcPlanType").all_territories.get_or_create(
+    made, _ = AmcPlanType.all_territories.get_or_create(
         territory_id=territory_id, name=name, defaults=fields
     )
     return made
@@ -121,10 +120,10 @@ def confirmed(territory, customer=None):
     """A won enquiry: sent standard quote, converted, confirmed."""
     enquiry = new_enquiry(territory, customer)
     quote = save_quote(enquiry)
-    order = services.create_sales_order(
+    order = order_services.create_sales_order(
         enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
     )
-    services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+    order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
     fresh(enquiry, quote, order)
     return enquiry, quote, order
 
@@ -132,10 +131,10 @@ def confirmed(territory, customer=None):
 def amc_order(territory, customer, start, end):
     enquiry = new_enquiry(territory, customer)
     quote = save_quote(enquiry, QuoteType.AMC)
-    order = services.create_sales_order(
+    order = order_services.create_sales_order(
         enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
     )
-    services.update_sales_order(
+    order_services.update_sales_order(
         order_id=order.id, actor_user_id=ACTOR, amc_start=start, amc_end=end
     )
     return enquiry, quote, order
@@ -244,7 +243,9 @@ class TestTheQuote:
     def test_a_quote_with_a_draft_order_is_locked(self, delhi):
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
-        services.create_sales_order(enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR)
+        order_services.create_sales_order(
+            enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
+        )
         # (Saving it is refused anyway: it is sent -- `quote_sent`.)
         for act in (
             lambda: services.reject_quotation(
@@ -269,7 +270,7 @@ class TestConvertToSalesOrder:
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
 
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
         fresh(enquiry, quote)
@@ -285,7 +286,7 @@ class TestConvertToSalesOrder:
         assert enquiry.status == EnquiryStatus.QUOTED
 
     def test_the_order_takes_the_customers_details_and_the_enquirys_contact(self, delhi):
-        company = services.create_customer(
+        company = customer_services.create_customer(
             territory_id=delhi.pk,
             actor_user_id=ACTOR,
             name="Acme Foods",
@@ -312,7 +313,7 @@ class TestConvertToSalesOrder:
         )
         quote = save_quote(enquiry)
 
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
 
@@ -328,12 +329,14 @@ class TestConvertToSalesOrder:
         enquiry.customer.payment_terms = "NET_15"
         enquiry.customer.save()
         quote = save_quote(enquiry)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
 
         # Changed on this order only...
-        services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, payment_terms="NET_60")
+        order_services.update_sales_order(
+            order_id=order.id, actor_user_id=ACTOR, payment_terms="NET_60"
+        )
         # ...and the customer's change never reaches an order already made.
         enquiry.customer.payment_terms = "DUE_ON_RECEIPT"
         enquiry.customer.save()
@@ -347,7 +350,7 @@ class TestConvertToSalesOrder:
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry, status="DRAFT")
         with pytest.raises(ConflictError) as refused:
-            services.create_sales_order(
+            order_services.create_sales_order(
                 enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
             )
         assert refused.value.code == "quote_not_sent"
@@ -355,9 +358,11 @@ class TestConvertToSalesOrder:
     def test_one_live_order_per_enquiry(self, delhi):
         enquiry = new_enquiry(delhi)
         first, second = save_quote(enquiry), save_quote(enquiry)
-        services.create_sales_order(enquiry_id=enquiry.id, quote_id=first.id, actor_user_id=ACTOR)
+        order_services.create_sales_order(
+            enquiry_id=enquiry.id, quote_id=first.id, actor_user_id=ACTOR
+        )
         with pytest.raises(ConflictError) as refused:
-            services.create_sales_order(
+            order_services.create_sales_order(
                 enquiry_id=enquiry.id, quote_id=second.id, actor_user_id=ACTOR
             )
         assert refused.value.code == "enquiry_has_order"
@@ -365,10 +370,10 @@ class TestConvertToSalesOrder:
     def test_a_draft_is_edited_and_deleted_without_moving_anything(self, delhi):
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
-        services.update_sales_order(
+        order_services.update_sales_order(
             order_id=order.id,
             actor_user_id=ACTOR,
             shipping_address="Plot 7",
@@ -378,7 +383,7 @@ class TestConvertToSalesOrder:
         assert order.shipping_address == "Plot 7"
         assert [i.quantity for i in order.items.all()] == [3]
 
-        services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR)
         fresh(enquiry, quote)
         assert not SalesOrder.objects.filter(id=order.id).exists()
         assert (quote.status, enquiry.status) == (QuotationStatus.SENT, EnquiryStatus.QUOTED)
@@ -395,23 +400,23 @@ class TestConfirm:
     def test_confirming_twice_is_refused(self, delhi):
         _enquiry, _quote, order = confirmed(delhi)
         with pytest.raises(InvalidStatusMoveError):
-            services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+            order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
 
     def test_a_confirmed_order_is_edited_but_not_deleted(self, delhi):
         """No draft step (the owner, 2026-12-15): a confirmed order is still correctable."""
         _enquiry, _quote, order = confirmed(delhi)
-        services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, notes="x")
+        order_services.update_sales_order(order_id=order.id, actor_user_id=ACTOR, notes="x")
         order.refresh_from_db()
         assert order.notes == "x"
         assert order.status == SalesOrderStatus.CONFIRMED
         with pytest.raises(ConflictError) as refused:
-            services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR)
+            order_services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR)
         assert refused.value.code == "order_not_draft"
 
     def test_converted_by_somebody_who_may_confirm_is_confirmed_at_once(self, delhi):
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR, confirm=True
         )
         fresh(enquiry, quote, order)
@@ -426,10 +431,10 @@ class TestConfirm:
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry, commission_amount=500, agent_name="Ravi")
         assert quote.commission_status == "PENDING"
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
-        services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
         fresh(quote)
         assert quote.commission_status == "PENDING"
 
@@ -460,7 +465,9 @@ class TestConfirm:
 class TestVoid:
     def test_void_sends_everything_back(self, delhi):
         enquiry, quote, order = confirmed(delhi)
-        services.void_sales_order(order_id=order.id, actor_user_id=ACTOR, reason="Wrong price")
+        order_services.void_sales_order(
+            order_id=order.id, actor_user_id=ACTOR, reason="Wrong price"
+        )
         fresh(enquiry, quote, order)
         assert order.status == SalesOrderStatus.VOID
         assert order.void_reason == "Wrong price"
@@ -470,11 +477,11 @@ class TestVoid:
 
     def test_a_void_order_stays_and_a_new_one_takes_the_next_number(self, delhi):
         enquiry, quote, order = confirmed(delhi)
-        services.void_sales_order(order_id=order.id, actor_user_id=ACTOR)
-        again = services.create_sales_order(
+        order_services.void_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        again = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
-        services.confirm_sales_order(order_id=again.id, actor_user_id=ACTOR)
+        order_services.confirm_sales_order(order_id=again.id, actor_user_id=ACTOR)
         fresh(again)
         site = ConfirmedSite.objects.get(enquiry=enquiry)
         assert again.order_no == f"OC/DLM/{FY}/0002"
@@ -484,19 +491,21 @@ class TestVoid:
     def test_only_a_confirmed_order_is_voided(self, delhi):
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
         with pytest.raises(InvalidStatusMoveError):
-            services.void_sales_order(order_id=order.id, actor_user_id=ACTOR)
+            order_services.void_sales_order(order_id=order.id, actor_user_id=ACTOR)
 
     def test_a_machine_order_with_an_amc_on_its_site_is_not_voided(self, delhi):
         enquiry, _quote, order = confirmed(delhi)
         start = datetime.date(2027, 1, 1)
         _e, _q, amc = amc_order(delhi, enquiry.customer, start, datetime.date(2027, 12, 31))
-        services.confirm_sales_order(order_id=amc.id, actor_user_id=ACTOR, site_id=order.site_id)
+        order_services.confirm_sales_order(
+            order_id=amc.id, actor_user_id=ACTOR, site_id=order.site_id
+        )
         with pytest.raises(ConflictError) as refused:
-            services.void_sales_order(order_id=order.id, actor_user_id=ACTOR)
+            order_services.void_sales_order(order_id=order.id, actor_user_id=ACTOR)
         assert refused.value.code == "order_has_records"
 
 
@@ -505,28 +514,28 @@ class TestAmcOrders:
         enquiry, _q, _o = confirmed(delhi)
         amc_enquiry = new_enquiry(delhi, enquiry.customer)
         quote = save_quote(amc_enquiry, QuoteType.AMC)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=amc_enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
         with pytest.raises(InvalidInputError):
-            services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+            order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
 
     def test_an_amc_covers_the_customers_site_and_a_renewal_follows_on(self, delhi):
         machine, _q, order = confirmed(delhi)
         first = amc_order(delhi, machine.customer, *Y27)
-        services.confirm_sales_order(
+        order_services.confirm_sales_order(
             order_id=first[2].id, actor_user_id=ACTOR, site_id=order.site_id
         )
 
         clash = amc_order(delhi, machine.customer, *MID_27)
         with pytest.raises(ConflictError) as refused:
-            services.confirm_sales_order(
+            order_services.confirm_sales_order(
                 order_id=clash[2].id, actor_user_id=ACTOR, site_id=order.site_id
             )
         assert refused.value.code == "amc_overlap"
 
         renewal = amc_order(delhi, machine.customer, *Y28)
-        services.confirm_sales_order(
+        order_services.confirm_sales_order(
             order_id=renewal[2].id, actor_user_id=ACTOR, site_id=order.site_id
         )
         assert list(selectors.confirmed_amc_quotes(site_id=order.site_id)) == [
@@ -537,7 +546,7 @@ class TestAmcOrders:
     def test_a_renewal_is_among_the_sites_quotes(self, delhi):
         machine, machine_quote, order = confirmed(delhi)
         _e, renewal_quote, renewal = amc_order(delhi, machine.customer, *Y27)
-        services.confirm_sales_order(
+        order_services.confirm_sales_order(
             order_id=renewal.id, actor_user_id=ACTOR, site_id=order.site_id
         )
         site = ConfirmedSite.objects.get(id=order.site_id)
@@ -547,7 +556,7 @@ class TestAmcOrders:
         enquiry, _quote, order = amc_order(
             delhi, None, datetime.date(2027, 1, 1), datetime.date(2027, 12, 31)
         )
-        services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
         fresh(order)
         assert order.site.enquiry_id == enquiry.id
 
@@ -557,12 +566,12 @@ class TestAmcOrders:
             delhi, None, datetime.date(2027, 1, 1), datetime.date(2027, 12, 31)
         )
         with pytest.raises(InvalidInputError):
-            services.confirm_sales_order(
+            order_services.confirm_sales_order(
                 order_id=order.id, actor_user_id=ACTOR, site_id=theirs.site_id
             )
 
     def test_the_database_refuses_an_amc_ending_before_it_starts(self, delhi):
         _e, _q, order = amc_order(delhi, None, *Y27)
-        services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
         with pytest.raises(IntegrityError), transaction.atomic(using=TEST_TENANT_ALIAS):
             SalesOrder.all_territories.filter(id=order.id).update(amc_end=datetime.date(2026, 1, 1))

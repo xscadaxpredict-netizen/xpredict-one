@@ -40,7 +40,7 @@ from core.organizations.models import (
 )
 from core.organizations.services import add_territory, grant_app_access
 from core.permissions.models import AppCode, Role
-from products.dms.sales.models import ItemType, ProductCatalog
+from products.shared.models import ItemType, ProductCatalog
 from products.sms.site_services import services
 from products.sms.site_services.models import (
     AppointmentStatus,

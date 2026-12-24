@@ -33,7 +33,7 @@ from django.db import IntegrityError, transaction
 from conftest import TEST_TENANT_ALIAS
 from core.accounts.models import User
 from core.organizations.models import Membership, MembershipStatus
-from products.dms.sales.models import ItemType, ProductCatalog
+from products.shared.models import ItemType, ProductCatalog
 from products.sms.site_services import services
 from products.sms.site_services.models import (
     AmcPlan,

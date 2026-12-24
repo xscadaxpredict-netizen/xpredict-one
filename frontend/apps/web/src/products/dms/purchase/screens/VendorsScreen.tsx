@@ -18,6 +18,7 @@ import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import type { Vendor, VendorStatus } from "../api/types";
 import { useSetVendorStatus, useVendors } from "../hooks/usePurchase";
 import { VendorPanel, VendorStatusBadge } from "../components/VendorPanel";
+import { MADE_BY, appName, useCreatedIn } from "../../../../shared/createdIn";
 import styles from "../../sales/screens/Sales.module.css";
 
 type Filter = "all" | VendorStatus;
@@ -55,6 +56,7 @@ export function VendorsScreen({
   const ordersPath = customOrdersPath ?? `/${membership.org_slug}/dms/purchase/orders`;
   const canCreate = isOpenAppRoute(pathname) || access.can("dms.order.create");
 
+  const createdIn = useCreatedIn(vendors, MADE_BY.vendors);
   const shown = vendors?.filter(
     (v) => (filter === "all" || v.status === filter) && matches(v, query),
   );
@@ -104,6 +106,7 @@ export function VendorsScreen({
 
       <div className={listStyles.toolbar}>
         <ListFilter id="vendors-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        {createdIn.filter}
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 vendor" : `${String(shown.length)} vendors`}
@@ -167,6 +170,7 @@ export function VendorsScreen({
                     <th scope="col">GSTIN</th>
                     <th scope="col">Source of Supply</th>
                     <th scope="col">Phone</th>
+                    {createdIn.shown && <th scope="col">Created in</th>}
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -208,6 +212,9 @@ export function VendorsScreen({
                         <td className={styles.nowrap}>{vendor.gstin || "—"}</td>
                         <td>{vendor.source_of_supply || "—"}</td>
                         <td className={styles.nowrap}>{vendor.mobile || vendor.work_phone || "—"}</td>
+                        {createdIn.shown && (
+                          <td className={styles.nowrap}>{appName(vendor.source_app)}</td>
+                        )}
                         <td>
                           <VendorStatusBadge status={vendor.status} />
                         </td>

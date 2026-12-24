@@ -19,7 +19,8 @@ from core.accounts.models import User
 from core.organizations.models import ActivationCode, Membership, Organization, TerritoryKind
 from core.organizations.services import add_position, add_territory, grant_app_access, sign_up
 from core.permissions.models import AppCode, Permission, Role, RolePermission
-from products.dms.purchase import services
+from products.shared.services import purchase_orders as po_services
+from products.shared.services import vendors as vendor_services
 from shared.base_models import people_scope, territory_scope
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
@@ -98,10 +99,10 @@ def a_draft(place, by=None):
     """A draft -- the `by` client's own (2b-2b: a purchase order is somebody's)."""
     actor = by.user_id if by is not None else ACTOR
     with territory_scope(None), people_scope(None):
-        vendor = services.create_vendor(
+        vendor = vendor_services.create_vendor(
             territory_id=place.pk, actor_user_id=actor, data={"name": f"V {uuid.uuid4().hex[:6]}"}
         )
-        return services.create_purchase_order(
+        return po_services.create_purchase_order(
             territory_id=place.pk,
             actor_user_id=actor,
             data={
@@ -113,7 +114,7 @@ def a_draft(place, by=None):
 
 def new_po_body(place):
     with territory_scope(None), people_scope(None):
-        vendor = services.create_vendor(
+        vendor = vendor_services.create_vendor(
             territory_id=place.pk, actor_user_id=ACTOR, data={"name": f"V {uuid.uuid4().hex[:6]}"}
         )
     return {

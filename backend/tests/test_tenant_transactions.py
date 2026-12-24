@@ -51,7 +51,12 @@ MUST_BE_ATOMIC = [
 
 
 def test_quote_and_order_writes_run_in_a_tenant_transaction():
-    from products.dms.sales import services
+    from products.dms.sales import services as quotes
+    from products.shared.services import sales_orders as orders
 
-    missing = [n for n in MUST_BE_ATOMIC if not hasattr(getattr(services, n), "__wrapped__")]
+    missing = [
+        n
+        for n in MUST_BE_ATOMIC
+        if not hasattr(getattr(orders, n, None) or getattr(quotes, n), "__wrapped__")
+    ]
     assert not missing, f"not wrapped in @tenant_atomic: {missing}"

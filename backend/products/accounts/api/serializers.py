@@ -3,30 +3,7 @@ from __future__ import annotations
 from django.utils import timezone
 from rest_framework import serializers
 
-from products.dms.purchase.api.serializers import (
-    CancelPurchaseOrderSerializer,
-    PurchaseOrderItemWriteSerializer,
-    PurchaseOrderReadSerializer,
-    PurchaseOrderWriteSerializer,
-    VendorReadSerializer,
-    VendorStatusSerializer,
-    VendorWriteSerializer,
-)
-from products.dms.sales.api.serializers import (
-    BankAccountReadSerializer,
-    CustomerRecordSerializer,
-    CustomerSerializer,
-    CustomerWriteSerializer,
-    InvoiceReadSerializer,
-    ItemReadSerializer,
-    ItemStatusSerializer,
-    ItemWriteSerializer,
-    PaymentReceivedReadSerializer,
-    SalesOrderReadSerializer,
-)
-from products.dms.sales.models import PaymentMode, TaxMode
-
-from ..models import (
+from products.accounts.models import (
     Bill,
     BillItem,
     CreditNote,
@@ -34,14 +11,30 @@ from ..models import (
     CreditNoteItem,
     PaymentMade,
     PaymentMadeAllocation,
+    PaymentMode,
     SalesReturn,
     SalesReturnItem,
 )
+from products.shared.api.serializers import (
+    CancelPurchaseOrderSerializer,
+    CustomerRecordSerializer,
+    CustomerSerializer,
+    CustomerWriteSerializer,
+    ItemReadSerializer,
+    ItemStatusSerializer,
+    ItemWriteSerializer,
+    PurchaseOrderItemWriteSerializer,
+    PurchaseOrderReadSerializer,
+    PurchaseOrderWriteSerializer,
+    VendorReadSerializer,
+    VendorStatusSerializer,
+    VendorWriteSerializer,
+)
+from products.shared.models import TaxMode
 
 __all__ = [
     "AccountsPurchaseOrderSerializer",
     "ApplyCreditInvoiceSerializer",
-    "BankAccountReadSerializer",
     "BillReadSerializer",
     "BillWriteSerializer",
     "CancelPurchaseOrderSerializer",
@@ -52,16 +45,13 @@ __all__ = [
     "CustomerRecordSerializer",
     "CustomerSerializer",
     "CustomerWriteSerializer",
-    "InvoiceReadSerializer",
     "ItemReadSerializer",
     "ItemStatusSerializer",
     "ItemWriteSerializer",
     "PaymentMadeReadSerializer",
     "PaymentMadeWriteSerializer",
-    "PaymentReceivedReadSerializer",
     "PurchaseOrderWriteSerializer",
     "RefundCreditNoteSerializer",
-    "SalesOrderReadSerializer",
     "SalesReturnItemWriteSerializer",
     "SalesReturnReadSerializer",
     "SalesReturnWriteSerializer",

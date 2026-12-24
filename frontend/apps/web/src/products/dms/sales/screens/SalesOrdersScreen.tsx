@@ -37,6 +37,7 @@ import { ConfirmOrderDialog, VoidOrderDialog } from "../components/OrderActionDi
 import { ORDER_STATUS_LABEL, QUOTE_TYPE_LABEL, longDate, money } from "../components/salesWords";
 import type { SalesOrder, SalesOrderStatus, QuoteType } from "../api/types";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
+import { MADE_BY, appName, listsEveryAppsOrders, useCreatedIn } from "../../../../shared/createdIn";
 import styles from "./Sales.module.css";
 
 type Filter = "all" | SalesOrderStatus | QuoteType;
@@ -109,10 +110,14 @@ export function SalesOrdersScreen({
 
   const period = usePeriodFilter();
   const companies = companyOptions(orders, (o) => ({ id: o.company_id, name: o.customer_name }));
+  const createdIn = useCreatedIn(orders, MADE_BY.salesOrders, {
+    everyApps: listsEveryAppsOrders(),
+  });
   const shown = orders?.filter(
     (order) =>
       (filter === "all" || order.status === filter || order.type === filter) &&
       matches(order, query) &&
+      createdIn.matches(order) &&
       period.matches(order.order_date, order.company_id, order.customer_name),
   );
   const selected = orderId ? orders?.find((order) => order.id === orderId) : undefined;
@@ -230,6 +235,7 @@ export function SalesOrdersScreen({
           onChange={period.setState}
           companies={companies}
         />
+        {createdIn.filter}
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 sales order" : `${String(shown.length)} sales orders`}
@@ -281,6 +287,7 @@ export function SalesOrdersScreen({
                       Amount
                     </th>
                     <th scope="col">Date</th>
+                    {createdIn.shown && <th scope="col">Created in</th>}
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -325,6 +332,9 @@ export function SalesOrdersScreen({
                           <span className={styles.amount}>{money(order.amount)}</span>
                         </td>
                         <td className={styles.nowrap}>{longDate(order.order_date)}</td>
+                        {createdIn.shown && (
+                          <td className={styles.nowrap}>{appName(order.source_app)}</td>
+                        )}
                         <td>
                           <span className={styles.status} data-status={order.status}>
                             {ORDER_STATUS_LABEL[order.status]}

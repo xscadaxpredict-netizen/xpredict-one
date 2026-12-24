@@ -26,7 +26,7 @@ from rest_framework import status
 
 from conftest import TEST_TENANT_ALIAS, add_dealer
 from core.organizations.services import add_position
-from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
+from products.shared.models import Contact, Customer, ItemType, ProductCatalog
 from products.sms.site_services import services
 from products.sms.site_services.tests.test_requests_api import (
     REQUEST_PERMISSIONS,

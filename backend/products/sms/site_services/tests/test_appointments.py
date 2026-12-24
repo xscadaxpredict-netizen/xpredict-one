@@ -32,7 +32,8 @@ from core.organizations.models import (
 from core.organizations.selectors import dms_people_for_territory
 from core.organizations.services import add_territory, close_territory, grant_app_access
 from core.permissions.models import AppCode, Role
-from products.dms.sales.models import ItemType, ProductCatalog, quote_today
+from products.shared.dates import quote_today
+from products.shared.models import ItemType, ProductCatalog
 from products.sms.site_services import services
 from products.sms.site_services.models import (
     AppointmentReport,

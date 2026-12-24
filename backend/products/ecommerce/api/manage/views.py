@@ -19,26 +19,24 @@ from core.api import TenantAPIView
 from core.organizations.models import Territory
 from core.permissions.models import AppCode
 from products.accounts import services as accounts_services
-from products.dms.item_places import at_the_organisation, filing_place
-from products.dms.owners import territory_of, with_checked_owner
-from products.dms.purchase import selectors as purchase_selectors
-from products.dms.purchase import services as purchase_services
-from products.dms.purchase.api.serializers import (
+from products.ecommerce import selectors
+from products.shared.api.serializers import (
     CancelPurchaseOrderSerializer,
-    PurchaseOrderReadSerializer,
-    PurchaseOrderWriteSerializer,
-)
-from products.dms.purchase.api.uploads import body_and_files
-from products.dms.purchase.exceptions import PurchaseOrderNotFoundError
-from products.dms.purchase.models import PurchaseOrder
-from products.dms.sales import selectors as sales_selectors
-from products.dms.sales import services as sales_services
-from products.dms.sales.api.serializers import (
     ItemReadSerializer,
     ItemStatusSerializer,
     ItemWriteSerializer,
+    PurchaseOrderReadSerializer,
+    PurchaseOrderWriteSerializer,
 )
-from products.ecommerce import selectors
+from products.shared.api.uploads import body_and_files
+from products.shared.exceptions import PurchaseOrderNotFoundError
+from products.shared.item_places import at_the_organisation, filing_place
+from products.shared.models import PurchaseOrder
+from products.shared.owners import territory_of, with_checked_owner
+from products.shared.selectors import items as item_selectors
+from products.shared.selectors import purchase_orders as po_selectors
+from products.shared.services import items as item_services
+from products.shared.services import purchase_orders as po_services
 from shared.exceptions import ConflictError
 from shared.query_params import date_param
 
@@ -102,7 +100,7 @@ class _EcommerceItemView(EcommerceBaseView):
         }
 
     def respond(self, request: Request, item_id, *, status_code=status.HTTP_200_OK) -> Response:
-        item = sales_selectors.get_item(item_id=item_id)
+        item = item_selectors.get_item(item_id=item_id)
         if item is None:
             raise NotFound("Item not found.")
         return Response(
@@ -113,7 +111,7 @@ class _EcommerceItemView(EcommerceBaseView):
 
 class EcommerceItemListCreateView(_EcommerceItemView):
     def get(self, request: Request, org_slug: str) -> Response:
-        items = list(sales_selectors.list_items())
+        items = list(item_selectors.list_items())
         return Response(
             ItemReadSerializer(items, many=True, context=self.item_context(request, items)).data
         )
@@ -123,7 +121,7 @@ class EcommerceItemListCreateView(_EcommerceItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("remove_image", None)
-        item = sales_services.create_item(
+        item = item_services.create_item(
             territory_id=filing_place(self, request, data.pop("territory", None), what="an item"),
             actor_user_id=request.user.id,
             **data,
@@ -140,7 +138,7 @@ class EcommerceItemDetailView(_EcommerceItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("territory", None)  # fixed once made (R3)
-        sales_services.update_item(
+        item_services.update_item(
             item_id=pk,
             actor_user_id=request.user.id,
             organisation_level=self.organisation_level(request),
@@ -153,7 +151,7 @@ class EcommerceItemStatusView(_EcommerceItemView):
     def post(self, request: Request, org_slug: str, pk) -> Response:
         payload = ItemStatusSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        sales_services.set_item_active(
+        item_services.set_item_active(
             item_id=pk,
             actor_user_id=request.user.id,
             organisation_level=self.organisation_level(request),
@@ -167,7 +165,7 @@ class EcommercePurchaseOrderListView(EcommerceBaseView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         orders = list(
-            purchase_selectors.list_purchase_orders(
+            po_selectors.list_purchase_orders(
                 status=request.query_params.get("status"),
                 vendor_id=request.query_params.get("vendor_id"),
             )
@@ -181,7 +179,7 @@ class EcommercePurchaseOrderListView(EcommerceBaseView):
         data = dict(payload.validated_data)
         send_now = bool(data.pop("send_now", False))
         territory_id = self.home_for(PurchaseOrder)
-        po = purchase_services.create_purchase_order(
+        po = po_services.create_purchase_order(
             territory_id=territory_id,
             actor_user_id=request.user.id,
             data=with_checked_owner(self.organization, data, territory_id=territory_id),
@@ -195,7 +193,7 @@ class EcommercePurchaseOrderDetailView(EcommerceBaseView):
     parser_classes: ClassVar[list] = [JSONParser, MultiPartParser, FormParser]
 
     def get(self, request: Request, org_slug: str, po_id: str) -> Response:
-        po = purchase_selectors.get_purchase_order(po_id=po_id)
+        po = po_selectors.get_purchase_order(po_id=po_id)
         if not po:
             raise PurchaseOrderNotFoundError()
         return Response(PurchaseOrderReadSerializer(po).data)
@@ -206,7 +204,7 @@ class EcommercePurchaseOrderDetailView(EcommerceBaseView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("send_now", None)
-        po = purchase_services.update_purchase_order(
+        po = po_services.update_purchase_order(
             po_id=po_id,
             actor_user_id=request.user.id,
             data=with_checked_owner(
@@ -218,13 +216,13 @@ class EcommercePurchaseOrderDetailView(EcommerceBaseView):
         return Response(PurchaseOrderReadSerializer(po).data)
 
     def delete(self, request: Request, org_slug: str, po_id: str) -> Response:
-        purchase_services.delete_purchase_order(po_id=po_id)
+        po_services.delete_purchase_order(po_id=po_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class EcommercePurchaseOrderSendView(EcommerceBaseView):
     def post(self, request: Request, org_slug: str, po_id: str) -> Response:
-        po = purchase_services.send_purchase_order(po_id=po_id, actor_user_id=request.user.id)
+        po = po_services.send_purchase_order(po_id=po_id, actor_user_id=request.user.id)
         return Response(PurchaseOrderReadSerializer(po).data)
 
 
@@ -247,9 +245,9 @@ class EcommercePurchaseOrderAttachmentView(EcommerceBaseView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
 
     def post(self, request: Request, org_slug: str, po_id: str) -> Response:
-        if not purchase_selectors.get_purchase_order(po_id=po_id):  # in reach, or 404
+        if not po_selectors.get_purchase_order(po_id=po_id):  # in reach, or 404
             raise PurchaseOrderNotFoundError()
-        po = purchase_services.add_purchase_order_attachments(
+        po = po_services.add_purchase_order_attachments(
             po_id=po_id,
             files=request.FILES.getlist("attachments"),
             actor_user_id=request.user.id,

@@ -14,6 +14,7 @@ import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 import type { SalesOrder } from "../api/types";
 import { useSalesOrder } from "../hooks/useSalesOrders";
 import { ORDER_STATUS_LABEL, PACKING_STATUS_LABEL, QUOTE_TYPE_LABEL, longDate, money } from "./salesWords";
+import { appName } from "../../../../shared/createdIn";
 import styles from "../screens/Sales.module.css";
 
 type Tab = "details" | "items" | "history";
@@ -114,6 +115,7 @@ function DetailsTab({ order }: { order: SalesOrder }) {
         </span>
       </Fact>
       <Fact label="Type">{QUOTE_TYPE_LABEL[order.type]}</Fact>
+      <Fact label="Created in">{appName(order.source_app)}</Fact>
       <Fact label="Owner">{order.owner?.name}</Fact>
       <Fact label="Order date">{longDate(order.order_date)}</Fact>
       {amc && <Fact label="Start of service">{longDate(order.expected_date)}</Fact>}
@@ -249,7 +251,14 @@ function HistoryTab({ orderId }: { orderId: string }) {
                 ? `${HISTORY_WORDS[change.from_status] ?? change.from_status} → ${HISTORY_WORDS[change.to_status] ?? change.to_status}`
                 : `Made as ${HISTORY_WORDS[change.to_status] ?? change.to_status}`}
             </p>
-            <p className={styles.itemMeta}>{new Date(change.at).toLocaleString("en-IN")}</p>
+            <p className={styles.itemMeta}>
+              {[
+                new Date(change.at).toLocaleString("en-IN"),
+                change.source_app ? `In ${appName(change.source_app)}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
             {change.reason && <p className={styles.itemText}>{change.reason}</p>}
           </div>
         </li>

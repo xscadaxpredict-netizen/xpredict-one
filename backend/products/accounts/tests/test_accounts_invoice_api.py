@@ -9,7 +9,7 @@ permission checks on these endpoints went with DMS's views.)
 # ruff: noqa: F811 -- pytest fixtures are re-declared as arguments
 from __future__ import annotations
 
-from products.dms.sales.models import Customer, Invoice
+from products.accounts.models import Invoice
 from products.dms.sales.tests.test_sales_permissions import (  # noqa: F401 -- `org` is a fixture
     enquiry_of,
     invoice_on,
@@ -20,6 +20,7 @@ from products.dms.sales.tests.test_sales_permissions import (  # noqa: F401 -- `
     quote_on,
     tenant_db,
 )
+from products.shared.models import Customer
 from shared.base_models import people_scope, territory_scope
 
 
