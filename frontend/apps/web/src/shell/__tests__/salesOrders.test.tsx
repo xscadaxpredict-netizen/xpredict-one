@@ -245,7 +245,25 @@ describe("Sales -> Sales Orders", () => {
     });
     await screen.findByRole("table");
 
-    expect(await menuOf("OC/HO/26-27/0001")).toContain("Create invoice");
+    const menu = await menuOf("OC/HO/26-27/0001");
+    expect(menu).toContain("Create invoice");
+    // Packing is Inventory's, and this person has no Inventory (2026-12-24).
+    expect(menu).not.toContain("Convert to package");
+  });
+
+  it("offers Convert to package in Accounts to somebody who can open Inventory", async () => {
+    vi.mocked(fetchMe).mockResolvedValue(
+      me({ memberships: [ownerWithApps("accounts", "inventory")] }),
+    );
+    const { fetchSalesOrders } = await import("../../products/dms/sales/api/salesOrders");
+    vi.mocked(fetchSalesOrders).mockResolvedValueOnce([order({ packing_status: "NOT_PACKED" })]);
+    renderRoute({
+      path: "/acme-motors/accounts/sales/orders",
+      children: [{ path: "accounts/*", element: <AccountsRoutes /> }],
+    });
+    await screen.findByRole("table");
+
+    expect(await menuOf("OC/HO/26-27/0001")).toContain("Convert to package");
   });
 
   it("confirms an AMC onto one of the customer's sites", async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { dmsAccess } from "../../../../shared/appContext";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
@@ -21,6 +21,7 @@ import type { Vendor } from "../api/types";
 import {
   PurchaseLineItemsCard,
   emptyPurchaseLine,
+  lineFromItem,
   type PurchaseLineDraft,
 } from "../components/PurchaseLineItemsCard";
 import { CreditDaysField } from "../components/CreditDaysField";
@@ -171,6 +172,29 @@ export function PurchaseOrderFormScreen({
           },
     );
   }, [editing, dealer, membership.unit_name, membership.org_name]);
+
+  // `?vendor=` (a vendor's Create Purchase Order) and `?item=` (Items to Reorder) start
+  // a new order with them (2026-12-24); both stay editable.
+  const startVendor = editing ? undefined : vendors?.find((v) => v.id === search.get("vendor"));
+  const startItem = editing ? undefined : products?.find((p) => p.id === search.get("item"));
+  const started = useRef({ vendor: false, item: false }); // once: a reload never undoes an edit
+  useEffect(() => {
+    if (!startVendor || started.current.vendor) return;
+    started.current.vendor = true;
+    setSupplier("VENDOR");
+    setVendorId(startVendor.id);
+    setOrgDetails(vendorParty(startVendor));
+    setCreditDays(startVendor.credit_days);
+  }, [startVendor]);
+  useEffect(() => {
+    if (!startItem || started.current.item) return;
+    started.current.item = true;
+    setLines((current) =>
+      current.map((line, index) =>
+        index === 0 && !line.item_name ? { ...line, ...lineFromItem(startItem) } : line,
+      ),
+    );
+  }, [startItem]);
 
   useEffect(() => {
     if (!existing) return;

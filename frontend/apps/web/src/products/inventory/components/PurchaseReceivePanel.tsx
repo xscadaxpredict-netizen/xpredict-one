@@ -30,7 +30,7 @@ export function PurchaseReceivePanel({
   onClose: () => void;
 }) {
   const { membership } = useShellContext();
-  const org = `/${membership.org_slug}`;
+  const itemsPath = `/${membership.org_slug}/inventory/catalog/items`;
   const untracked = receive.lines.some((line) => !line.tracked);
   return (
     <DetailPanel
@@ -55,13 +55,8 @@ export function PurchaseReceivePanel({
             <Fact label="Received on">{longDate(receive.receive_date)}</Fact>
             <Fact label="Purchase order">{receive.po_no}</Fact>
             <Fact label="Vendor challan">{receive.challan_no}</Fact>
-            {receive.bill_id && (
-              <Fact label="Came in with bill">
-                <Link to={`${org}/accounts/payables/bills/${receive.bill_id}`}>
-                  {receive.bill_no}
-                </Link>
-              </Fact>
-            )}
+            {/* Named, not linked: the bill is kept in Accounts. */}
+            {receive.bill_id && <Fact label="Came in with bill">{receive.bill_no}</Fact>}
             {receive.void_reason && (
               <Fact label="Why it was voided" wide>
                 {receive.void_reason}
@@ -104,7 +99,7 @@ export function PurchaseReceivePanel({
               {receive.lines.map((line) => (
                 <tr key={line.id}>
                   <td>
-                    <Link to={`${org}/inventory/catalog/items/${line.item}`}>{line.item_name}</Link>
+                    <Link to={`${itemsPath}/${line.item}`}>{line.item_name}</Link>
                     {!line.tracked && <div className={styles.muted}>Stock not tracked</div>}
                     {line.reject_reason && (
                       <div className={styles.muted}>Rejected: {line.reject_reason}</div>

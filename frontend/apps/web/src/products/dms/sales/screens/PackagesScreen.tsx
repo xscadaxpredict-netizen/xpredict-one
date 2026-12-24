@@ -38,11 +38,7 @@ function readFilter(value: string | null): Filter {
   return FILTERS.find((f) => f.value === value)?.value ?? "all";
 }
 
-export function PackagesScreen({
-  basePath: customBasePath,
-}: {
-  basePath?: string;
-} = {}) {
+export function PackagesScreen({ basePath }: { basePath: string }) {
   const { membership } = useShellContext();
   const access = dmsAccess(membership);
   const { data: packages, isPending, isError, error, refetch } = usePackages();
@@ -53,7 +49,6 @@ export function PackagesScreen({
   const { packageId } = useParams<{ packageId: string }>();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const basePath = customBasePath ?? `/${membership.org_slug}/inventory/logistics/packages`;
   const canCreate = access.can("dms.order.confirm");
 
   const [printing, setPrinting] = useState<PackageRecord | null>(null);

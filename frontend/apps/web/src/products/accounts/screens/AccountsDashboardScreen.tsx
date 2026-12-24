@@ -32,6 +32,7 @@ import {
   companyOptions,
   usePeriodFilter,
 } from "../../../shared/components/PeriodFilter";
+import { organisationHas } from "../../../shared/otherApp";
 import { rupees } from "../../dms/sales/components/salesWords";
 import styles from "../../dms/sales/screens/Sales.module.css";
 import type { DashboardCustomerRow, DashboardVendorRow } from "../api/types";
@@ -306,14 +307,14 @@ export function AccountsDashboardScreen() {
                 to={`${base}/payouts/commissions`}
               />
             )}
-            {!pickedVendor && (
+            {/* Inventory's figure: shown here, its report is opened in that app. */}
+            {!pickedVendor && organisationHas(membership, "inventory") && (
               <DashboardTile
                 label="Stock value"
                 value={rupees(data.stock_value ?? 0)}
                 footer="In stock today, at cost price"
                 icon={<BoxesIcon size={18} />}
                 tone="purple"
-                to={`/${membership.org_slug}/inventory/reports/stock-summary`}
               />
             )}
           </DashboardTiles>

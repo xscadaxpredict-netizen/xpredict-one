@@ -14,8 +14,7 @@ import {
 } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
 import { useTools } from "../api/tools";
-import { useAssets } from "../../../sms/services/assets/hooks/useAssets";
-import type { Asset } from "../../../sms/services/assets/api/assets";
+import { useAssetChoices, type AssetChoice } from "../api/assetChoices";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import {
@@ -43,11 +42,11 @@ export function ECDosingCalculatorScreen() {
     deleteEcCalculation,
   } = useTools(orgSlug || "");
 
-  const { data: assets = [] } = useAssets();
+  const { data: assets = [] } = useAssetChoices();
   const pageQuery = usePageSearch((state) => state.query);
 
   // Target Asset selection
-  const [selectedAsset, setSelectedAsset] = useState<Asset | null>(null);
+  const [selectedAsset, setSelectedAsset] = useState<AssetChoice | null>(null);
   const [siteName, setSiteName] = useState<string>("");
 
   // Master Constants (from server or fallback defaults)

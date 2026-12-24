@@ -114,8 +114,8 @@ services (`_assert_organisation_wide`), not the database constraint it used to b
 **The frontend ships Administration; the backend runs on MySQL and signs people in.**
 Keep this section current — it is the first thing a new developer reads.
 
-**START HERE (2026-12-24): THE LATEST CODE IS `nishanth/apps-ecommerce-accounts-inventory-procurement`.** It contains
-all of `feat/users-role-order` plus the apps beside DMS. Not on `main`, so not deployed. The notes further down are older:
+**START HERE (2026-12-24): THE LATEST CODE IS `nishanth/app-boundaries-techno-commercial`** (cut from
+`nishanth/apps-ecommerce-accounts-inventory-procurement`). It contains all of `feat/users-role-order` plus the apps beside DMS. Not on `main`, so not deployed. The notes further down are older:
 where they disagree with this block, this block is right.
 
 - **After pulling:** in `backend`, `pip install -r requirements.lock.txt` (reportlab makes the service report PDFs), then **`manage.py migrate`, then
@@ -133,6 +133,12 @@ where they disagree with this block, this block is right.
   Received and Commissions are Accounts'; Packaging, stock, receives and shipments are Inventory's. DMS's old links redirect.
 - **Every app has its own views**, even for a page two apps share; the tables and rules stay with the module that owns them.
   Items, bank accounts and AMC types follow the territory rules (R3 / R4) in every app: `products/dms/item_places.py`.
+- **A page links only to its own app and asks only its own app's endpoints**; another app's record is named, not linked. An action that hands
+  work to another app uses `pathInApp()` (`src/shared/otherApp.ts`). `appBoundaries.test.tsx` fails on a new crossing.
+- **NOT DONE ON THE SERVER:** nothing checks that a member holds the app whose endpoint they call (only DMS and the Admin panel check), and
+  somebody given only e.g. Procurement sees no records there, because these apps' base views scope by `app_code = AppCode.DMS`.
+- **COMING, NOT STARTED: the tenant tables move to the app that owns them** (invoices to Accounts, packages to Inventory, customers, items, vendors and
+  orders to a new `products/shared/`). It touches `dms.sales` and `dms.purchase` models everywhere: agree the moment with Nishanth first.
 - **Stock is written only by `products/inventory/services.py` `post_movement()`**: whole numbers, never below 0.
 
 **`feat/admin-panel` NOW CONTAINS `main` (`450598a`, PRs #32-#35) -- merged 2026-11-23,

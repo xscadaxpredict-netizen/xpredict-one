@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@xpredict/ui";
 import { useTools } from "../api/tools";
-import { useAssets } from "../../../sms/services/assets/hooks/useAssets";
+import { useAssetChoices } from "../api/assetChoices";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { formatAddress } from "../../sales/components/salesWords";
 import { FeasibilityReportsTable } from "../components/FeasibilityReportsTable";
@@ -153,7 +153,7 @@ export function FeasibilityScreen() {
   const dbTemplates = feasibilityTemplate?.page_templates || {};
 
   // Load Assets
-  const { data: assets = [] } = useAssets();
+  const { data: assets = [] } = useAssetChoices();
 
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [assetSearch, setAssetSearch] = useState<string>("");

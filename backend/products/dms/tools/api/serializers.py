@@ -34,6 +34,25 @@ class CalculatorSettingsSerializer(serializers.ModelSerializer):
         fields = ["constants", "ec_constants"]
 
 
+class AssetChoiceSerializer(serializers.Serializer):
+    """An installed machine in the calculators' picker: what it is, whose, where."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    serial_number = serializers.CharField(allow_null=True)
+    party_name = serializers.CharField()
+    item = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+    installed_on = serializers.DateField(allow_null=True)
+
+    def get_item(self, obj) -> dict:
+        return {"id": str(obj.item_id), "name": obj.item.name}
+
+    def get_address(self, obj) -> dict:
+        parts = ("street1", "street2", "city", "state", "zip_code", "country")
+        return {part: getattr(obj, part) for part in parts}
+
+
 class ECDosingCalculationSerializer(serializers.ModelSerializer):
     # THE API KEEPS `unit_id` (the browser reads it); the column is
     # `territory_id` on this branch (merge, 2026-11-23).

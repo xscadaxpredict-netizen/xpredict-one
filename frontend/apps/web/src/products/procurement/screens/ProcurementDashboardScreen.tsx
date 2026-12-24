@@ -26,16 +26,16 @@ import {
 import { PeriodFilter, usePeriodFilter } from "../../../shared/components/PeriodFilter";
 import { Stars } from "../../../shared/components/Stars";
 import { formatDate } from "../../../shared/format/date";
+import { organisationHas } from "../../../shared/otherApp";
 import { useShellContext } from "../../../shell/context";
 import { rupees } from "../../dms/sales/components/salesWords";
-import { receivesPath } from "../../inventory/receivesPath";
 import { useProcurementDashboard } from "../dashboard";
 
 export function ProcurementDashboardScreen() {
   const { membership } = useShellContext();
   const base = `/${membership.org_slug}/procurement`;
-  // Stock is Inventory's: its items open only for somebody who can open that app.
-  const items = receivesPath(membership) && `/${membership.org_slug}/inventory/catalog/items`;
+  // A company without Inventory keeps no stock, so nothing to reorder can be counted.
+  const stock = organisationHas(membership, "inventory");
   const period = usePeriodFilter({ period: "this_fy" });
   const { data, isPending, isError, error, refetch } = useProcurementDashboard(period.range);
 
@@ -92,14 +92,16 @@ export function ProcurementDashboardScreen() {
               tone="amber"
               to={`${base}/buying/orders?status=DRAFT`}
             />
-            <DashboardTile
-              label="Items to reorder"
-              value={String(data.to_reorder)}
-              footer="Low or out of stock"
-              icon={<PackageMinusIcon size={18} />}
-              tone="amber"
-              to={items}
-            />
+            {stock && (
+              <DashboardTile
+                label="Items to reorder"
+                value={String(data.to_reorder)}
+                footer="Low or out of stock"
+                icon={<PackageMinusIcon size={18} />}
+                tone="amber"
+                to={`${base}/buying/reorder`}
+              />
+            )}
             <DashboardTile
               label="Active vendors"
               value={String(data.vendors)}
@@ -152,47 +154,43 @@ export function ProcurementDashboardScreen() {
               ))}
             </DashboardPanel>
 
-            <DashboardPanel
-              title="Items to reorder"
-              isEmpty={data.items_to_reorder.length === 0}
-              empty="Every tracked item has enough stock."
-              head={
-                <>
-                  <th scope="col">Item</th>
-                  <th scope="col" className={numericCell}>
-                    In stock
-                  </th>
-                  <th scope="col" className={numericCell}>
-                    Reorder at
-                  </th>
-                  <th scope="col" className={numericCell}>
-                    On order
-                  </th>
-                </>
-              }
-            >
-              {data.items_to_reorder.map((row) => (
-                <tr key={row.item_id}>
-                  <th scope="row">
-                    <div className={listStyles.stack}>
-                      {items ? (
-                        <Link to={`${items}/${row.item_id}`} className={listStyles.primary}>
-                          {row.name}
-                        </Link>
-                      ) : (
+            {stock && (
+              <DashboardPanel
+                title="Items to reorder"
+                isEmpty={data.items_to_reorder.length === 0}
+                empty="Every tracked item has enough stock."
+                head={
+                  <>
+                    <th scope="col">Item</th>
+                    <th scope="col" className={numericCell}>
+                      In stock
+                    </th>
+                    <th scope="col" className={numericCell}>
+                      Reorder at
+                    </th>
+                    <th scope="col" className={numericCell}>
+                      On order
+                    </th>
+                  </>
+                }
+              >
+                {data.items_to_reorder.map((row) => (
+                  <tr key={row.item_id}>
+                    <th scope="row">
+                      <div className={listStyles.stack}>
                         <span>{row.name}</span>
-                      )}
-                      <span className={row.status === "OUT" ? dashboardStyles.late : listStyles.sub}>
-                        {row.status === "OUT" ? "Out of stock" : "Low stock"}
-                      </span>
-                    </div>
-                  </th>
-                  <td className={numericCell}>{row.on_hand}</td>
-                  <td className={numericCell}>{row.reorder_point}</td>
-                  <td className={numericCell}>{row.incoming || "—"}</td>
-                </tr>
-              ))}
-            </DashboardPanel>
+                        <span className={row.status === "OUT" ? dashboardStyles.late : listStyles.sub}>
+                          {row.status === "OUT" ? "Out of stock" : "Low stock"}
+                        </span>
+                      </div>
+                    </th>
+                    <td className={numericCell}>{row.on_hand}</td>
+                    <td className={numericCell}>{row.reorder_point}</td>
+                    <td className={numericCell}>{row.incoming || "—"}</td>
+                  </tr>
+                ))}
+              </DashboardPanel>
+            )}
 
             <DashboardPanel
               title="Top vendors in this period"

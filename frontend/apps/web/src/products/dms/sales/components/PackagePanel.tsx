@@ -1,8 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
-import { useShellContext } from "../../../../shell/context";
 import type { PackageRecord } from "../api/types";
 import { PACKAGE_STATUS_LABEL, longDate } from "./salesWords";
 import styles from "../screens/Sales.module.css";
@@ -89,17 +87,14 @@ function Fact({ label, wide, children }: { label: string; wide?: boolean; childr
 }
 
 function DetailsTab({ pkg }: { pkg: PackageRecord }) {
-  const { membership } = useShellContext();
-  const ordersBase = `/${membership.org_slug}/dms/sales/orders`;
   return (
     <dl className={styles.details}>
       <Fact label="Status">
         <PackageStatusBadge pkg={pkg} />
       </Fact>
       <Fact label="Package date">{longDate(pkg.package_date)}</Fact>
-      <Fact label="Sales order">
-        <Link to={`${ordersBase}/${pkg.sales_order_id}`}>{pkg.order_no}</Link>
-      </Fact>
+      {/* Named, not linked: the order is kept in another app. */}
+      <Fact label="Sales order">{pkg.order_no}</Fact>
       <Fact label="Total qty packed">{pkg.total_quantity}</Fact>
       <Fact label="Ship to" wide>
         {pkg.shipping_address}

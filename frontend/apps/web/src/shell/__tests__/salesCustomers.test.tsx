@@ -24,10 +24,12 @@ import {
 import { fetchEnquiries } from "../../products/dms/sales/api/enquiries";
 import { fetchSalesOrders } from "../../products/dms/sales/api/salesOrders";
 import { ApiError } from "@xpredict/api-client";
+import AccountsRoutes from "../../products/accounts/routes";
 import DmsRoutes from "../../products/dms/routes";
+import SmsRoutes from "../../products/sms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { contactPerson, CUSTOMER_EXTRAS, me, ownerMembership } from "./factories";
+import { contactPerson, CUSTOMER_EXTRAS, me, ownerMembership, ownerWithApps } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -257,6 +259,29 @@ describe("Sales -> Customers", () => {
     expect(within(details).getByText("ravi@acme.example")).toBeInTheDocument();
     expect(within(details).getByText("Enquiries").nextSibling).toHaveTextContent("2");
     expect(within(details).getByText("Sales orders").nextSibling).toHaveTextContent("1");
+  });
+
+  it.each([
+    ["sms", "/acme-motors/sms/customers/c1", ["Details", "Address", "Contacts"]],
+    ["accounts", "/acme-motors/accounts/sales/customers/c1", ["Details", "Address", "Contacts", "Sales Orders"]],
+  ] as const)("in %s shows only what that app keeps (2026-12-24)", async (app, path, tabs) => {
+    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerWithApps(app)] }));
+    window.history.pushState({}, "", path);
+    const Screens = app === "sms" ? SmsRoutes : AccountsRoutes;
+    renderRoute({ path, children: [{ path: `${app}/*`, element: <Screens /> }] });
+
+    const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+    expect(within(panel).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(tabs);
+    expect(within(panel).queryByText("Enquiries")).not.toBeInTheDocument();
+    if (app === "accounts") {
+      fireEvent.click(within(panel).getByRole("tab", { name: "Sales Orders" }));
+      expect(await within(panel).findByRole("link", { name: "OC/DLM/26-27/0001" })).toHaveAttribute(
+        "href",
+        "/acme-motors/accounts/sales/orders/o1",
+      );
+    }
+    expect(fetchEnquiries).not.toHaveBeenCalled();
+    window.history.pushState({}, "", "/");
   });
 
   it("shows the billing and shipping addresses on Address", async () => {

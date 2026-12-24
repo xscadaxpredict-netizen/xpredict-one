@@ -70,6 +70,11 @@ def with_ratings(vendors: list[dict]) -> list[dict]:
 ROWS = 8
 
 
+def items_to_reorder() -> list[dict]:
+    """What the store is running out of, the emptiest first (Inventory's own rule)."""
+    return inventory_selectors.items_needing_stock()
+
+
 def dashboard(
     *,
     today: datetime.date,
@@ -104,7 +109,7 @@ def dashboard(
     ]
     waiting.sort(key=lambda row: (-row["days_late"], row["po_date"]))
     vendors = Vendor.objects.filter(status=VendorStatus.ACTIVE)
-    needing = inventory_selectors.items_needing_stock()
+    needing = items_to_reorder()
     return {
         "waiting": len(waiting),
         "waiting_units": sum(row["units"] for row in waiting),

@@ -10,7 +10,7 @@ import {
   listPageStyles as listStyles,
 } from "@xpredict/ui";
 
-import { accessFor } from "../../../shell/access";
+import { dmsAccess } from "../../../shared/appContext";
 import { useShellContext } from "../../../shell/context";
 import { useListFilter } from "../../../shared/useListFilter";
 import { usePageSearch } from "../../../stores/pageSearchStore";
@@ -52,7 +52,8 @@ function matches(po: PurchaseOrder, query: string): boolean {
 
 export function OrdersScreen() {
   const { membership } = useShellContext();
-  const dmsAccess = accessFor(membership, "dms");
+  // Open to everybody in E-commerce until it has its own permissions (the owner, 2026-12-16).
+  const access = dmsAccess(membership);
   const { data: orders, isPending, isError, error, refetch } = usePurchaseOrders();
   const deletePO = useDeletePurchaseOrder();
   const query = usePageSearch((state) => state.query);
@@ -70,8 +71,8 @@ export function OrdersScreen() {
     onConfirm?: () => void;
   } | null>(null);
 
-  const canSend = dmsAccess.can("dms.order.approve");
-  const canDelete = dmsAccess.can("dms.order.update");
+  const canSend = access.can("dms.order.approve");
+  const canDelete = access.can("dms.order.update");
 
   const shown = orders?.filter(
     (po) => keeps(po, filter) && matches(po, query),

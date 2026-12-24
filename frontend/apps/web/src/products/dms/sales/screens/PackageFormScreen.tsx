@@ -5,7 +5,6 @@ import { formPageStyles as page } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
-import { safeBack } from "../quoteFormPath";
 import type { PackableOrder } from "../api/types";
 import { useCustomers } from "../hooks/useEnquiries";
 import { useCreatePackage, usePackableOrders } from "../hooks/usePackages";
@@ -18,22 +17,14 @@ function today(): string {
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
-export function PackageFormScreen({
-  packagesPath: customPackagesPath,
-}: {
-  packagesPath?: string;
-} = {}) {
+export function PackageFormScreen({ packagesPath }: { packagesPath: string }) {
   const { membership } = useShellContext();
   const [search] = useSearchParams();
   const navigate = useNavigate();
-  const packagesPath = customPackagesPath ?? `/${membership.org_slug}/inventory/logistics/packages`;
   const rawBack = search.get("back");
-  const back = customPackagesPath
-    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
+  const back =
+    rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
       ? rawBack
-      : packagesPath
-    : rawBack
-      ? safeBack(rawBack, membership.org_slug)
       : packagesPath;
   const prefillOrderId = search.get("order") ?? "";
 

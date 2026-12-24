@@ -36,6 +36,19 @@ export function emptyPurchaseLine(): PurchaseLineDraft {
   };
 }
 
+/** What a line takes from a picked item. */
+export function lineFromItem(preset: ProductPreset): Omit<PurchaseLineDraft, "id" | "quantity"> {
+  return {
+    product_id: preset.id,
+    item_name: preset.name,
+    description: preset.sales_description ?? "",
+    hsn_code: preset.hsn || "",
+    unit: preset.unit ?? "nos",
+    rate: Number(preset.base_price) || 0,
+    gst_rate: Number(preset.gst_rate) || 18,
+  };
+}
+
 export function purchaseLineTotals(lines: readonly PurchaseLineDraft[]) {
   const taxable = lines.reduce((sum, l) => sum + l.quantity * l.rate, 0);
   const tax = lines.reduce((sum, l) => sum + l.quantity * l.rate * (l.gst_rate / 100), 0);
@@ -68,15 +81,7 @@ export function PurchaseLineItemsCard({
     line.item_name || products?.find((p) => p.id === line.product_id)?.name || "";
 
   const applyItem = (preset: ProductPreset, lineId: string) => {
-    change(lineId, {
-      product_id: preset.id,
-      item_name: preset.name,
-      description: preset.sales_description ?? "",
-      hsn_code: preset.hsn || "",
-      unit: preset.unit ?? "nos",
-      rate: Number(preset.base_price) || 0,
-      gst_rate: Number(preset.gst_rate) || 18,
-    });
+    change(lineId, lineFromItem(preset));
     setItemTyped((current) => {
       const rest = { ...current };
       delete rest[lineId];

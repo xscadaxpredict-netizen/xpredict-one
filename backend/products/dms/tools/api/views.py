@@ -9,6 +9,7 @@ from core.api import TenantAPIView
 from ..feasibility_engine import calculate_reclaimer_feasibility
 from ..models import CalculatorSettings
 from ..selectors import (
+    asset_choices,
     get_active_feasibility_template,
     get_ec_calculation,
     get_ec_calculations,
@@ -29,6 +30,7 @@ from ..services import (
     update_feasibility_report,
 )
 from .serializers import (
+    AssetChoiceSerializer,
     CalculatorSettingsSerializer,
     ECDosingCalculationSerializer,
     FeasibilityAttachmentSerializer,
@@ -286,6 +288,19 @@ class CalculatorSettingsView(TenantAPIView):
             with open("error_log.txt", "w") as f:
                 traceback.print_exc(file=f)
             raise e
+
+
+class AssetChoiceListView(TenantAPIView):
+    """
+    The machine a calculation or proposal is for. DMS's OWN view (the owner, 2026-12-24:
+    an app's pages call only that app), so it works for somebody who has no SMS.
+    """
+
+    # Open to every DMS user, as the calculators it fills are.
+    required_permissions: ClassVar[list[str]] = []
+
+    def get(self, request, org_slug: str):
+        return Response(AssetChoiceSerializer(asset_choices(), many=True).data)
 
 
 class ECDosingCalculationListView(TenantAPIView):

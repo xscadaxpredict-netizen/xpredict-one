@@ -253,21 +253,80 @@ describe("Procurement Dashboard", () => {
     );
     expect(waiting).toHaveTextContent("1 late");
     expect(screen.getByText("3 days late")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Pump" })).toHaveAttribute(
+    // Its own page, never Inventory's (the owner, 2026-12-24).
+    expect(tile(/^Items to reorder: 1/)).toHaveAttribute(
       "href",
-      "/acme-motors/inventory/catalog/items/i1",
+      "/acme-motors/procurement/buying/reorder",
     );
+    expect(screen.getByText("Pump")).toBeInTheDocument();
+    const links = screen.getAllByRole("link").map((link) => link.getAttribute("href") ?? "");
+    expect(links.filter((href) => href.includes("/inventory"))).toEqual([]);
     expect(screen.getByRole("link", { name: "Ganapathi" })).toBeInTheDocument();
   });
 
-  it("names the items without a link for somebody who cannot open Inventory", async () => {
+  it("shows a buyer what to reorder though they cannot open Inventory", async () => {
     signIn("procurement");
+    vi.mocked(fetchMe).mockResolvedValue(
+      me({
+        memberships: [
+          {
+            ...ownerMembership(),
+            apps: [appAccess("procurement"), appAccess("inventory", { accessible: false })],
+          },
+        ],
+      }),
+    );
     open();
 
     const table = await screen.findByRole("table", { name: "Items to reorder" });
     expect(within(table).getByText("Pump")).toBeInTheDocument();
-    expect(within(table).queryByRole("link", { name: "Pump" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^Items to reorder/ })).not.toBeInTheDocument();
+    expect(tile(/^Items to reorder: 1/)).toBeInTheDocument();
+  });
+
+  it("says nothing about stock in a company without Inventory", async () => {
+    signIn("procurement");
+    open();
+
+    await screen.findByRole("link", { name: "Waiting for goods: 2" });
+    expect(screen.queryByRole("table", { name: "Items to reorder" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Items to reorder: / })).not.toBeInTheDocument();
+  });
+
+  it("the reorder page says why it is empty in a company without Inventory", async () => {
+    signIn("procurement");
+    renderRoute({ path: "/acme-motors/procurement/buying/reorder", children: screens });
+
+    expect(await screen.findByText(/does not have the Inventory app/)).toBeInTheDocument();
+  });
+
+  it("Items to Reorder lists them, and Create order opens an order for one", async () => {
+    signIn("procurement");
+    vi.mocked(request).mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith("/procurement/reorder-items/")
+          ? [
+              { item_id: "i1", name: "Pump", item_code: "P-1", unit: "nos", on_hand: 0, reorder_point: 2, incoming: 3, status: "OUT" },
+              { item_id: "i2", name: "Valve", item_code: "", unit: "nos", on_hand: 1, reorder_point: 4, incoming: 0, status: "LOW" },
+            ]
+          : url.endsWith("/procurement/products/")
+            ? [{ id: "i2", name: "Valve", hsn: "8481", unit: "nos", base_price: "250.00", gst_rate: "18", sales_description: "Ball valve" }]
+            : [],
+      ),
+    );
+    window.history.pushState({}, "", "/acme-motors/procurement/buying/reorder"); // the shared form reads it
+    renderRoute({ path: "/acme-motors/procurement/buying/reorder", children: screens });
+
+    const table = await screen.findByRole("table", { name: /reorder level/ });
+    expect(within(table).getAllByRole("rowheader").map((row) => row.textContent)).toEqual([
+      "PumpOut of stock",
+      "ValveLow stock",
+    ]);
+    fireEvent.click(within(table).getByRole("button", { name: "Create purchase order for Valve" }));
+
+    expect(await screen.findByDisplayValue("Ball valve")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("250")).toBeInTheDocument();
+    expect(screen.getByLabelText("Quantity of line 1")).toHaveValue(1);
+    window.history.pushState({}, "", "/");
   });
 
   it("Waiting for goods opens the orders still to arrive", async () => {
