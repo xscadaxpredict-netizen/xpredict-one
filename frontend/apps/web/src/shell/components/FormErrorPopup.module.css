@@ -1,0 +1,81 @@
+/*
+ * The form error popup (the owner, 2026-12-22). Above menus (50) and below the
+ * dialog overlay (60): a dialog's own error stays inside the dialog.
+ */
+.popup {
+  position: fixed;
+  top: 72px;
+  right: 24px;
+  z-index: 55;
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  width: min(440px, calc(100vw - 48px));
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-danger);
+  border-left-width: 4px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  animation: slideIn 160ms ease-out;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+.icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--color-danger-700);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  margin: 0 0 2px;
+  font-weight: 600;
+  font-size: var(--text-sm);
+  color: var(--color-danger-700);
+}
+
+.message {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.show {
+  margin-top: var(--space-2);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.close {
+  flex: none;
+  padding: 2px;
+  border: none;
+  background: none;
+  color: var(--color-text-3);
+  cursor: pointer;
+  line-height: 0;
+}
+
+.close:hover {
+  color: var(--color-text);
+}

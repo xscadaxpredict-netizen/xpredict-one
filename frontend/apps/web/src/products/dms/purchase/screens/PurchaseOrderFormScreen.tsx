@@ -23,8 +23,9 @@ import {
   emptyPurchaseLine,
   type PurchaseLineDraft,
 } from "../components/PurchaseLineItemsCard";
-import { PAYMENT_TERMS_OPTIONS } from "../components/purchaseWords";
+import { CreditDaysField } from "../components/CreditDaysField";
 import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
+import { AttachmentPicker, checkAttachments } from "../../../../shared/components/Attachments";
 import styles from "../../sales/components/QuoteForm.module.css";
 
 function today(): string {
@@ -97,7 +98,8 @@ export function PurchaseOrderFormScreen({
 
   const [poDate, setPoDate] = useState(today);
   const [referenceNo, setReferenceNo] = useState("");
-  const [paymentTerms, setPaymentTerms] = useState("");
+  // The credit agreed on this order (2026-12-19): the vendor's, editable.
+  const [creditDays, setCreditDays] = useState<number | null>(null);
   const [deliveryName, setDeliveryName] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
   const [deliveryPhone, setDeliveryPhone] = useState("");
@@ -123,10 +125,14 @@ export function PurchaseOrderFormScreen({
   const pickVendor = (vendor: Vendor) => {
     setVendorId(vendor.id);
     setOrgDetails(vendorParty(vendor));
+    setCreditDays(vendor.credit_days);
   };
 
   const [terms, setTerms] = useState("");
   const [notes, setNotes] = useState("");
+  // The PO hard copy, a signed scan (the owner, 2026-12-18): new files, and kept ones to drop.
+  const [files, setFiles] = useState<File[]>([]);
+  const [removeIds, setRemoveIds] = useState<string[]>([]);
   const [lines, setLines] = useState<PurchaseLineDraft[]>(() => [emptyPurchaseLine()]);
   const [error, setError] = useState("");
 
@@ -170,7 +176,7 @@ export function PurchaseOrderFormScreen({
     if (!existing) return;
     setPoDate(existing.po_date);
     setReferenceNo(existing.reference_no);
-    setPaymentTerms(existing.payment_terms);
+    setCreditDays(existing.credit_days);
     setDeliveryName(existing.delivery_name);
     setDeliveryAddress(existing.delivery_address);
     setDeliveryPhone(existing.delivery_phone);
@@ -240,6 +246,11 @@ export function PurchaseOrderFormScreen({
       setError("Add at least one item to the purchase order.");
       return;
     }
+    const badFile = checkAttachments(files);
+    if (badFile) {
+      setError(badFile);
+      return;
+    }
 
     const payload = {
       vendor_id: supplier === "VENDOR" ? vendorId : null,
@@ -253,7 +264,8 @@ export function PurchaseOrderFormScreen({
       source_of_supply: (orgDetails.state ?? "").trim(),
       po_date: poDate,
       reference_no: referenceNo.trim(),
-      payment_terms: paymentTerms,
+      payment_terms: "",
+      credit_days: creditDays,
       delivery_type: "ORGANIZATION" as const,
       from_company_name: fromDetails.company_name.trim(),
       from_address: fromDetails.address.trim(),
@@ -274,14 +286,14 @@ export function PurchaseOrderFormScreen({
 
     if (editing && poId) {
       updatePO.mutate(
-        { id: poId, payload },
+        { id: poId, payload: { ...payload, remove_attachment_ids: removeIds }, files },
         {
           onSuccess: (saved) => void navigate(`${ordersPath}/${saved.id}`),
           onError: (err) => setError(apiErrorMessage(err, "Could not update purchase order.")),
         },
       );
     } else {
-      createPO.mutate(payload, {
+      createPO.mutate({ ...payload, files }, {
         onSuccess: (saved) => void navigate(`${ordersPath}/${saved.id}`),
         onError: (err) => setError(apiErrorMessage(err, "Could not create purchase order.")),
       });
@@ -401,21 +413,10 @@ export function PurchaseOrderFormScreen({
             </div>
 
             <div className={page.field}>
-              <label className={page.label} htmlFor="po-terms">
-                Payment Terms
+              <label className={page.label} htmlFor="po-credit-days">
+                Credit period (days)
               </label>
-              <select
-                id="po-terms"
-                className={page.select}
-                value={paymentTerms}
-                onChange={(e) => setPaymentTerms(e.target.value)}
-              >
-                {PAYMENT_TERMS_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
+              <CreditDaysField id="po-credit-days" value={creditDays} onChange={setCreditDays} />
             </div>
             <OwnerField
               module="purchase"
@@ -517,6 +518,22 @@ export function PurchaseOrderFormScreen({
               />
             </div>
           </div>
+        </section>
+
+        <section className={page.card} aria-labelledby="po-files-title">
+          <h2 id="po-files-title" className={page.cardTitle}>
+            Attachments
+          </h2>
+          <AttachmentPicker
+            id="po-files"
+            label="Upload the PO hard copy or any supporting document"
+            files={files}
+            onChange={setFiles}
+            kept={(existing?.attachments ?? []).filter((a) => !removeIds.includes(a.id))}
+            onRemoveKept={(id) => setRemoveIds((ids) => [...ids, id])}
+            fieldClassName={page.fieldWide}
+            labelClassName={page.label}
+          />
         </section>
       </form>
 

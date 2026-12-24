@@ -44,6 +44,7 @@ import { useContactPicker } from "../../dms/sales/hooks/useContacts";
 import type { ContactChoice } from "../../dms/sales/api/contacts";
 import { CustomerPicker } from "../../dms/sales/components/CustomerPicker";
 import { SearchPicker } from "../../../shared/components/SearchPicker";
+import { StockShortNote } from "../components/StockShortNote";
 import { CustomerFormDialog } from "../../dms/sales/components/CustomerFormDialog";
 import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import { GST_STATES, cleanGstin, looksLikeGstin } from "../../dms/shared/gstStates";
@@ -821,6 +822,15 @@ export function InvoiceFormScreen({
             </div>
           </div>
         </div>
+
+        <StockShortNote
+          kind="invoice"
+          lines={(shown?.items ?? []).map((item) => ({
+            product_id: item.product_id,
+            quantity: item.quantity,
+            name: item.description.split("\n")[0] ?? "",
+          }))}
+        />
 
         <div className={page.cards}>
           <div className={page.card}>

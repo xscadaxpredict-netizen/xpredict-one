@@ -33,6 +33,7 @@ from .views import (
     SmsCustomerDetailView,
     SmsCustomerDirectoryView,
     SmsCustomerListView,
+    SmsDashboardView,
     SmsItemDetailView,
     SmsItemListCreateView,
     SmsItemStatusView,
@@ -57,6 +58,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("dashboard/", SmsDashboardView.as_view(), name="sms-dashboard"),
     path("owner-choices/", SmsOwnerChoicesView.as_view(), name="sms-owner-choices"),
     # Assets
     path("assets/", SmsAssetListView.as_view(), name="sms-asset-list"),

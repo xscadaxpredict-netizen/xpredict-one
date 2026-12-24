@@ -1,6 +1,6 @@
 /**
- * VOID WITH A REASON -- the one decision on a payment made or an expense once
- * it is recorded (2026-12-15), as on a bill: kept on record with its number,
+ * VOID WITH A REASON -- the one decision on a payment made once it is
+ * recorded (2026-12-15), as on a bill: kept on record with its number,
  * marked Void, the reason written on it.
  */
 

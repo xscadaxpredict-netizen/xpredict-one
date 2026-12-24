@@ -2,6 +2,7 @@ import { ModuleRoutes, type ModuleRoute } from "../../shell/routing";
 import { ModulePlaceholderScreen } from "../../shell/screens/ModulePlaceholderScreen";
 import ProductSettingsRoutes from "../dms/app-settings/ProductSettingsRoutes";
 import { CatalogScreen } from "./screens/CatalogScreen";
+import { EcommerceDashboardScreen } from "./screens/EcommerceDashboardScreen";
 import { MyOrdersScreen } from "./screens/MyOrdersScreen";
 import { OrdersScreen } from "./screens/OrdersScreen";
 
@@ -9,12 +10,7 @@ const routes: ModuleRoute[] = [
   {
     path: "dashboard",
     module: null,
-    element: (
-      <ModulePlaceholderScreen
-        title="E-commerce Overview"
-        description="Storefront revenue, active carts, and purchase orders raised will appear here."
-      />
-    ),
+    element: <EcommerceDashboardScreen />,
   },
   {
     path: "stores/catalog",

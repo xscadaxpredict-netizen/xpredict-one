@@ -23,6 +23,7 @@ import {
 
 import { useShellContext } from "../../../../shell/context";
 import { useServiceAccess } from "../../../../shared/appContext";
+import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { formatDate } from "../../../../shared/format/date";
 import { fetchServiceReportPdf, type ServiceReport } from "./api/serviceReports";
@@ -80,7 +81,7 @@ export function ServiceReportsScreen() {
 
   const { data: reports, isPending, isError, error, refetch } = useServiceReports();
   const query = usePageSearch((state) => state.query);
-  const [filter, setFilter] = useState<Filter>("DRAFT");
+  const [filter, setFilter] = useListFilter<Filter>(FILTERS, "DRAFT");
   const [signing, setSigning] = useState<SignTarget | null>(null);
   const [linking, setLinking] = useState<ServiceReport | null>(null);
   const [reopening, setReopening] = useState<ServiceReport | null>(null);

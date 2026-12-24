@@ -13,6 +13,12 @@ export const PO_STATUS_LABEL: Record<PurchaseOrderStatus, string> = {
   CANCELLED: "Cancelled",
 };
 
+/** Nothing is said while nothing has arrived: Sent already says it. */
+export const RECEIVE_STATUS_LABEL: Record<string, string> = {
+  PARTIALLY_RECEIVED: "Partially received",
+  RECEIVED: "Received",
+};
+
 export const GST_TREATMENT_OPTIONS = [
   { value: "", label: "Select GST treatment" },
   { value: "REGISTERED", label: "Registered Business — Regular" },

@@ -4,7 +4,8 @@ import datetime
 import uuid
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
+from django.utils import timezone
 
 from products.dms.purchase import selectors as purchase_selectors
 from products.dms.sales import selectors as sales_selectors
@@ -16,18 +17,19 @@ from products.dms.sales.models import (
     PaymentReceived,
     PaymentStatus,
     SalesOrder,
+    bank_accounts_at_q,
 )
+from shared.base_models import ItemPlace, item_place
 from shared.exceptions import NotFoundError
 
 from .models import (
     LIVE_BILL_STATUSES,
+    PAYABLE_BILL_STATUSES,
     Bill,
     BillStatus,
     CreditNote,
     CreditNoteApplicationKind,
     CreditNoteStatus,
-    Expense,
-    ExpenseStatus,
     PaymentMade,
     PaymentMadeStatus,
     SalesReturn,
@@ -69,6 +71,31 @@ def list_commissions():
 def list_bank_accounts() -> QuerySet[BankAccount]:
     """Return organization bank accounts."""
     return sales_selectors.list_banks()
+
+
+def paying_places(*territories) -> tuple:
+    """
+    Whose accounts a refund or a payment made may go out of (R4, the owner 2026-12-19):
+    the record's own territories', and the place the person paying works at (the owner:
+    the organisation), as one office may pay another's bills.
+    """
+    place = item_place.get()
+    if isinstance(place, ItemPlace):
+        payer = place.root_id if place.sees_everything else place.territory_id
+        territories = (*territories, *([payer] if payer else []))
+    return territories
+
+
+def list_paying_banks(*territories) -> QuerySet[BankAccount]:
+    """The accounts Record Payment and Record Refund offer: `paying_places`' own."""
+    place = item_place.get()
+    root_id = place.root_id if isinstance(place, ItemPlace) else None
+    fits = Q(pk__in=[])
+    for territory_id in paying_places(*territories):
+        fits |= bank_accounts_at_q(territory_id, root_id)
+    return BankAccount.all_territories.filter(fits, is_active=True).order_by(
+        "-is_default", "bank_name"
+    )
 
 
 def list_sales_returns() -> QuerySet[SalesReturn]:
@@ -127,6 +154,47 @@ def list_bills(
     return qs
 
 
+def payables_planner(*, vendor_id: uuid.UUID | str | None = None) -> list[dict]:
+    """
+    THE PAYMENT PLANNER (the owner, 2026-12-19): every bill with money still owed,
+    soonest due first, with what the planner shows -- credit days, due date, days
+    left, the vendor's payment priority. It decides nothing: the person picks who
+    to pay and how much. Sorting other ways is done on the page.
+    """
+    today = timezone.localdate()
+    qs = (
+        Bill.objects.select_related("vendor", "purchase_order")
+        .filter(status__in=PAYABLE_BILL_STATUSES, balance_due__gt=0)
+        .order_by("due_date", "bill_date", "created_at")
+    )
+    if vendor_id:
+        qs = qs.filter(vendor_id=vendor_id)
+    rows = []
+    for bill in qs:
+        due = bill.due_date or bill.bill_date
+        rows.append(
+            {
+                "bill_id": str(bill.pk),
+                "territory_id": str(bill.territory_id),
+                "bill_no": bill.bill_no,
+                "vendor_bill_no": bill.vendor_bill_no,
+                "vendor_id": str(bill.vendor_id) if bill.vendor_id else None,
+                "vendor_name": bill.vendor_name,
+                "payment_priority": (bill.vendor.payment_priority if bill.vendor else "NORMAL"),
+                "po_no": bill.purchase_order.po_no if bill.purchase_order else "",
+                "bill_date": bill.bill_date,
+                "credit_days": bill.credit_days,
+                "due_date": due,
+                "days_left": (due - today).days,
+                "total": bill.total,
+                "amount_paid": bill.amount_paid,
+                "balance_due": bill.balance_due,
+                "status": bill.status,
+            }
+        )
+    return rows
+
+
 def get_bill(bill_id: uuid.UUID | str) -> Bill:
     """One bill or a 404 -- out of reach looks the same as missing."""
     bill = list_bills().filter(pk=bill_id).first()
@@ -164,25 +232,6 @@ def get_payment_made(payment_id: uuid.UUID | str) -> PaymentMade:
     return payment
 
 
-def list_expenses(
-    *, status: str | None = None, category: str | None = None
-) -> QuerySet[Expense]:
-    """Expenses in the caller's visible territories, newest first."""
-    qs = Expense.objects.select_related("vendor", "bank_account").prefetch_related("attachments")
-    if status:
-        qs = qs.filter(status=status)
-    if category:
-        qs = qs.filter(category=category)
-    return qs.order_by("-expense_date", "-created_at")
-
-
-def get_expense(expense_id: uuid.UUID | str) -> Expense:
-    expense = list_expenses().filter(pk=expense_id).first()
-    if expense is None:
-        raise NotFoundError("Expense not found.")
-    return expense
-
-
 # ---- Dashboard and company statement (2026-12-16) ----------------------------
 #
 # THE OWNER'S ONE-PLACE VIEW: what each company was invoiced, paid, returned,
@@ -217,6 +266,7 @@ def _return_value(sr: SalesReturn) -> Decimal:
 
 def _receivable_rows(*, date_from=None, date_to=None, customer: str | None = None):
     """The live sales-side records in range, each as (party key, name, record)."""
+
     def wanted(key: str, day) -> bool:
         return (customer is None or key == customer) and _in_range(day, date_from, date_to)
 
@@ -321,13 +371,16 @@ def accounts_dashboard(
                 "billed": ZERO,
                 "paid": ZERO,
                 "due": ZERO,
-                "expenses": ZERO,
+                # Of what is due: past its due date, and due within 7 days (2026-12-19).
+                "overdue": ZERO,
+                "due_week": ZERO,
             }
         return r
 
     def vwanted(key: str, day) -> bool:
         return (vendor is None or key == vendor) and _in_range(day, date_from, date_to)
 
+    today = timezone.localdate()
     for bill in list_bills().exclude(status=BillStatus.VOID):
         key = _party_key(bill.vendor_id, bill.vendor_name)
         if vwanted(key, bill.bill_date):
@@ -335,15 +388,16 @@ def accounts_dashboard(
             r["bill_count"] += 1
             r["billed"] += bill.total
             r["due"] += bill.balance_due
+            if bill.balance_due > 0 and bill.due_date:
+                left = (bill.due_date - today).days
+                if left < 0:
+                    r["overdue"] += bill.balance_due
+                elif left <= 7:
+                    r["due_week"] += bill.balance_due
     for pay in list_payments_made().exclude(status=PaymentMadeStatus.VOID):
         key = _party_key(pay.vendor_id, pay.vendor_name)
         if vwanted(key, pay.payment_date):
             vrow(key, pay.vendor_name, pay.vendor_id)["paid"] += pay.amount
-    for exp in list_expenses().exclude(status=ExpenseStatus.VOID):
-        name = exp.vendor.name if exp.vendor else exp.paid_to
-        key = _party_key(exp.vendor_id, name)
-        if vwanted(key, exp.expense_date):
-            vrow(key, name, exp.vendor_id)["expenses"] += exp.total
 
     def total(rows, field):
         return sum((r[field] for r in rows), ZERO)
@@ -388,7 +442,8 @@ def accounts_dashboard(
             "billed": total(vrows, "billed"),
             "paid": total(vrows, "paid"),
             "due": total(vrows, "due"),
-            "expenses": total(vrows, "expenses"),
+            "overdue": total(vrows, "overdue"),
+            "due_week": total(vrows, "due_week"),
             "commissions_paid": commissions_paid.quantize(Decimal("0.01")),
             "commissions_payable": commissions_payable.quantize(Decimal("0.01")),
         },
@@ -398,8 +453,14 @@ def accounts_dashboard(
 
 
 # Same-day order in a statement: what was billed, then what came against it.
-_ENTRY_ORDER = {"invoice": 0, "payment": 1, "return": 2, "credit_note": 3,
-                "adjustment": 4, "refund": 5}
+_ENTRY_ORDER = {
+    "invoice": 0,
+    "payment": 1,
+    "return": 2,
+    "credit_note": 3,
+    "adjustment": 4,
+    "refund": 5,
+}
 
 
 def customer_statement(
@@ -419,51 +480,106 @@ def customer_statement(
     entries: list[dict] = []
 
     def add(kind, day, created, ref, detail, debit=ZERO, credit=ZERO, info=None, record_id=None):
-        entries.append({
-            "kind": kind, "date": day, "created_at": created, "reference": ref,
-            "detail": detail, "debit": debit, "credit": credit, "amount": info,
-            "record_id": str(record_id) if record_id else None,
-        })
+        entries.append(
+            {
+                "kind": kind,
+                "date": day,
+                "created_at": created,
+                "reference": ref,
+                "detail": detail,
+                "debit": debit,
+                "credit": credit,
+                "amount": info,
+                "record_id": str(record_id) if record_id else None,
+            }
+        )
 
     name = ""
     for _, n, inv in invoices:
         name = name or n
-        add("invoice", inv.invoice_date, inv.created_at, inv.invoice_no, "Invoice",
-            debit=inv.total, record_id=inv.pk)
+        add(
+            "invoice",
+            inv.invoice_date,
+            inv.created_at,
+            inv.invoice_no,
+            "Invoice",
+            debit=inv.total,
+            record_id=inv.pk,
+        )
     for _, n, pay in payments:
         name = name or n
         against = ", ".join(a.invoice.invoice_no for a in pay.allocations.all())
         detail = "Payment received" + (f" against {against}" if against else " (advance)")
         if pay.reference_no:
             detail += f" · Ref {pay.reference_no}"
-        add("payment", pay.payment_date, pay.created_at, pay.payment_no, detail,
-            credit=pay.amount, record_id=pay.pk)
+        add(
+            "payment",
+            pay.payment_date,
+            pay.created_at,
+            pay.payment_no,
+            detail,
+            credit=pay.amount,
+            record_id=pay.pk,
+        )
     for _, n, cn in notes:
         name = name or n
         source = (
-            cn.sales_return.return_no if cn.sales_return_id
+            cn.sales_return.return_no
+            if cn.sales_return_id
             else (cn.invoice.invoice_no if cn.invoice_id else "")
         )
-        add("credit_note", cn.credit_date, cn.created_at, cn.credit_note_no,
-            "Credit note" + (f" for {source}" if source else ""), credit=cn.total, record_id=cn.pk)
+        add(
+            "credit_note",
+            cn.credit_date,
+            cn.created_at,
+            cn.credit_note_no,
+            "Credit note" + (f" for {source}" if source else ""),
+            credit=cn.total,
+            record_id=cn.pk,
+        )
     for _, _n, app in applications:
         cn_no = app.credit_note.credit_note_no
         if app.kind == CreditNoteApplicationKind.REFUND:
-            how = " · ".join(x for x in (
-                app.bank_account.bank_name if app.bank_account else "Cash",
-                app.payment_mode, app.reference_no) if x)
-            add("refund", app.applied_date, app.created_at, cn_no, f"Refund paid · {how}",
-                debit=app.amount, record_id=app.credit_note_id)
+            how = " · ".join(
+                x
+                for x in (
+                    app.bank_account.bank_name if app.bank_account else "Cash",
+                    app.payment_mode,
+                    app.reference_no,
+                )
+                if x
+            )
+            add(
+                "refund",
+                app.applied_date,
+                app.created_at,
+                cn_no,
+                f"Refund paid · {how}",
+                debit=app.amount,
+                record_id=app.credit_note_id,
+            )
         else:
-            add("adjustment", app.applied_date, app.created_at, cn_no,
-                f"Credit adjusted against {app.invoice.invoice_no}", info=app.amount,
-                record_id=app.credit_note_id)
+            add(
+                "adjustment",
+                app.applied_date,
+                app.created_at,
+                cn_no,
+                f"Credit adjusted against {app.invoice.invoice_no}",
+                info=app.amount,
+                record_id=app.credit_note_id,
+            )
     for _, n, sr in returns:
         name = name or n
         state = "received" if sr.status == SalesReturnStatus.RECEIVED else "not yet received"
-        add("return", sr.return_date, sr.created_at, sr.return_no,
+        add(
+            "return",
+            sr.return_date,
+            sr.created_at,
+            sr.return_no,
             f"Goods returned ({state})" + (f" on {sr.invoice.invoice_no}" if sr.invoice_id else ""),
-            info=_return_value(sr), record_id=sr.pk)
+            info=_return_value(sr),
+            record_id=sr.pk,
+        )
 
     entries.sort(key=lambda e: (e["date"], _ENTRY_ORDER[e["kind"]], e["created_at"]))
     opening = ZERO

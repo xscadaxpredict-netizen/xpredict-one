@@ -22,6 +22,7 @@ import {
 
 import { useShellContext } from "../../../../shell/context";
 import { useServiceAccess } from "../../../../shared/appContext";
+import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { formatDate } from "../../../../shared/format/date";
@@ -89,7 +90,8 @@ function todayIso(): string {
 
 function keeps(a: Appointment, filter: Filter, today: string): boolean {
   if (filter === "upcoming") return isOpenAppointment(a.status) && a.scheduled_date >= today;
-  if (filter === "today") return a.scheduled_date === today;
+  // A cancelled visit is not one of today's (the Dashboard counts the same way).
+  if (filter === "today") return a.scheduled_date === today && a.status !== "CANCELLED";
   if (filter === "overdue") return a.is_overdue;
   // Still to be given to somebody (2026-12-07).
   if (filter === "unassigned") return isOpenAppointment(a.status) && a.technician === null;
@@ -111,7 +113,7 @@ export function AppointmentsScreen() {
   const { data: appointments, isPending, isError, error, refetch } = useAppointments();
   // The TOPBAR's box searches this page ("Search appointments", `NavItem.search`).
   const query = usePageSearch((state) => state.query);
-  const [filter, setFilter] = useState<Filter>("upcoming");
+  const [filter, setFilter] = useListFilter<Filter>(FILTERS, "upcoming");
   const [cancelling, setCancelling] = useState<Appointment | null>(null);
   const [deleting, setDeleting] = useState<Appointment | null>(null);
   const [failure, setFailure] = useState<string | null>(null);

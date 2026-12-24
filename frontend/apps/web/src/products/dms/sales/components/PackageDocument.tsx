@@ -65,7 +65,7 @@ export function PackagePaper({ pkg }: { pkg: PackageRecord }) {
 
       <section className={styles.parties}>
         <div>
-          <div className={styles.partyLabel}>Ship To</div>
+          <div className={styles.label}>Ship To</div>
           <strong>{pkg.customer_name}</strong>
           {pkg.contact_person && <div>Attn: {pkg.contact_person}</div>}
           {pkg.phone && <div>Phone: {pkg.phone}</div>}
@@ -73,7 +73,7 @@ export function PackagePaper({ pkg }: { pkg: PackageRecord }) {
         </div>
       </section>
 
-      <table className={styles.items}>
+      <table className={styles.lines}>
         <thead>
           <tr>
             <th style={{ width: 40 }}>#</th>
@@ -96,21 +96,22 @@ export function PackagePaper({ pkg }: { pkg: PackageRecord }) {
         </tbody>
       </table>
 
-      <div className={styles.totals}>
-        <div className={styles.grandTotal}>
-          <span>Total Items Packed</span>
-          <span>{pkg.total_quantity}</span>
-        </div>
-      </div>
+      <dl className={styles.totals}>
+        <dt className={styles.grand}>Total quantity packed</dt>
+        <dd className={styles.grand}>{pkg.total_quantity}</dd>
+      </dl>
 
       {pkg.notes && (
-        <section className={styles.notes}>
-          <div className={styles.partyLabel}>Packing Notes</div>
+        <section className={styles.terms}>
+          <div className={styles.label}>Packing Notes</div>
           <div style={{ whiteSpace: "pre-line" }}>{pkg.notes}</div>
         </section>
       )}
 
-      <footer className={styles.sign}>
+      <footer
+        className={styles.sign}
+        style={{ display: "flex", justifyContent: "space-between" }}
+      >
         <div>Packed By</div>
         <div>Checked By / Receiver Signature</div>
       </footer>

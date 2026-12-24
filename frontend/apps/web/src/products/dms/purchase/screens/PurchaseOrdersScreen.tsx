@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { dmsAccess } from "../../../../shared/appContext";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { PlusIcon } from "lucide-react";
 import { asProblem } from "@xpredict/api-client";
 import {
@@ -13,44 +13,52 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
+import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import type { PurchaseOrder, PurchaseOrderStatus } from "../api/types";
 import { useDeletePurchaseOrder, usePurchaseOrders } from "../hooks/usePurchase";
-import { POStatusBadge, PurchaseOrderPanel } from "../components/PurchaseOrderPanel";
+import { POStatusCell, PurchaseOrderPanel } from "../components/PurchaseOrderPanel";
 import { PurchaseOrderDocument } from "../components/PurchaseOrderDocument";
 import { CancelPODialog, SendPODialog } from "../components/PurchaseOrderDialogs";
 import { longDate, money } from "../components/purchaseWords";
 import styles from "../../sales/screens/Sales.module.css";
 
-type Filter = "all" | PurchaseOrderStatus;
+type Filter = "all" | "TO_RECEIVE" | PurchaseOrderStatus;
 
 const FILTERS = [
   { value: "all", label: "All purchase orders" },
   { value: "DRAFT", label: "Draft" },
   { value: "SENT", label: "Sent" },
+  { value: "TO_RECEIVE", label: "Waiting for goods" },
   { value: "CANCELLED", label: "Cancelled" },
 ] as const;
 
-function readFilter(value: string | null): Filter {
-  return FILTERS.find((f) => f.value === value)?.value ?? "all";
+function keeps(po: PurchaseOrder, filter: Filter): boolean {
+  if (filter === "all") return true;
+  if (filter === "TO_RECEIVE") {
+    return po.receive_status === "NOT_RECEIVED" || po.receive_status === "PARTIALLY_RECEIVED";
+  }
+  return po.status === filter;
 }
 
 export function PurchaseOrdersScreen({
   basePath: customBasePath,
   billsPath,
+  receivesPath,
 }: {
   basePath?: string;
   /** Accounts (2026-12-15): where its bills live -- turns on Create bill / Open bill. */
   billsPath?: string;
+  /** Where Inventory receives goods (2026-12-23) -- turns on Receive goods. */
+  receivesPath?: string;
 } = {}) {
   const { membership } = useShellContext();
   const access = dmsAccess(membership);
   const { data: orders, isPending, isError, error, refetch } = usePurchaseOrders();
   const deletePO = useDeletePurchaseOrder();
   const query = usePageSearch((state) => state.query);
-  const [search] = useSearchParams();
-  const [filter, setFilter] = useState<Filter>(readFilter(search.get("status")));
+  const [filter, setFilter] = useListFilter<Filter>(FILTERS, "all");
 
   const { poId } = useParams<{ poId: string }>();
   const navigate = useNavigate();
@@ -68,7 +76,7 @@ export function PurchaseOrdersScreen({
   } | null>(null);
 
   const shown = orders?.filter(
-    (po) => (filter === "all" || po.status === filter) && matches(po, query),
+    (po) => keeps(po, filter) && matches(po, query),
   );
   const selected = poId ? orders?.find((po) => po.id === poId) : undefined;
 
@@ -112,6 +120,18 @@ export function PurchaseOrdersScreen({
               },
             ]
           : []),
+        ...(receivesPath &&
+        (po.receive_status === "NOT_RECEIVED" || po.receive_status === "PARTIALLY_RECEIVED")
+          ? [
+              {
+                label: "Receive goods",
+                onSelect: () =>
+                  void navigate(
+                    `${receivesPath}/new?po=${po.id}&back=${encodeURIComponent(pathname)}`,
+                  ),
+              },
+            ]
+          : []),
         ...(billsPath && po.bill
           ? [
               {
@@ -137,7 +157,11 @@ export function PurchaseOrdersScreen({
                 label: "Cancel PO",
                 danger: true,
                 // A billed order stays: void its bill first (Accounts, 2026-12-15).
-                disabled: !access.can("dms.purchase_order.cancel") || Boolean(po.bill),
+                disabled:
+                  !access.can("dms.purchase_order.cancel") ||
+                  Boolean(po.bill) ||
+                  // Nor one whose goods arrived: void the receive first (2026-12-23).
+                  Boolean(po.received?.some((r) => r.accepted + r.rejected > 0)),
                 onSelect: () => setCancelling(po),
               },
             ]
@@ -252,7 +276,7 @@ export function PurchaseOrdersScreen({
                         </td>
                         <td className={styles.nowrap}>{longDate(po.po_date)}</td>
                         <td>
-                          <POStatusBadge status={po.status} />
+                          <POStatusCell order={po} />
                         </td>
                         <td
                           className={listStyles.actions}

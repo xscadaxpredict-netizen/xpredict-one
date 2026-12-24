@@ -11,9 +11,11 @@
  * An organisation item has "Shared with every territory" -- ticked by default
  * on New Item, since most organisation items are meant for every dealer.
  *
- * NO STOCK HERE (the owner, 2026-12-18): "Track inventory" left DMS -- stock is
- * the Inventory app's (Q149). An item already tracked keeps its figures and
- * stays goods; the form neither shows nor sends them.
+ * NO STOCK IN DMS (the owner, 2026-12-18): "Track inventory" left DMS -- stock is
+ * the Inventory app's (Q149). IN THE INVENTORY APP (2026-12-22) the form has a
+ * fourth card, ☐ Track inventory: goods only (services and AMCs are never
+ * stocked); ticked, it asks the opening stock (whole number, fixed once saved),
+ * the reorder level and the cost price the stock is valued at.
  *
  * ONE FORM, TWO FRAMES (the owner, 2026-12-02): `variant="page"` is DMS ->
  * Items' own page (`ItemFormScreen`); `variant="dialog"` is the same form in
@@ -32,10 +34,14 @@ import { formDialogStyles as dialog, formPageStyles as page } from "@xpredict/ui
 
 import { accessFor } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
-import { isOpenAppRoute, useServiceAccess } from "../../../shared/appContext";
+import {
+  isInventoryRoute,
+  isOpenAppRoute,
+  useServiceAccess,
+} from "../../../shared/appContext";
 import type { Item, ItemInput, ItemType } from "./api/items";
 import { useCreateItem, useUpdateItem } from "./hooks/useItems";
-import { GST_RATES, UNITS, taxCodeName } from "./itemWords";
+import { GST_RATES, UNITS, rupees, taxCodeName } from "./itemWords";
 import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import styles from "./Items.module.css";
 
@@ -46,6 +52,8 @@ type Errors = Partial<
     | "unit"
     | "base_price"
     | "cost_price"
+    | "opening_stock"
+    | "reorder_point"
     | "sections"
     | "form",
     string
@@ -66,6 +74,9 @@ const EMPTY: ItemInput = {
   is_purchasable: false,
   cost_price: "",
   purchase_description: "",
+  track_inventory: false,
+  opening_stock: "",
+  reorder_point: "",
 };
 
 function inputOf(item: Item): ItemInput {
@@ -86,7 +97,17 @@ function inputOf(item: Item): ItemInput {
         ? ""
         : String(Number(item.cost_price)),
     purchase_description: item.purchase_description ?? "",
+    track_inventory: item.track_inventory,
+    opening_stock:
+      item.opening_stock === null ? "" : String(Number(item.opening_stock)),
+    reorder_point:
+      item.reorder_point === null ? "" : String(Number(item.reorder_point)),
   };
+}
+
+/** Empty, or a whole number of 0 or more (stock is counted in whole units). */
+function isWholeOrEmpty(value: string | undefined): boolean {
+  return !value || value.trim() === "" || /^\d+$/.test(value.trim());
 }
 
 /** A number of 0 or more (not empty). */
@@ -142,9 +163,12 @@ export function ItemForm({
       ? territory === "" || territory === rootId
       : membership.territory?.name === membership.org_name;
   const [shared, setShared] = useState(existing ? existing.shared : true);
-  // An item whose stock was tracked before stock left DMS stays goods.
+  // A tracked item stays goods, and its tracking stays on.
   const trackedAlready = Boolean(existing?.track_inventory);
   const isService = values.item_type === "SERVICE";
+  // Stock is the Inventory app's: only there does the form show or send it.
+  const showStock = isInventoryRoute();
+  const tracking = showStock && Boolean(values.track_inventory);
 
   const set = <K extends keyof ItemInput>(key: K, value: ItemInput[K]) => {
     setValues((current) => ({ ...current, [key]: value }));
@@ -168,13 +192,31 @@ export function ItemForm({
       found.base_price = "Give the selling price, 0 or more.";
     if (values.is_purchasable && !isPrice(values.cost_price))
       found.cost_price = "Give the cost price, 0 or more.";
+    if (tracking && !isPrice(values.cost_price))
+      found.cost_price = "Give the cost price: stock is valued at it.";
+    if (tracking && !trackedAlready && !isWholeOrEmpty(values.opening_stock))
+      found.opening_stock = "Give the opening stock as a whole number, 0 or more.";
+    if (tracking && !isWholeOrEmpty(values.reorder_point))
+      found.reorder_point = "Give the reorder level as a whole number, 0 or more.";
     if (Object.keys(found).length > 0) {
       setErrors(found);
       return;
     }
     // A price box left empty is not sent (the server keeps what it has).
+    // Stock only from the Inventory app (DMS sends none); a fixed opening stock is never resent.
+    const { track_inventory, opening_stock, reorder_point, ...rest } = values;
+    const stockFields: Partial<ItemInput> = showStock
+      ? {
+          track_inventory: Boolean(track_inventory),
+          ...(tracking && !trackedAlready && opening_stock?.trim()
+            ? { opening_stock: opening_stock.trim() }
+            : {}),
+          ...(tracking ? { reorder_point: reorder_point?.trim() ?? "" } : {}),
+        }
+      : {};
     const input: Partial<ItemInput> = {
-      ...values,
+      ...rest,
+      ...stockFields,
       base_price: values.base_price.trim() || undefined,
       cost_price: values.cost_price.trim() || undefined,
       remove_image: removeImage && !values.image ? true : undefined,
@@ -301,7 +343,11 @@ export function ItemForm({
                         ? "Its stock is tracked, so it stays goods."
                         : undefined
                     }
-                    onChange={() => set("item_type", type)}
+                    onChange={() => {
+                      set("item_type", type);
+                      // A service (an AMC, a visit) is never stocked.
+                      if (type === "SERVICE") set("track_inventory", false);
+                    }}
                   />
                   {type === "GOODS" ? "Goods" : "Service"}
                 </label>
@@ -563,6 +609,106 @@ export function ItemForm({
           </div>
         )}
       </section>
+
+      {/* ---- Inventory (the Inventory app only, 2026-12-22) ---- */}
+      {showStock && (
+        <section className={page.card} aria-labelledby="item-card-inventory">
+          <label className={styles.sectionToggle} id="item-card-inventory">
+            <input
+              type="checkbox"
+              checked={Boolean(values.track_inventory)}
+              disabled={isService || trackedAlready}
+              onChange={(event) => set("track_inventory", event.target.checked)}
+            />
+            Track inventory for this item
+          </label>
+          <p className={page.hint}>
+            {isService
+              ? "Services and AMCs are not stocked."
+              : trackedAlready
+                ? "Stock is tracked for this item; it moves by receives, packages and adjustments."
+                : "Goods only. Once switched on, tracking stays on."}
+          </p>
+          {tracking && (
+            <div className={page.pair}>
+              <div className={page.field}>
+                <label className={page.label} htmlFor="item-opening-stock">
+                  Opening stock{values.unit ? ` (${values.unit})` : ""}
+                </label>
+                <input
+                  id="item-opening-stock"
+                  className={page.input}
+                  inputMode="numeric"
+                  readOnly={trackedAlready}
+                  value={values.opening_stock ?? ""}
+                  placeholder="0"
+                  aria-invalid={errors.opening_stock ? true : undefined}
+                  aria-describedby={
+                    errors.opening_stock ? "item-opening_stock-error" : "item-opening-hint"
+                  }
+                  onChange={(event) => set("opening_stock", event.target.value)}
+                />
+                {fieldError("opening_stock") ?? (
+                  <p id="item-opening-hint" className={page.hint}>
+                    {trackedAlready
+                      ? "Fixed once saved. Change stock through Stock Adjustments."
+                      : "What you hold today, in whole units. Fixed once saved."}
+                  </p>
+                )}
+              </div>
+              <div className={page.field}>
+                <label className={page.label} htmlFor="item-reorder-point">
+                  Reorder level{values.unit ? ` (${values.unit})` : ""}
+                </label>
+                <input
+                  id="item-reorder-point"
+                  className={page.input}
+                  inputMode="numeric"
+                  value={values.reorder_point ?? ""}
+                  aria-invalid={errors.reorder_point ? true : undefined}
+                  aria-describedby={
+                    errors.reorder_point ? "item-reorder_point-error" : "item-reorder-hint"
+                  }
+                  onChange={(event) => set("reorder_point", event.target.value)}
+                />
+                {fieldError("reorder_point") ?? (
+                  <p id="item-reorder-hint" className={page.hint}>
+                    Optional. Marked low on stock at or below it.
+                  </p>
+                )}
+              </div>
+              {values.is_purchasable ? (
+                <p className={`${page.hint} ${page.fieldWide}`}>
+                  Valued at the cost price above
+                  {isPrice(values.cost_price) ? ` (${rupees(values.cost_price)} per unit)` : ""}.
+                </p>
+              ) : (
+                <div className={page.field}>
+                  <label className={page.label} htmlFor="item-stock-cost">
+                    Cost price (₹)<span className={page.required}>*</span>
+                  </label>
+                  <input
+                    id="item-stock-cost"
+                    className={page.input}
+                    inputMode="decimal"
+                    value={values.cost_price}
+                    aria-invalid={errors.cost_price ? true : undefined}
+                    aria-describedby={
+                      errors.cost_price ? "item-cost_price-error" : "item-stock-cost-hint"
+                    }
+                    onChange={(event) => set("cost_price", event.target.value)}
+                  />
+                  {fieldError("cost_price") ?? (
+                    <p id="item-stock-cost-hint" className={page.hint}>
+                      Per unit. Stock is valued at it.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
     </>
   );
 

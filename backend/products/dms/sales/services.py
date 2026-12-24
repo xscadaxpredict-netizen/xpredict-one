@@ -2506,6 +2506,11 @@ def _invoice_line_text(product_id, item_name: str, description: str) -> str:
     return (name or description)[:500]
 
 
+def order_line_text(line: SalesOrderItem) -> str:
+    """What a sales order's line is called wherever its goods go (package, challan)."""
+    return _invoice_line_text(line.product_id, line.item_name, line.description)
+
+
 def _typed_lines(lines: list[dict] | None) -> list[InvoiceItem]:
     """
     A STANDALONE invoice's lines, as typed or picked from Items: a description,
@@ -4191,13 +4196,14 @@ def create_package(
             raise InvalidPackageQuantityError(message="Enter a whole-number quantity.") from exc
         if qty <= 0:
             raise InvalidPackageQuantityError(
-                message=f"Quantity to pack for {order_item.description} must be greater than 0."
+                message=f"Quantity to pack for {order_line_text(order_item)} must be more than 0."
             )
         remaining = order_item.quantity - packed_so_far.get(order_item.id, 0)
         if qty > remaining:
             raise InvalidPackageQuantityError(
                 message=(
-                    f"Cannot pack {qty} of {order_item.description}; only {remaining} remaining."
+                    f"Cannot pack {qty} of {order_line_text(order_item)}; "
+                    f"only {remaining} remaining."
                 )
             )
         parsed_lines.append((order_item, qty))
@@ -4232,7 +4238,9 @@ def create_package(
             territory_id=order.territory_id,
             package=package,
             order_item=order_item,
-            description=order_item.description,
+            # The item's NAME first (2026-12-23): a picked item's line often has no
+            # description of its own, and the slip then showed only its HSN.
+            description=order_line_text(order_item),
             hsn_code=order_item.hsn_code,
             unit=order_item.unit,
             quantity=qty,

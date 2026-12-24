@@ -1,5 +1,5 @@
 /**
- * ACCOUNTS HOME (the owner, 2026-12-16): "dashboard view, company wise -- amount
+ * ACCOUNTS DASHBOARD (the owner, 2026-12-16): "dashboard view, company wise -- amount
  * due, payments received, sales returns, all in one place", for a date range.
  * The server works out each company's figures for the range; picking one
  * company narrows the rows and the tiles here, so the company list stays whole.
@@ -9,6 +9,7 @@
 import { Link, useNavigate } from "react-router-dom";
 import {
   BanknoteIcon,
+  BoxesIcon,
   FileTextIcon,
   PercentIcon,
   ReceiptIcon,
@@ -16,18 +17,22 @@ import {
   TicketPercentIcon,
   WalletIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
 import { asProblem } from "@xpredict/api-client";
 import { ErrorState, TableSkeleton, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../shell/context";
+import {
+  CountBadge,
+  DashboardTile,
+  DashboardTiles,
+  dashboardStyles,
+} from "../../../shared/components/Dashboard";
 import {
   PeriodFilter,
   companyOptions,
   usePeriodFilter,
 } from "../../../shared/components/PeriodFilter";
 import { rupees } from "../../dms/sales/components/salesWords";
-import kpi from "../../dms/sales/screens/SalesDashboardScreen.module.css";
 import styles from "../../dms/sales/screens/Sales.module.css";
 import type { DashboardCustomerRow, DashboardVendorRow } from "../api/types";
 import { useAccountsDashboard } from "../hooks/useAccounts";
@@ -44,35 +49,6 @@ export function BalanceText({ value }: { value: string | number }) {
     <span className={n > 0 ? own.owed : own.inFavour}>
       {rupees(Math.abs(n))} {n > 0 ? "Dr" : "Cr"}
     </span>
-  );
-}
-
-function Tile({
-  label,
-  value,
-  footer,
-  icon,
-  tone,
-  to,
-}: {
-  label: string;
-  value: string;
-  footer: ReactNode;
-  icon: ReactNode;
-  tone: "iconBlue" | "iconGreen" | "iconAmber" | "iconPurple";
-  to: string;
-}) {
-  return (
-    <Link to={to} className={own.tileLink} aria-label={`${label}: ${value}`}>
-      <div className={kpi.kpiCard}>
-        <div className={kpi.kpiHeader}>
-          <span className={kpi.kpiLabel}>{label}</span>
-          <div className={`${kpi.kpiIconWrapper} ${kpi[tone]}`}>{icon}</div>
-        </div>
-        <div className={own.kpiValueSmall}>{value}</div>
-        <div className={kpi.kpiFooter}>{footer}</div>
-      </div>
-    </Link>
   );
 }
 
@@ -113,7 +89,7 @@ export function AccountsDashboardScreen() {
   return (
     <div className={listStyles.page}>
       <div className={listStyles.heading}>
-        <h1 className={listStyles.title}>Accounts Overview</h1>
+        <h1 className={listStyles.title}>Accounts Dashboard</h1>
       </div>
 
       <div className={listStyles.toolbar}>
@@ -126,61 +102,57 @@ export function AccountsDashboardScreen() {
         <span className={listStyles.spacer} />
       </div>
 
-      {isPending && <TableSkeleton label="accounts overview" columns={[200, 120, 120, 120]} rows={4} />}
+      {isPending && <TableSkeleton label="accounts dashboard" columns={[200, 120, 120, 120]} rows={4} />}
       {isError && (
         <ErrorState
-          title="Could not load the accounts overview"
+          title="Could not load the accounts dashboard"
           code={asProblem(error).code}
           onRetry={() => void refetch()}
         />
       )}
 
       {data && (
-        <div className={kpi.container}>
-          <h2 className={own.sectionTitle}>Receivables</h2>
-          <div className={kpi.kpiGrid}>
-            <Tile
+        <div className={dashboardStyles.body}>
+          <h2 className={dashboardStyles.sectionTitle}>Receivables</h2>
+          <DashboardTiles>
+            <DashboardTile
               label="Invoiced"
               value={rupees(sum(customers, (r) => r.invoiced))}
               footer={`${String(sum(customers, (r) => r.invoice_count))} invoices`}
               icon={<FileTextIcon size={18} />}
-              tone="iconBlue"
+              tone="blue"
               to={`${base}/sales/invoices`}
             />
-            <Tile
+            <DashboardTile
               label="Payments received"
               value={rupees(sum(customers, (r) => r.received))}
               footer="Money in, against invoices"
               icon={<WalletIcon size={18} />}
-              tone="iconGreen"
+              tone="green"
               to={`${base}/sales/payments`}
             />
-            <Tile
+            <DashboardTile
               label="Amount due"
               value={rupees(sum(customers, (r) => r.due))}
               footer="Still to collect on these invoices"
               icon={<ReceiptIcon size={18} />}
-              tone="iconAmber"
+              tone="amber"
               to={`${base}/sales/invoices?status=DUE`}
             />
-            <Tile
+            <DashboardTile
               label="Sales returns"
               value={rupees(sum(customers, (r) => r.returns_value))}
               footer={
                 <>
                   {sum(customers, (r) => r.returns_count)} returns
-                  {returnsPending ? (
-                    <span className={`${kpi.kpiBadge} ${kpi.badgePending}`}>
-                      {returnsPending} not yet received
-                    </span>
-                  ) : null}
+                  <CountBadge count={returnsPending ?? 0} word="not yet received" />
                 </>
               }
               icon={<RotateCcwIcon size={18} />}
-              tone="iconPurple"
+              tone="purple"
               to={`${base}/sales/returns`}
             />
-            <Tile
+            <DashboardTile
               label="Credit notes"
               value={rupees(sum(customers, (r) => r.credit_notes))}
               footer={
@@ -190,18 +162,18 @@ export function AccountsDashboardScreen() {
                 </>
               }
               icon={<TicketPercentIcon size={18} />}
-              tone="iconBlue"
+              tone="blue"
               to={`${base}/sales/credit-notes`}
             />
-            <Tile
+            <DashboardTile
               label="Refunded"
               value={rupees(sum(customers, (r) => r.refunded))}
               footer="Credit paid back to customers"
               icon={<BanknoteIcon size={18} />}
-              tone="iconAmber"
+              tone="amber"
               to={`${base}/sales/credit-notes`}
             />
-          </div>
+          </DashboardTiles>
 
           <div className={listStyles.tableWrap}>
             <table className={listStyles.table}>
@@ -283,7 +255,7 @@ export function AccountsDashboardScreen() {
           </p>
 
           <div className={listStyles.toolbar}>
-            <h2 className={own.sectionTitle}>Payables</h2>
+            <h2 className={dashboardStyles.sectionTitle}>Payables</h2>
             <span className={listStyles.spacer} />
             <PeriodFilter
               id="accounts-home-vendors"
@@ -294,50 +266,57 @@ export function AccountsDashboardScreen() {
               hidePeriod
             />
           </div>
-          <div className={kpi.kpiGrid}>
-            <Tile
+          <DashboardTiles>
+            <DashboardTile
               label="Billed"
               value={rupees(sum(vendors, (r) => r.billed))}
               footer={`${String(sum(vendors, (r) => r.bill_count))} bills`}
               icon={<FileTextIcon size={18} />}
-              tone="iconBlue"
+              tone="blue"
               to={`${base}/payables/bills`}
             />
-            <Tile
+            <DashboardTile
               label="Payments made"
               value={rupees(sum(vendors, (r) => r.paid))}
               footer="Money out, against bills"
               icon={<WalletIcon size={18} />}
-              tone="iconGreen"
+              tone="green"
               to={`${base}/payables/payments`}
             />
-            <Tile
+            <DashboardTile
               label="Payable due"
               value={rupees(sum(vendors, (r) => r.due))}
-              footer="Still to pay on these bills"
+              footer={
+                <>
+                  {rupees(sum(vendors, (r) => r.overdue))} overdue ·{" "}
+                  {rupees(sum(vendors, (r) => r.due_week))} due in 7 days
+                </>
+              }
               icon={<ReceiptIcon size={18} />}
-              tone="iconAmber"
-              to={`${base}/payables/bills`}
-            />
-            <Tile
-              label="Expenses"
-              value={rupees(sum(vendors, (r) => r.expenses))}
-              footer="Spend with no bill"
-              icon={<BanknoteIcon size={18} />}
-              tone="iconPurple"
-              to={`${base}/payables/expenses`}
+              tone="amber"
+              to={`${base}/payables/planner`}
             />
             {!pickedVendor && (
-              <Tile
+              <DashboardTile
                 label="Agent commissions"
                 value={rupees(data.payables.commissions_paid)}
                 footer={`Paid · ${rupees(data.payables.commissions_payable)} payable now`}
                 icon={<PercentIcon size={18} />}
-                tone="iconGreen"
+                tone="green"
                 to={`${base}/payouts/commissions`}
               />
             )}
-          </div>
+            {!pickedVendor && (
+              <DashboardTile
+                label="Stock value"
+                value={rupees(data.stock_value ?? 0)}
+                footer="In stock today, at cost price"
+                icon={<BoxesIcon size={18} />}
+                tone="purple"
+                to={`/${membership.org_slug}/inventory/reports/stock-summary`}
+              />
+            )}
+          </DashboardTiles>
           <div className={listStyles.tableWrap}>
             <table className={listStyles.table}>
               <caption className={listStyles.visuallyHidden}>
@@ -348,14 +327,13 @@ export function AccountsDashboardScreen() {
                   <th scope="col">Vendor</th>
                   <th scope="col" className={styles.numericHead}>Billed</th>
                   <th scope="col" className={styles.numericHead}>Paid</th>
-                  <th scope="col" className={styles.numericHead}>Expenses</th>
                   <th scope="col" className={styles.numericHead}>Due</th>
                 </tr>
               </thead>
               <tbody>
                 {vendors.length === 0 && (
                   <tr>
-                    <td colSpan={5} className={listStyles.empty}>
+                    <td colSpan={4} className={listStyles.empty}>
                       Nothing for this period.
                     </td>
                   </tr>
@@ -371,10 +349,17 @@ export function AccountsDashboardScreen() {
                     <td className={styles.numericCell}>{rupees(row.billed)}</td>
                     <td className={styles.numericCell}>{rupees(row.paid)}</td>
                     <td className={styles.numericCell}>
-                      {Number(row.expenses) ? rupees(row.expenses) : "—"}
-                    </td>
-                    <td className={styles.numericCell}>
                       <span className={styles.amount}>{rupees(row.due)}</span>
+                      {Number(row.overdue) > 0 && (
+                        <div className={listStyles.sub} style={{ color: "var(--color-danger-700)" }}>
+                          {rupees(row.overdue)} overdue
+                        </div>
+                      )}
+                      {Number(row.due_week) > 0 && (
+                        <div className={listStyles.sub} style={{ color: "var(--color-warning-700)" }}>
+                          {rupees(row.due_week)} in 7 days
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}

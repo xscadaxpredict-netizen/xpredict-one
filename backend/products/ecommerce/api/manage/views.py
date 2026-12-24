@@ -28,6 +28,7 @@ from products.dms.purchase.api.serializers import (
     PurchaseOrderReadSerializer,
     PurchaseOrderWriteSerializer,
 )
+from products.dms.purchase.api.uploads import body_and_files
 from products.dms.purchase.exceptions import PurchaseOrderNotFoundError
 from products.dms.purchase.models import PurchaseOrder
 from products.dms.sales import selectors as sales_selectors
@@ -37,7 +38,9 @@ from products.dms.sales.api.serializers import (
     ItemStatusSerializer,
     ItemWriteSerializer,
 )
+from products.ecommerce import selectors
 from shared.exceptions import ConflictError
+from shared.query_params import date_param
 
 
 class EcommerceBaseView(TenantAPIView):
@@ -72,6 +75,17 @@ class EcommerceBaseView(TenantAPIView):
             )
         )
         return {"territory_names": names, "organisation_name": self.organization.name}
+
+
+class EcommerceDashboardView(EcommerceBaseView):
+    """E-commerce's Dashboard (the owner, 2026-12-24); `?from=&to=` narrow its orders."""
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(
+            selectors.dashboard(
+                date_from=date_param(request, "from"), date_to=date_param(request, "to")
+            )
+        )
 
 
 class _EcommerceItemView(EcommerceBaseView):
@@ -149,6 +163,8 @@ class EcommerceItemStatusView(_EcommerceItemView):
 
 
 class EcommercePurchaseOrderListView(EcommerceBaseView):
+    parser_classes: ClassVar[list] = [JSONParser, MultiPartParser, FormParser]
+
     def get(self, request: Request, org_slug: str) -> Response:
         orders = list(
             purchase_selectors.list_purchase_orders(
@@ -159,7 +175,8 @@ class EcommercePurchaseOrderListView(EcommerceBaseView):
         return Response(PurchaseOrderReadSerializer(orders, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
-        payload = PurchaseOrderWriteSerializer(data=request.data)
+        body, files, _ = body_and_files(request)
+        payload = PurchaseOrderWriteSerializer(data=body)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         send_now = bool(data.pop("send_now", False))
@@ -169,11 +186,14 @@ class EcommercePurchaseOrderListView(EcommerceBaseView):
             actor_user_id=request.user.id,
             data=with_checked_owner(self.organization, data, territory_id=territory_id),
             send_now=send_now,
+            files=files,
         )
         return Response(PurchaseOrderReadSerializer(po).data, status=status.HTTP_201_CREATED)
 
 
 class EcommercePurchaseOrderDetailView(EcommerceBaseView):
+    parser_classes: ClassVar[list] = [JSONParser, MultiPartParser, FormParser]
+
     def get(self, request: Request, org_slug: str, po_id: str) -> Response:
         po = purchase_selectors.get_purchase_order(po_id=po_id)
         if not po:
@@ -181,7 +201,8 @@ class EcommercePurchaseOrderDetailView(EcommerceBaseView):
         return Response(PurchaseOrderReadSerializer(po).data)
 
     def patch(self, request: Request, org_slug: str, po_id: str) -> Response:
-        payload = PurchaseOrderWriteSerializer(data=request.data, partial=True)
+        body, files, remove = body_and_files(request)
+        payload = PurchaseOrderWriteSerializer(data=body, partial=True)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("send_now", None)
@@ -191,6 +212,8 @@ class EcommercePurchaseOrderDetailView(EcommerceBaseView):
             data=with_checked_owner(
                 self.organization, data, territory_id=territory_of(PurchaseOrder, po_id)
             ),
+            files=files,
+            remove_attachment_ids=remove,
         )
         return Response(PurchaseOrderReadSerializer(po).data)
 
@@ -214,5 +237,21 @@ class EcommercePurchaseOrderCancelView(EcommerceBaseView):
             po_id=po_id,
             actor_user_id=request.user.id,
             reason=payload.validated_data.get("reason", ""),
+        )
+        return Response(PurchaseOrderReadSerializer(po).data)
+
+
+class EcommercePurchaseOrderAttachmentView(EcommerceBaseView):
+    """POST files (`attachments`): kept on the order -- the PO hard copy, a signed scan."""
+
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
+
+    def post(self, request: Request, org_slug: str, po_id: str) -> Response:
+        if not purchase_selectors.get_purchase_order(po_id=po_id):  # in reach, or 404
+            raise PurchaseOrderNotFoundError()
+        po = purchase_services.add_purchase_order_attachments(
+            po_id=po_id,
+            files=request.FILES.getlist("attachments"),
+            actor_user_id=request.user.id,
         )
         return Response(PurchaseOrderReadSerializer(po).data)

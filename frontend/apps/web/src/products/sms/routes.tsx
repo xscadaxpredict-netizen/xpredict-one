@@ -1,5 +1,4 @@
 import { ModuleRoutes, type ModuleRoute } from "../../shell/routing";
-import { ModulePlaceholderScreen } from "../../shell/screens/ModulePlaceholderScreen";
 import SmsSettingsRoutes from "./settings/SmsSettingsRoutes";
 import {
   AmcPlanFormScreen,
@@ -22,17 +21,13 @@ import {
   WorkOrderFormScreen,
   WorkOrdersScreen,
 } from "./screens/ServicesScreens";
+import { SmsDashboardScreen } from "./screens/SmsDashboardScreen";
 
 const routes: ModuleRoute[] = [
   {
     path: "dashboard",
     module: null,
-    element: (
-      <ModulePlaceholderScreen
-        title="Service Management System"
-        description="Installed assets, service requests, work orders, appointments, reports, AMC plans, and scheduled maintenance."
-      />
-    ),
+    element: <SmsDashboardScreen />,
   },
   // Items
   { path: "items", module: null, element: <SmsItemsScreen /> },

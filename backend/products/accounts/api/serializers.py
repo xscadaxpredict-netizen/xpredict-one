@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from products.dms.purchase.api.serializers import (
@@ -31,7 +32,6 @@ from ..models import (
     CreditNote,
     CreditNoteApplication,
     CreditNoteItem,
-    Expense,
     PaymentMade,
     PaymentMadeAllocation,
     SalesReturn,
@@ -52,8 +52,6 @@ __all__ = [
     "CustomerRecordSerializer",
     "CustomerSerializer",
     "CustomerWriteSerializer",
-    "ExpenseReadSerializer",
-    "ExpenseWriteSerializer",
     "InvoiceReadSerializer",
     "ItemReadSerializer",
     "ItemStatusSerializer",
@@ -237,6 +235,7 @@ class CreditNoteReadSerializer(serializers.ModelSerializer):
         model = CreditNote
         fields = [
             "id",
+            "territory_id",
             "credit_note_no",
             "status",
             "credit_date",
@@ -372,12 +371,29 @@ class BillItemReadSerializer(serializers.ModelSerializer):
         ]
 
 
+class ProofReadSerializer(serializers.Serializer):
+    """A file kept on a payment or bill (the owner, 2026-12-15)."""
+
+    id = serializers.UUIDField(read_only=True)
+    file_name = serializers.CharField(read_only=True)
+    file_size = serializers.IntegerField(read_only=True)
+    mime_type = serializers.CharField(read_only=True)
+    url = serializers.SerializerMethodField()
+    created_at = serializers.DateTimeField(read_only=True)
+
+    def get_url(self, obj) -> str:
+        return obj.file.url if obj.file else ""
+
+
 class BillReadSerializer(serializers.ModelSerializer):
     vendor_id = serializers.UUIDField(read_only=True, allow_null=True)
     purchase_order_id = serializers.UUIDField(read_only=True, allow_null=True)
     po_no = serializers.CharField(source="purchase_order.po_no", read_only=True, default="")
     territory_id = serializers.UUIDField(read_only=True)
     items = BillItemReadSerializer(many=True, read_only=True)
+    attachments = ProofReadSerializer(many=True, read_only=True)
+    days_left = serializers.SerializerMethodField()
+    overdue = serializers.SerializerMethodField()
     payments = serializers.SerializerMethodField()
 
     class Meta:
@@ -386,8 +402,13 @@ class BillReadSerializer(serializers.ModelSerializer):
             "id",
             "bill_no",
             "vendor_bill_no",
+            "attachments",
             "status",
             "bill_date",
+            "credit_days",
+            "due_date",
+            "days_left",
+            "overdue",
             "vendor_id",
             "purchase_order_id",
             "po_no",
@@ -425,6 +446,16 @@ class BillReadSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def get_days_left(self, obj) -> int | None:
+        """Days until it is due (negative = overdue); None once nothing is owed."""
+        if not obj.due_date or obj.balance_due <= 0 or obj.status == "VOID":
+            return None
+        return (obj.due_date - timezone.localdate()).days
+
+    def get_overdue(self, obj) -> bool:
+        days = self.get_days_left(obj)
+        return days is not None and days < 0
+
     def get_payments(self, bill: Bill) -> list[dict]:
         """The payments made against this bill, void ones included."""
         return [
@@ -446,6 +477,11 @@ class BillWriteSerializer(serializers.Serializer):
     vendor_id = serializers.UUIDField(required=False, allow_null=True)
     vendor_bill_no = serializers.CharField(max_length=50)
     bill_date = serializers.DateField(required=False, allow_null=True)
+    # When it is due (2026-12-19): either, or neither for the order's / vendor's credit.
+    credit_days = serializers.IntegerField(
+        min_value=0, max_value=365, required=False, allow_null=True
+    )
+    due_date = serializers.DateField(required=False, allow_null=True)
     items = PurchaseOrderItemWriteSerializer(many=True, required=False, default=list)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
 
@@ -469,20 +505,6 @@ class PaymentMadeAllocationReadSerializer(serializers.ModelSerializer):
     class Meta:
         model = PaymentMadeAllocation
         fields = ["id", "bill_id", "bill_no", "vendor_bill_no", "bill_date", "bill_total", "amount"]
-
-
-class ProofReadSerializer(serializers.Serializer):
-    """A proof file on a payment or expense (the owner, 2026-12-15)."""
-
-    id = serializers.UUIDField(read_only=True)
-    file_name = serializers.CharField(read_only=True)
-    file_size = serializers.IntegerField(read_only=True)
-    mime_type = serializers.CharField(read_only=True)
-    url = serializers.SerializerMethodField()
-    created_at = serializers.DateTimeField(read_only=True)
-
-    def get_url(self, obj) -> str:
-        return obj.file.url if obj.file else ""
 
 
 class PaymentMadeReadSerializer(serializers.ModelSerializer):
@@ -544,68 +566,17 @@ class PaymentMadeWriteSerializer(serializers.Serializer):
     notes = serializers.CharField(required=False, allow_blank=True, default="")
 
 
+class PaymentsBatchWriteSerializer(serializers.Serializer):
+    """The Payment Planner's Record payments: one set of payment details, many bills."""
+
+    payment_date = serializers.DateField(required=False, allow_null=True)
+    mode = serializers.CharField(required=False, default="BANK_TRANSFER")
+    reference_no = serializers.CharField(required=False, allow_blank=True, default="")
+    paid_through = serializers.CharField(required=False, default="BANK")
+    bank_account_id = serializers.UUIDField(required=False, allow_null=True)
+    allocations = PaymentMadeAllocationWriteSerializer(many=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
 class VoidReasonSerializer(serializers.Serializer):
     reason = serializers.CharField(allow_blank=False)
-
-
-# ---- Expenses -----------------------------------------------------------------
-
-
-class ExpenseReadSerializer(serializers.ModelSerializer):
-    vendor_id = serializers.UUIDField(read_only=True, allow_null=True)
-    bank_account_id = serializers.UUIDField(read_only=True, allow_null=True)
-    bank_account_label = serializers.SerializerMethodField()
-    territory_id = serializers.UUIDField(read_only=True)
-    attachments = ProofReadSerializer(many=True, read_only=True)
-
-    class Meta:
-        model = Expense
-        fields = [
-            "id",
-            "expense_no",
-            "status",
-            "expense_date",
-            "category",
-            "vendor_id",
-            "paid_to",
-            "vendor_gstin",
-            "reference_no",
-            "transaction_ref",
-            "amount",
-            "gst_rate",
-            "tax_mode",
-            "cgst",
-            "sgst",
-            "igst",
-            "total",
-            "mode",
-            "paid_through",
-            "bank_account_id",
-            "bank_account_label",
-            "notes",
-            "voided_at",
-            "void_reason",
-            "attachments",
-            "territory_id",
-            "created_at",
-            "updated_at",
-        ]
-
-    def get_bank_account_label(self, obj) -> str:
-        bank = obj.bank_account
-        return f"{bank.bank_name} — {bank.account_no}" if bank else ""
-
-
-class ExpenseWriteSerializer(serializers.Serializer):
-    category = serializers.CharField()
-    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
-    gst_rate = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default=0)
-    expense_date = serializers.DateField(required=False, allow_null=True)
-    vendor_id = serializers.UUIDField(required=False, allow_null=True)
-    paid_to = serializers.CharField(required=False, allow_blank=True, default="")
-    reference_no = serializers.CharField(required=False, allow_blank=True, default="")
-    transaction_ref = serializers.CharField(required=False, allow_blank=True, default="")
-    mode = serializers.CharField(required=False, default="CASH")
-    paid_through = serializers.CharField(required=False, default="CASH")
-    bank_account_id = serializers.UUIDField(required=False, allow_null=True)
-    notes = serializers.CharField(required=False, allow_blank=True, default="")

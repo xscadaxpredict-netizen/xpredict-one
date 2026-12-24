@@ -5,10 +5,12 @@ from django.urls import path
 from .forms import views as fv
 from .sales import views as sv
 from .views import (
+    AccountsBillAttachmentView,
     AccountsBillChoicesView,
     AccountsBillDetailView,
     AccountsBillListView,
     AccountsBillPreviewView,
+    AccountsBillRatingView,
     AccountsBillVoidView,
     AccountsCreditNoteApplyInvoiceView,
     AccountsCreditNoteDetailView,
@@ -20,10 +22,6 @@ from .views import (
     AccountsCustomerListView,
     AccountsCustomerStatementView,
     AccountsDashboardView,
-    AccountsExpenseDetailView,
-    AccountsExpenseListView,
-    AccountsExpenseProofView,
-    AccountsExpenseVoidView,
     AccountsItemDetailView,
     AccountsItemListCreateView,
     AccountsItemStatusView,
@@ -32,6 +30,9 @@ from .views import (
     AccountsPaymentMadeOpenBillsView,
     AccountsPaymentMadeProofView,
     AccountsPaymentMadeVoidView,
+    AccountsPaymentPlannerView,
+    AccountsPaymentsBatchView,
+    AccountsPurchaseOrderAttachmentView,
     AccountsPurchaseOrderCancelView,
     AccountsPurchaseOrderDetailView,
     AccountsPurchaseOrderListView,
@@ -40,8 +41,10 @@ from .views import (
     AccountsSalesReturnDetailView,
     AccountsSalesReturnListView,
     AccountsSalesReturnReceiveView,
+    AccountsStockView,
     AccountsVendorDetailView,
     AccountsVendorListView,
+    AccountsVendorRatingsView,
     AccountsVendorStatusView,
 )
 
@@ -137,6 +140,7 @@ urlpatterns = [
         name="accounts-customer-statement",
     ),
     # Shared Items, Customers, and Vendors (single source of truth)
+    path("stock/", AccountsStockView.as_view(), name="accounts-stock"),
     path("items/", AccountsItemListCreateView.as_view(), name="accounts-item-list-create"),
     path("items/<uuid:pk>/", AccountsItemDetailView.as_view(), name="accounts-item-detail"),
     path("items/<uuid:pk>/status/", AccountsItemStatusView.as_view(), name="accounts-item-status"),
@@ -223,8 +227,36 @@ urlpatterns = [
     path("bills/choices/", AccountsBillChoicesView.as_view(), name="accounts-bill-choices"),
     path("bills/preview/", AccountsBillPreviewView.as_view(), name="accounts-bill-preview"),
     path("bills/<uuid:bill_id>/", AccountsBillDetailView.as_view(), name="accounts-bill-detail"),
+    path(
+        "bills/<uuid:bill_id>/rating/",
+        AccountsBillRatingView.as_view(),
+        name="accounts-bill-rating",
+    ),
+    path(
+        "vendors/<uuid:vendor_id>/ratings/",
+        AccountsVendorRatingsView.as_view(),
+        name="accounts-vendor-ratings",
+    ),
+    path(
+        "bills/<uuid:bill_id>/attachments/",
+        AccountsBillAttachmentView.as_view(),
+        name="accounts-bill-attachments",
+    ),
+    path(
+        "purchase-orders/<uuid:po_id>/attachments/",
+        AccountsPurchaseOrderAttachmentView.as_view(),
+        name="accounts-purchase-order-attachments",
+    ),
     path("bills/<uuid:bill_id>/void/", AccountsBillVoidView.as_view(), name="accounts-bill-void"),
     path("payments-made/", AccountsPaymentMadeListView.as_view(), name="accounts-payments-made"),
+    path(
+        "payables/planner/", AccountsPaymentPlannerView.as_view(), name="accounts-payment-planner"
+    ),
+    path(
+        "payments-made/batch/",
+        AccountsPaymentsBatchView.as_view(),
+        name="accounts-payments-made-batch",
+    ),
     path(
         "payments-made/open-bills/",
         AccountsPaymentMadeOpenBillsView.as_view(),
@@ -244,21 +276,5 @@ urlpatterns = [
         "payments-made/<uuid:payment_id>/void/",
         AccountsPaymentMadeVoidView.as_view(),
         name="accounts-payment-made-void",
-    ),
-    path("expenses/", AccountsExpenseListView.as_view(), name="accounts-expenses"),
-    path(
-        "expenses/<uuid:expense_id>/",
-        AccountsExpenseDetailView.as_view(),
-        name="accounts-expense-detail",
-    ),
-    path(
-        "expenses/<uuid:expense_id>/proofs/",
-        AccountsExpenseProofView.as_view(),
-        name="accounts-expense-proofs",
-    ),
-    path(
-        "expenses/<uuid:expense_id>/void/",
-        AccountsExpenseVoidView.as_view(),
-        name="accounts-expense-void",
     ),
 ]

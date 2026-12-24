@@ -8,11 +8,11 @@ import {
   GST_TREATMENT_LABEL,
   GSTIN_TREATMENTS,
   INDIAN_STATES,
-  PAYMENT_TERMS_LABEL,
   SALUTATIONS,
 } from "../../sales/components/customerWords";
 import type { Vendor, VendorContact, VendorWritePayload } from "../api/types";
 import { useCreateVendor, useUpdateVendor } from "../hooks/usePurchase";
+import { CreditDaysField, PRIORITY_LABEL } from "./CreditDaysField";
 import styles from "../../sales/screens/CustomerForm.module.css";
 
 type Tab = "other" | "address" | "people" | "bank";
@@ -64,6 +64,8 @@ function initialValues(existing: Vendor | undefined, initialName = ""): VendorWr
       pan: "",
       source_of_supply: "",
       payment_terms: "",
+      credit_days: null,
+      payment_priority: "NORMAL",
       billing_attention: "",
       billing_street1: "",
       billing_street2: "",
@@ -103,6 +105,8 @@ function initialValues(existing: Vendor | undefined, initialName = ""): VendorWr
     pan: existing.pan,
     source_of_supply: existing.source_of_supply,
     payment_terms: existing.payment_terms,
+    credit_days: existing.credit_days,
+    payment_priority: existing.payment_priority,
     billing_attention: existing.billing_attention,
     billing_street1: existing.billing_street1,
     billing_street2: existing.billing_street2,
@@ -559,16 +563,26 @@ export function VendorForm({
                 }),
               )}
               {row(
-                "Payment Terms",
-                "vendor-payment-terms",
+                "Credit period (days)",
+                "vendor-credit-days",
+                <CreditDaysField
+                  id="vendor-credit-days"
+                  value={values.credit_days ?? null}
+                  onChange={(days) => change({ credit_days: days, payment_terms: "" })}
+                />,
+              )}
+              {row(
+                "Payment priority",
+                "vendor-priority",
                 <select
-                  id="vendor-payment-terms"
+                  id="vendor-priority"
                   className={page.select}
-                  value={values.payment_terms ?? ""}
-                  onChange={(e) => change({ payment_terms: e.target.value })}
+                  value={values.payment_priority ?? "NORMAL"}
+                  onChange={(e) =>
+                    change({ payment_priority: e.target.value as VendorWritePayload["payment_priority"] })
+                  }
                 >
-                  <option value="">Not set</option>
-                  {Object.entries(PAYMENT_TERMS_LABEL).map(([value, label]) => (
+                  {Object.entries(PRIORITY_LABEL).map(([value, label]) => (
                     <option key={value} value={value}>
                       {label}
                     </option>

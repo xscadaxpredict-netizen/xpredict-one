@@ -17,13 +17,22 @@ from core.organizations.models import Territory
 from core.permissions.models import AppCode
 from products.dms.item_places import at_the_organisation, filing_place
 from products.dms.owners import territory_of, with_checked_owner
+from products.dms.purchase.api.uploads import body_and_files
 from products.dms.purchase.exceptions import PurchaseOrderNotFoundError, VendorNotFoundError
 from products.dms.purchase.models import PurchaseOrder, Vendor
 from products.dms.sales.models import Customer
+from products.inventory import selectors as inventory_selectors
+from products.procurement import selectors as procurement_selectors
+from products.procurement import services as procurement_services
+from products.procurement.api.manage.ratings import (
+    RatingReadSerializer,
+    RatingWriteSerializer,
+    scores_of,
+)
 from shared.exceptions import ConflictError, InvalidInputError
 
 from .. import selectors, services
-from ..models import Bill, CreditNote, Expense, SalesReturn
+from ..models import Bill, CreditNote, SalesReturn
 from .serializers import (
     AccountsPurchaseOrderSerializer,
     ApplyCreditInvoiceSerializer,
@@ -35,13 +44,12 @@ from .serializers import (
     CustomerRecordSerializer,
     CustomerSerializer,
     CustomerWriteSerializer,
-    ExpenseReadSerializer,
-    ExpenseWriteSerializer,
     ItemReadSerializer,
     ItemStatusSerializer,
     ItemWriteSerializer,
     PaymentMadeReadSerializer,
     PaymentMadeWriteSerializer,
+    PaymentsBatchWriteSerializer,
     PurchaseOrderWriteSerializer,
     RefundCreditNoteSerializer,
     SalesReturnReadSerializer,
@@ -123,6 +131,8 @@ class AccountsDashboardView(AccountsBaseView):
             customer=request.query_params.get("customer") or None,
             vendor=request.query_params.get("vendor") or None,
         )
+        # The inventory asset today, whatever the period picked (2026-12-23).
+        data["stock_value"] = inventory_selectors.total_stock_value()
         return Response(_plain(data))
 
 
@@ -142,6 +152,21 @@ class AccountsCustomerStatementView(AccountsBaseView):
 
 
 # ---- Items (shared ProductCatalog table) ------------------------------------
+
+
+class AccountsStockView(AccountsBaseView):
+    """
+    What a sales order or invoice may still promise (Inventory, 2026-12-23): each tracked
+    item's stock. `?order=<id>` leaves that order's own quantities out of what is reserved.
+    """
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        raw = request.query_params.get("order") or None
+        try:
+            order_id = uuid.UUID(raw) if raw else None
+        except ValueError:
+            raise InvalidInputError("That sales order does not exist.") from None
+        return Response(inventory_selectors.sellable_stock(except_order_id=order_id))
 
 
 class _AccountsItemView(AccountsBaseView):
@@ -283,7 +308,10 @@ class AccountsVendorListView(AccountsBaseView):
     def get(self, request: Request, org_slug: str) -> Response:
         status_filter = request.query_params.get("status")
         vendors = selectors.list_vendors(status=status_filter)
-        return Response(VendorReadSerializer(vendors, many=True).data)
+        # With each vendor's stars (Procurement's ratings, 2026-12-19).
+        return Response(
+            procurement_selectors.with_ratings(list(VendorReadSerializer(vendors, many=True).data))
+        )
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = VendorWriteSerializer(data=request.data)
@@ -301,7 +329,7 @@ class AccountsVendorDetailView(AccountsBaseView):
         vendor = selectors.get_vendor(vendor_id=vendor_id)
         if not vendor:
             raise VendorNotFoundError()
-        data = VendorReadSerializer(vendor).data
+        data = procurement_selectors.with_ratings([dict(VendorReadSerializer(vendor).data)])[0]
         data["purchase_orders"] = selectors.vendor_purchase_orders(vendor_id=vendor.id)
         return Response(data)
 
@@ -447,6 +475,8 @@ class AccountsCreditNoteVoidView(AccountsBaseView):
 
 
 class AccountsPurchaseOrderListView(AccountsBaseView):
+    parser_classes: ClassVar[list] = [JSONParser, MultiPartParser, FormParser]
+
     def get(self, request: Request, org_slug: str) -> Response:
         orders = list(
             selectors.list_purchase_orders(
@@ -458,7 +488,8 @@ class AccountsPurchaseOrderListView(AccountsBaseView):
         return Response(AccountsPurchaseOrderSerializer(orders, many=True, context=context).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
-        payload = PurchaseOrderWriteSerializer(data=request.data)
+        body, files, _ = body_and_files(request)
+        payload = PurchaseOrderWriteSerializer(data=body)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         send_now = bool(data.pop("send_now", False))
@@ -468,13 +499,14 @@ class AccountsPurchaseOrderListView(AccountsBaseView):
             actor_user_id=request.user.id,
             data=with_checked_owner(self.organization, data, territory_id=territory_id),
             send_now=send_now,
+            files=files,
         )
-        return Response(
-            AccountsPurchaseOrderSerializer(po).data, status=status.HTTP_201_CREATED
-        )
+        return Response(AccountsPurchaseOrderSerializer(po).data, status=status.HTTP_201_CREATED)
 
 
 class AccountsPurchaseOrderDetailView(AccountsBaseView):
+    parser_classes: ClassVar[list] = [JSONParser, MultiPartParser, FormParser]
+
     def get(self, request: Request, org_slug: str, po_id: str) -> Response:
         po = selectors.get_purchase_order(po_id=po_id)
         if not po:
@@ -482,7 +514,8 @@ class AccountsPurchaseOrderDetailView(AccountsBaseView):
         return Response(AccountsPurchaseOrderSerializer(po).data)
 
     def patch(self, request: Request, org_slug: str, po_id: str) -> Response:
-        payload = PurchaseOrderWriteSerializer(data=request.data, partial=True)
+        body, files, remove = body_and_files(request)
+        payload = PurchaseOrderWriteSerializer(data=body, partial=True)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("send_now", None)
@@ -492,6 +525,8 @@ class AccountsPurchaseOrderDetailView(AccountsBaseView):
             data=with_checked_owner(
                 self.organization, data, territory_id=territory_of(PurchaseOrder, po_id)
             ),
+            files=files,
+            remove_attachment_ids=remove,
         )
         return Response(AccountsPurchaseOrderSerializer(po).data)
 
@@ -522,6 +557,8 @@ class AccountsPurchaseOrderCancelView(AccountsBaseView):
 
 
 class AccountsBillListView(AccountsBaseView):
+    parser_classes: ClassVar[list] = [JSONParser, MultiPartParser, FormParser]
+
     def get(self, request: Request, org_slug: str) -> Response:
         bills = selectors.list_bills(
             status=request.query_params.get("status"),
@@ -530,14 +567,16 @@ class AccountsBillListView(AccountsBaseView):
         return Response(BillReadSerializer(bills, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
-        payload = BillWriteSerializer(data=request.data)
+        # With the vendor's bill attached it comes as a form whose `payload` is the JSON.
+        body, files, _ = body_and_files(request)
+        payload = BillWriteSerializer(data=body)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         # From an order the order decides where it is filed (the service);
         # standalone, where this person files records.
         territory_id = None if data.get("purchase_order_id") else self.home_for(Bill)
         bill = services.create_bill(
-            territory_id=territory_id, actor_user_id=request.user.id, **data
+            territory_id=territory_id, actor_user_id=request.user.id, files=files, **data
         )
         return Response(
             BillReadSerializer(selectors.get_bill(bill.pk)).data, status=status.HTTP_201_CREATED
@@ -666,9 +705,6 @@ class AccountsPaymentMadeVoidView(AccountsBaseView):
         return Response(PaymentMadeReadSerializer(selectors.get_payment_made(payment_id)).data)
 
 
-# ---- Expenses --------------------------------------------------------------------
-
-
 class AccountsPaymentMadeProofView(AccountsBaseView):
     """POST files (`attachments`): proof added to a recorded payment later."""
 
@@ -682,57 +718,104 @@ class AccountsPaymentMadeProofView(AccountsBaseView):
         return Response(PaymentMadeReadSerializer(selectors.get_payment_made(payment_id)).data)
 
 
-class AccountsExpenseListView(AccountsBaseView):
-    parser_classes: ClassVar[list] = [JSONParser, MultiPartParser, FormParser]
+class AccountsPurchaseOrderAttachmentView(AccountsBaseView):
+    """POST files (`attachments`): kept on the order -- the PO hard copy, a signed scan."""
+
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
+
+    def post(self, request: Request, org_slug: str, po_id: str) -> Response:
+        if not selectors.get_purchase_order(po_id=po_id):  # in reach, or 404
+            raise PurchaseOrderNotFoundError()
+        po = services.add_purchase_order_attachments(
+            po_id=po_id,
+            files=request.FILES.getlist("attachments"),
+            actor_user_id=request.user.id,
+        )
+        return Response(AccountsPurchaseOrderSerializer(po).data)
+
+
+class AccountsBillAttachmentView(AccountsBaseView):
+    """POST files (`attachments`): the vendor's bill, added to a recorded bill later."""
+
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
+
+    def post(self, request: Request, org_slug: str, bill_id: uuid.UUID) -> Response:
+        selectors.get_bill(bill_id)  # in the caller's reach, or 404
+        services.add_bill_attachments(
+            bill_id=bill_id,
+            files=request.FILES.getlist("attachments"),
+            actor_user_id=request.user.id,
+        )
+        return Response(BillReadSerializer(selectors.get_bill(bill_id)).data)
+
+
+# ---- Payment Planner (the owner, 2026-12-19) -----------------------------------
+
+
+class AccountsPaymentPlannerView(AccountsBaseView):
+    """GET: every bill with money owed, soonest due first (`?vendor=<id>` for one vendor's)."""
 
     def get(self, request: Request, org_slug: str) -> Response:
-        expenses = selectors.list_expenses(
-            status=request.query_params.get("status"),
-            category=request.query_params.get("category"),
+        rows = selectors.payables_planner(vendor_id=request.query_params.get("vendor") or None)
+        # Each vendor's stars (Procurement's ratings), for the planner's sort by rating.
+        stars = procurement_selectors.rating_summary(
+            {r["vendor_id"] for r in rows if r["vendor_id"]}
         )
-        return Response(ExpenseReadSerializer(expenses, many=True).data)
+        for row in rows:
+            got = stars.get(row["vendor_id"] or "", {})
+            row["vendor_rating"] = got.get("rating", 0)
+            row["vendor_rating_count"] = got.get("rating_count", 0)
+        return Response(rows)
+
+
+class AccountsPaymentsBatchView(AccountsBaseView):
+    """POST: record the planner's chosen payments -- one per vendor, one transaction."""
 
     def post(self, request: Request, org_slug: str) -> Response:
-        payload = ExpenseWriteSerializer(data=_form_or_json(request))
+        payload = PaymentsBatchWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        expense = services.record_expense(
-            territory_id=self.home_for(Expense),
-            actor_user_id=request.user.id,
-            proof_files=_proofs(request),
-            **payload.validated_data,
-        )
+        data = dict(payload.validated_data)
+        data["allocations"] = [dict(a) for a in data["allocations"]]
+        payments = services.record_payments_batch(actor_user_id=request.user.id, **data)
         return Response(
-            ExpenseReadSerializer(selectors.get_expense(expense.pk)).data,
+            PaymentMadeReadSerializer(
+                [selectors.get_payment_made(p.pk) for p in payments], many=True
+            ).data,
             status=status.HTTP_201_CREATED,
         )
 
 
-class AccountsExpenseDetailView(AccountsBaseView):
-    def get(self, request: Request, org_slug: str, expense_id: uuid.UUID) -> Response:
-        return Response(ExpenseReadSerializer(selectors.get_expense(expense_id)).data)
+# ---- Vendor ratings, seen and given from Accounts (2026-12-19) --------------------
+# Procurement owns ratings; these are Accounts' own views calling its services.
 
 
-class AccountsExpenseProofView(AccountsBaseView):
-    """POST files (`attachments`): proof added to a recorded expense later."""
+class AccountsBillRatingView(AccountsBaseView):
+    """GET the rating given from this bill (or null); PUT rates its vendor (again = edit)."""
 
-    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
+    def get(self, request: Request, org_slug: str, bill_id: uuid.UUID) -> Response:
+        selectors.get_bill(bill_id)  # in reach, or 404
+        rating = procurement_selectors.bill_rating(bill_id)
+        return Response(RatingReadSerializer(rating).data if rating else None)
 
-    def post(self, request: Request, org_slug: str, expense_id: uuid.UUID) -> Response:
-        selectors.get_expense(expense_id)  # in the caller's reach, or 404
-        services.add_expense_proof(
-            expense_id=expense_id, files=_proofs(request), actor_user_id=request.user.id
-        )
-        return Response(ExpenseReadSerializer(selectors.get_expense(expense_id)).data)
-
-
-class AccountsExpenseVoidView(AccountsBaseView):
-    def post(self, request: Request, org_slug: str, expense_id: uuid.UUID) -> Response:
-        payload = VoidReasonSerializer(data=request.data)
+    def put(self, request: Request, org_slug: str, bill_id: uuid.UUID) -> Response:
+        selectors.get_bill(bill_id)  # in reach, or 404
+        payload = RatingWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        selectors.get_expense(expense_id)  # out of reach -> 404 before any write
-        services.void_expense(
-            expense_id=expense_id,
+        rating = procurement_services.rate_vendor(
             actor_user_id=request.user.id,
-            reason=payload.validated_data["reason"],
+            bill_id=bill_id,
+            scores=scores_of(payload.validated_data),
+            comment=payload.validated_data["comment"],
         )
-        return Response(ExpenseReadSerializer(selectors.get_expense(expense_id)).data)
+        return Response(RatingReadSerializer(rating).data)
+
+
+class AccountsVendorRatingsView(AccountsBaseView):
+    """GET a vendor's ratings (its Ratings tab in Accounts)."""
+
+    def get(self, request: Request, org_slug: str, vendor_id: uuid.UUID) -> Response:
+        if not selectors.get_vendor(vendor_id=vendor_id):
+            raise VendorNotFoundError()
+        return Response(
+            RatingReadSerializer(procurement_selectors.vendor_ratings(vendor_id), many=True).data
+        )

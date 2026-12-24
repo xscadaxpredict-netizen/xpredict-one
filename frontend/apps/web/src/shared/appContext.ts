@@ -22,9 +22,61 @@ export function isEcommerceRoute(pathname?: string): boolean {
   return /^\/[^/]+\/ecommerce(?:\/|$)/.test(path);
 }
 
+/** True when the current URL belongs to the Inventory app (`/:orgSlug/inventory/...`). */
+export function isInventoryRoute(pathname?: string): boolean {
+  const path =
+    pathname ?? (typeof window !== "undefined" ? window.location.pathname : "");
+  return /^\/[^/]+\/inventory(?:\/|$)/.test(path);
+}
+
+/** True when the current URL belongs to the Procurement app (`/:orgSlug/procurement/...`). */
+export function isProcurementRoute(pathname?: string): boolean {
+  const path =
+    pathname ?? (typeof window !== "undefined" ? window.location.pathname : "");
+  return /^\/[^/]+\/procurement(?:\/|$)/.test(path);
+}
+
+/** True when the current URL belongs to the HR app (`/:orgSlug/hr/...`). */
+export function isHrRoute(pathname?: string): boolean {
+  const path =
+    pathname ?? (typeof window !== "undefined" ? window.location.pathname : "");
+  return /^\/[^/]+\/hr(?:\/|$)/.test(path);
+}
+
+/** True when the current URL belongs to the Administration app (`/:orgSlug/administration/...`). */
+export function isAdministrationRoute(pathname?: string): boolean {
+  const path =
+    pathname ?? (typeof window !== "undefined" ? window.location.pathname : "");
+  return /^\/[^/]+\/administration(?:\/|$)/.test(path);
+}
+
+/** True when the current URL belongs to the MIS app (`/:orgSlug/mis/...`). */
+export function isMisRoute(pathname?: string): boolean {
+  const path =
+    pathname ?? (typeof window !== "undefined" ? window.location.pathname : "");
+  return /^\/[^/]+\/mis(?:\/|$)/.test(path);
+}
+
+/** True when the current URL belongs to the Research & Development app (`/:orgSlug/rnd/...`). */
+export function isRndRoute(pathname?: string): boolean {
+  const path =
+    pathname ?? (typeof window !== "undefined" ? window.location.pathname : "");
+  return /^\/[^/]+\/rnd(?:\/|$)/.test(path);
+}
+
 /** True when the current URL belongs to an app that reuses DMS screens without DMS role gates. */
 export function isOpenAppRoute(pathname?: string): boolean {
-  return isSmsRoute(pathname) || isAccountsRoute(pathname) || isEcommerceRoute(pathname);
+  return (
+    isSmsRoute(pathname) ||
+    isAccountsRoute(pathname) ||
+    isEcommerceRoute(pathname) ||
+    isInventoryRoute(pathname) ||
+    isProcurementRoute(pathname) ||
+    isHrRoute(pathname) ||
+    isAdministrationRoute(pathname) ||
+    isMisRoute(pathname) ||
+    isRndRoute(pathname)
+  );
 }
 
 /**

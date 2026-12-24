@@ -1,6 +1,7 @@
 from django.urls import path
 
 from .views import (
+    PurchaseOrderAttachmentView,
     PurchaseOrderCancelView,
     PurchaseOrderDetailView,
     PurchaseOrderHistoryView,
@@ -22,6 +23,11 @@ urlpatterns = [
     path("owner-choices/", PurchaseOwnerChoicesView.as_view(), name="owner-choices"),
     path("purchase-orders/", PurchaseOrderListView.as_view(), name="po-list"),
     path("purchase-orders/<uuid:po_id>/", PurchaseOrderDetailView.as_view(), name="po-detail"),
+    path(
+        "purchase-orders/<uuid:po_id>/attachments/",
+        PurchaseOrderAttachmentView.as_view(),
+        name="po-attachments",
+    ),
     path("purchase-orders/<uuid:po_id>/send/", PurchaseOrderSendView.as_view(), name="po-send"),
     path(
         "purchase-orders/<uuid:po_id>/cancel/", PurchaseOrderCancelView.as_view(), name="po-cancel"

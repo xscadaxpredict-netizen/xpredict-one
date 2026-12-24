@@ -27,10 +27,12 @@
  * A determined visitor can edit the URL, and the backend is what stops them.
  */
 
+import { useRef } from "react";
 import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
 
 import { ShellProvider, type ShellContext } from "./context";
 
+import { FormErrorPopup } from "./components/FormErrorPopup";
 import { Sidebar } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
 import { useMe } from "./hooks/useAuth";
@@ -39,6 +41,7 @@ import { NoAccessScreen } from "./screens/NoAccessScreen";
 import styles from "./AppShell.module.css";
 
 export function AppShell() {
+  const mainRef = useRef<HTMLElement>(null);
   const { orgSlug } = useParams<{ orgSlug: string }>();
   const location = useLocation();
   const { data: me, isPending, isError } = useMe();
@@ -124,9 +127,11 @@ export function AppShell() {
             which matters more here than anywhere else: the topbar and sidebar
             repeat on every single screen.
           */}
-          <main className={styles.content}>
+          <main ref={mainRef} className={styles.content}>
             <Outlet />
           </main>
+          {/* A form's refusal pops up wherever the person has scrolled to (2026-12-22). */}
+          <FormErrorPopup root={mainRef} />
         </div>
       </div>
     </ShellProvider>

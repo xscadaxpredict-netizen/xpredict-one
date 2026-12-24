@@ -146,7 +146,7 @@ export function SalesDashboardScreen() {
       {/* Top Header & Actions */}
       <div className={styles.headerRow}>
         <div className={styles.titleArea}>
-          <h2>Sales Dashboard & Pipeline Overview</h2>
+          <h2>Sales Dashboard</h2>
           <p>Real-time analytics for enquiries, quotations, conversions, and customer follow-ups.</p>
         </div>
         <div className={styles.actionButtons}>

@@ -93,7 +93,9 @@ class TestPaidInvoice:
         assert paid.status == InvoiceStatus.PAID
         assert paid.credits_applied == D("0.00")
         assert (cn.status, cn.total, cn.balance_remaining) == (
-            CreditNoteStatus.OPEN, D("1180.00"), D("1180.00"),
+            CreditNoteStatus.OPEN,
+            D("1180.00"),
+            D("1180.00"),
         )
 
     def test_split_between_another_invoice_and_a_refund_then_closed(self, pune):
@@ -102,7 +104,9 @@ class TestPaidInvoice:
         apply(cn, nxt, "700")
         cn.refresh_from_db()
         assert (cn.status, cn.credits_used, cn.balance_remaining) == (
-            CreditNoteStatus.OPEN, D("700.00"), D("480.00"),
+            CreditNoteStatus.OPEN,
+            D("700.00"),
+            D("480.00"),
         )
         refund(cn, "480", reference_no="UTR123")
         cn.refresh_from_db()
@@ -163,7 +167,9 @@ class TestWhoseInvoice:
         comp = company(pune, name="Asha Traders")
         inv = invoice(pune, comp)
         cn = services.create_credit_note(
-            territory_id=pune.pk, actor_user_id=ACTOR, buyer_name="Walk-in Ravi",
+            territory_id=pune.pk,
+            actor_user_id=ACTOR,
+            buyer_name="Walk-in Ravi",
             items=[{"description": "Goodwill", "quantity": 1, "rate": "100", "gst_rate": "0"}],
         )
         with pytest.raises(ConflictError, match="another customer"):
@@ -174,12 +180,16 @@ class TestCreditingAnInvoice:
     def test_never_more_than_the_invoice_total(self, pune):
         inv = invoice(pune, company(pune))  # 4130
         services.create_credit_note(
-            territory_id=pune.pk, actor_user_id=ACTOR, invoice_id=inv.id,
+            territory_id=pune.pk,
+            actor_user_id=ACTOR,
+            invoice_id=inv.id,
             items=[{"description": "Discount", "quantity": 1, "rate": "4000", "gst_rate": "0"}],
         )
         with pytest.raises(ConflictError, match="at most 130"):
             services.create_credit_note(
-                territory_id=pune.pk, actor_user_id=ACTOR, invoice_id=inv.id,
+                territory_id=pune.pk,
+                actor_user_id=ACTOR,
+                invoice_id=inv.id,
                 items=[{"description": "More", "quantity": 1, "rate": "200", "gst_rate": "0"}],
             )
 
@@ -188,7 +198,9 @@ class TestCreditingAnInvoice:
         sales_services.void_invoice(invoice_id=inv.id, actor_user_id=ACTOR, reason="Typo")
         with pytest.raises(ConflictError, match="void invoice"):
             services.create_credit_note(
-                territory_id=pune.pk, actor_user_id=ACTOR, invoice_id=inv.id,
+                territory_id=pune.pk,
+                actor_user_id=ACTOR,
+                invoice_id=inv.id,
                 items=[{"description": "X", "quantity": 1, "rate": "10", "gst_rate": "0"}],
             )
 
@@ -257,10 +269,13 @@ class TestDashboard:
     def test_date_range(self, pune):
         comp = company(pune)
         old = sales_services.create_invoice(
-            actor_user_id=ACTOR, territory_id=pune.pk, company_id=comp.id,
+            actor_user_id=ACTOR,
+            territory_id=pune.pk,
+            company_id=comp.id,
             invoice_date=TODAY - datetime.timedelta(days=40),
-            lines=[{"description": "Old", "base_price": 100, "margin": 0, "gst_rate": 0,
-                    "quantity": 1}],
+            lines=[
+                {"description": "Old", "base_price": 100, "margin": 0, "gst_rate": 0, "quantity": 1}
+            ],
         )
         invoice(pune, comp)
         data = selectors.accounts_dashboard(date_from=TODAY - datetime.timedelta(days=7))
@@ -292,10 +307,13 @@ class TestStatement:
     def test_balance_brought_forward(self, pune):
         comp = company(pune)
         sales_services.create_invoice(
-            actor_user_id=ACTOR, territory_id=pune.pk, company_id=comp.id,
+            actor_user_id=ACTOR,
+            territory_id=pune.pk,
+            company_id=comp.id,
             invoice_date=TODAY - datetime.timedelta(days=40),
-            lines=[{"description": "Old", "base_price": 100, "margin": 0, "gst_rate": 0,
-                    "quantity": 1}],
+            lines=[
+                {"description": "Old", "base_price": 100, "margin": 0, "gst_rate": 0, "quantity": 1}
+            ],
         )
         invoice(pune, comp)
         st = selectors.customer_statement(
@@ -318,13 +336,22 @@ class TestOrderAndInvoice:
         other = sales_services.create_direct_sales_order(
             customer_id=comp.id,
             actor_user_id=ACTOR,
-            items=[{"description": "Plant", "base_price": 1000, "margin": 0, "gst_rate": 18,
-                    "quantity": 1}],
+            items=[
+                {
+                    "description": "Plant",
+                    "base_price": 1000,
+                    "margin": 0,
+                    "gst_rate": 18,
+                    "quantity": 1,
+                }
+            ],
         )
         line = inv.items.first()
         with pytest.raises(ConflictError, match="not an invoice of"):
             services.create_sales_return(
-                territory_id=pune.pk, actor_user_id=ACTOR, invoice_id=inv.id,
+                territory_id=pune.pk,
+                actor_user_id=ACTOR,
+                invoice_id=inv.id,
                 sales_order_id=other.id,
                 items=[
                     {"invoice_item_id": line.id, "description": line.description, "quantity": 1}

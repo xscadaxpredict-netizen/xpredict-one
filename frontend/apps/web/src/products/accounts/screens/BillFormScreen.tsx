@@ -41,6 +41,8 @@ import paper from "../../dms/sales/components/SalesOrderDocument.module.css";
 import type { Bill, BillWritePayload } from "../api/types";
 import { BillPaper } from "../components/BillDocument";
 import { useBillChoices, useCreateBill, usePreviewBill } from "../hooks/useAccounts";
+import { AttachmentPicker, checkAttachments } from "../../../shared/components/Attachments";
+import { addDays, daysBetween } from "../components/dueWords";
 
 function today(): string {
   const now = new Date();
@@ -70,7 +72,12 @@ export function BillFormScreen() {
   const [addingVendor, setAddingVendor] = useState<string | null>(null);
   const [vendorBillNo, setVendorBillNo] = useState("");
   const [billDate, setBillDate] = useState(today());
+  // WHEN IT IS DUE (2026-12-19): the order's / vendor's credit days until the
+  // person changes them (or the due date, which sets the days).
+  const [creditTyped, setCreditTyped] = useState<number | null>(null);
   const [notes, setNotes] = useState("");
+  // The vendor's bill itself, scanned or a PDF (the owner, 2026-12-18).
+  const [files, setFiles] = useState<File[]>([]);
   const [lines, setLines] = useState<PurchaseLineDraft[]>(() => [emptyPurchaseLine()]);
   const [reviewing, setReviewing] = useState<Bill | null>(null);
   const [error, setError] = useState("");
@@ -82,6 +89,14 @@ export function BillFormScreen() {
   const shown = choices.data;
   const preview = usePreviewBill();
   const create = useCreateBill();
+
+  // THE CREDIT ALREADY AGREED (the owner, 2026-12-19): the order's, else the
+  // vendor's, is filled in and locked like the vendor's other details; only when
+  // neither has one does the form ask.
+  const knownCredit = choices.data?.credit_days ?? null;
+  const creditSource = choices.data?.credit_source ?? "";
+  const creditDays = knownCredit ?? creditTyped ?? 0;
+  const dueDate = addDays(billDate, creditDays);
 
   const payload = useMemo<BillWritePayload>(
     () => ({
@@ -104,9 +119,11 @@ export function BillFormScreen() {
           }),
       vendor_bill_no: vendorBillNo.trim(),
       bill_date: billDate,
+      // Sent only when the form asked for it; a known credit is the server's to apply.
+      credit_days: knownCredit === null ? creditDays : null,
       notes: notes.trim(),
     }),
-    [fromOrder, poId, vendor, lines, vendorBillNo, billDate, notes],
+    [fromOrder, poId, vendor, lines, vendorBillNo, billDate, knownCredit, creditDays, notes],
   );
 
   /** Pick a vendor -- from the search, or just made in New Vendor. */
@@ -128,6 +145,11 @@ export function BillFormScreen() {
       setError("Enter the vendor's bill number.");
       return;
     }
+    const badFile = checkAttachments(files);
+    if (badFile) {
+      setError(badFile);
+      return;
+    }
     if (!fromOrder) {
       if (!vendor) {
         setError("Choose the vendor this bill is from, or add a new one.");
@@ -145,7 +167,7 @@ export function BillFormScreen() {
   };
 
   const confirm = () =>
-    create.mutate(payload, {
+    create.mutate({ ...payload, files }, {
       onSuccess: (bill) => void navigate(`${billsPath}/${bill.id}`),
       onError: (err) => {
         setReviewing(null);
@@ -199,6 +221,19 @@ export function BillFormScreen() {
             purchase order and redo it — only the bill&apos;s own details below can change.
           </p>
         )}
+        {/* What this bill does to stock (Inventory, 2026-12-23). */}
+        {shown?.receive_status === "NOT_RECEIVED" && (
+          <p className={page.notice}>
+            These goods have not been received yet. Creating the bill adds them to stock. If they
+            have not arrived, or some were rejected, use Receive goods on the purchase order first.
+          </p>
+        )}
+        {shown?.receive_status === "PARTIALLY_RECEIVED" && (
+          <p className={page.notice}>
+            Only part of this order has been received. The bill is for the whole order; the rest is
+            added to stock when it is received.
+          </p>
+        )}
 
         <section className={page.card} aria-labelledby="bill-details-title">
           <h2 id="bill-details-title" className={page.cardTitle}>
@@ -246,6 +281,51 @@ export function BillFormScreen() {
                 className={styles.input}
                 value={billDate}
                 onChange={(e) => setBillDate(e.target.value || today())}
+              />
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label} htmlFor="bill-credit-days">
+                Credit period (days)
+              </label>
+              <input
+                id="bill-credit-days"
+                type="number"
+                min={0}
+                max={365}
+                className={styles.input}
+                value={creditDays}
+                readOnly={knownCredit !== null}
+                disabled={knownCredit !== null}
+                onChange={(e) =>
+                  setCreditTyped(Math.max(0, Math.min(365, Math.floor(Number(e.target.value) || 0))))
+                }
+              />
+              <span style={{ fontSize: "var(--text-xs)", color: "var(--color-text-3)" }}>
+                {creditSource === "order"
+                  ? "From the purchase order"
+                  : creditSource === "vendor"
+                    ? "From the vendor"
+                    : fromOrder || vendor
+                      ? "Not set on the purchase order or vendor — enter it here"
+                      : "Filled in from the vendor once picked"}
+              </span>
+            </div>
+            <div className={styles.field}>
+              <label className={styles.label} htmlFor="bill-due-date">
+                Due Date
+              </label>
+              <input
+                id="bill-due-date"
+                type="date"
+                className={styles.input}
+                min={billDate}
+                value={dueDate}
+                readOnly={knownCredit !== null}
+                disabled={knownCredit !== null}
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  setCreditTyped(Math.max(0, daysBetween(billDate, e.target.value)));
+                }}
               />
             </div>
           </div>
@@ -428,6 +508,17 @@ export function BillFormScreen() {
             rows={3}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
+          />
+        </div>
+
+        <div className={page.card}>
+          <h3 className={page.cardTitle}>Attachments</h3>
+          <AttachmentPicker
+            id="bill-files"
+            label="Upload the bill the vendor gave you"
+            files={files}
+            onChange={setFiles}
+            labelClassName={page.label}
           />
         </div>
       </form>

@@ -18,7 +18,7 @@
  */
 
 import { dmsAccess } from "../../../../shared/appContext";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeftIcon } from "lucide-react";
 import { formPageStyles as page } from "@xpredict/ui";
@@ -117,10 +117,15 @@ const NEW_FIELDS: Fields = {
   reference_no: "",
 };
 
+/** Accounts (2026-12-23): what the lines are short of, drawn under them. */
+type StockNote = (lines: ReturnType<typeof emptyLine>[], orderId?: string) => ReactNode;
+
 export function SalesOrderFormScreen({
   ordersPath: customOrdersPath,
+  stockNote,
 }: {
   ordersPath?: string;
+  stockNote?: StockNote;
 } = {}) {
   const { membership } = useShellContext();
   const { orderId } = useParams<{ orderId: string }>();
@@ -141,6 +146,7 @@ export function SalesOrderFormScreen({
     // A new DIRECT order opens beside the list once saved.
     return (
       <OrderForm
+        stockNote={stockNote}
         order={undefined}
         onClose={() => void navigate(back)}
         onCreated={(made) => void navigate(`${ordersPath}/${made.id}`)}
@@ -167,14 +173,23 @@ export function SalesOrderFormScreen({
       </div>
     );
   }
-  return <OrderForm key={order.id} order={order} onClose={() => void navigate(back)} />;
+  return (
+    <OrderForm
+      key={order.id}
+      stockNote={stockNote}
+      order={order}
+      onClose={() => void navigate(back)}
+    />
+  );
 }
 
 function OrderForm({
   order,
   onClose,
   onCreated,
+  stockNote,
 }: {
+  stockNote?: StockNote;
   order: SalesOrder | undefined;
   onClose: () => void;
   onCreated?: (made: SalesOrder) => void;
@@ -598,6 +613,7 @@ function OrderForm({
 
         {/* The quote's line table (2026-12-02). */}
         <LineItemsCard lines={lines} onChange={setLines} products={products} idPrefix="so-item" />
+        {stockNote?.(lines, order?.id)}
 
         <section className={page.card} aria-labelledby="so-terms">
           <h2 id="so-terms" className={page.cardTitle}>

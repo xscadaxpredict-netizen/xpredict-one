@@ -104,8 +104,13 @@ def a_return(inv, picks):
     """`picks`: invoice line description -> quantity to return."""
     lines = {i.description: i for i in inv.items.all()}
     items = [
-        {"invoice_item_id": lines[name].id, "description": name, "quantity": qty,
-         "rate": "1", "gst_rate": "0"}
+        {
+            "invoice_item_id": lines[name].id,
+            "description": name,
+            "quantity": qty,
+            "rate": "1",
+            "gst_rate": "0",
+        }
         for name, qty in picks.items()
     ]
     return services.create_sales_return(
@@ -188,13 +193,17 @@ class TestReceivingAReturn:
         draft = a_return(inv, {"Pump": 1})
         with pytest.raises(ConflictError, match="once the returned goods are received"):
             services.create_credit_note(
-                territory_id=pune.pk, actor_user_id=ACTOR, sales_return_id=draft.id,
+                territory_id=pune.pk,
+                actor_user_id=ACTOR,
+                sales_return_id=draft.id,
                 items=[{"description": "Pump", "quantity": 1, "rate": "1"}],
             )
         received = receive(draft)
         with pytest.raises(ConflictError, match="already has credit note"):
             services.create_credit_note(
-                territory_id=pune.pk, actor_user_id=ACTOR, sales_return_id=received.id,
+                territory_id=pune.pk,
+                actor_user_id=ACTOR,
+                sales_return_id=received.id,
                 items=[{"description": "Pump", "quantity": 1, "rate": "1"}],
             )
 

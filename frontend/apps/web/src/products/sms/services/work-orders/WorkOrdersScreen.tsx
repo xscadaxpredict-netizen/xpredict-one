@@ -21,6 +21,7 @@ import {
 
 import { useShellContext } from "../../../../shell/context";
 import { useServiceAccess } from "../../../../shared/appContext";
+import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { formatDate } from "../../../../shared/format/date";
@@ -78,7 +79,7 @@ export function WorkOrdersScreen() {
   const { data: workOrders, isPending, isError, error, refetch } = useWorkOrders();
   // The TOPBAR's box searches this page ("Search work orders", `NavItem.search`).
   const query = usePageSearch((state) => state.query);
-  const [filter, setFilter] = useState<Filter>("open");
+  const [filter, setFilter] = useListFilter<Filter>(FILTERS, "open");
   const [cancelling, setCancelling] = useState<WorkOrder | null>(null);
   const [deleting, setDeleting] = useState<WorkOrder | null>(null);
   const [failure, setFailure] = useState<string | null>(null);

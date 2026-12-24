@@ -124,13 +124,16 @@ class TestNowThatTenantAppsHaveMigrations:
 
         output = run("--plan")
 
-        assert "5 tenant app(s) with migrations" in output
+        assert "8 tenant app(s) with migrations" in output
         for label in (
             "dms_purchase",
             "dms_sales",
             "sms_services",
             "dms_tech_support",
             "dms_tools",
+            "product_accounts",
+            "product_inventory",
+            "product_procurement",
         ):
             assert label in output
 

@@ -15,7 +15,12 @@
  */
 
 import { request } from "../../../../shared/api/request";
-import { isAccountsRoute, isEcommerceRoute, isSmsRoute } from "../../../../shared/appContext";
+import {
+  isAccountsRoute,
+  isEcommerceRoute,
+  isInventoryRoute,
+  isSmsRoute,
+} from "../../../../shared/appContext";
 import type { ProductPreset } from "../../sales/api/types";
 
 export type ItemType = "GOODS" | "SERVICE";
@@ -32,8 +37,12 @@ export interface Item extends ProductPreset {
   /** Set when tracking starts, fixed after. */
   opening_stock: string | null;
   reorder_point: string | null;
-  /** The opening stock until stock movements are decided; null when untracked. */
-  stock_on_hand: string | null;
+  /** On hand from Inventory's stock ledger (a number there); null when untracked. */
+  stock_on_hand: string | number | null;
+  /** Inventory only (2026-12-22): on hand x cost price; null when untracked. */
+  stock_value?: string | null;
+  /** Inventory only: promised on confirmed sales orders not invoiced yet. */
+  committed?: number;
   /** Where it is filed: the organisation's name for an organisation item. */
   territory_name: string;
   /** R3: the organisation shares it with every territory. */
@@ -66,13 +75,30 @@ export interface ItemInput {
   is_purchasable: boolean;
   cost_price: string;
   purchase_description: string;
+  /** Inventory app only (2026-12-22): goods only; ask the stock details when ticked. */
+  track_inventory?: boolean;
+  /** Whole number; sent once, when tracking starts. */
+  opening_stock?: string;
+  reorder_point?: string;
+}
+
+/**
+ * Which app's item endpoint this page reads. Each app answers differently (Inventory adds
+ * real stock and value), so the cache keeps one copy per app (`itemKeys.list()`).
+ */
+export function itemsApp(): "sms" | "accounts" | "ecommerce" | "inventory" | "dms" {
+  if (isSmsRoute()) return "sms";
+  if (isAccountsRoute()) return "accounts";
+  if (isEcommerceRoute()) return "ecommerce";
+  if (isInventoryRoute()) return "inventory";
+  return "dms";
 }
 
 const base = (orgSlug: string) => {
-  if (isSmsRoute()) return `/api/v1/orgs/${orgSlug}/sms/items`;
-  if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts/items`;
-  if (isEcommerceRoute()) return `/api/v1/orgs/${orgSlug}/ecommerce/items`;
-  return `/api/v1/orgs/${orgSlug}/dms/sales/items`;
+  const app = itemsApp();
+  return app === "dms"
+    ? `/api/v1/orgs/${orgSlug}/dms/sales/items`
+    : `/api/v1/orgs/${orgSlug}/${app}/items`;
 };
 
 /** Multipart, because an image may travel with it. */

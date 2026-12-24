@@ -3,6 +3,7 @@ import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 import { isAccountsRoute } from "../../../../shared/appContext";
 import { purchaseKeys } from "../api/keys";
 import {
+  attachPurchaseOrderFiles,
   cancelPurchaseOrder,
   createPurchaseOrder,
   createVendor,
@@ -80,15 +81,24 @@ export function usePurchaseOrder(poId: string | undefined) {
 
 export function useCreatePurchaseOrder() {
   return useOrgMutation({
-    mutationFn: (orgSlug, payload: PurchaseOrderWritePayload) => createPurchaseOrder(orgSlug, payload),
+    mutationFn: (orgSlug, payload: PurchaseOrderWritePayload & { files?: File[] }) => {
+      const { files, ...body } = payload;
+      return createPurchaseOrder(orgSlug, body, files);
+    },
     invalidates: [purchaseKeys.orders(), purchaseKeys.vendors()],
   });
 }
 
 export function useUpdatePurchaseOrder() {
   return useOrgMutation({
-    mutationFn: (orgSlug, args: { id: string; payload: Partial<PurchaseOrderWritePayload> }) =>
-      updatePurchaseOrder(orgSlug, args.id, args.payload),
+    mutationFn: (
+      orgSlug,
+      args: {
+        id: string;
+        payload: Partial<PurchaseOrderWritePayload> & { remove_attachment_ids?: string[] };
+        files?: File[];
+      },
+    ) => updatePurchaseOrder(orgSlug, args.id, args.payload, args.files),
     invalidates: [purchaseKeys.orders(), purchaseKeys.vendors()],
   });
 }
@@ -97,6 +107,14 @@ export function useDeletePurchaseOrder() {
   return useOrgMutation({
     mutationFn: (orgSlug, poId: string) => deletePurchaseOrder(orgSlug, poId),
     invalidates: [purchaseKeys.orders(), purchaseKeys.vendors()],
+  });
+}
+
+export function useAttachPurchaseOrderFiles() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, args: { id: string; files: File[] }) =>
+      attachPurchaseOrderFiles(orgSlug, args.id, args.files),
+    invalidates: [purchaseKeys.orders()],
   });
 }
 

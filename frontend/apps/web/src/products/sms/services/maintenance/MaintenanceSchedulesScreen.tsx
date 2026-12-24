@@ -25,6 +25,7 @@ import {
 
 import { useShellContext } from "../../../../shell/context";
 import { useServiceAccess } from "../../../../shared/appContext";
+import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { formatDate } from "../../../../shared/format/date";
@@ -91,7 +92,7 @@ export function MaintenanceSchedulesScreen() {
   const { data: schedules, isPending, isError, error, refetch } = useMaintenanceSchedules();
   // The TOPBAR's box searches this page (`NavItem.search`).
   const query = usePageSearch((state) => state.query);
-  const [filter, setFilter] = useState<Filter>("ACTIVE");
+  const [filter, setFilter] = useListFilter<Filter>(FILTERS, "ACTIVE");
   const [cancelling, setCancelling] = useState<MaintenanceSchedule | null>(null);
   const [deleting, setDeleting] = useState<MaintenanceSchedule | null>(null);
   const [failure, setFailure] = useState<string | null>(null);

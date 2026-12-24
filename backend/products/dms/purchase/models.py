@@ -28,6 +28,37 @@ class VendorStatus(models.TextChoices):
     INACTIVE = "INACTIVE", "Inactive"
 
 
+class PaymentPriority(models.TextChoices):
+    """
+    Who to pay first when bills fall due together (the owner, 2026-12-19): a
+    supplier to keep happy is HIGH. The Payment Planner sorts by it.
+    """
+
+    HIGH = "HIGH", "High"
+    NORMAL = "NORMAL", "Normal"
+    LOW = "LOW", "Low"
+
+
+#: The credit days each payment-terms choice means (the owner, 2026-12-19).
+TERMS_DAYS = {
+    PaymentTerms.DUE_ON_RECEIPT: 0,
+    PaymentTerms.NET_15: 15,
+    PaymentTerms.NET_30: 30,
+    PaymentTerms.NET_45: 45,
+    PaymentTerms.NET_60: 60,
+}
+
+
+def terms_for_days(days: int | None) -> str:
+    """The payment-terms choice for a number of credit days, or "" when none matches."""
+    if days is None:
+        return ""
+    for terms, n in TERMS_DAYS.items():
+        if n == days:
+            return terms
+    return ""
+
+
 class Vendor(TerritoryScopedModel):
     """
     A supplier / vendor master, mirroring ``Customer`` for procurement.
@@ -53,6 +84,13 @@ class Vendor(TerritoryScopedModel):
     source_of_supply = models.CharField(max_length=100, blank=True, default="")
     payment_terms = models.CharField(
         max_length=16, choices=PaymentTerms.choices, blank=True, default=""
+    )
+    # THE CREDIT PERIOD, ANY NUMBER OF DAYS (the owner, 2026-12-19): 20, 25...
+    # NULL = not set, treated as due on receipt. `payment_terms` follows it when
+    # it is one of the presets. Copied onto each purchase order and bill.
+    credit_days = models.PositiveSmallIntegerField(null=True, blank=True)
+    payment_priority = models.CharField(
+        max_length=8, choices=PaymentPriority.choices, default=PaymentPriority.NORMAL
     )
 
     billing_attention = models.CharField(max_length=255, blank=True, default="")
@@ -224,6 +262,8 @@ class PurchaseOrder(TerritoryScopedModel, OwnedRecord):
     payment_terms = models.CharField(
         max_length=16, choices=PaymentTerms.choices, blank=True, default=""
     )
+    # The credit agreed on THIS order (2026-12-19): copied from the vendor, editable.
+    credit_days = models.PositiveSmallIntegerField(null=True, blank=True)
     shipment_preference = models.CharField(max_length=100, blank=True, default="")
     delivery_type = models.CharField(
         max_length=15,
@@ -373,3 +413,28 @@ class PurchaseOrderHistory(TerritoryScopedModel):
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["territory_id", "purchase_order_id"])]
+
+
+class PurchaseOrderAttachment(TerritoryScopedModel):
+    """
+    A FILE KEPT ON A PURCHASE ORDER (the owner, 2026-12-18): the PO hard copy,
+    a signed scan, the vendor's quotation. PDFs and images, up to 10 MB each.
+    Added on the form (and removed there while it is a draft), or later from
+    its panel until it is cancelled.
+    """
+
+    home_follows = ("purchase_order",)
+
+    purchase_order = models.ForeignKey(
+        PurchaseOrder, on_delete=models.CASCADE, related_name="attachments"
+    )
+    file = models.FileField(upload_to="purchase/orders/%Y/%m/")
+    file_name = models.CharField(max_length=255, blank=True, default="")
+    file_size = models.PositiveIntegerField(default=0)
+    mime_type = models.CharField(max_length=100, blank=True, default="")
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self) -> str:
+        return self.file_name or str(self.id)

@@ -66,7 +66,7 @@ const DASHBOARD = {
   ],
   vendors: [
     { key: "v1", vendor_id: "v1", name: "Pipe House", bill_count: 2, billed: "5000.00",
-      paid: "2000.00", due: "3000.00", expenses: "0.00" },
+      paid: "2000.00", due: "3000.00" },
   ],
 } as unknown as AccountsDashboard;
 
@@ -138,7 +138,7 @@ vi.mock("../../products/accounts/api/accounts", async (importOriginal) => ({
   fetchCustomerStatement: vi.fn(() => Promise.resolve(STATEMENT)),
   fetchCreditNotes: vi.fn(() => Promise.resolve([NOTE, OTHER_NOTE])),
   fetchAccountsInvoices: vi.fn(() => Promise.resolve([])),
-  fetchAccountsBankAccounts: vi.fn(() => Promise.resolve([])),
+  fetchPayingBanks: vi.fn(() => Promise.resolve([])),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({

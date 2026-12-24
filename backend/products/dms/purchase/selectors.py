@@ -35,7 +35,7 @@ def list_purchase_orders(
 ) -> QuerySet[PurchaseOrder]:
     qs = (
         PurchaseOrder.objects.select_related("vendor", "sales_order", "delivery_customer")
-        .prefetch_related("items", "history")
+        .prefetch_related("items__product", "history", "goods_receives__lines")
         .order_by("-po_date", "-created_at")
     )
     if territory_id is not None:
@@ -50,7 +50,7 @@ def list_purchase_orders(
 def get_purchase_order(*, po_id: uuid.UUID | str) -> PurchaseOrder | None:
     return (
         PurchaseOrder.objects.select_related("vendor", "sales_order", "delivery_customer")
-        .prefetch_related("items", "history")
+        .prefetch_related("items__product", "history", "goods_receives__lines")
         .filter(pk=po_id)
         .first()
     )

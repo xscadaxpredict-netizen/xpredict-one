@@ -1,26 +1,25 @@
 import { useOrgMutation, useOrgQuery, useOrgQueryClient } from "@xpredict/api-client";
 
 import {
-  addExpenseProof,
   addPaymentMadeProof,
   applyCreditToInvoice,
+  attachBillFiles,
   createBill,
   fetchBillChoices,
   fetchBills,
-  fetchExpenses,
   fetchOpenBills,
   fetchPaymentsMade,
+  fetchPaymentPlanner,
+  recordPaymentsBatch,
   previewBill,
-  recordExpense,
   recordPaymentMade,
   voidBill,
-  voidExpense,
   voidPaymentMade,
   cancelSalesReturn,
   createCreditNote,
   createSalesReturn,
   deleteSalesReturn,
-  fetchAccountsBankAccounts,
+  fetchPayingBanks,
   fetchAccountsDashboard,
   fetchCustomerStatement,
   fetchAccountsCommissions,
@@ -42,8 +41,8 @@ import type {
   DashboardFilters,
   BillWritePayload,
   CreditNoteWritePayload,
-  ExpenseWritePayload,
   PaymentMadeWritePayload,
+  PaymentsBatchPayload,
   RefundCreditNotePayload,
   SalesReturnWritePayload,
 } from "../api/types";
@@ -76,10 +75,11 @@ export function useAccountsCommissions() {
   });
 }
 
-export function useAccountsBankAccounts() {
+/** What a payment to a vendor or a refund may go out of; `territory`: the bill's, when known. */
+export function usePayingBanks(territory?: string | null) {
   return useOrgQuery({
-    key: accountsKeys.bankAccounts(),
-    queryFn: (orgSlug) => fetchAccountsBankAccounts(orgSlug),
+    key: [...accountsKeys.bankAccounts(), "paying", territory ?? ""] as const,
+    queryFn: (orgSlug) => fetchPayingBanks(orgSlug, territory ?? ""),
   });
 }
 
@@ -208,8 +208,19 @@ export function usePreviewBill() {
 /** A bill made from an order changes that order's row (its bill), so both refresh. */
 export function useCreateBill() {
   return useOrgMutation({
-    mutationFn: (orgSlug, payload: BillWritePayload) => createBill(orgSlug, payload),
+    mutationFn: (orgSlug, payload: BillWritePayload & { files?: File[] }) => {
+      const { files, ...body } = payload;
+      return createBill(orgSlug, body, files);
+    },
     invalidates: [accountsKeys.bills(), purchaseKeys.orders()],
+  });
+}
+
+export function useAttachBillFiles() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, { billId, files }: { billId: string; files: File[] }) =>
+      attachBillFiles(orgSlug, billId, files),
+    invalidates: [accountsKeys.bills()],
   });
 }
 
@@ -240,6 +251,20 @@ export function useOpenBills(vendorId: string, billId: string) {
 }
 
 /** A payment changes its bills' paid / balance / status, so bills refresh too. */
+export function usePaymentPlanner() {
+  return useOrgQuery({
+    key: accountsKeys.planner(),
+    queryFn: (orgSlug) => fetchPaymentPlanner(orgSlug),
+  });
+}
+
+export function useRecordPaymentsBatch() {
+  return useOrgMutation({
+    mutationFn: (orgSlug, payload: PaymentsBatchPayload) => recordPaymentsBatch(orgSlug, payload),
+    invalidates: [accountsKeys.all(), purchaseKeys.orders()],
+  });
+}
+
 export function useRecordPaymentMade() {
   return useOrgMutation({
     mutationFn: (orgSlug, payload: PaymentMadeWritePayload) => recordPaymentMade(orgSlug, payload),
@@ -262,38 +287,6 @@ export function useAddPaymentMadeProof() {
     mutationFn: (orgSlug, { paymentId, files }: { paymentId: string; files: File[] }) =>
       addPaymentMadeProof(orgSlug, paymentId, files),
     invalidates: [accountsKeys.paymentsMade()],
-  });
-}
-
-export function useAddExpenseProof() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, { expenseId, files }: { expenseId: string; files: File[] }) =>
-      addExpenseProof(orgSlug, expenseId, files),
-    invalidates: [accountsKeys.expenses()],
-  });
-}
-
-// ---- Expenses ---------------------------------------------------------------
-
-export function useExpenses() {
-  return useOrgQuery({
-    key: accountsKeys.expenses(),
-    queryFn: (orgSlug) => fetchExpenses(orgSlug),
-  });
-}
-
-export function useRecordExpense() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, payload: ExpenseWritePayload) => recordExpense(orgSlug, payload),
-    invalidates: [accountsKeys.expenses()],
-  });
-}
-
-export function useVoidExpense() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, { expenseId, reason }: { expenseId: string; reason: string }) =>
-      voidExpense(orgSlug, expenseId, reason),
-    invalidates: [accountsKeys.expenses()],
   });
 }
 

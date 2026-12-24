@@ -24,6 +24,7 @@ import {
 
 import { useShellContext } from "../../../../shell/context";
 import { useServiceAccess } from "../../../../shared/appContext";
+import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { formatDate } from "../../../../shared/format/date";
@@ -92,7 +93,7 @@ export function AmcPlansScreen() {
   const { data: plans, isPending, isError, error, refetch } = useAmcPlans();
   // The TOPBAR's box searches this page ("Search AMC plans", `NavItem.search`).
   const query = usePageSearch((state) => state.query);
-  const [filter, setFilter] = useState<Filter>("live");
+  const [filter, setFilter] = useListFilter<Filter>(FILTERS, "live");
   const [cancelling, setCancelling] = useState<AmcPlan | null>(null);
   const [deleting, setDeleting] = useState<AmcPlan | null>(null);
   const [failure, setFailure] = useState<string | null>(null);

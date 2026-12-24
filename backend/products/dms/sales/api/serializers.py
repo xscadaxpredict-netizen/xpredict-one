@@ -1451,12 +1451,15 @@ class RecordPaymentSerializer(serializers.Serializer):
 
 class PackableOrderLineSerializer(serializers.Serializer):
     order_item_id = serializers.UUIDField(source="id")
-    description = serializers.CharField()
+    description = serializers.SerializerMethodField()
     hsn_code = serializers.CharField()
     unit = serializers.CharField()
     ordered_qty = serializers.IntegerField(source="quantity")
     packed_qty = serializers.SerializerMethodField()
     remaining_qty = serializers.SerializerMethodField()
+
+    def get_description(self, obj: SalesOrderItem) -> str:
+        return services.order_line_text(obj)
 
     def _packed(self, obj: SalesOrderItem) -> int:
         packed_map = self.context.get("packed_map", {})
@@ -1494,6 +1497,13 @@ class PackableOrderSerializer(serializers.Serializer):
 
 
 class PackageItemReadSerializer(serializers.ModelSerializer):
+    # Read through the order's line, so packages made before the name was kept
+    # (2026-12-23) say what they hold too.
+    description = serializers.SerializerMethodField()
+
+    def get_description(self, obj: PackageItem) -> str:
+        return services.order_line_text(obj.order_item) or obj.description
+
     class Meta:
         model = PackageItem
         fields = ["id", "order_item_id", "description", "hsn_code", "unit", "quantity"]

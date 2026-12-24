@@ -22,6 +22,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../shell/context";
+import { DueTag } from "../components/dueWords";
 import {
   PeriodFilter,
   companyOptions,
@@ -183,6 +184,7 @@ export function BillsScreen() {
                       Total
                     </th>
                     <th scope="col">Date</th>
+                    <th scope="col">Due</th>
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -233,6 +235,14 @@ export function BillsScreen() {
                           </div>
                         </td>
                         <td className={styles.nowrap}>{longDate(bill.bill_date)}</td>
+                        <td className={styles.nowrap}>
+                          {bill.due_date ? longDate(bill.due_date) : "—"}
+                          {bill.days_left !== null && bill.days_left !== undefined && (
+                            <div>
+                              <DueTag daysLeft={bill.days_left} />
+                            </div>
+                          )}
+                        </td>
                         <td>
                           <BillStatusBadge bill={bill} />
                         </td>

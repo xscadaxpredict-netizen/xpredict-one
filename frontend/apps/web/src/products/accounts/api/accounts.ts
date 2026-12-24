@@ -1,5 +1,8 @@
 import { request } from "../../../shared/api/request";
+import { bodyWithFiles, filesForm } from "../../../shared/components/Attachments";
 import type {
+  PaymentsBatchPayload,
+  PlannerBill,
   AccountsDashboard,
   AgentCommissionRecord,
   CustomerStatement,
@@ -11,8 +14,6 @@ import type {
   BankAccount,
   CreditNote,
   CreditNoteWritePayload,
-  Expense,
-  ExpenseWritePayload,
   Invoice,
   PaymentMade,
   PaymentMadeWritePayload,
@@ -39,8 +40,14 @@ export function fetchAccountsCommissions(orgSlug: string): Promise<AgentCommissi
   return request<AgentCommissionRecord[]>(`/api/v1/orgs/${orgSlug}/accounts/commissions/`);
 }
 
-export function fetchAccountsBankAccounts(orgSlug: string): Promise<BankAccount[]> {
-  return request<BankAccount[]>(`/api/v1/orgs/${orgSlug}/accounts/banks/`);
+/**
+ * The accounts money may go OUT of: the place you work at's (the owner: the
+ * organisation's), and the bill's or credit note's own territory's.
+ */
+export function fetchPayingBanks(orgSlug: string, territory: string): Promise<BankAccount[]> {
+  return request<BankAccount[]>(
+    `/api/v1/orgs/${orgSlug}/accounts/banks/?paying=${encodeURIComponent(territory)}`,
+  );
 }
 
 // ---- Sales Returns ----------------------------------------------------------
@@ -167,10 +174,22 @@ export function previewBill(orgSlug: string, payload: BillWritePayload): Promise
   });
 }
 
-export function createBill(orgSlug: string, payload: BillWritePayload): Promise<Bill> {
+export function createBill(
+  orgSlug: string,
+  payload: BillWritePayload,
+  files?: File[],
+): Promise<Bill> {
   return request<Bill>(`/api/v1/orgs/${orgSlug}/accounts/bills/`, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: bodyWithFiles(payload, files),
+  });
+}
+
+/** The vendor's bill, attached to a recorded bill later (2026-12-18). */
+export function attachBillFiles(orgSlug: string, billId: string, files: File[]): Promise<Bill> {
+  return request<Bill>(`/api/v1/orgs/${orgSlug}/accounts/bills/${billId}/attachments/`, {
+    method: "POST",
+    body: filesForm(files),
   });
 }
 
@@ -220,6 +239,22 @@ function proofForm(files: File[]): FormData {
   return form;
 }
 
+/** The Payment Planner's bills: everything still owed, soonest due first (2026-12-19). */
+export function fetchPaymentPlanner(orgSlug: string): Promise<PlannerBill[]> {
+  return request<PlannerBill[]>(`/api/v1/orgs/${orgSlug}/accounts/payables/planner/`);
+}
+
+/** Record the planner's chosen payments -- one per vendor, all or nothing. */
+export function recordPaymentsBatch(
+  orgSlug: string,
+  payload: PaymentsBatchPayload,
+): Promise<PaymentMade[]> {
+  return request<PaymentMade[]>(`/api/v1/orgs/${orgSlug}/accounts/payments-made/batch/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function recordPaymentMade(
   orgSlug: string,
   payload: PaymentMadeWritePayload,
@@ -241,13 +276,6 @@ export function addPaymentMadeProof(
   );
 }
 
-export function addExpenseProof(orgSlug: string, expenseId: string, files: File[]): Promise<Expense> {
-  return request<Expense>(`/api/v1/orgs/${orgSlug}/accounts/expenses/${expenseId}/proofs/`, {
-    method: "POST",
-    body: proofForm(files),
-  });
-}
-
 export function voidPaymentMade(
   orgSlug: string,
   paymentId: string,
@@ -257,26 +285,6 @@ export function voidPaymentMade(
     `/api/v1/orgs/${orgSlug}/accounts/payments-made/${paymentId}/void/`,
     { method: "POST", body: JSON.stringify({ reason }) },
   );
-}
-
-// ---- Expenses ---------------------------------------------------------------
-
-export function fetchExpenses(orgSlug: string): Promise<Expense[]> {
-  return request<Expense[]>(`/api/v1/orgs/${orgSlug}/accounts/expenses/`);
-}
-
-export function recordExpense(orgSlug: string, payload: ExpenseWritePayload): Promise<Expense> {
-  return request<Expense>(`/api/v1/orgs/${orgSlug}/accounts/expenses/`, {
-    method: "POST",
-    body: withProofs(payload),
-  });
-}
-
-export function voidExpense(orgSlug: string, expenseId: string, reason: string): Promise<Expense> {
-  return request<Expense>(`/api/v1/orgs/${orgSlug}/accounts/expenses/${expenseId}/void/`, {
-    method: "POST",
-    body: JSON.stringify({ reason }),
-  });
 }
 
 function dashboardQuery(filters: Record<string, string | undefined>): string {

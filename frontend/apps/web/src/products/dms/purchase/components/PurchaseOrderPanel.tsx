@@ -2,7 +2,16 @@ import { useState, type ReactNode } from "react";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { PurchaseOrder } from "../api/types";
-import { PAYMENT_TERMS_LABEL, PO_STATUS_LABEL, longDate, money } from "./purchaseWords";
+import { AttachmentList } from "../../../../shared/components/Attachments";
+import { useAttachPurchaseOrderFiles } from "../hooks/usePurchase";
+import { creditLabel } from "./CreditDaysField";
+import {
+  PAYMENT_TERMS_LABEL,
+  PO_STATUS_LABEL,
+  RECEIVE_STATUS_LABEL,
+  longDate,
+  money,
+} from "./purchaseWords";
 import styles from "../../sales/screens/Sales.module.css";
 
 type Tab = "details" | "items" | "history";
@@ -18,6 +27,17 @@ export function POStatusBadge({ status }: { status: PurchaseOrder["status"] }) {
     <span className={styles.status} data-status={status}>
       {PO_STATUS_LABEL[status]}
     </span>
+  );
+}
+
+/** Its status, and under it how much of its goods has arrived (2026-12-23). */
+export function POStatusCell({ order }: { order: PurchaseOrder }) {
+  const arrived = RECEIVE_STATUS_LABEL[order.receive_status ?? ""];
+  return (
+    <>
+      <POStatusBadge status={order.status} />
+      {arrived && <div className={styles.lineMeta}>{arrived}</div>}
+    </>
   );
 }
 
@@ -105,13 +125,14 @@ function DetailsTab({ order }: { order: PurchaseOrder }) {
   return (
     <dl className={styles.details}>
       <Fact label="Status">
-        <POStatusBadge status={order.status} />
+        <POStatusCell order={order} />
       </Fact>
       <Fact label="PO Date">{longDate(order.po_date)}</Fact>
       <Fact label="Owner">{order.owner?.name ?? ""}</Fact>
       <Fact label="Reference #">{order.reference_no}</Fact>
-      <Fact label="Payment Terms">
-        {order.payment_terms ? (PAYMENT_TERMS_LABEL[order.payment_terms] ?? order.payment_terms) : ""}
+      <Fact label="Credit period">
+        {creditLabel(order.credit_days) ||
+          (order.payment_terms ? (PAYMENT_TERMS_LABEL[order.payment_terms] ?? order.payment_terms) : "")}
       </Fact>
       <Fact label="Source of Supply">{order.source_of_supply}</Fact>
       <Fact label="Total Amount">
@@ -133,14 +154,32 @@ function DetailsTab({ order }: { order: PurchaseOrder }) {
           {order.notes}
         </Fact>
       )}
+      <Fact label="Attachments" wide>
+        <OrderFiles order={order} />
+      </Fact>
     </dl>
+  );
+}
+
+/** The PO hard copy and other files (2026-12-18): added here until it is cancelled. */
+function OrderFiles({ order }: { order: PurchaseOrder }) {
+  const attach = useAttachPurchaseOrderFiles();
+  return (
+    <AttachmentList
+      files={order.attachments}
+      canAdd={order.status !== "CANCELLED"}
+      pending={attach.isPending}
+      onAdd={(files, done) => attach.mutate({ id: order.id, files }, done)}
+    />
   );
 }
 
 function ItemsTab({ order }: { order: PurchaseOrder }) {
   return (
     <div className={styles.lines}>
-      {order.items.map((item) => (
+      {order.items.map((item) => {
+        const arrived = order.received?.find((r) => r.item_id === item.id);
+        return (
         <div key={item.id} className={styles.line}>
           <div className={styles.lineHead}>
             <strong>{item.item_name || item.description}</strong>
@@ -150,8 +189,16 @@ function ItemsTab({ order }: { order: PurchaseOrder }) {
             Qty: {item.quantity} {item.unit || ""} × {money(item.rate)} · GST {item.gst_rate}%
             {item.hsn_code ? ` · HSN ${item.hsn_code}` : ""}
           </div>
+          {/* Only once something came: what is in, still to come, and turned away. */}
+          {arrived && arrived.accepted + arrived.rejected > 0 && (
+            <div className={styles.lineMeta}>
+              Received {arrived.accepted} of {item.quantity}
+              {arrived.rejected ? ` · ${String(arrived.rejected)} rejected` : ""}
+            </div>
+          )}
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

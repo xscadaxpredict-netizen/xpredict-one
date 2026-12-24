@@ -3,10 +3,14 @@ import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { Vendor } from "../api/types";
 import { useVendor } from "../hooks/usePurchase";
+import { creditLabel, PRIORITY_LABEL } from "./CreditDaysField";
+import { Stars } from "../../../../shared/components/Stars";
+import { ratingsShown } from "../../../procurement/ratings/ratings";
+import { VendorRatingsTab } from "../../../procurement/ratings/VendorRatingsTab";
 import { PAYMENT_TERMS_LABEL, VENDOR_STATUS_LABEL, longDate, money } from "./purchaseWords";
 import styles from "../../sales/screens/Sales.module.css";
 
-type Tab = "details" | "contacts" | "orders";
+type Tab = "details" | "contacts" | "orders" | "ratings";
 
 interface VendorPanelProps {
   vendor: Vendor;
@@ -38,6 +42,9 @@ export function VendorPanel({ vendor, menu, onClose, onOpenOrder }: VendorPanelP
           <div className={panel.heading}>
             <h2 className={panel.name}>{full.name}</h2>
             <p className={panel.description}>{full.company_name || full.email || "Vendor"}</p>
+            {ratingsShown() && (
+              <Stars value={full.rating ?? vendor.rating} count={full.rating_count ?? vendor.rating_count} />
+            )}
           </div>
           {menu}
         </>
@@ -57,6 +64,14 @@ export function VendorPanel({ vendor, menu, onClose, onOpenOrder }: VendorPanelP
           current={tab}
           onSelect={setTab}
         />
+        {ratingsShown() && (
+          <TabButton
+            id="ratings"
+            label={`Ratings (${String(full.rating_count ?? vendor.rating_count ?? 0)})`}
+            current={tab}
+            onSelect={setTab}
+          />
+        )}
       </div>
 
       <div
@@ -69,6 +84,7 @@ export function VendorPanel({ vendor, menu, onClose, onOpenOrder }: VendorPanelP
           {tab === "details" && <DetailsTab vendor={full} />}
           {tab === "contacts" && <ContactsTab vendor={full} />}
           {tab === "orders" && <OrdersTab orders={orders} onOpenOrder={onOpenOrder} />}
+          {tab === "ratings" && <VendorRatingsTab vendorId={full.id} vendorName={full.name} />}
         </div>
       </div>
     </DetailPanel>
@@ -126,9 +142,11 @@ function DetailsTab({ vendor }: { vendor: Vendor }) {
       <Fact label="GSTIN">{vendor.gstin}</Fact>
       <Fact label="PAN">{vendor.pan}</Fact>
       <Fact label="Source of supply">{vendor.source_of_supply}</Fact>
-      <Fact label="Payment terms">
-        {vendor.payment_terms ? (PAYMENT_TERMS_LABEL[vendor.payment_terms] ?? vendor.payment_terms) : ""}
+      <Fact label="Credit period">
+        {creditLabel(vendor.credit_days) ||
+          (vendor.payment_terms ? (PAYMENT_TERMS_LABEL[vendor.payment_terms] ?? vendor.payment_terms) : "")}
       </Fact>
+      <Fact label="Payment priority">{PRIORITY_LABEL[vendor.payment_priority] ?? ""}</Fact>
       <Fact label="Billing address" wide>
         <span style={{ whiteSpace: "pre-line" }}>{vendor.billing_address || "—"}</span>
       </Fact>

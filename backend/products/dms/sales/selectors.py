@@ -265,7 +265,7 @@ def list_packages() -> QuerySet[Package]:
             sales_order_id__in=SalesOrder.objects.filter(visible_orders_q()).values("id")
         )
         .select_related("sales_order", "customer")
-        .prefetch_related("items")
+        .prefetch_related("items__order_item")
         .order_by("-package_date", "-created_at")
     )
 

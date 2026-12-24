@@ -18,6 +18,10 @@ const AccountsRoutes = lazy(() => import("./products/accounts/routes"));
 const InventoryRoutes = lazy(() => import("./products/inventory/routes"));
 const ProcurementRoutes = lazy(() => import("./products/procurement/routes"));
 const SmsRoutes = lazy(() => import("./products/sms/routes"));
+const HrRoutes = lazy(() => import("./products/hr/routes"));
+const AdministrationRoutes = lazy(() => import("./products/administration/routes"));
+const MisRoutes = lazy(() => import("./products/mis/routes"));
+const RndRoutes = lazy(() => import("./products/rnd/routes"));
 const EcommerceRoutes = lazy(() => import("./products/ecommerce/routes"));
 const AdminRoutes = lazy(() => import("./shell/admin/routes"));
 const PublicServiceReportSignScreen = lazy(
@@ -140,6 +144,38 @@ export const router = createBrowserRouter([
         element: (
           <Suspense fallback={<Loading />}>
             <SmsRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "hr/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <HrRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "administration/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <AdministrationRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "mis/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <MisRoutes />
+          </Suspense>
+        ),
+      },
+      {
+        path: "rnd/*",
+        element: (
+          <Suspense fallback={<Loading />}>
+            <RndRoutes />
           </Suspense>
         ),
       },

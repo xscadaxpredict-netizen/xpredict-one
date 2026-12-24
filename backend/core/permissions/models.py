@@ -37,7 +37,9 @@ class AppCode(models.TextChoices):
     from the form's list of apps (`_resolve_grants()` refuses it).
     """
 
-    ADMIN = "admin", "Administration"
+    # The Admin panel (apps, roles, users). NOT the "Administration" app below,
+    # which is the business's day-to-day running (the owner, 2026-12-21).
+    ADMIN = "admin", "Admin panel"
     DMS = "dms", "DMS"
     CRM = "crm", "CRM"
     ECOMMERCE = "ecommerce", "E-commerce"
@@ -45,6 +47,10 @@ class AppCode(models.TextChoices):
     INVENTORY = "inventory", "Inventory"
     PROCUREMENT = "procurement", "Procurement"
     SMS = "sms", "SMS"
+    HR = "hr", "HR"
+    ADMINISTRATION = "administration", "Administration"
+    MIS = "mis", "MIS"
+    RND = "rnd", "Research & Development"
 
 
 #: THE ROLES ONLY THE ORGANISATION'S OWNER HOLDS (the owner, 2026-12-17): an

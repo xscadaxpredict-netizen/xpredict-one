@@ -24,6 +24,8 @@ from rest_framework.response import Response
 
 from core.api import TenantAPIView
 from core.organizations.selectors import permissions_for
+from products.accounts import selectors as accounts_selectors
+from products.accounts import services as accounts_services
 from products.accounts.api.sales.serializers import (
     BankAccountReadSerializer,
     BankAccountWriteSerializer,
@@ -219,7 +221,7 @@ class AccountsInvoiceListView(AccountsBaseView):
     def post(self, request: Request, org_slug: str) -> Response:
         payload = InvoiceChoicesSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        invoice = sales_services.create_invoice(
+        invoice = accounts_services.create_invoice(
             actor_user_id=request.user.id, **_invoice_choices(self, payload.validated_data)
         )
         return Response(_invoice_data(invoice.id), status=status.HTTP_201_CREATED)
@@ -265,7 +267,7 @@ class AccountsInvoiceVoidView(AccountsBaseView):
         _get_invoice_or_404(invoice_id)
         payload = ReasonSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        sales_services.void_invoice(
+        accounts_services.void_invoice(
             invoice_id=invoice_id,
             actor_user_id=request.user.id,
             reason=payload.validated_data["reason"],
@@ -305,8 +307,9 @@ class AccountsBankAccountListView(_AccountsBankAccountView):
     """
     GET: the accounts of the territory the person works at (the owner: every
     one). `?territory=<id>`: those of the territory a record is filed at, for
-    the invoice, payment and sales order forms. POST: a new one; `territory` is
-    the owner's to choose.
+    the invoice, payment and sales order forms. `?paying=<id>`: what a payment
+    to a vendor or a refund may go out of. POST: a new one; `territory` is the
+    owner's to choose.
     """
 
     required_permissions: ClassVar[list[str]] = []
@@ -314,7 +317,13 @@ class AccountsBankAccountListView(_AccountsBankAccountView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         asked = request.query_params.get("territory")
-        if asked:
+        paying = request.query_params.get("paying")
+        if paying is not None:
+            # Money going OUT (Record Payment, Record Refund): `?paying=<id>`, the
+            # bill's or credit note's territory, or empty when none is known yet.
+            places = [record_territory(self.organization, paying)] if paying else []
+            banks = accounts_selectors.list_paying_banks(*places)
+        elif asked:
             banks = sales_selectors.list_banks_at(
                 territory_id=record_territory(self.organization, asked), root_id=item_root()
             )
@@ -348,9 +357,7 @@ class AccountsBankAccountDetailView(_AccountsBankAccountView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("territory", None)  # fixed once made
-        bank = sales_services.update_bank_account(
-            bank_id=pk, actor_user_id=request.user.id, **data
-        )
+        bank = sales_services.update_bank_account(bank_id=pk, actor_user_id=request.user.id, **data)
         return Response(self.out(bank))
 
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:

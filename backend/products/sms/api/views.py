@@ -50,7 +50,9 @@ from products.dms.sales.api.serializers import (
 )
 from products.dms.sales.models import (
     Customer,
+    quote_today,
 )
+from products.sms import selectors as sms_selectors
 from products.sms.api.serializers import (
     AmcPlanRecordSerializer,
     AmcPlanStatusSerializer,
@@ -132,6 +134,15 @@ class SmsAPIView(TenantAPIView):
             return super().home_for(model)
         except ConflictError:
             return Territory.objects.root_for(self.organization).id
+
+
+class SmsDashboardView(SmsAPIView):
+    """SMS's Dashboard (the owner, 2026-12-24): the service desk's numbers for today."""
+
+    required_permissions: ClassVar[list[str]] = []
+
+    def get(self, request: Request, org_slug: str) -> Response:
+        return Response(sms_selectors.dashboard(today=quote_today()))
 
 
 class SmsAssetListView(SmsAPIView):

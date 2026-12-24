@@ -23,7 +23,16 @@ export function VendorPicker({
       items={vendors}
       inputId={inputId}
       noun={{ one: "vendor", many: "vendors" }}
-      meta={(v) => [v.source_of_supply, v.mobile || v.work_phone, v.email].filter(Boolean).join(" · ")}
+      meta={(v) =>
+        [
+          v.rating_count ? `★ ${(v.rating ?? 0).toFixed(1)} (${String(v.rating_count)})` : "",
+          v.source_of_supply,
+          v.mobile || v.work_phone,
+          v.email,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      }
     />
   );
 }

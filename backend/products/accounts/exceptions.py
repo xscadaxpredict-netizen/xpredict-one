@@ -57,9 +57,7 @@ class DuplicateVendorBillNumberError(ConflictError):
     code = "duplicate_vendor_bill_no"
 
     def __init__(self, vendor_bill_no: str):
-        super().__init__(
-            f"This vendor's bill {vendor_bill_no} is already entered."
-        )
+        super().__init__(f"This vendor's bill {vendor_bill_no} is already entered.")
 
 
 class BillNotVoidableError(ConflictError):
@@ -76,18 +74,6 @@ class PaymentMadeCodeNotThreeError(AccountsError):
         super().__init__(
             message=(
                 f"{territory_name}'s code is '{code or '(none)'}'. Payments are numbered with a "
-                "3-letter territory code: set one in DMS settings first."
-            )
-        )
-
-
-class ExpenseCodeNotThreeError(AccountsError):
-    code = "expense_code_not_three"
-
-    def __init__(self, territory_name: str, code: str) -> None:
-        super().__init__(
-            message=(
-                f"{territory_name}'s code is '{code or '(none)'}'. Expenses are numbered with a "
                 "3-letter territory code: set one in DMS settings first."
             )
         )

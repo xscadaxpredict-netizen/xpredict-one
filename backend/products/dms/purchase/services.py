@@ -15,6 +15,7 @@ from core.organizations.models import Territory
 from products.dms.owners import OWNER_FIELD, set_owner
 from products.dms.sales.models import Customer, ProductCatalog, SalesOrder, TaxMode
 from products.dms.sales.services import _invoice_fy, _next_in_series, assert_lines_fit
+from shared.exceptions import InvalidInputError
 
 from .exceptions import (
     DuplicateVendorNameError,
@@ -26,14 +27,17 @@ from .exceptions import (
     VendorNotFoundError,
 )
 from .models import (
+    TERMS_DAYS,
     DeliveryType,
     PurchaseOrder,
+    PurchaseOrderAttachment,
     PurchaseOrderHistory,
     PurchaseOrderItem,
     PurchaseOrderStatus,
     Vendor,
     VendorContact,
     VendorStatus,
+    terms_for_days,
 )
 
 TWO_PLACES = Decimal("0.01")
@@ -117,6 +121,18 @@ def _sync_vendor_contacts(vendor: Vendor, contacts_data: list[dict] | None) -> N
         )
 
 
+def _credit_fields(data: dict) -> dict:
+    """
+    A vendor's credit period from the form (2026-12-19): `credit_days` wins;
+    else the payment-terms preset picked. Both are returned, kept in step.
+    """
+    days = data.get("credit_days")
+    if days is None and data.get("payment_terms"):
+        days = TERMS_DAYS.get(data["payment_terms"])
+    terms = terms_for_days(days) if days is not None else (data.get("payment_terms") or "")
+    return {"credit_days": days, "payment_terms": terms}
+
+
 @tenant_atomic
 def create_vendor(
     *,
@@ -143,7 +159,8 @@ def create_vendor(
             gstin=(data.get("gstin") or "").strip().upper(),
             pan=(data.get("pan") or "").strip().upper(),
             source_of_supply=(data.get("source_of_supply") or "").strip(),
-            payment_terms=data.get("payment_terms") or "",
+            **_credit_fields(data),
+            payment_priority=data.get("payment_priority") or "NORMAL",
             billing_attention=(data.get("billing_attention") or "").strip(),
             billing_street1=(data.get("billing_street1") or "").strip(),
             billing_street2=(data.get("billing_street2") or "").strip(),
@@ -180,6 +197,8 @@ def update_vendor(*, vendor_id: uuid.UUID | str, data: dict) -> Vendor:
     if not vendor:
         raise VendorNotFoundError()
     contacts_data = data.pop("contacts", None)
+    if "credit_days" in data or "payment_terms" in data:
+        data.update(_credit_fields(data))
     for field, value in data.items():
         if isinstance(value, str):
             value = value.strip()
@@ -289,8 +308,12 @@ def _apply_po_fields(
 ) -> None:
     if vendor is not None:
         primary = vendor.primary_contact
-        fallback_contact = primary.name if primary else (
-            " ".join(p for p in (vendor.salutation, vendor.first_name, vendor.last_name) if p)
+        fallback_contact = (
+            primary.name
+            if primary
+            else (
+                " ".join(p for p in (vendor.salutation, vendor.first_name, vendor.last_name) if p)
+            )
         )
         po.vendor = vendor
         po.vendor_name = (data.get("vendor_name") or vendor.company_name or vendor.name).strip()
@@ -332,10 +355,22 @@ def _apply_po_fields(
     po.po_date = data.get("po_date") or po.po_date or timezone.localdate()
     po.expected_delivery_date = data.get("expected_delivery_date")
     po.reference_no = (data.get("reference_no") or "").strip()
+    # THE CREDIT PERIOD (2026-12-19): what the form says, else the terms picked,
+    # else the vendor's. `payment_terms` follows it when it is a preset.
+    credit_days = data.get("credit_days")
+    if credit_days is None and data.get("payment_terms"):
+        credit_days = TERMS_DAYS.get(data["payment_terms"])
+    if credit_days is None and "credit_days" not in data and not data.get("payment_terms"):
+        credit_days = vendor.credit_days if vendor else po.credit_days
+    po.credit_days = credit_days
     po.payment_terms = (
-        data.get("payment_terms")
-        if data.get("payment_terms") is not None
-        else (vendor.payment_terms if vendor else "")
+        terms_for_days(credit_days)
+        if credit_days is not None
+        else (
+            data.get("payment_terms")
+            if data.get("payment_terms") is not None
+            else (vendor.payment_terms if vendor else "")
+        )
     )
     po.shipment_preference = (data.get("shipment_preference") or "").strip()
     po.delivery_type = data.get("delivery_type") or DeliveryType.ORGANIZATION
@@ -387,6 +422,7 @@ def create_purchase_order(
     actor_user_id: uuid.UUID,
     data: dict,
     send_now: bool = False,
+    files: list | None = None,
 ) -> PurchaseOrder:
     lines = data.get("items") or []
     if not lines:
@@ -428,6 +464,7 @@ def create_purchase_order(
     po.save()
 
     _replace_po_items(po, lines)
+    _save_po_files(po, files, actor_user_id)
     PurchaseOrderHistory.objects.create(
         territory_id=territory_id,
         created_by_user_id=actor_user_id,
@@ -442,7 +479,7 @@ def create_purchase_order(
     # handing it to an owner they do not sit above must not turn the reply into a 500.
     return (
         PurchaseOrder.all_territories.select_related("vendor", "sales_order", "delivery_customer")
-        .prefetch_related("items", "history")
+        .prefetch_related("items", "history", "attachments")
         .get(pk=po.pk)
     )
 
@@ -453,6 +490,8 @@ def update_purchase_order(
     po_id: uuid.UUID | str,
     actor_user_id: uuid.UUID,
     data: dict,
+    files: list | None = None,
+    remove_attachment_ids: list | None = None,
 ) -> PurchaseOrder:
     po = PurchaseOrder.objects.select_for_update().filter(pk=po_id).first()
     if not po:
@@ -509,6 +548,9 @@ def update_purchase_order(
     po.round_off = round_off
     po.total_amount = total
     po.save()
+    if remove_attachment_ids:
+        po.attachments.filter(pk__in=remove_attachment_ids).delete()
+    _save_po_files(po, files, actor_user_id)
 
     PurchaseOrderHistory.objects.create(
         territory_id=po.territory_id,
@@ -524,7 +566,53 @@ def update_purchase_order(
     # handing it to an owner they do not sit above must not turn the reply into a 500.
     return (
         PurchaseOrder.all_territories.select_related("vendor", "sales_order", "delivery_customer")
-        .prefetch_related("items", "history")
+        .prefetch_related("items", "history", "attachments")
+        .get(pk=po.pk)
+    )
+
+
+#: The biggest file kept on an order, and what it may be (as Accounts' proofs).
+ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
+ATTACHMENT_TYPES = ("application/pdf", "image/")
+
+
+def _save_po_files(po: PurchaseOrder, files, actor_user_id) -> None:
+    """Keep files on an order -- PDFs and images, up to 10 MB each."""
+    for f in files or []:
+        name = getattr(f, "name", "") or "attachment"
+        size = getattr(f, "size", 0) or 0
+        mime = getattr(f, "content_type", "") or ""
+        if size > ATTACHMENT_MAX_BYTES:
+            raise InvalidInputError(f"{name} is larger than 10 MB.")
+        if not mime.startswith(ATTACHMENT_TYPES):
+            raise InvalidInputError(f"{name}: attach a PDF or an image.")
+        PurchaseOrderAttachment.objects.create(
+            territory_id=po.territory_id,
+            created_by_user_id=actor_user_id,
+            purchase_order=po,
+            file=f,
+            file_name=name[:255],
+            file_size=size,
+            mime_type=mime[:100],
+        )
+
+
+@tenant_atomic
+def add_purchase_order_attachments(
+    *, po_id: uuid.UUID | str, files: list, actor_user_id: uuid.UUID
+) -> PurchaseOrder:
+    """Attach files to an order later (its panel's Attach file) -- any status but cancelled."""
+    po = PurchaseOrder.objects.select_for_update().filter(pk=po_id).first()
+    if not po:
+        raise PurchaseOrderNotFoundError()
+    if po.status == PurchaseOrderStatus.CANCELLED:
+        raise PurchaseOrderNotEditableError(po.status)
+    if not files:
+        raise InvalidInputError("Choose a file to attach.")
+    _save_po_files(po, files, actor_user_id)
+    return (
+        PurchaseOrder.all_territories.select_related("vendor", "sales_order", "delivery_customer")
+        .prefetch_related("items", "history", "attachments")
         .get(pk=po.pk)
     )
 
@@ -557,7 +645,7 @@ def send_purchase_order(*, po_id: uuid.UUID | str, actor_user_id: uuid.UUID) -> 
     # handing it to an owner they do not sit above must not turn the reply into a 500.
     return (
         PurchaseOrder.all_territories.select_related("vendor", "sales_order", "delivery_customer")
-        .prefetch_related("items", "history")
+        .prefetch_related("items", "history", "attachments")
         .get(pk=po.pk)
     )
 
@@ -575,6 +663,10 @@ def cancel_purchase_order(
     if po.status != PurchaseOrderStatus.SENT:
         raise PurchaseOrderInvalidTransitionError(
             f"Only sent purchase orders can be cancelled (current: {po.status})."
+        )
+    if po.goods_receives(manager="all_territories").exclude(status="VOID").exists():
+        raise PurchaseOrderInvalidTransitionError(
+            "Goods have been received on this purchase order. Void the receive first."
         )
     po.status = PurchaseOrderStatus.CANCELLED
     po.cancel_reason = (reason or "").strip()
@@ -595,7 +687,7 @@ def cancel_purchase_order(
     # handing it to an owner they do not sit above must not turn the reply into a 500.
     return (
         PurchaseOrder.all_territories.select_related("vendor", "sales_order", "delivery_customer")
-        .prefetch_related("items", "history")
+        .prefetch_related("items", "history", "attachments")
         .get(pk=po.pk)
     )
 

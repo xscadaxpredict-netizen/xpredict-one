@@ -1,6 +1,7 @@
 from typing import ClassVar
 
 from rest_framework import status
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
@@ -20,6 +21,7 @@ from .serializers import (
     VendorStatusSerializer,
     VendorWriteSerializer,
 )
+from .uploads import body_and_files
 
 
 class VendorListView(TenantAPIView):
@@ -83,6 +85,8 @@ class PurchaseOrderListView(TenantAPIView):
     Sales Orders' `dms.order.*` before.
     """
 
+    parser_classes: ClassVar[list] = [JSONParser, MultiPartParser, FormParser]
+
     required_permissions: ClassVar[list[str]] = ["dms.purchase_order.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.purchase_order.create"]}
 
@@ -93,7 +97,8 @@ class PurchaseOrderListView(TenantAPIView):
         return Response(PurchaseOrderReadSerializer(orders, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
-        payload = PurchaseOrderWriteSerializer(data=request.data)
+        body, files, _ = body_and_files(request)
+        payload = PurchaseOrderWriteSerializer(data=body)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         send_now = bool(data.pop("send_now", False))
@@ -107,11 +112,14 @@ class PurchaseOrderListView(TenantAPIView):
             # Its owner (2b-2b): somebody who can see where it is filed.
             data=with_checked_owner(self.organization, data, territory_id=territory_id),
             send_now=send_now,
+            files=files,
         )
         return Response(PurchaseOrderReadSerializer(po).data, status=status.HTTP_201_CREATED)
 
 
 class PurchaseOrderDetailView(TenantAPIView):
+    parser_classes: ClassVar[list] = [JSONParser, MultiPartParser, FormParser]
+
     required_permissions: ClassVar[list[str]] = ["dms.purchase_order.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {
         "PATCH": ["dms.purchase_order.update"],
@@ -125,7 +133,8 @@ class PurchaseOrderDetailView(TenantAPIView):
         return Response(PurchaseOrderReadSerializer(po).data)
 
     def patch(self, request: Request, org_slug: str, po_id: str) -> Response:
-        payload = PurchaseOrderWriteSerializer(data=request.data, partial=True)
+        body, files, remove = body_and_files(request)
+        payload = PurchaseOrderWriteSerializer(data=body, partial=True)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("send_now", None)
@@ -135,6 +144,8 @@ class PurchaseOrderDetailView(TenantAPIView):
             data=with_checked_owner(
                 self.organization, data, territory_id=territory_of(PurchaseOrder, po_id)
             ),
+            files=files,
+            remove_attachment_ids=remove,
         )
         return Response(PurchaseOrderReadSerializer(po).data)
 
@@ -204,3 +215,20 @@ class PurchaseOwnerChoicesView(TenantAPIView):
             except ConflictError:
                 territory_id = None
         return Response(owner_choices(self.organization, territory_id))
+
+
+class PurchaseOrderAttachmentView(TenantAPIView):
+    """POST files (`attachments`): kept on the order -- the PO hard copy, a signed scan."""
+
+    required_permissions: ClassVar[list[str]] = ["dms.purchase_order.update"]
+    parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
+
+    def post(self, request: Request, org_slug: str, po_id: str) -> Response:
+        if not selectors.get_purchase_order(po_id=po_id):  # in reach, or 404
+            raise PurchaseOrderNotFoundError()
+        po = services.add_purchase_order_attachments(
+            po_id=po_id,
+            files=request.FILES.getlist("attachments"),
+            actor_user_id=request.user.id,
+        )
+        return Response(PurchaseOrderReadSerializer(po).data)

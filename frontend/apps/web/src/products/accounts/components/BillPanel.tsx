@@ -15,6 +15,12 @@ import type { Bill } from "../api/types";
 import { longDate, rupees } from "../../dms/sales/components/salesWords";
 import styles from "../../dms/sales/screens/Sales.module.css";
 import { BILL_STATUS_LABEL } from "./billWords";
+import { DueTag } from "./dueWords";
+import { Stars } from "../../../shared/components/Stars";
+import { RateVendorDialog } from "../../procurement/ratings/RateVendorDialog";
+import { useBillRating, useRateFromBill } from "../../procurement/ratings/ratings";
+import { AttachmentList } from "../../../shared/components/Attachments";
+import { useAttachBillFiles } from "../hooks/useAccounts";
 
 type Tab = "details" | "items" | "history";
 
@@ -96,6 +102,10 @@ function Fact({ label, wide, children }: { label: string; wide?: boolean; childr
   );
 }
 
+function creditText(days: number): string {
+  return days === 0 ? "Due on receipt" : `${String(days)} days`;
+}
+
 function DetailsTab({ bill }: { bill: Bill }) {
   const intra = bill.tax_mode === "INTRA";
   return (
@@ -110,6 +120,10 @@ function DetailsTab({ bill }: { bill: Bill }) {
       <Fact label="Balance due">{rupees(bill.balance_due)}</Fact>
       <Fact label="Vendor's bill number">{bill.vendor_bill_no}</Fact>
       <Fact label="Bill date">{longDate(bill.bill_date)}</Fact>
+      <Fact label="Credit period">{creditText(bill.credit_days)}</Fact>
+      <Fact label="Due date">
+        {bill.due_date ? longDate(bill.due_date) : ""} <DueTag daysLeft={bill.days_left} />
+      </Fact>
       <Fact label="Purchase order">{bill.po_no || "None — a standalone bill"}</Fact>
       <Fact label="Tax">
         {intra
@@ -138,7 +152,73 @@ function DetailsTab({ bill }: { bill: Bill }) {
           {bill.notes}
         </Fact>
       )}
+      {bill.id && bill.vendor_id && (
+        <Fact label="Vendor rating" wide>
+          <BillRating bill={bill} />
+        </Fact>
+      )}
+      {/* A preview has no id yet: nothing to attach to. */}
+      {bill.id && (
+        <Fact label="Vendor's bill (attachments)" wide>
+          <BillFiles bill={bill} />
+        </Fact>
+      )}
     </dl>
+  );
+}
+
+/**
+ * RATE THE VENDOR FROM THIS BILL (2026-12-19): the stars given for it, and Rate
+ * vendor / Edit rating while it is not void. One rating per bill.
+ */
+function BillRating({ bill }: { bill: Bill }) {
+  const { data: rating } = useBillRating(bill.id);
+  const rate = useRateFromBill();
+  const [open, setOpen] = useState(false);
+  const canRate = bill.status !== "VOID";
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", flexWrap: "wrap" }}>
+      {rating ? <Stars value={Number(rating.overall)} showCount={false} /> : <span>Not rated yet</span>}
+      {canRate && (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          style={{
+            border: "1px solid var(--color-border)",
+            background: "var(--color-surface)",
+            color: "inherit",
+            borderRadius: "var(--radius-sm)",
+            padding: "2px var(--space-2)",
+            cursor: "pointer",
+            fontSize: "var(--text-sm)",
+          }}
+        >
+          {rating ? "Edit rating" : "Rate vendor"}
+        </button>
+      )}
+      <RateVendorDialog
+        open={open}
+        vendorName={bill.vendor_name}
+        about={`For bill ${bill.bill_no} (vendor's ${bill.vendor_bill_no})`}
+        existing={rating}
+        pending={rate.isPending}
+        onClose={() => setOpen(false)}
+        onSave={(scores, done) => rate.mutate({ billId: bill.id, scores }, done)}
+      />
+    </div>
+  );
+}
+
+/** The vendor's bill, scanned or a PDF (2026-12-18): added here until it is void. */
+function BillFiles({ bill }: { bill: Bill }) {
+  const attach = useAttachBillFiles();
+  return (
+    <AttachmentList
+      files={bill.attachments}
+      canAdd={bill.status !== "VOID"}
+      pending={attach.isPending}
+      onAdd={(files, done) => attach.mutate({ billId: bill.id, files }, done)}
+    />
   );
 }
 

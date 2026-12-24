@@ -1,7 +1,10 @@
 import { request } from "../../../../shared/api/request";
+import { isInventoryRoute } from "../../../../shared/appContext";
 import type { CreatePackagePayload, PackableOrder, PackageRecord } from "./types";
 
-const salesBase = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/sales`;
+// Packaging is Inventory's (2026-12-17): its own endpoints inside Inventory.
+const salesBase = (orgSlug: string) =>
+  isInventoryRoute() ? `/api/v1/orgs/${orgSlug}/inventory` : `/api/v1/orgs/${orgSlug}/dms/sales`;
 
 export async function fetchPackages(orgSlug: string): Promise<PackageRecord[]> {
   return request<PackageRecord[]>(`${salesBase(orgSlug)}/packages/`);

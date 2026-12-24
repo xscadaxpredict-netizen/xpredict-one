@@ -1,5 +1,7 @@
 import type { RecordOwner } from "../../sales/api/types";
+import type { AttachedFile } from "../../../../shared/components/Attachments";
 export type VendorStatus = "ACTIVE" | "INACTIVE";
+export type PaymentPriority = "HIGH" | "NORMAL" | "LOW";
 export type PurchaseOrderStatus = "DRAFT" | "SENT" | "CANCELLED";
 export type DeliveryType = "ORGANIZATION" | "CUSTOMER";
 
@@ -43,6 +45,12 @@ export interface Vendor {
   pan: string;
   source_of_supply: string;
   payment_terms: string;
+  /** Credit period in days (2026-12-19); null = not set. */
+  credit_days: number | null;
+  payment_priority: PaymentPriority;
+  /** Its stars (Procurement's ratings) -- sent in Accounts and Procurement only. */
+  rating?: number;
+  rating_count?: number;
   billing_attention: string;
   billing_street1: string;
   billing_street2: string;
@@ -88,6 +96,8 @@ export interface VendorWritePayload {
   pan?: string;
   source_of_supply?: string;
   payment_terms?: string;
+  credit_days?: number | null;
+  payment_priority?: PaymentPriority;
   billing_attention?: string;
   billing_street1?: string;
   billing_street2?: string;
@@ -141,8 +151,14 @@ export interface PurchaseOrderHistoryItem {
   created_at: string;
 }
 
+export type ReceiveStatus = "" | "NOT_RECEIVED" | "PARTIALLY_RECEIVED" | "RECEIVED";
+
 export interface PurchaseOrder {
   id: string;
+  /** What has arrived (Inventory, 2026-12-23): "" when there is nothing to receive. */
+  receive_status?: ReceiveStatus;
+  /** Per goods line: `item_id` is the order line's id. */
+  received?: { item_id: string; accepted: number; rejected: number }[];
   /** Its owner (2b-2b, 2026-12-11): the maker unless the form named somebody. */
   owner?: RecordOwner | null;
   /** Where it is filed: the Owner picker offers those who can see it. */
@@ -157,6 +173,7 @@ export interface PurchaseOrder {
   expected_delivery_date: string | null;
   reference_no: string;
   payment_terms: string;
+  credit_days: number | null;
   shipment_preference: string;
   delivery_type: DeliveryType;
   from_company_name: string;
@@ -191,6 +208,8 @@ export interface PurchaseOrder {
   cancelled_at: string | null;
   items: PurchaseOrderItem[];
   history: PurchaseOrderHistoryItem[];
+  /** Files kept on it -- the PO hard copy, a signed scan (2026-12-18). */
+  attachments?: AttachedFile[];
   created_at: string;
   updated_at: string;
   /** Accounts only (2026-12-15): its live bill -- one per order -- or null. */
@@ -224,6 +243,7 @@ export interface PurchaseOrderWritePayload {
   expected_delivery_date?: string | null;
   reference_no?: string;
   payment_terms?: string;
+  credit_days?: number | null;
   shipment_preference?: string;
   delivery_type?: DeliveryType;
   from_company_name?: string;

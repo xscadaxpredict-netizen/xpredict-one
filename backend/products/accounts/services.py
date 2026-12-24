@@ -12,6 +12,7 @@ from config.transactions import tenant_atomic
 from core.organizations.identifiers import gst_state_code, is_valid_territory_code
 from core.organizations.models import Territory
 from products.dms.numbering import next_number
+from products.dms.purchase import receiving
 from products.dms.purchase import services as purchase_services
 from products.dms.purchase.exceptions import PurchaseOrderNotFoundError, VendorNotFoundError
 from products.dms.purchase.models import PurchaseOrder, PurchaseOrderStatus, Vendor
@@ -29,8 +30,10 @@ from products.dms.sales.models import (
     SalesOrder,
     TaxMode,
 )
+from products.inventory import services as inventory_services
 from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
 
+from . import selectors
 from .exceptions import (
     AlreadyVoidError,
     BillCodeNotThreeError,
@@ -38,7 +41,6 @@ from .exceptions import (
     BillNotPayableError,
     BillNotVoidableError,
     DuplicateVendorBillNumberError,
-    ExpenseCodeNotThreeError,
     InvalidPaymentMadeError,
     PaymentMadeCodeNotThreeError,
     PurchaseOrderAlreadyBilledError,
@@ -48,6 +50,7 @@ from .models import (
     LIVE_BILL_STATUSES,
     PAYABLE_BILL_STATUSES,
     Bill,
+    BillAttachment,
     BillItem,
     BillStatus,
     CreditNote,
@@ -55,10 +58,6 @@ from .models import (
     CreditNoteApplicationKind,
     CreditNoteItem,
     CreditNoteStatus,
-    Expense,
-    ExpenseAttachment,
-    ExpenseCategory,
-    ExpenseStatus,
     PaidThrough,
     PaymentMade,
     PaymentMadeAllocation,
@@ -70,7 +69,6 @@ from .models import (
 )
 
 create_sales_order = sales_services.create_sales_order
-create_invoice = sales_services.create_invoice
 record_payment = sales_services.record_payment
 create_bank_account = sales_services.create_bank_account
 create_customer = sales_services.create_customer
@@ -83,6 +81,7 @@ update_vendor = purchase_services.update_vendor
 set_vendor_status = purchase_services.set_vendor_status
 create_purchase_order = purchase_services.create_purchase_order
 update_purchase_order = purchase_services.update_purchase_order
+add_purchase_order_attachments = purchase_services.add_purchase_order_attachments
 send_purchase_order = purchase_services.send_purchase_order
 delete_purchase_order = purchase_services.delete_purchase_order
 
@@ -99,14 +98,34 @@ def _resolve_tax_mode(seller_code: str, supply_code: str, explicit: str | None =
     return TaxMode.INTRA
 
 
-def _build_return_items(sr: SalesReturn, items: list[dict]) -> list[SalesReturnItem]:
+def _line_products(lines: list[dict], territory_id, *source_lines) -> dict[str, ProductCatalog]:
+    """
+    The items these lines name, by id (R3, the owner 2026-12-18): one NEW here fits the
+    record's territory; one already on the record it comes from (`source_lines`: the
+    invoice's, purchase order's, return's) is kept whatever happened to it since.
+    """
+    wanted = [str(line["product_id"]) for line in lines if line.get("product_id")]
+    kept: set = set()
+    for rows in source_lines:
+        kept.update(rows.exclude(product_id=None).values_list("product_id", flat=True))
+    sales_services.assert_lines_fit(wanted, territory_id, kept=kept)
+    return {str(p.pk): p for p in ProductCatalog.all_territories.filter(pk__in=wanted)}
+
+
+def _build_return_items(sr: SalesReturn, items: list[dict], *kept) -> list[SalesReturnItem]:
+    sources = [*kept]
+    if sr.invoice_id:
+        sources.append(sr.invoice.items)
+    if sr.sales_order_id:
+        sources.append(sr.sales_order.items)
+    products = _line_products(items, sr.territory_id, *sources)
     built: list[SalesReturnItem] = []
     for raw in items:
         qty = int(raw.get("quantity") or 0)
         if qty <= 0:
             raise InvalidInputError("Each returned item must have a positive quantity.")
         product_id = raw.get("product_id")
-        product = ProductCatalog.objects.filter(id=product_id).first() if product_id else None
+        product = products.get(str(product_id)) if product_id else None
         description = (raw.get("description") or (product.name if product else "")).strip()
         if not description:
             raise InvalidInputError("Each returned item needs a description.")
@@ -321,9 +340,34 @@ def update_sales_return(
         if not items:
             raise InvalidInputError("Add at least one item to the sales return.")
         _check_return_lines(sr.invoice, items, exclude_return_id=sr.pk)
+        built = _build_return_items(sr, items, sr.items)
         sr.items.all().delete()
-        SalesReturnItem.objects.bulk_create(_build_return_items(sr, items))
+        SalesReturnItem.objects.bulk_create(built)
     return sr
+
+
+@tenant_atomic
+def create_invoice(*, actor_user_id: uuid.UUID, **choices) -> Invoice:
+    """
+    Create invoice, and its goods leave stock (the owner, 2026-12-22): a tracked item
+    cannot be invoiced beyond what is on hand -- the whole invoice is refused, naming
+    every short item.
+    """
+    invoice = sales_services.create_invoice(actor_user_id=actor_user_id, **choices)
+    inventory_services.stock_out_for_invoice(invoice=invoice, actor_user_id=actor_user_id)
+    return invoice
+
+
+@tenant_atomic
+def void_invoice(*, invoice_id: uuid.UUID, actor_user_id: uuid.UUID, reason: str) -> Invoice:
+    """Void an invoice; whatever stock it took out comes back."""
+    invoice = sales_services.void_invoice(
+        invoice_id=invoice_id, actor_user_id=actor_user_id, reason=reason
+    )
+    inventory_services.stock_back_for_void_invoice(
+        invoice=Invoice.all_territories.get(pk=invoice_id), actor_user_id=actor_user_id
+    )
+    return invoice
 
 
 @tenant_atomic
@@ -341,6 +385,8 @@ def receive_sales_return(*, return_id: uuid.UUID, actor_user_id: uuid.UUID) -> S
     sr.save(update_fields=["status", "received_at", "updated_at"])
     if sr.invoice_id:
         refresh_invoice_return_status(sr.invoice_id)
+    # The goods are back on the shelf (the owner, 2026-12-22).
+    inventory_services.stock_in_for_sales_return(sales_return=sr, actor_user_id=actor_user_id)
     _credit_for_return(sr, actor_user_id=actor_user_id)
     return sr
 
@@ -434,6 +480,11 @@ def delete_sales_return(*, return_id: uuid.UUID) -> None:
 def _build_credit_note_items(
     cn: CreditNote, items: list[dict], tax_mode: str
 ) -> tuple[list[CreditNoteItem], Decimal, Decimal, Decimal, Decimal]:
+    products = _line_products(
+        items,
+        cn.territory_id,
+        *(source.items for source in (cn.invoice, cn.sales_return) if source is not None),
+    )
     built: list[CreditNoteItem] = []
     subtotal = Decimal("0.00")
     cgst_total = Decimal("0.00")
@@ -445,7 +496,7 @@ def _build_credit_note_items(
         if qty <= 0:
             raise InvalidInputError("Each credit note item must have a positive quantity.")
         product_id = raw.get("product_id")
-        product = ProductCatalog.objects.filter(id=product_id).first() if product_id else None
+        product = products.get(str(product_id)) if product_id else None
         description = (raw.get("description") or (product.name if product else "")).strip()
         if not description:
             raise InvalidInputError("Each credit note item needs a description.")
@@ -558,9 +609,7 @@ def create_credit_note(
 
     if invoice is not None:
         if invoice.status == InvoiceStatus.VOID:
-            raise ConflictError(
-                code="invoice_void", message="A void invoice cannot be credited."
-            )
+            raise ConflictError(code="invoice_void", message="A void invoice cannot be credited.")
         territory_id = invoice.territory_id
         customer_id = customer_id or invoice.company_id
         contact_id = contact_id or invoice.contact_id
@@ -736,6 +785,13 @@ def apply_credit_to_invoice(
     return app
 
 
+def _bank_money_leaves(bank_account_id, *territories) -> BankAccount | None:
+    """The account a refund or a payment made goes out of: one of `paying_places`' own."""
+    return sales_services._bank_for_record(
+        bank_account_id, *selectors.paying_places(*territories), field="bank_account_id"
+    )
+
+
 @tenant_atomic
 def refund_credit_note(
     *,
@@ -763,9 +819,7 @@ def refund_credit_note(
     if refund_amount > cn.balance_remaining:
         raise InvalidInputError("Refund amount exceeds the credit note's remaining balance.")
 
-    bank = BankAccount.objects.filter(id=bank_account_id).first() if bank_account_id else None
-    if bank_account_id and bank is None:
-        raise NotFoundError("Bank account not found.")
+    bank = _bank_money_leaves(bank_account_id, cn.territory_id)
 
     app = CreditNoteApplication.objects.create(
         territory_id=cn.territory_id,
@@ -879,19 +933,25 @@ def _order_lines(po: PurchaseOrder) -> list[dict]:
 
 def _vendor_snapshot(vendor: Vendor) -> dict[str, str]:
     primary = vendor.primary_contact
-    contact = primary.name if primary else (
-        " ".join(p for p in (vendor.salutation, vendor.first_name, vendor.last_name) if p)
+    contact = (
+        primary.name
+        if primary
+        else (" ".join(p for p in (vendor.salutation, vendor.first_name, vendor.last_name) if p))
     )
     return {
         "vendor_name": (vendor.company_name or vendor.name or "").strip(),
         "vendor_gstin": (vendor.gstin or "").strip().upper(),
         "vendor_pan": (vendor.pan or "").strip().upper(),
         "contact_person": (contact or "").strip(),
-        "phone": ((primary.phone if primary else "") or vendor.mobile or vendor.work_phone or "")
-        .strip(),
+        "phone": (
+            (primary.phone if primary else "") or vendor.mobile or vendor.work_phone or ""
+        ).strip(),
         "email": ((primary.email if primary else "") or vendor.email or "").strip(),
         "vendor_address": (vendor.address("billing") or "").strip(),
         "source_of_supply": (vendor.source_of_supply or vendor.billing_state or "").strip(),
+        # The vendor's credit period, or None when it has none (2026-12-19).
+        "credit_days": vendor.credit_days,
+        "credit_source": "vendor" if vendor.credit_days is not None else "",
     }
 
 
@@ -905,6 +965,18 @@ def _order_vendor_snapshot(po: PurchaseOrder) -> dict[str, str]:
         "email": po.email,
         "vendor_address": po.vendor_billing_address,
         "source_of_supply": po.source_of_supply,
+        # The order's credit, else its vendor's (2026-12-19).
+        # None when neither has one: only then does New Bill ask (the owner, 2026-12-19).
+        "credit_days": (
+            po.credit_days
+            if po.credit_days is not None
+            else (po.vendor.credit_days if po.vendor else None)
+        ),
+        "credit_source": (
+            "order"
+            if po.credit_days is not None
+            else ("vendor" if po.vendor and po.vendor.credit_days is not None else "")
+        ),
     }
 
 
@@ -936,6 +1008,8 @@ def prepare_bill(
             "purchase_order_id": po.pk,
             "po_no": po.po_no,
             "vendor_id": po.vendor_id,
+            # What the store has counted in; NOT_RECEIVED means this bill brings it in.
+            "receive_status": receiving.receive_status(po),
             **_order_vendor_snapshot(po),
             **_buyer_snapshot(po.territory_id),
             "items": _order_lines(po),
@@ -952,8 +1026,8 @@ def prepare_bill(
 
 
 def _save_bill_items(bill: Bill, lines: list[dict]) -> None:
-    product_ids = [line["product_id"] for line in lines if line.get("product_id")]
-    products = {str(p.pk): p for p in ProductCatalog.objects.filter(pk__in=product_ids)}
+    po = bill.purchase_order
+    products = _line_products(lines, bill.territory_id, *([po.items] if po is not None else []))
     rows = []
     for idx, line in enumerate(lines):
         pid = str(line["product_id"]) if line.get("product_id") else None
@@ -991,6 +1065,8 @@ def _work_out_bill(
     items: list[dict] | None,
     notes: str,
     lock: bool = False,
+    credit_days: int | None = None,
+    due_date: datetime.date | None = None,
 ) -> tuple[dict, list[dict]]:
     """
     Everything a bill will say, worked out and checked -- shared by View & Confirm
@@ -1045,10 +1121,25 @@ def _work_out_bill(
             lines=lines,
         )
     )
+    # WHEN IT IS DUE (2026-12-19): a due date typed wins (its credit days follow);
+    # else credit days typed; else the order's / vendor's (in the snapshot).
+    # THE CREDIT ALREADY AGREED WINS (the owner, 2026-12-19): the order's, else the
+    # vendor's -- filled in like the vendor's other details. Only when neither
+    # has one is what the person typed used (a due date, or days), else 0.
+    vendor_snap.pop("credit_source", None)
+    if vendor_snap.get("credit_days") is None:
+        if due_date is not None:
+            if due_date < bill_date:
+                raise InvalidInputError("The due date cannot be before the bill date.")
+            vendor_snap["credit_days"] = (due_date - bill_date).days
+        else:
+            vendor_snap["credit_days"] = credit_days or 0
+    due = bill_date + datetime.timedelta(days=vendor_snap["credit_days"])
     fields = {
         "territory_id": territory_id,
         "vendor_bill_no": vendor_bill_no,
         "bill_date": bill_date,
+        "due_date": due,
         "vendor": vendor,
         "purchase_order": po,
         **vendor_snap,
@@ -1101,6 +1192,8 @@ def preview_bill(*, territory_id: uuid.UUID | None, **data) -> dict:
         vendor_id=data.get("vendor_id"),
         items=data.get("items"),
         notes=data.get("notes", ""),
+        credit_days=data.get("credit_days"),
+        due_date=data.get("due_date"),
     )
     vendor = fields.pop("vendor")
     po = fields.pop("purchase_order")
@@ -1134,6 +1227,9 @@ def create_bill(
     vendor_id: uuid.UUID | str | None = None,
     items: list[dict] | None = None,
     notes: str = "",
+    files: list | None = None,
+    credit_days: int | None = None,
+    due_date: datetime.date | None = None,
 ) -> Bill:
     """Make a bill, numbered BL/<code>/<FY4>/<NNNN> -- see `_work_out_bill` for the rules."""
     fields, lines = _work_out_bill(
@@ -1145,6 +1241,8 @@ def create_bill(
         items=items,
         notes=notes,
         lock=True,
+        credit_days=credit_days,
+        due_date=due_date,
     )
     bill = Bill.objects.create(
         created_by_user_id=actor_user_id,
@@ -1153,6 +1251,10 @@ def create_bill(
         **fields,
     )
     _save_bill_items(bill, lines)
+    # The vendor's own bill, scanned or sent as a PDF (the owner, 2026-12-18).
+    _save_proofs(BillAttachment, "bill", bill, files, actor_user_id)
+    # Goods nobody received yet come into stock with the bill (2026-12-23).
+    inventory_services.receive_for_bill(bill=bill, actor_user_id=actor_user_id)
     return bill
 
 
@@ -1170,6 +1272,7 @@ def void_bill(*, bill_id: uuid.UUID | str, actor_user_id: uuid.UUID, reason: str
     bill.voided_at = timezone.now()
     bill.void_reason = (reason or "").strip()
     bill.save(update_fields=["status", "voided_at", "void_reason", "updated_at"])
+    inventory_services.void_receive_of_bill(bill=bill, actor_user_id=actor_user_id)
     return bill
 
 
@@ -1211,7 +1314,7 @@ def _money(value, what: str) -> Decimal:
         raise InvalidInputError(f"Enter a valid {what}.") from exc
 
 
-def _paid_from(paid_through: str, bank_account_id) -> BankAccount | None:
+def _paid_from(paid_through: str, bank_account_id, *territories) -> BankAccount | None:
     """The bank account money went out from -- required for Bank, none for Cash."""
     if paid_through not in PaidThrough.values:
         raise InvalidInputError("Choose where the money was paid from.")
@@ -1219,10 +1322,7 @@ def _paid_from(paid_through: str, bank_account_id) -> BankAccount | None:
         return None
     if not bank_account_id:
         raise InvalidInputError("Select the bank account the money was paid from.")
-    bank = BankAccount.objects.filter(pk=bank_account_id, is_active=True).first()
-    if bank is None:
-        raise NotFoundError("Bank account not found.")
-    return bank
+    return _bank_money_leaves(bank_account_id, *territories)
 
 
 def _apply_bill_payment(bill: Bill, delta: Decimal) -> None:
@@ -1288,7 +1388,6 @@ def record_payment_made(
         raise InvalidInputError("Bank charges cannot be negative.")
     if mode not in PaymentMode.values:
         raise InvalidInputError("Choose a valid payment mode.")
-    bank = _paid_from(paid_through, bank_account_id)
 
     if not allocations:
         raise InvalidPaymentMadeError("Set this payment against at least one open bill.")
@@ -1340,6 +1439,7 @@ def record_payment_made(
         )
         if not same_vendor:
             raise InvalidPaymentMadeError(f"Bill {bill.bill_no} is another vendor's.")
+    bank = _paid_from(paid_through, bank_account_id, *{b.territory_id for b in bills.values()})
 
     payment = PaymentMade.objects.create(
         territory_id=first.territory_id,
@@ -1408,102 +1508,7 @@ def void_payment_made(
     return payment
 
 
-# ---- Expenses ---------------------------------------------------------------
-# Money spent with no bill to pay later. One amount + GST % on it; the split is
-# CGST + SGST unless the vendor picked is in another state (then IGST), as on a
-# bill. No round-off: an expense is what was actually paid.
-
-
-def _expense_tax(amount: Decimal, gst_rate: Decimal, buyer_state: str, supply_state: str):
-    same = bool(
-        buyer_state
-        and supply_state
-        and buyer_state.strip().casefold() == supply_state.strip().casefold()
-    )
-    tax_mode = TaxMode.INTRA if (same or not supply_state) else TaxMode.INTER
-    gst = _paise(amount * gst_rate / Decimal("100"))
-    if tax_mode == TaxMode.INTRA:
-        cgst = _paise(gst / Decimal("2"))
-        sgst, igst = gst - cgst, Decimal("0.00")
-    else:
-        cgst, sgst, igst = Decimal("0.00"), Decimal("0.00"), gst
-    return tax_mode, cgst, sgst, igst, amount + gst
-
-
-@tenant_atomic
-def record_expense(
-    *,
-    territory_id: uuid.UUID,
-    actor_user_id: uuid.UUID,
-    category: str,
-    amount,
-    gst_rate=0,
-    expense_date: datetime.date | None = None,
-    vendor_id: uuid.UUID | str | None = None,
-    paid_to: str = "",
-    reference_no: str = "",
-    mode: str = PaymentMode.CASH,
-    paid_through: str = PaidThrough.CASH,
-    bank_account_id: uuid.UUID | str | None = None,
-    notes: str = "",
-    transaction_ref: str = "",
-    proof_files: list | None = None,
-) -> Expense:
-    """Record money already spent, numbered EX/<code>/<FY4>/<NNNN>."""
-    day = expense_date or timezone.localdate()
-    if category not in ExpenseCategory.values:
-        raise InvalidInputError("Choose what the money was spent on.")
-    amount_dec = _money(amount, "amount")
-    if amount_dec <= Decimal("0.00"):
-        raise InvalidInputError("The amount must be more than 0.")
-    rate = Decimal(str(gst_rate or 0))
-    if rate < 0 or rate > 28:
-        raise InvalidInputError("GST % must be between 0 and 28.")
-    if mode not in PaymentMode.values:
-        raise InvalidInputError("Choose a valid payment mode.")
-    bank = _paid_from(paid_through, bank_account_id)
-
-    vendor = None
-    gstin, supply_state = "", ""
-    if vendor_id:
-        vendor = Vendor.objects.filter(pk=vendor_id).first()
-        if vendor is None:
-            raise VendorNotFoundError()
-        paid_to = vendor.company_name or vendor.name
-        gstin = (vendor.gstin or "").strip().upper()
-        supply_state = (vendor.source_of_supply or vendor.billing_state or "").strip()
-
-    buyer_state = _buyer_snapshot(territory_id)["buyer_state"]
-    tax_mode, cgst, sgst, igst, total = _expense_tax(amount_dec, rate, buyer_state, supply_state)
-    expense = Expense.objects.create(
-        territory_id=territory_id,
-        created_by_user_id=actor_user_id,
-        transaction_ref=(transaction_ref or "").strip(),
-        expense_no=_territory_number(
-            Expense, "expense_no", "EX", territory_id, day, ExpenseCodeNotThreeError
-        ),
-        status=ExpenseStatus.RECORDED,
-        expense_date=day,
-        category=category,
-        vendor=vendor,
-        paid_to=(paid_to or "").strip(),
-        vendor_gstin=gstin,
-        reference_no=(reference_no or "").strip(),
-        amount=amount_dec,
-        gst_rate=rate,
-        tax_mode=tax_mode,
-        cgst=cgst,
-        sgst=sgst,
-        igst=igst,
-        total=total,
-        mode=mode,
-        paid_through=paid_through,
-        bank_account=bank,
-        notes=(notes or "").strip(),
-    )
-    _save_proofs(ExpenseAttachment, "expense", expense, proof_files, actor_user_id)
-    return expense
-
+# ---- Attached files ---------------------------------------------------------
 
 #: The biggest proof file kept, and what it may be.
 PROOF_MAX_BYTES = 10 * 1024 * 1024
@@ -1511,7 +1516,7 @@ PROOF_TYPES = ("application/pdf", "image/")
 
 
 def _save_proofs(model, field: str, record, files, actor_user_id) -> None:
-    """Keep proof files on a payment or expense -- PDFs and images, up to 10 MB each."""
+    """Keep files on a payment or bill -- PDFs and images, up to 10 MB each."""
     for f in files or []:
         name = getattr(f, "name", "") or "proof"
         size = getattr(f, "size", 0) or 0
@@ -1546,35 +1551,74 @@ def add_payment_made_proof(*, payment_id, files, actor_user_id) -> PaymentMade:
 
 
 @tenant_atomic
-def add_expense_proof(*, expense_id, files, actor_user_id) -> Expense:
-    """Attach proof to a recorded expense later (its panel's Upload proof)."""
-    expense = Expense.objects.filter(pk=expense_id).first()
-    if expense is None:
-        raise NotFoundError("Expense not found.")
-    if expense.status == ExpenseStatus.VOID:
-        raise AlreadyVoidError("expense")
+def add_bill_attachments(*, bill_id, files, actor_user_id) -> Bill:
+    """Attach the vendor's bill later (its panel's Attach file) -- until it is void."""
+    bill = Bill.objects.filter(pk=bill_id).first()
+    if bill is None:
+        raise BillNotFoundError()
+    if bill.status == BillStatus.VOID:
+        raise AlreadyVoidError("bill")
     if not files:
         raise InvalidInputError("Choose a file to attach.")
-    _save_proofs(ExpenseAttachment, "expense", expense, files, actor_user_id)
-    return expense
+    _save_proofs(BillAttachment, "bill", bill, files, actor_user_id)
+    return bill
 
 
 @tenant_atomic
-def void_expense(
-    *, expense_id: uuid.UUID | str, actor_user_id: uuid.UUID, reason: str = ""
-) -> Expense:
-    expense = Expense.objects.select_for_update().filter(pk=expense_id).first()
-    if expense is None:
-        raise NotFoundError("Expense not found.")
-    if not (reason or "").strip():
-        raise InvalidInputError("Say why it is voided.")
-    if expense.status == ExpenseStatus.VOID:
-        raise AlreadyVoidError("expense")
-    expense.status = ExpenseStatus.VOID
-    expense.voided_at = timezone.now()
-    expense.void_reason = reason.strip()
-    expense.updated_by_user_id = actor_user_id
-    expense.save(
-        update_fields=["status", "voided_at", "void_reason", "updated_by_user_id", "updated_at"]
-    )
-    return expense
+def record_payments_batch(
+    *,
+    actor_user_id: uuid.UUID,
+    allocations: list[dict],
+    payment_date: datetime.date | None = None,
+    mode: str = PaymentMode.BANK_TRANSFER,
+    reference_no: str = "",
+    paid_through: str = PaidThrough.BANK,
+    bank_account_id: uuid.UUID | str | None = None,
+    notes: str = "",
+) -> list[PaymentMade]:
+    """
+    THE PAYMENT PLANNER'S "Record payments" (the owner, 2026-12-19): the bills the
+    person ticked and the amount they typed against each. ONE PAYMENT PER VENDOR,
+    each through `record_payment_made()` -- the same rules as the Payments Made
+    form -- all in one transaction: one refused payment saves none.
+    """
+    if not allocations:
+        raise InvalidPaymentMadeError("Tick at least one bill to pay.")
+    ids = []
+    for row in allocations:
+        if not row.get("bill_id"):
+            raise InvalidPaymentMadeError("Each line needs a bill.")
+        ids.append(uuid.UUID(str(row["bill_id"])))
+    if len(set(ids)) != len(ids):
+        raise InvalidPaymentMadeError("A bill can appear only once.")
+    bills = {b.pk: b for b in Bill.objects.filter(pk__in=ids)}
+    if len(bills) != len(ids):
+        raise BillNotFoundError()
+
+    # Grouped by vendor, in the order the person ticked them.
+    groups: dict[str, list[dict]] = {}
+    for row, bill_id in zip(allocations, ids, strict=True):
+        bill = bills[bill_id]
+        key = str(bill.vendor_id) if bill.vendor_id else f"name:{bill.vendor_name}"
+        groups.setdefault(key, []).append({"bill_id": bill_id, "amount": row.get("amount")})
+
+    payments = []
+    for key, rows in groups.items():
+        total = _paise(
+            sum((_money(r["amount"], "amount for each bill") for r in rows), Decimal("0"))
+        )
+        payments.append(
+            record_payment_made(
+                actor_user_id=actor_user_id,
+                amount=total,
+                allocations=rows,
+                vendor_id=None if key.startswith("name:") else key,
+                payment_date=payment_date,
+                mode=mode,
+                reference_no=reference_no,
+                paid_through=paid_through,
+                bank_account_id=bank_account_id,
+                notes=notes,
+            )
+        )
+    return payments

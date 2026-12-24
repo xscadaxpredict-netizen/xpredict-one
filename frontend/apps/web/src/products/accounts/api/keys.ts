@@ -10,10 +10,11 @@ export const accountsKeys = {
   bills: () => [...accountsKeys.all(), "bills"] as const,
   billChoices: (poId: string, vendorId: string) =>
     [...accountsKeys.all(), "bill-choices", poId, vendorId] as const,
+  /** Under bills(), so anything that refreshes bills refreshes the planner. */
+  planner: () => [...accountsKeys.bills(), "planner"] as const,
   paymentsMade: () => [...accountsKeys.all(), "payments-made"] as const,
   openBills: (vendorId: string, billId: string) =>
     [...accountsKeys.all(), "open-bills", vendorId, billId] as const,
-  expenses: () => [...accountsKeys.all(), "expenses"] as const,
   dashboard: (from: string, to: string, customer: string, vendor: string) =>
     [...accountsKeys.all(), "dashboard", from, to, customer, vendor] as const,
   statement: (customer: string, from: string, to: string) =>

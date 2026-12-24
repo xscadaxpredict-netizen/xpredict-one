@@ -114,6 +114,27 @@ services (`_assert_organisation_wide`), not the database constraint it used to b
 **The frontend ships Administration; the backend runs on MySQL and signs people in.**
 Keep this section current — it is the first thing a new developer reads.
 
+**START HERE (2026-12-24): THE LATEST CODE IS `nishanth/apps-ecommerce-accounts-inventory-procurement`.** It contains
+all of `feat/users-role-order` plus the apps beside DMS. Not on `main`, so not deployed. The notes further down are older:
+where they disagree with this block, this block is right.
+
+- **After pulling:** in `backend`, `pip install -r requirements.lock.txt` (reportlab makes the service report PDFs), then **`manage.py migrate`, then
+  `manage.py migrate_all_tenants`** (`--plan` first). Together they rename the old `dms_site_services` tables to `sms_services`
+  and DROP the old Site Services tables; `migrate` stops while any Region is left. Back up first.
+- **Twelve apps** (`AppCode`): `admin` (the Admin panel), `dms`, `sms`, `accounts`, `inventory`, `procurement`, `ecommerce`, `crm` (a stub), and four
+  EMPTY ones (Dashboard + Settings only): `hr`, `administration` (the office: help desk, reception -- NOT the Admin panel), `mis`, `rnd`.
+- **PERMISSIONS EXIST ONLY FOR DMS AND THE ADMIN PANEL** (CRM has a single code). In every other app anybody who may open the app may do everything in
+  it. That was the owner's decision (2026-12-16) until each app gets its own codes, and this is the next work. Each of those apps
+  has ONE base view (`HrBaseView`, `InventoryBaseView`, `ProcurementBaseView`, `EcommerceBaseView`, `AccountsBaseView`, `SmsAPIView`, ...) and
+  every view under it declares empty `required_permissions` / `method_permissions`: the new codes (`<app>.<leaf>.<action>`) go into
+  those slots, never DMS's. Seed them in a NEW `core/permissions` migration, plus the same edit to `catalogue.py`. On the screens,
+  `isOpenAppRoute()` and `useServiceAccess()` (`src/shared/appContext.ts`) are what let the screens in these apps skip every check.
+- **Services belongs to SMS** (`products/sms/site_services`, label `sms_services`; screens in `src/products/sms/services`). Invoices, Payments
+  Received and Commissions are Accounts'; Packaging, stock, receives and shipments are Inventory's. DMS's old links redirect.
+- **Every app has its own views**, even for a page two apps share; the tables and rules stay with the module that owns them.
+  Items, bank accounts and AMC types follow the territory rules (R3 / R4) in every app: `products/dms/item_places.py`.
+- **Stock is written only by `products/inventory/services.py` `post_movement()`**: whole numbers, never below 0.
+
 **`feat/admin-panel` NOW CONTAINS `main` (`450598a`, PRs #32-#35) -- merged 2026-11-23,
 pushed at `590a6fb`, NOT on `main`, so not deployed.** The territory ROOT is the head office
 (C82 amended): main's `is_head_office` rows stay until **`manage.py retire_head_offices`**

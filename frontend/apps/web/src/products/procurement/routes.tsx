@@ -1,6 +1,7 @@
 import { ModuleRoutes, type ModuleRoute } from "../../shell/routing";
 import { ModulePlaceholderScreen } from "../../shell/screens/ModulePlaceholderScreen";
 import ProductSettingsRoutes from "../dms/app-settings/ProductSettingsRoutes";
+import { ProcurementDashboardScreen } from "./screens/ProcurementDashboardScreen";
 import { PurchaseOrderFormScreen } from "./screens/PurchaseOrderFormScreen";
 import { PurchaseOrdersScreen } from "./screens/PurchaseOrdersScreen";
 import { VendorFormScreen } from "./screens/VendorFormScreen";
@@ -10,12 +11,7 @@ const routes: ModuleRoute[] = [
   {
     path: "dashboard",
     module: null,
-    element: (
-      <ModulePlaceholderScreen
-        title="Procurement Overview"
-        description="Open purchase orders, pending vendor approvals, and expected deliveries will appear here."
-      />
-    ),
+    element: <ProcurementDashboardScreen />,
   },
   // Suppliers: Vendors (mirrored from DMS)
   { path: "suppliers/vendors", module: null, element: <VendorsScreen /> },

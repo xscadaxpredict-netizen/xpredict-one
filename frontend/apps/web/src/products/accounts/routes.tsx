@@ -10,8 +10,6 @@ import { CreditNotesScreen } from "./screens/CreditNotesScreen";
 import { CustomerFormScreen } from "./screens/CustomerFormScreen";
 import { CustomerStatementScreen } from "./screens/CustomerStatementScreen";
 import { CustomersScreen } from "./screens/CustomersScreen";
-import { ExpenseFormScreen } from "./screens/ExpenseFormScreen";
-import { ExpensesScreen } from "./screens/ExpensesScreen";
 import { InvoiceFormScreen } from "./screens/InvoiceFormScreen";
 import { InvoicesScreen } from "./screens/InvoicesScreen";
 import { ItemFormScreen } from "./screens/ItemFormScreen";
@@ -19,6 +17,7 @@ import { ItemsScreen } from "./screens/ItemsScreen";
 import { PaymentFormScreen } from "./screens/PaymentFormScreen";
 import { PaymentMadeFormScreen } from "./screens/PaymentMadeFormScreen";
 import { PaymentsMadeScreen } from "./screens/PaymentsMadeScreen";
+import { PaymentPlannerScreen } from "./screens/PaymentPlannerScreen";
 import { PaymentsScreen } from "./screens/PaymentsScreen";
 import { PurchaseOrderFormScreen } from "./screens/PurchaseOrderFormScreen";
 import { PurchaseOrdersScreen } from "./screens/PurchaseOrdersScreen";
@@ -67,7 +66,7 @@ const routes: ModuleRoute[] = [
   { path: "sales/credit-notes/new", module: null, element: <CreditNoteFormScreen /> },
   { path: "sales/credit-notes/:creditNoteId", module: null, element: <CreditNotesScreen /> },
 
-  // Payables: Vendors (mirrored from DMS) + Bills/Payments/Expenses
+  // Payables: Vendors (mirrored from DMS) + Bills/Payments
   { path: "payables/vendors", module: null, element: <VendorsScreen /> },
   { path: "payables/vendors/new", module: null, element: <VendorFormScreen /> },
   { path: "payables/vendors/:vendorId", module: null, element: <VendorsScreen /> },
@@ -83,14 +82,12 @@ const routes: ModuleRoute[] = [
   { path: "payables/bills/new", module: null, element: <BillFormScreen /> },
   { path: "payables/bills/:billId", module: null, element: <BillsScreen /> },
 
-  // Payments Made (against bills) and Expenses (no bill), 2026-12-15
+  // Payments Made (against bills), 2026-12-15
+  // Payment Planner: what is owed, soonest due first; pay several at once (2026-12-19)
+  { path: "payables/planner", module: null, element: <PaymentPlannerScreen /> },
   { path: "payables/payments", module: null, element: <PaymentsMadeScreen /> },
   { path: "payables/payments/new", module: null, element: <PaymentMadeFormScreen /> },
   { path: "payables/payments/:paymentId", module: null, element: <PaymentsMadeScreen /> },
-
-  { path: "payables/expenses", module: null, element: <ExpensesScreen /> },
-  { path: "payables/expenses/new", module: null, element: <ExpenseFormScreen /> },
-  { path: "payables/expenses/:expenseId", module: null, element: <ExpensesScreen /> },
 
   // Dealer Payouts: Commissions (mirrored from DMS)
   { path: "payouts/commissions", module: null, element: <CommissionsScreen /> },

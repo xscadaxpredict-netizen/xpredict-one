@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Stars } from "../../../../shared/components/Stars";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { PlusIcon } from "lucide-react";
 import { asProblem } from "@xpredict/api-client";
@@ -195,6 +196,11 @@ export function VendorsScreen({
                             {vendor.company_name && vendor.company_name !== vendor.name && (
                               <span className={`${listStyles.sub} ${styles.nowrap}`}>
                                 {vendor.company_name}
+                              </span>
+                            )}
+                            {vendor.rating_count !== undefined && (
+                              <span className={listStyles.sub}>
+                                <Stars value={vendor.rating} count={vendor.rating_count} size={12} />
                               </span>
                             )}
                           </div>

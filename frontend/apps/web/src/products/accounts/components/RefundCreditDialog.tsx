@@ -11,7 +11,7 @@ import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import type { PaymentMode } from "../../dms/sales/api/types";
 import { PAYMENT_MODE_LABEL, rupees } from "../../dms/sales/components/salesWords";
 import type { CreditNote, PaidThrough } from "../api/types";
-import { useAccountsBankAccounts, useRefundCreditNote } from "../hooks/useAccounts";
+import { usePayingBanks, useRefundCreditNote } from "../hooks/useAccounts";
 import { PAID_THROUGH_LABEL } from "./payablesWords";
 
 export function RefundCreditDialog({
@@ -22,7 +22,7 @@ export function RefundCreditDialog({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { data: banks } = useAccountsBankAccounts();
+  const { data: banks } = usePayingBanks(creditNote?.territory_id);
   const refund = useRefundCreditNote();
   const [amount, setAmount] = useState("");
   const [paidThrough, setPaidThrough] = useState<PaidThrough>("BANK");
@@ -51,7 +51,7 @@ export function RefundCreditDialog({
   }, [creditNote?.id, creditNote]);
 
   useEffect(() => {
-    if (!bankId && activeBanks.length > 0) {
+    if (activeBanks.length > 0 && !activeBanks.some((b) => b.id === bankId)) {
       setBankId((activeBanks.find((b) => b.is_default) ?? activeBanks[0])!.id);
     }
   }, [activeBanks, bankId]);

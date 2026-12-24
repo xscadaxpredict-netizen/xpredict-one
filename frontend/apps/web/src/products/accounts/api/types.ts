@@ -111,6 +111,7 @@ export interface CreditNoteApplication {
 
 export interface CreditNote {
   id: string;
+  territory_id?: string;
   credit_note_no: string;
   status: CreditNoteStatus;
   credit_date: string;
@@ -237,8 +238,16 @@ export interface Bill extends BillVendorDetails, BillBuyerDetails {
   bill_no: string;
   /** The vendor's own number, typed. */
   vendor_bill_no: string;
+  /** The vendor's bill itself, scanned or sent as a PDF (2026-12-18). */
+  attachments?: ProofFile[];
   status: BillStatus;
   bill_date: string;
+  /** When it must be paid (2026-12-19): bill date + credit days. */
+  credit_days: number;
+  due_date: string | null;
+  /** Days until due, negative when overdue; null once nothing is owed (absent on a preview). */
+  days_left?: number | null;
+  overdue?: boolean;
   vendor_id: string | null;
   purchase_order_id: string | null;
   po_no: string;
@@ -267,6 +276,12 @@ export interface BillChoices extends Partial<BillVendorDetails>, BillBuyerDetail
   purchase_order_id: string | null;
   po_no: string;
   vendor_id: string | null;
+  /** The order's, else the vendor's, credit days; null when neither has one (2026-12-19). */
+  credit_days?: number | null;
+  /** Where it came from: "order", "vendor", or "" when New Bill must ask. */
+  credit_source?: "order" | "vendor" | "";
+  /** From an order: what the store has received; NOT_RECEIVED -- this bill brings it in. */
+  receive_status?: "" | "NOT_RECEIVED" | "PARTIALLY_RECEIVED" | "RECEIVED";
   items: Omit<BillItem, "taxable_amount" | "gst_amount" | "total_amount" | "id">[];
 }
 
@@ -287,6 +302,8 @@ export interface BillWritePayload {
   vendor_id?: string | null;
   vendor_bill_no: string;
   bill_date?: string;
+  credit_days?: number | null;
+  due_date?: string | null;
   items?: BillLineWrite[];
   notes?: string;
 }
@@ -297,6 +314,43 @@ export interface BillPayment {
   payment_date: string;
   amount: string;
   status: PaymentMadeStatus;
+}
+
+// ---- Payment Planner (2026-12-19) -------------------------------------------
+
+/** A bill with money still owed, as the Payment Planner lists it. */
+export interface PlannerBill {
+  bill_id: string;
+  territory_id?: string;
+  bill_no: string;
+  vendor_bill_no: string;
+  vendor_id: string | null;
+  vendor_name: string;
+  payment_priority: "HIGH" | "NORMAL" | "LOW";
+  /** The vendor's stars (average of its ratings) and how many; 0 when none yet. */
+  vendor_rating?: number;
+  vendor_rating_count?: number;
+  po_no: string;
+  bill_date: string;
+  credit_days: number;
+  due_date: string;
+  /** Negative when overdue. */
+  days_left: number;
+  total: string;
+  amount_paid: string;
+  balance_due: string;
+  status: BillStatus;
+}
+
+/** Record payments: one set of details, the bills ticked and the amount against each. */
+export interface PaymentsBatchPayload {
+  payment_date: string;
+  mode: string;
+  reference_no?: string;
+  paid_through: PaidThrough;
+  bank_account_id?: string | null;
+  notes?: string;
+  allocations: { bill_id: string; amount: string }[];
 }
 
 // ---- Payments Made (2026-12-15) ---------------------------------------------
@@ -365,75 +419,6 @@ export interface PaymentMadeWritePayload {
   attachments?: File[];
 }
 
-// ---- Expenses (2026-12-15) --------------------------------------------------
-
-export type ExpenseStatus = "RECORDED" | "VOID";
-export type ExpenseCategory =
-  | "TRAVEL"
-  | "FUEL"
-  | "FREIGHT"
-  | "INSTALLATION"
-  | "REPAIRS"
-  | "RENT"
-  | "UTILITIES"
-  | "TELEPHONE"
-  | "OFFICE"
-  | "PROFESSIONAL"
-  | "SALARIES"
-  | "MEALS"
-  | "BANK_CHARGES"
-  | "OTHER";
-
-export interface Expense {
-  id: string;
-  /** EX/<code>/<FY4>/<NNNN> */
-  expense_no: string;
-  status: ExpenseStatus;
-  expense_date: string;
-  category: ExpenseCategory;
-  vendor_id: string | null;
-  paid_to: string;
-  vendor_gstin: string;
-  reference_no: string;
-  /** UTR / cheque no. / UPI ref (2026-12-15). */
-  transaction_ref?: string;
-  amount: string;
-  gst_rate: string;
-  tax_mode: "INTRA" | "INTER";
-  cgst: string;
-  sgst: string;
-  igst: string;
-  total: string;
-  mode: PaymentMode;
-  paid_through: PaidThrough;
-  bank_account_id: string | null;
-  bank_account_label: string;
-  notes: string;
-  voided_at: string | null;
-  void_reason: string;
-  attachments?: ProofFile[];
-  territory_id: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface ExpenseWritePayload {
-  category: ExpenseCategory;
-  amount: string;
-  gst_rate?: string;
-  expense_date?: string;
-  vendor_id?: string | null;
-  paid_to?: string;
-  reference_no?: string;
-  transaction_ref?: string;
-  mode: PaymentMode;
-  paid_through: PaidThrough;
-  bank_account_id?: string | null;
-  notes?: string;
-  /** Proof files, sent with it as a form. */
-  attachments?: File[];
-}
-
 // ---- Accounts Home and a company's statement (2026-12-16) ------------------
 
 export interface DashboardFilters {
@@ -470,10 +455,14 @@ export interface DashboardVendorRow {
   billed: string;
   paid: string;
   due: string;
-  expenses: string;
+  /** Of what is due: past its due date / due within 7 days (2026-12-19). */
+  overdue: string;
+  due_week: string;
 }
 
 export interface AccountsDashboard {
+  /** The inventory asset today, at cost price (2026-12-23). */
+  stock_value?: string;
   date_from: string | null;
   date_to: string | null;
   receivables: {
@@ -494,7 +483,8 @@ export interface AccountsDashboard {
     billed: string;
     paid: string;
     due: string;
-    expenses: string;
+    overdue: string;
+    due_week: string;
     /** Agent commissions + lead fees paid in the range. */
     commissions_paid: string;
     /** Payable right now: deal invoiced, not fully paid. */

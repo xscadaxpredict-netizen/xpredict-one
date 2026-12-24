@@ -25,7 +25,7 @@ export function quantity(value: number | string): string {
 
 /** At or below the reorder point (2026-11-27). */
 export function isLowStock(item: {
-  stock_on_hand: string | null;
+  stock_on_hand: string | number | null;
   reorder_point: string | null;
 }): boolean {
   return (

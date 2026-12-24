@@ -2827,7 +2827,14 @@ def schedule_makes_visits(
 
 
 def _made_dates(schedule: MaintenanceSchedule) -> set[datetime.date]:
-    """The dates that already have a work order from this schedule -- a cancelled one too."""
+    """
+    The dates that already have a work order from this schedule -- a cancelled one too.
+    Reads `list_maintenance_schedules()`'s prefetch when there, so a page of schedules
+    does not ask once per schedule.
+    """
+    loaded = getattr(schedule, "_prefetched_objects_cache", {}).get("work_orders")
+    if loaded is not None:
+        return {work_order.scheduled_for for work_order in loaded}
     return set(
         WorkOrder.all_territories.filter(schedule=schedule).values_list("scheduled_for", flat=True)
     )

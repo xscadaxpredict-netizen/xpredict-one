@@ -378,10 +378,10 @@ export const APP_CATALOG: AppDefinition[] = [
     kind: "product",
     nav: [
       {
-        label: "Home",
-        icon: "home",
+        label: "Dashboard",
+        icon: "gauge",
         single: true,
-        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
       },
       {
         label: "Stores",
@@ -427,10 +427,10 @@ export const APP_CATALOG: AppDefinition[] = [
     kind: "product",
     nav: [
       {
-        label: "Home",
-        icon: "home",
+        label: "Dashboard",
+        icon: "gauge",
         single: true,
-        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
       },
       {
         label: "Sales",
@@ -452,8 +452,8 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Vendors", path: "payables/vendors", icon: "building", module: null, search: "vendors" },
           { label: "Purchase Orders", path: "payables/purchase-orders", icon: "clipboard-check", module: null, search: "purchase orders" },
           { label: "Bills", path: "payables/bills", icon: "file-text", module: null, search: "bills" },
+          { label: "Payment Planner", path: "payables/planner", icon: "calendar", module: null, search: "payment planner due bills" },
           { label: "Payments Made", path: "payables/payments", icon: "card", module: null, search: "payments" },
-          { label: "Expenses", path: "payables/expenses", icon: "calculator", module: null, search: "expenses" },
         ],
       },
       {
@@ -492,10 +492,10 @@ export const APP_CATALOG: AppDefinition[] = [
     kind: "product",
     nav: [
       {
-        label: "Home",
-        icon: "home",
+        label: "Dashboard",
+        icon: "gauge",
         single: true,
-        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
       },
       {
         label: "Catalog",
@@ -509,7 +509,7 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Stock Control",
         icon: "database",
         items: [
-          { label: "Stock On Hand", path: "stock/on-hand", icon: "gauge", module: null, search: "stock" },
+          { label: "Stock Ledger", path: "stock/ledger", icon: "file-text", module: null, search: "stock ledger" },
           { label: "Stock Adjustments", path: "stock/adjustments", icon: "wrench", module: null, search: "adjustments" },
         ],
       },
@@ -528,6 +528,14 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Shipments & Delivery", path: "logistics/shipments", icon: "compass", module: null, search: "shipments" },
         ],
       },
+      {
+        // What moved and what the stock is worth (2026-12-23).
+        label: "Reports",
+        icon: "gauge",
+        items: [
+          { label: "Stock Summary", path: "reports/stock-summary", icon: "file-text", module: null, search: "items" },
+        ],
+      },
     ],
     settings: [
       {
@@ -536,6 +544,14 @@ export const APP_CATALOG: AppDefinition[] = [
         items: [
           { label: "Users", path: "users", icon: "users", module: null, search: "users" },
           { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+        ],
+      },
+      {
+        // Inventory's own settings (2026-12-22).
+        label: "Stock",
+        icon: "database",
+        items: [
+          { label: "Adjustment Reasons", path: "adjustment-reasons", icon: "wrench", module: null, search: "adjustment reasons" },
         ],
       },
     ],
@@ -549,10 +565,10 @@ export const APP_CATALOG: AppDefinition[] = [
     kind: "product",
     nav: [
       {
-        label: "Home",
-        icon: "home",
+        label: "Dashboard",
+        icon: "gauge",
         single: true,
-        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
       },
       {
         label: "Suppliers",
@@ -591,10 +607,10 @@ export const APP_CATALOG: AppDefinition[] = [
     kind: "product",
     nav: [
       {
-        label: "Home",
-        icon: "home",
+        label: "Dashboard",
+        icon: "gauge",
         single: true,
-        items: [{ label: "Home", path: "dashboard", icon: "home", module: null }],
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
       },
       {
         label: "Items",
@@ -640,6 +656,114 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "database",
         items: [
           { label: "AMC Types", path: "amc-types", icon: "shield-check", module: null, search: "AMC types" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "hr",
+    name: "HR",
+    description: "People: employees, attendance & leave",
+    initials: "HR",
+    section: "Operations",
+    kind: "product",
+    // Content empty for now (the owner, 2026-12-21): Dashboard only.
+    nav: [
+      {
+        label: "Dashboard",
+        icon: "gauge",
+        single: true,
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
+      },
+    ],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "administration",
+    name: "Administration",
+    description: "Help desk, reception & the office",
+    initials: "AD",
+    section: "Operations",
+    kind: "product",
+    // Content empty for now (the owner, 2026-12-21): Dashboard only.
+    nav: [
+      {
+        label: "Dashboard",
+        icon: "gauge",
+        single: true,
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
+      },
+    ],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "mis",
+    name: "MIS",
+    description: "Reports & dashboards across the apps",
+    initials: "MI",
+    section: "Operations",
+    kind: "product",
+    // Content empty for now (the owner, 2026-12-21): Dashboard only.
+    nav: [
+      {
+        label: "Dashboard",
+        icon: "gauge",
+        single: true,
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
+      },
+    ],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+        ],
+      },
+    ],
+  },
+  {
+    key: "rnd",
+    name: "Research & Development",
+    description: "Research projects & product development",
+    initials: "RD",
+    section: "Operations",
+    kind: "product",
+    // Content empty for now (the owner, 2026-12-21): Dashboard only.
+    nav: [
+      {
+        label: "Dashboard",
+        icon: "gauge",
+        single: true,
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
+      },
+    ],
+    settings: [
+      {
+        label: "Users & Roles",
+        icon: "users",
+        items: [
+          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
+          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
         ],
       },
     ],

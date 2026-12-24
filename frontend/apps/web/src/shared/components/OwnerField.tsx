@@ -17,7 +17,7 @@ import { useOrgQuery } from "@xpredict/api-client";
 
 import { useShellContext } from "../../shell/context";
 import { request } from "../api/request";
-import { isAccountsRoute, isSmsRoute } from "../appContext";
+import { isAccountsRoute, isProcurementRoute, isSmsRoute } from "../appContext";
 
 export interface OwnerChoice {
   id: string;
@@ -31,11 +31,13 @@ export type OwnerModule = "sales" | "purchase" | "sms";
 function ownerChoicesUrl(orgSlug: string, module: OwnerModule): string {
   if (module === "sms" || isSmsRoute()) return `/api/v1/orgs/${orgSlug}/sms/owner-choices/`;
   if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts/owner-choices/`;
+  if (isProcurementRoute()) return `/api/v1/orgs/${orgSlug}/procurement/owner-choices/`;
   return `/api/v1/orgs/${orgSlug}/dms/${module}/owner-choices/`;
 }
 
 function ownerApp(module: OwnerModule): string {
   if (module === "sms" || isSmsRoute()) return "sms";
+  if (isProcurementRoute()) return "procurement";
   return isAccountsRoute() ? "accounts" : "dms";
 }
 

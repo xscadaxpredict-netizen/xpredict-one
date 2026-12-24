@@ -18,7 +18,12 @@ import type {
 } from "./types";
 
 import { request } from "../../../../shared/api/request";
-import { isAccountsRoute, isSmsRoute } from "../../../../shared/appContext";
+import {
+  isAccountsRoute,
+  isInventoryRoute,
+  isProcurementRoute,
+  isSmsRoute,
+} from "../../../../shared/appContext";
 
 
 // ---- API functions ---------------------------------------------------------
@@ -192,13 +197,17 @@ export async function updateEnquiry(
 }
 
 /** Item presets, AMC types and your company's details for a form: Accounts' own inside Accounts (2026-12-17). */
-const formHelpersBase = (orgSlug: string) =>
-  isAccountsRoute() ? `/api/v1/orgs/${orgSlug}/accounts` : `/api/v1/orgs/${orgSlug}/dms/sales`;
+const formHelpersBase = (orgSlug: string) => {
+  if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts`;
+  if (isProcurementRoute()) return `/api/v1/orgs/${orgSlug}/procurement`;
+  return `/api/v1/orgs/${orgSlug}/dms/sales`;
+};
 
 /** The customer picker's search: each app's own customers list (2026-12-17). */
 const customersBase = (orgSlug: string) => {
   if (isSmsRoute()) return `/api/v1/orgs/${orgSlug}/sms/customers`;
   if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts/customers`;
+  if (isInventoryRoute()) return `/api/v1/orgs/${orgSlug}/inventory/customers`;
   return `/api/v1/orgs/${orgSlug}/dms/sales/customers`;
 };
 

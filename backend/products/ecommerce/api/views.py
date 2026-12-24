@@ -9,10 +9,10 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 from products.dms.purchase.api.serializers import PurchaseOrderReadSerializer
 from products.dms.purchase.models import PurchaseOrder
-from products.dms.sales.api.serializers import ItemReadSerializer
+from products.inventory import selectors as inventory_selectors
 
 from .. import selectors, services
-from .serializers import StoreCheckoutSerializer
+from .serializers import StoreCheckoutSerializer, StoreItemSerializer
 
 
 class StoreCatalogView(TenantAPIView):
@@ -22,8 +22,8 @@ class StoreCatalogView(TenantAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         items = list(selectors.list_store_goods())
-        serializer = ItemReadSerializer(items, many=True)
-        return Response(serializer.data)
+        on_hand = inventory_selectors.on_hand_by_item(i.id for i in items if i.track_inventory)
+        return Response(StoreItemSerializer(items, many=True, context={"on_hand": on_hand}).data)
 
 
 class StoreCheckoutView(TenantAPIView):

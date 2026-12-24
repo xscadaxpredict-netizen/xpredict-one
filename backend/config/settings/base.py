@@ -83,6 +83,11 @@ TENANT_APPS = [
     "products.procurement",
     "products.ecommerce",
     "products.sms",
+    # Empty apps, structure only (the owner, 2026-12-21).
+    "products.hr",
+    "products.administration",
+    "products.mis",
+    "products.rnd",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + CONTROL_PLANE_APPS + TENANT_APPS

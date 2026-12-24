@@ -76,6 +76,15 @@ export function periodRange(state: PeriodState, today: Date = new Date()): DateR
   }
 }
 
+/** The range as `?from=&to=`, "" when there is none. */
+export function rangeQuery(range: DateRange): string {
+  const query = new URLSearchParams();
+  if (range.from) query.set("from", range.from);
+  if (range.to) query.set("to", range.to);
+  const text = query.toString();
+  return text ? `?${text}` : "";
+}
+
 /** Is an ISO date (YYYY-MM-DD, or a timestamp) inside the range? */
 export function inRange(day: string | null | undefined, range: DateRange): boolean {
   if (!range.from && !range.to) return true;

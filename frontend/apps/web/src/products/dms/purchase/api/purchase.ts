@@ -1,5 +1,6 @@
 import { request } from "../../../../shared/api/request";
-import { isAccountsRoute, isEcommerceRoute } from "../../../../shared/appContext";
+import { bodyWithFiles, filesForm } from "../../../../shared/components/Attachments";
+import { isAccountsRoute, isEcommerceRoute, isProcurementRoute } from "../../../../shared/appContext";
 import type {
   PurchaseOrder,
   PurchaseOrderWritePayload,
@@ -12,6 +13,7 @@ import type {
 const base = (orgSlug: string) => {
   if (isAccountsRoute()) return `/api/v1/orgs/${orgSlug}/accounts`;
   if (isEcommerceRoute()) return `/api/v1/orgs/${orgSlug}/ecommerce`;
+  if (isProcurementRoute()) return `/api/v1/orgs/${orgSlug}/procurement`;
   return `/api/v1/orgs/${orgSlug}/dms/purchase`;
 };
 
@@ -67,21 +69,35 @@ export async function fetchPurchaseOrder(orgSlug: string, poId: string): Promise
 export async function createPurchaseOrder(
   orgSlug: string,
   payload: PurchaseOrderWritePayload,
+  files?: File[],
 ): Promise<PurchaseOrder> {
   return request<PurchaseOrder>(`${base(orgSlug)}/purchase-orders/`, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: bodyWithFiles(payload, files),
   });
 }
 
 export async function updatePurchaseOrder(
   orgSlug: string,
   poId: string,
-  payload: Partial<PurchaseOrderWritePayload>,
+  payload: Partial<PurchaseOrderWritePayload> & { remove_attachment_ids?: string[] },
+  files?: File[],
 ): Promise<PurchaseOrder> {
   return request<PurchaseOrder>(`${base(orgSlug)}/purchase-orders/${poId}/`, {
     method: "PATCH",
-    body: JSON.stringify(payload),
+    body: bodyWithFiles(payload, files),
+  });
+}
+
+/** Files kept on an order later -- the PO hard copy, a signed scan (2026-12-18). */
+export async function attachPurchaseOrderFiles(
+  orgSlug: string,
+  poId: string,
+  files: File[],
+): Promise<PurchaseOrder> {
+  return request<PurchaseOrder>(`${base(orgSlug)}/purchase-orders/${poId}/attachments/`, {
+    method: "POST",
+    body: filesForm(files),
   });
 }
 

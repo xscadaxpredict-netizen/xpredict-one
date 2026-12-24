@@ -75,9 +75,7 @@ class SalesReturnItem(TerritoryScopedModel):
 
     home_follows = ("sales_return",)
 
-    sales_return = models.ForeignKey(
-        SalesReturn, on_delete=models.CASCADE, related_name="items"
-    )
+    sales_return = models.ForeignKey(SalesReturn, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
         ProductCatalog,
         on_delete=models.SET_NULL,
@@ -190,9 +188,7 @@ class CreditNoteItem(TerritoryScopedModel):
 
     home_follows = ("credit_note",)
 
-    credit_note = models.ForeignKey(
-        CreditNote, on_delete=models.CASCADE, related_name="items"
-    )
+    credit_note = models.ForeignKey(CreditNote, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
         ProductCatalog,
         on_delete=models.SET_NULL,
@@ -323,6 +319,12 @@ class Bill(TerritoryScopedModel):
     vendor_bill_no = models.CharField(max_length=50)
     status = models.CharField(max_length=20, choices=BillStatus.choices, default=BillStatus.OPEN)
     bill_date = models.DateField(default=timezone.localdate)
+    # WHEN IT MUST BE PAID (the owner, 2026-12-19): the order's -- else the
+    # vendor's -- credit days, copied when the bill is made; due = bill date +
+    # credit days. Both may be changed on New Bill. "Overdue" is worked out
+    # (due date passed, something still owed), never stored.
+    credit_days = models.PositiveSmallIntegerField(default=0)
+    due_date = models.DateField(null=True, blank=True)
 
     vendor = models.ForeignKey(
         Vendor, on_delete=models.PROTECT, null=True, blank=True, related_name="bills"
@@ -366,6 +368,7 @@ class Bill(TerritoryScopedModel):
 
     class Meta:
         indexes = [
+            models.Index(fields=["territory_id", "status", "due_date"]),
             models.Index(fields=["territory_id", "status"]),
             models.Index(fields=["territory_id", "-created_at"]),
             models.Index(fields=["territory_id", "vendor", "-bill_date"]),
@@ -539,111 +542,8 @@ class PaymentMadeAllocation(TerritoryScopedModel):
         return f"{self.payment_id} -> {self.bill_id}: {self.amount}"
 
 
-# ---- Expenses (money spent with no vendor bill) -------------------------------
-
-
-class ExpenseStatus(models.TextChoices):
-    RECORDED = "RECORDED", "Recorded"
-    VOID = "VOID", "Void"
-
-
-class ExpenseCategory(models.TextChoices):
-    """What the money was spent on -- the expense head (Chart of Accounts later)."""
-
-    TRAVEL = "TRAVEL", "Travel"
-    FUEL = "FUEL", "Fuel & conveyance"
-    FREIGHT = "FREIGHT", "Freight & courier"
-    INSTALLATION = "INSTALLATION", "Installation & site expenses"
-    REPAIRS = "REPAIRS", "Repairs & maintenance"
-    RENT = "RENT", "Rent"
-    UTILITIES = "UTILITIES", "Electricity & water"
-    TELEPHONE = "TELEPHONE", "Telephone & internet"
-    OFFICE = "OFFICE", "Office supplies & printing"
-    PROFESSIONAL = "PROFESSIONAL", "Professional fees"
-    SALARIES = "SALARIES", "Salaries & wages"
-    MEALS = "MEALS", "Meals & refreshments"
-    BANK_CHARGES = "BANK_CHARGES", "Bank charges"
-    OTHER = "OTHER", "Other"
-
-
-class Expense(TerritoryScopedModel):
-    """
-    MONEY SPENT WITH NO BILL TO PAY LATER -- fuel, travel, a courier, site costs
-    (the owner, 2026-12-15). Recorded once it is paid: one amount, an expense
-    head, optionally who was paid and their receipt number, and any GST on it
-    (CGST + SGST, or IGST when the vendor is in another state). Numbered
-    EX/<3-char code>/<FY4>/<NNNN>; a wrong one is voided, never edited.
-    """
-
-    home_kinds = DEALERSHIP_RECORD
-
-    expense_no = models.CharField(max_length=24)
-    status = models.CharField(
-        max_length=20, choices=ExpenseStatus.choices, default=ExpenseStatus.RECORDED
-    )
-    expense_date = models.DateField(default=timezone.localdate)
-    category = models.CharField(max_length=20, choices=ExpenseCategory.choices)
-
-    vendor = models.ForeignKey(
-        Vendor, on_delete=models.PROTECT, null=True, blank=True, related_name="expenses"
-    )
-    paid_to = models.CharField(max_length=255, blank=True, default="")
-    vendor_gstin = models.CharField(max_length=20, blank=True, default="")
-    reference_no = models.CharField(max_length=100, blank=True, default="")
-    # The payment's own reference -- UTR / cheque no. / UPI ref (the owner,
-    # 2026-12-15); `reference_no` is the receipt or invoice we got.
-    transaction_ref = models.CharField(max_length=100, blank=True, default="")
-
-    amount = models.DecimalField(max_digits=14, decimal_places=2)
-    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=0)
-    tax_mode = models.CharField(max_length=10, choices=TaxMode.choices, default=TaxMode.INTRA)
-    cgst = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    sgst = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    igst = models.DecimalField(max_digits=14, decimal_places=2, default=0)
-    total = models.DecimalField(max_digits=14, decimal_places=2)
-
-    mode = models.CharField(max_length=20, choices=PaymentMode.choices, default=PaymentMode.CASH)
-    paid_through = models.CharField(
-        max_length=10, choices=PaidThrough.choices, default=PaidThrough.CASH
-    )
-    bank_account = models.ForeignKey(
-        BankAccount, on_delete=models.PROTECT, null=True, blank=True, related_name="expenses"
-    )
-
-    notes = models.TextField(blank=True, default="")
-    voided_at = models.DateTimeField(null=True, blank=True)
-    void_reason = models.TextField(blank=True, default="")
-
-    class Meta:
-        indexes = [
-            models.Index(fields=["territory_id", "status"]),
-            models.Index(fields=["territory_id", "-expense_date", "-created_at"]),
-            models.Index(fields=["territory_id", "category"]),
-        ]
-        constraints = [
-            models.UniqueConstraint(fields=["expense_no"], name="uq_accounts_expense_no"),
-            models.CheckConstraint(
-                condition=models.Q(amount__gt=0), name="accounts_expense_amount_positive"
-            ),
-            models.CheckConstraint(
-                condition=(
-                    models.Q(paid_through=PaidThrough.BANK, bank_account__isnull=False)
-                    | (
-                        ~models.Q(paid_through=PaidThrough.BANK)
-                        & models.Q(bank_account__isnull=True)
-                    )
-                ),
-                name="accounts_expense_bank_consistency",
-            ),
-        ]
-        ordering = ["-expense_date", "-created_at"]
-
-    def __str__(self) -> str:
-        return f"{self.expense_no} ({self.status})"
-
-
 # ---- Proof of payment (the owner, 2026-12-15) ---------------------------------
-# A UTR receipt, a cheque scan, a bill photo: kept on the payment or expense, as
+# A UTR receipt, a cheque scan, a bill photo: kept on the payment or bill, as
 # Payments Received keeps them. Added when recording, or later from its panel.
 
 
@@ -667,9 +567,13 @@ class PaymentMadeAttachment(_Proof):
     file = models.FileField(upload_to="accounts/payments_made/%Y/%m/")
 
 
-class ExpenseAttachment(_Proof):
-    home_follows = ("expense",)
+class BillAttachment(_Proof):
+    """
+    THE VENDOR'S BILL ITSELF (the owner, 2026-12-18): the paper or PDF the vendor
+    sent, kept on the bill. Added on New Bill, or later from its panel until void.
+    """
 
-    expense = models.ForeignKey(Expense, on_delete=models.CASCADE, related_name="attachments")
-    file = models.FileField(upload_to="accounts/expenses/%Y/%m/")
+    home_follows = ("bill",)
 
+    bill = models.ForeignKey(Bill, on_delete=models.CASCADE, related_name="attachments")
+    file = models.FileField(upload_to="accounts/bills/%Y/%m/")

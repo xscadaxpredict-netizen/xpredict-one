@@ -168,8 +168,10 @@ class TestFromAPurchaseOrder:
         assert len(choices["items"]) == 1
 
         make_bill(pune, purchase_order_id=po.pk, vendor_bill_no="P1")
-        with territory_scope(None), people_scope(None), pytest.raises(
-            PurchaseOrderAlreadyBilledError
+        with (
+            territory_scope(None),
+            people_scope(None),
+            pytest.raises(PurchaseOrderAlreadyBilledError),
         ):
             services.prepare_bill(purchase_order_id=po.pk)
 

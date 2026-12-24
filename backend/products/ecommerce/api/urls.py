@@ -6,6 +6,7 @@ from .manage import views as mv
 from .views import MyOrdersView, StoreCatalogView, StoreCheckoutView
 
 urlpatterns = [
+    path("dashboard/", mv.EcommerceDashboardView.as_view(), name="ecommerce-dashboard"),
     path("catalog/", StoreCatalogView.as_view(), name="ecommerce-catalog"),
     path("checkout/", StoreCheckoutView.as_view(), name="ecommerce-checkout"),
     path("my-orders/", MyOrdersView.as_view(), name="ecommerce-my-orders"),
@@ -32,6 +33,11 @@ urlpatterns = [
         "purchase-orders/<uuid:po_id>/send/",
         mv.EcommercePurchaseOrderSendView.as_view(),
         name="ecommerce-purchase-order-send",
+    ),
+    path(
+        "purchase-orders/<uuid:po_id>/attachments/",
+        mv.EcommercePurchaseOrderAttachmentView.as_view(),
+        name="ecommerce-purchase-order-attachments",
     ),
     path(
         "purchase-orders/<uuid:po_id>/cancel/",

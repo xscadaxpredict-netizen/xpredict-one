@@ -1,8 +1,7 @@
 /**
- * Accounts -> PAYMENTS MADE and EXPENSES (the owner, 2026-12-15).
+ * Accounts -> PAYMENTS MADE (the owner, 2026-12-15).
  * A payment goes to ONE vendor against their open bills, the parts adding up to
- * the amount paid (Record payment on a bill fills it in). An expense is money
- * already spent: a head, an amount, GST on it. Both are recorded once and only
+ * the amount paid (Record payment on a bill fills it in). Recorded once and only
  * voided after, with a reason.
  */
 
@@ -13,14 +12,11 @@ import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import type * as accountsApi from "../../products/accounts/api/accounts";
 import {
-  addExpenseProof,
   fetchOpenBills,
-  recordExpense,
   recordPaymentMade,
-  voidExpense,
   voidPaymentMade,
 } from "../../products/accounts/api/accounts";
-import type { Bill, Expense, PaymentMade } from "../../products/accounts/api/types";
+import type { Bill, PaymentMade } from "../../products/accounts/api/types";
 import AccountsRoutes from "../../products/accounts/routes";
 import type * as purchaseApi from "../../products/dms/purchase/api/purchase";
 import type { Vendor } from "../../products/dms/purchase/api/types";
@@ -96,49 +92,9 @@ function payment(overrides: Partial<PaymentMade> = {}): PaymentMade {
   };
 }
 
-function expense(overrides: Partial<Expense> = {}): Expense {
-  return {
-    id: "e1",
-    expense_no: "EX/PUN/2627/0001",
-    status: "RECORDED",
-    expense_date: "2026-12-15",
-    category: "FUEL",
-    vendor_id: null,
-    paid_to: "Indian Oil",
-    vendor_gstin: "",
-    reference_no: "R-9",
-    amount: "1000.00",
-    gst_rate: "18.00",
-    tax_mode: "INTRA",
-    cgst: "90.00",
-    sgst: "90.00",
-    igst: "0.00",
-    total: "1180.00",
-    mode: "CASH",
-    paid_through: "CASH",
-    bank_account_id: null,
-    bank_account_label: "",
-    notes: "",
-    voided_at: null,
-    void_reason: "",
-    attachments: [
-      { id: "f1", file_name: "bill.jpg", file_size: 3, mime_type: "image/jpeg",
-        url: "/media/accounts/expenses/bill.jpg", created_at: "2026-12-15T10:00:00Z" },
-    ],
-    territory_id: "t1",
-    created_at: "2026-12-15T10:00:00Z",
-    updated_at: "2026-12-15T10:00:00Z",
-    ...overrides,
-  };
-}
-
 const PAYMENTS = [
   payment(),
   payment({ id: "pm2", payment_no: "PM/PUN/2627/0002", status: "VOID", void_reason: "Bounced" }),
-];
-const EXPENSES = [
-  expense(),
-  expense({ id: "e2", expense_no: "EX/PUN/2627/0002", category: "TRAVEL", paid_to: "Ola" }),
 ];
 
 vi.mock("../../products/accounts/api/accounts", async (importOriginal) => ({
@@ -147,11 +103,7 @@ vi.mock("../../products/accounts/api/accounts", async (importOriginal) => ({
   fetchOpenBills: vi.fn(() => Promise.resolve([OPEN_BILL, SECOND_BILL])),
   recordPaymentMade: vi.fn(() => Promise.resolve(PAYMENTS[0])),
   voidPaymentMade: vi.fn(() => Promise.resolve(PAYMENTS[0])),
-  fetchExpenses: vi.fn(() => Promise.resolve(EXPENSES)),
-  recordExpense: vi.fn(() => Promise.resolve(EXPENSES[0])),
-  voidExpense: vi.fn(() => Promise.resolve(EXPENSES[0])),
-  addExpenseProof: vi.fn(() => Promise.resolve(EXPENSES[0])),
-  fetchAccountsBankAccounts: vi.fn(() =>
+  fetchPayingBanks: vi.fn(() =>
     Promise.resolve([
       { id: "bank1", bank_name: "HDFC", account_no: "0001", ifsc_code: "HDFC0001",
         is_default: true, is_active: true },
@@ -181,7 +133,6 @@ vi.mock("../hooks/useNotifications", () => ({
 
 const screens = [{ path: "accounts/*", element: <AccountsRoutes /> }];
 const PAYMENTS_PATH = "/acme-motors/accounts/payables/payments";
-const EXPENSES_PATH = "/acme-motors/accounts/payables/expenses";
 
 /* jsdom has no `showModal()` / `close()` on <dialog>. */
 beforeEach(() => {
@@ -327,114 +278,6 @@ describe("Accounts -> Payments Made", () => {
           ],
         }),
       ),
-    );
-  });
-});
-
-describe("Accounts -> Expenses", () => {
-  it("lists expenses, filters by head, and voids one with a reason", async () => {
-    renderRoute({ path: EXPENSES_PATH, children: screens });
-
-    const table = await screen.findByRole("table");
-    expect(within(table).getAllByRole("rowheader")).toHaveLength(2);
-
-    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "TRAVEL" } });
-    await waitFor(() =>
-      expect(within(screen.getByRole("table")).getAllByRole("rowheader")).toHaveLength(1),
-    );
-    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "all" } });
-
-    fireEvent.click((await menuOf("EX/PUN/2627/0001")).find((i) => i.textContent === "Void")!);
-    fireEvent.change(await screen.findByLabelText(/Reason/), { target: { value: "Duplicate" } });
-    fireEvent.click(screen.getByRole("button", { name: "Void expense" }));
-    await waitFor(() =>
-      expect(vi.mocked(voidExpense)).toHaveBeenCalledWith("acme-motors", "e1", "Duplicate"),
-    );
-  });
-
-  it("opens an expense with its GST split", async () => {
-    renderRoute({ path: `${EXPENSES_PATH}/e1`, children: screens });
-
-    const panel = await screen.findByRole("complementary", { name: "EX/PUN/2627/0001" });
-    expect(within(panel).getByText(/CGST/)).toBeInTheDocument();
-    expect(within(panel).getAllByText("Fuel & conveyance").length).toBeGreaterThan(0);
-  });
-
-  it("New Expense: a head is required; GST is added; Record sends it", async () => {
-    renderRoute({ path: `${EXPENSES_PATH}/new`, children: screens });
-
-    fireEvent.change(await screen.findByLabelText(/Amount before GST/), {
-      target: { value: "1000" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Record Expense" }));
-    expect(await screen.findByText("Choose what the money was spent on.")).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("Expense Head"), { target: { value: "FUEL" } });
-    fireEvent.change(screen.getByLabelText("GST %"), { target: { value: "18" } });
-    expect(screen.getByText("Total spent").nextSibling).toHaveTextContent(/1,180/);
-    fireEvent.change(screen.getByLabelText(/Paid To \(a vendor/), {
-      target: { value: "Indian Oil" },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Record Expense" }));
-    await waitFor(() =>
-      expect(vi.mocked(recordExpense)).toHaveBeenCalledWith(
-        "acme-motors",
-        expect.objectContaining({
-          category: "FUEL",
-          amount: "1000.00",
-          gst_rate: "18",
-          paid_to: "Indian Oil",
-          paid_through: "CASH",
-          bank_account_id: null,
-        }),
-      ),
-    );
-  });
-
-  it("New Expense: UTR for a bank mode, and proof files go with it (2026-12-15)", async () => {
-    renderRoute({ path: `${EXPENSES_PATH}/new`, children: screens });
-
-    fireEvent.change(await screen.findByLabelText(/Amount before GST/), {
-      target: { value: "500" },
-    });
-    fireEvent.change(screen.getByLabelText("Expense Head"), { target: { value: "FREIGHT" } });
-    expect(screen.queryByLabelText("UTR / Transaction Ref")).not.toBeInTheDocument(); // cash
-    fireEvent.change(screen.getByLabelText("Payment Mode"), { target: { value: "UPI" } });
-    fireEvent.change(screen.getByLabelText("UTR / Transaction Ref"), {
-      target: { value: "UPI-12345" },
-    });
-
-    const proof = new File(["%PDF"], "receipt.pdf", { type: "application/pdf" });
-    const tooOdd = new File(["MZ"], "run.exe", { type: "application/x-msdownload" });
-    const picker = screen.getByLabelText(/Proof of payment/);
-    fireEvent.change(picker, { target: { files: [tooOdd] } });
-    fireEvent.click(screen.getByRole("button", { name: "Record Expense" }));
-    expect(await screen.findByText("run.exe: attach a PDF or an image.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Remove run.exe" }));
-    fireEvent.change(picker, { target: { files: [proof] } });
-
-    fireEvent.click(screen.getByRole("button", { name: "Record Expense" }));
-    await waitFor(() =>
-      expect(vi.mocked(recordExpense)).toHaveBeenCalledWith(
-        "acme-motors",
-        expect.objectContaining({ mode: "UPI", transaction_ref: "UPI-12345", attachments: [proof] }),
-      ),
-    );
-  });
-
-  it("an expense's panel lists its proof and takes more", async () => {
-    renderRoute({ path: `${EXPENSES_PATH}/e1`, children: screens });
-
-    const panel = await screen.findByRole("complementary", { name: "EX/PUN/2627/0001" });
-    expect(within(panel).getByRole("link", { name: "bill.jpg" })).toHaveAttribute(
-      "href",
-      "/media/accounts/expenses/bill.jpg",
-    );
-    const file = new File(["png"], "more.png", { type: "image/png" });
-    fireEvent.change(within(panel).getByLabelText("Upload proof"), { target: { files: [file] } });
-    await waitFor(() =>
-      expect(vi.mocked(addExpenseProof)).toHaveBeenCalledWith("acme-motors", "e1", [file]),
     );
   });
 });

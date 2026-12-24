@@ -28,7 +28,7 @@ import { usePageSearch } from "../../../stores/pageSearchStore";
 import type { Item } from "./api/items";
 import { useItems, useSetItemActive } from "./hooks/useItems";
 import { ItemPanel } from "./ItemPanel";
-import { ITEM_TYPE_LABEL, rupees } from "./itemWords";
+import { ITEM_TYPE_LABEL, isLowStock, quantity, rupees } from "./itemWords";
 import { itemFormPath } from "./itemFormPath";
 import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import styles from "./Items.module.css";
@@ -40,7 +40,10 @@ type Filter =
   | "sellable"
   | "purchasable"
   | "GOODS"
-  | "SERVICE";
+  | "SERVICE"
+  | "in_stock"
+  | "low"
+  | "out";
 
 const FILTERS = [
   { value: "all", label: "All items" },
@@ -52,6 +55,14 @@ const FILTERS = [
   { value: "SERVICE", label: "Services" },
 ] as const;
 
+/** Inventory asks one question of its items: how is the stock (the owner, 2026-12-23). */
+const STOCK_FILTERS = [
+  { value: "all", label: "All items" },
+  { value: "in_stock", label: "In stock" },
+  { value: "low", label: "Low stock" },
+  { value: "out", label: "Out of stock" },
+] as const;
+
 const FILTER_WORD: Record<Filter, string> = {
   all: "items",
   active: "active items",
@@ -60,6 +71,9 @@ const FILTER_WORD: Record<Filter, string> = {
   purchasable: "purchasable items",
   GOODS: "goods",
   SERVICE: "services",
+  in_stock: "items in stock",
+  low: "items low on stock",
+  out: "items out of stock",
 };
 
 function keeps(item: Item, filter: Filter): boolean {
@@ -69,14 +83,23 @@ function keeps(item: Item, filter: Filter): boolean {
   if (filter === "purchasable") return Boolean(item.is_purchasable);
   if (filter === "GOODS" || filter === "SERVICE")
     return item.item_type === filter;
+  if (filter === "in_stock" || filter === "low" || filter === "out")
+    return item.track_inventory && stockState(item) === filter;
   return true;
 }
 
 export function ItemsScreen({
   basePath: customBasePath,
+  stockTab,
+  stockSummary,
 }: {
   basePath?: string;
+  /** Inventory only (2026-12-22): stock columns, filters and a tracked item's Stock tab. */
+  stockTab?: (item: Item) => ReactNode;
+  /** Inventory only: the stock totals above the list (value, tracked, low, out). */
+  stockSummary?: ReactNode;
 } = {}) {
+  const showStock = Boolean(stockTab);
   const { membership } = useShellContext();
   const { itemId } = useParams<{ itemId: string }>();
   const navigate = useNavigate();
@@ -166,11 +189,13 @@ export function ItemsScreen({
         <h1 className={listStyles.title}>Items</h1>
       </div>
 
+      {stockSummary}
+
       <div className={listStyles.toolbar}>
         <ListFilter
           id="items-filter"
           value={filter}
-          options={FILTERS}
+          options={showStock ? STOCK_FILTERS : FILTERS}
           onChange={setFilter}
         />
         {shown && (
@@ -230,6 +255,21 @@ export function ItemsScreen({
                     <th scope="col" className={styles.numeric}>
                       Cost price
                     </th>
+                    {showStock && (
+                      <th scope="col" className={styles.numeric}>
+                        Stock on hand
+                      </th>
+                    )}
+                    {showStock && (
+                      <th scope="col" className={styles.numeric}>
+                        Reorder level
+                      </th>
+                    )}
+                    {showStock && (
+                      <th scope="col" className={styles.numeric}>
+                        Stock value
+                      </th>
+                    )}
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -246,6 +286,7 @@ export function ItemsScreen({
                       onSelect={() => void navigate(`${basePath}/${item.id}`)}
                       menu={menu(item)}
                       showTerritory={showTerritory}
+                      showStock={showStock}
                     />
                   ))}
                 </tbody>
@@ -280,6 +321,7 @@ export function ItemsScreen({
               item={selected}
               menu={menu(selected)}
               onClose={() => void navigate(basePath)}
+              stockTab={stockTab?.(selected)}
             />
           </div>
         )}
@@ -298,6 +340,12 @@ export function ItemsScreen({
   );
 }
 
+/** In stock / low (at or below the reorder level) / out (nothing on hand). */
+function stockState(item: Item): "in_stock" | "low" | "out" {
+  if (Number(item.stock_on_hand ?? 0) <= 0) return "out";
+  return isLowStock(item) ? "low" : "in_stock";
+}
+
 // ---- Row -------------------------------------------------------------------
 
 function ItemRow({
@@ -307,6 +355,7 @@ function ItemRow({
   onSelect,
   menu,
   showTerritory,
+  showStock,
 }: {
   item: Item;
   basePath: string;
@@ -314,6 +363,7 @@ function ItemRow({
   isOpen: boolean;
   onSelect: () => void;
   menu: ReactNode;
+  showStock: boolean;
 }) {
   const name = item.name;
   return (
@@ -353,12 +403,45 @@ function ItemRow({
         )}
       </td>
       <td className={styles.numeric}>
-        {item.is_purchasable &&
+        {/* Inventory also shows a tracked item's cost price: its stock is valued at it. */}
+        {(item.is_purchasable || (showStock && item.track_inventory)) &&
         item.cost_price !== null &&
         item.cost_price !== undefined
           ? rupees(item.cost_price)
           : "—"}
       </td>
+      {/* Inventory only: stock for a tracked item, "Low stock" at or below its reorder level. */}
+      {showStock && (
+        <td className={styles.numeric}>
+          {item.track_inventory && item.stock_on_hand !== null ? (
+            <div className={listStyles.stack}>
+              <span>{quantity(item.stock_on_hand)}</span>
+              {Boolean(item.committed) && (
+                <span className={listStyles.sub}>{item.committed} reserved</span>
+              )}
+              {stockState(item) !== "in_stock" && (
+                <span className={styles.lowStock}>
+                  {stockState(item) === "out" ? "Out of stock" : "Low stock"}
+                </span>
+              )}
+            </div>
+          ) : (
+            "—"
+          )}
+        </td>
+      )}
+      {showStock && (
+        <td className={styles.numeric}>
+          {item.track_inventory && item.reorder_point !== null
+            ? quantity(item.reorder_point)
+            : "—"}
+        </td>
+      )}
+      {showStock && (
+        <td className={styles.numeric}>
+          {item.track_inventory && item.stock_value != null ? rupees(item.stock_value) : "—"}
+        </td>
+      )}
       <td>
         <span className={styles.status} data-active={String(item.is_active)}>
           {item.is_active ? "Active" : "Inactive"}

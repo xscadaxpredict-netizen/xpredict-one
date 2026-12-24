@@ -8,7 +8,7 @@
  *             Inventory (stock on hand, opening stock, reorder point)
  */
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { Item } from "./api/items";
@@ -24,9 +24,14 @@ interface ItemPanelProps {
   /** The row's ⋮, drawn again in the header. */
   menu: ReactNode;
   onClose: () => void;
+  /** Inventory only (2026-12-22): a tracked item's Stock tab. */
+  stockTab?: ReactNode;
 }
 
-export function ItemPanel({ item, menu, onClose }: ItemPanelProps) {
+export function ItemPanel({ item, menu, onClose, stockTab }: ItemPanelProps) {
+  const hasStock = Boolean(stockTab) && item.track_inventory;
+  const [tab, setTab] = useState<"details" | "stock">("details");
+  const showing = hasStock ? tab : "details";
   return (
     <DetailPanel
       label={item.name}
@@ -58,19 +63,45 @@ export function ItemPanel({ item, menu, onClose }: ItemPanelProps) {
           type="button"
           role="tab"
           id="item-tab-details"
-          aria-selected="true"
+          aria-selected={showing === "details"}
           aria-controls="item-panel-details"
           className={panel.tab}
+          onClick={() => setTab("details")}
         >
           Details
         </button>
+        {hasStock && (
+          <button
+            type="button"
+            role="tab"
+            id="item-tab-stock"
+            aria-selected={showing === "stock"}
+            aria-controls="item-panel-stock"
+            className={panel.tab}
+            onClick={() => setTab("stock")}
+          >
+            Stock
+          </button>
+        )}
       </div>
+
+      {showing === "stock" && (
+        <div
+          role="tabpanel"
+          id="item-panel-stock"
+          aria-labelledby="item-tab-stock"
+          className={panel.panel}
+        >
+          <div className={panel.scroll}>{stockTab}</div>
+        </div>
+      )}
 
       <div
         role="tabpanel"
         id="item-panel-details"
         aria-labelledby="item-tab-details"
         className={panel.panel}
+        hidden={showing !== "details"}
       >
         <div className={panel.scroll}>
           {item.image && (

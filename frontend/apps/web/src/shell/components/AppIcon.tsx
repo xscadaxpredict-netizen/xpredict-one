@@ -116,6 +116,48 @@ function glyph(app: AppKey) {
         </>
       );
 
+    // Two people: HR.
+    case "hr":
+      return (
+        <>
+          <circle cx="9" cy="8" r="3.2" />
+          <path d="M3.2 19.5a5.8 5.8 0 0 1 11.6 0" />
+          <circle cx="17" cy="9.2" r="2.4" />
+          <path d="M15.6 14.2a4.6 4.6 0 0 1 5.2 4.6" />
+        </>
+      );
+
+    // An office building: the business's day-to-day administration.
+    case "administration":
+      return (
+        <>
+          <rect x="5" y="3.5" width="14" height="17" rx="1.5" />
+          <path d="M9 7.5h1.5M13.5 7.5H15M9 11h1.5M13.5 11H15M9 14.5h1.5M13.5 14.5H15" />
+          <path d="M10.5 20.5v-3h3v3" />
+        </>
+      );
+
+    // A bar chart: management information.
+    case "mis":
+      return (
+        <>
+          <path d="M4 20h16" />
+          <rect x="6" y="11" width="3" height="7" rx="0.6" />
+          <rect x="10.5" y="6" width="3" height="12" rx="0.6" />
+          <rect x="15" y="13.5" width="3" height="4.5" rx="0.6" />
+        </>
+      );
+
+    // A flask: research & development.
+    case "rnd":
+      return (
+        <>
+          <path d="M9.5 3.5h5" />
+          <path d="M10.5 3.5v5.2L5.2 18a1.6 1.6 0 0 0 1.4 2.4h10.8a1.6 1.6 0 0 0 1.4-2.4l-5.3-9.3V3.5" />
+          <path d="M7.6 14.5h8.8" />
+        </>
+      );
+
     // A shield: administration is the thing that decides who gets in.
     case "admin":
       return (

@@ -63,7 +63,7 @@ export function CustomerStatementScreen() {
     <div className={listStyles.page}>
       <Link to={`${base}/dashboard`} className={own.backLink}>
         <ArrowLeftIcon size={14} aria-hidden="true" />
-        Accounts Overview
+        Accounts Dashboard
       </Link>
       <div className={listStyles.heading}>
         <h1 className={listStyles.title}>

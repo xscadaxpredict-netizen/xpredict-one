@@ -110,7 +110,7 @@ vi.mock("../../products/accounts/api/accounts", async (importOriginal) => ({
   applyCreditToInvoice: vi.fn(() => Promise.resolve(NOTE)),
   refundCreditNote: vi.fn(() => Promise.resolve(NOTE)),
   voidCreditNote: vi.fn(() => Promise.resolve(NOTE)),
-  fetchAccountsBankAccounts: vi.fn(() =>
+  fetchPayingBanks: vi.fn(() =>
     Promise.resolve([
       { id: "bank1", bank_name: "HDFC", account_no: "0001", ifsc_code: "HDFC0001",
         is_default: true, is_active: true },

@@ -156,6 +156,8 @@ class TestEveryRecordTypeDeclaresItsHome:
             "TechnoCommercialDocument",
             "AgentPayout",
             "ECDosingCalculation",
+            # Goods received from a vendor: at the order's (or bill's) place (2026-12-23).
+            "GoodsReceive",
             # Purchase (Nishanth, 2026-12-09): a vendor and a purchase order.
             "Vendor",
             "PurchaseOrder",
@@ -165,7 +167,6 @@ class TestEveryRecordTypeDeclaresItsHome:
             "CreditNote",
             "Bill",
             "PaymentMade",
-            "Expense",
         }
 
 

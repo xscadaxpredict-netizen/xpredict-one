@@ -357,6 +357,11 @@ class TestWhatGetsMigratedIntoATenant:
             # SMS (2026-12-15); it owns Services since 2026-12-16, whose app
             # is `sms_services` above (was `dms_site_services`).
             "product_sms",
+            # HR, Administration, MIS, Research & Development (2026-12-21), empty for now.
+            "product_administration",
+            "product_hr",
+            "product_mis",
+            "product_rnd",
         }
 
     def test_nothing_is_migratable_yet(self):

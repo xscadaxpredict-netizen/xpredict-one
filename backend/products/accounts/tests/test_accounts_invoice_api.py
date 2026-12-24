@@ -85,4 +85,3 @@ class TestAccountsInvoices:
                 f"{acc_base(org)}/{path}", {"order_id": str(order.pk)}, format="json"
             )
             assert response.status_code == 404, path
-

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
 import {
   ConfirmDialog,
@@ -11,6 +12,7 @@ import {
 
 import { accessFor } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
+import { useListFilter } from "../../../shared/useListFilter";
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import type { PurchaseOrder, PurchaseOrderStatus } from "../../dms/purchase/api/types";
 import { CancelPODialog, SendPODialog } from "../../dms/purchase/components/PurchaseOrderDialogs";
@@ -21,14 +23,24 @@ import { useDeletePurchaseOrder, usePurchaseOrders } from "../../dms/purchase/ho
 import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import styles from "../../dms/sales/screens/Sales.module.css";
 
-type Filter = "all" | PurchaseOrderStatus;
+type Filter = "all" | "ONLINE" | PurchaseOrderStatus;
 
 const FILTERS = [
   { value: "all", label: "All purchase orders" },
+  { value: "ONLINE", label: "Online orders" },
   { value: "DRAFT", label: "Draft" },
   { value: "SENT", label: "Sent" },
   { value: "CANCELLED", label: "Cancelled" },
 ] as const;
+
+/** What checkout writes on an online order (the server's `ECOMMERCE_ORDER_REF`). */
+const ONLINE_REF = "ECOMMERCE";
+
+function keeps(po: PurchaseOrder, filter: Filter): boolean {
+  if (filter === "all") return true;
+  if (filter === "ONLINE") return po.reference_no === ONLINE_REF;
+  return po.status === filter;
+}
 
 function matches(po: PurchaseOrder, query: string): boolean {
   const q = query.trim().toLowerCase();
@@ -44,8 +56,10 @@ export function OrdersScreen() {
   const { data: orders, isPending, isError, error, refetch } = usePurchaseOrders();
   const deletePO = useDeletePurchaseOrder();
   const query = usePageSearch((state) => state.query);
-  const [filter, setFilter] = useState<Filter>("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [filter, setFilter] = useListFilter<Filter>(FILTERS, "all");
+  // `?order=` opens one order: the Dashboard's links.
+  const [search] = useSearchParams();
+  const [selectedId, setSelectedId] = useState<string | null>(search.get("order"));
 
   const [viewing, setViewing] = useState<PurchaseOrder | null>(null);
   const [sending, setSending] = useState<PurchaseOrder | null>(null);
@@ -60,7 +74,7 @@ export function OrdersScreen() {
   const canDelete = dmsAccess.can("dms.order.update");
 
   const shown = orders?.filter(
-    (po) => (filter === "all" || po.status === filter) && matches(po, query),
+    (po) => keeps(po, filter) && matches(po, query),
   );
   const selected = selectedId ? orders?.find((po) => po.id === selectedId) : undefined;
 

@@ -22,7 +22,7 @@ import { PAYMENT_MODE_LABEL, longDate, rupees } from "../../dms/sales/components
 import styles from "../../dms/sales/components/QuoteForm.module.css";
 import type { Bill, PaidThrough } from "../api/types";
 import { PAID_THROUGH_LABEL, today } from "../components/payablesWords";
-import { useAccountsBankAccounts, useOpenBills, useRecordPaymentMade } from "../hooks/useAccounts";
+import { useOpenBills, usePayingBanks, useRecordPaymentMade } from "../hooks/useAccounts";
 import { ProofPicker, checkProofs } from "../components/ProofFiles";
 
 export function PaymentMadeFormScreen() {
@@ -38,7 +38,6 @@ export function PaymentMadeFormScreen() {
   const prefillBillId = search.get("bill") ?? "";
 
   const { data: vendors = [] } = useVendors("ACTIVE");
-  const { data: banks } = useAccountsBankAccounts();
   const record = useRecordPaymentMade();
 
   const [vendorId, setVendorId] = useState<string | null>(null);
@@ -61,6 +60,7 @@ export function PaymentMadeFormScreen() {
     prefillBillId,
   );
   const billsList: Bill[] = openBills ?? [];
+  const { data: banks } = usePayingBanks(billsList[0]?.territory_id);
   const prefillBill = prefillBillId ? billsList.find((b) => b.id === prefillBillId) : undefined;
 
   useEffect(() => {
@@ -74,10 +74,9 @@ export function PaymentMadeFormScreen() {
 
   // Default to the default active bank account once banks load.
   useEffect(() => {
-    if (!bankAccountId && banks && banks.length > 0) {
-      const def = banks.find((b) => b.is_default && b.is_active) ?? banks.find((b) => b.is_active);
-      if (def) setBankAccountId(def.id);
-    }
+    if (!banks || banks.some((b) => b.id === bankAccountId)) return;
+    const def = banks.find((b) => b.is_default && b.is_active) ?? banks.find((b) => b.is_active);
+    setBankAccountId(def?.id ?? "");
   }, [banks, bankAccountId]);
 
   const totalAllocated = useMemo(
