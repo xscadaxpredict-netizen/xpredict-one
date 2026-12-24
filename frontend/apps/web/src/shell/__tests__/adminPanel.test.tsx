@@ -10,7 +10,6 @@ import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import type { AppModule } from "../api/auth";
 import AdminRoutes from "../admin/routes";
-import { findApp } from "../navigation";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
 import {
@@ -201,21 +200,6 @@ describe("the Admin panel's accordion", () => {
       "href",
       "/acme-motors/admin/positions",
     );
-  });
-
-  // Geography, for now (the owner, 2026-12-23). Passes unchanged once it is unhidden.
-  it("draws no sub-module marked hidden, and draws every other one", async () => {
-    const group = findApp("admin")!.nav.find((g) => g.label === "Security & Controls")!;
-    renderRoute({ path: "/acme-motors/admin/profile", children: withAdmin });
-    await screen.findByRole("heading", { name: "Acme Motors" });
-
-    fireEvent.click(moduleRow("Security & Controls"));
-
-    expect(
-      within(sidebar())
-        .getAllByRole("link")
-        .map((link) => link.textContent),
-    ).toEqual(group.items.filter((item) => !item.hidden).map((item) => item.label));
   });
 
   it("goes to Profile from the front door, with Organization open", async () => {

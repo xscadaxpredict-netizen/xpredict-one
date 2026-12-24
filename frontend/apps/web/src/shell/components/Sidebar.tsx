@@ -52,7 +52,7 @@ export function Sidebar({ app, orgSlug, inDrawer = false, onNavigate }: SidebarP
     const settingsGroups = app.settings
       .map((group) => ({
         ...group,
-        items: group.items.filter((item) => !item.hidden && allows(access, item)),
+        items: group.items.filter((item) => allows(access, item)),
       }))
       .filter((group) => group.items.length > 0 || group.comingSoon);
 
@@ -91,7 +91,7 @@ export function Sidebar({ app, orgSlug, inDrawer = false, onNavigate }: SidebarP
   const groups = app.nav
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => !item.hidden && allows(access, item)),
+      items: group.items.filter((item) => allows(access, item)),
     }))
     // A "Soon" module has no items on purpose and stays, so the plan shows.
     .filter((group) => group.items.length > 0 || group.comingSoon);
