@@ -1,4 +1,4 @@
-/* Above every DMS page while somebody has no territory (2026-11-24). */
+/* Above every DMS and SMS page while somebody has no territory (2026-11-24). */
 .notice {
   margin: 0 0 var(--space-4);
   padding: var(--space-3) var(--space-4);

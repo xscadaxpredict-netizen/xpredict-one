@@ -1,4 +1,5 @@
 import { ModuleRoutes, type ModuleRoute } from "../../shell/routing";
+import { UnplacedNotice } from "../../shared/components/UnplacedNotice";
 import SmsSettingsRoutes from "./settings/SmsSettingsRoutes";
 import {
   AmcPlanFormScreen,
@@ -79,5 +80,11 @@ const routes: ModuleRoute[] = [
 ];
 
 export default function SmsRoutes() {
-  return <ModuleRoutes routes={routes} />;
+  return (
+    <>
+      {/* Somebody with no territory in SMS sees empty lists: this says why. */}
+      <UnplacedNotice app="sms" name="SMS" />
+      <ModuleRoutes routes={routes} />
+    </>
+  );
 }

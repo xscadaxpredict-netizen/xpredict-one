@@ -718,6 +718,19 @@ describe("a territory's People tab", () => {
     ).toBeInTheDocument();
   });
 
+  it("says what somebody in SMS sees too: its records follow this place (2026-12-24)", async () => {
+    mockFetchTerritories.mockResolvedValue(
+      TREE.map((t) => (t.id === "delhi" ? { ...t, apps: [{ code: "sms", name: "SMS" }] } : t)),
+    );
+    const { panel } = await openPeople();
+
+    expect(
+      within(panel).getByText(
+        "Placed at Delhi Motors in SMS. They see its records, and the territories ticked for them under it.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("switches between the apps that run here", async () => {
     mockFetchPeople.mockResolvedValue([]);
     const { panel } = await openTab("root", "Acme Motors", /People/);

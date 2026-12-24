@@ -164,6 +164,13 @@ def with_subtrees(
     )
 
 
+# THE APPS WHOSE RECORDS ARE SOMEBODY'S: DMS's, and SMS's since it reads its
+# own grant (the owner, 2026-12-24). An app here should be one that uses
+# territories too (`App.unit_aware`); `products/sms/tests/test_own_grant.py` holds the
+# two together, because either one alone would show everybody everything.
+_APPS_WITH_A_PEOPLE_TEST = frozenset({AppCode.DMS, AppCode.SMS})
+
+
 def resolve_visible_people(membership: Membership, app: str) -> frozenset[uuid.UUID] | None:
     """
     WHOSE RECORDS this membership sees in this app -- the people test (C72
@@ -186,9 +193,9 @@ def resolve_visible_people(membership: Membership, app: str) -> frozenset[uuid.U
     Read on every request, never stored: moving a position, or a person to
     another, changes who sees what on the very next request. One query.
     """
-    if app != AppCode.DMS:
+    if app not in _APPS_WITH_A_PEOPLE_TEST:
         # Every app but the Admin panel holds a position on the one chart
-        # (2026-12-17), but only DMS has records filed to people so far: the
+        # (2026-12-17), but only these have records filed to people so far: the
         # other apps get their people test with their own records.
         return None
     if membership.is_owner:
@@ -199,7 +206,7 @@ def resolve_visible_people(membership: Membership, app: str) -> frozenset[uuid.U
     people = {membership.user_id}
     position = grant.position
     if position is None:
-        # Nobody holds DMS without one after `organizations/0031`; if somebody
+        # Nobody holds an app without one after `organizations/0041`; if somebody
         # does, they see their own records and nobody else's.
         return frozenset(people)
     below = Q(position__path__startswith=position.path) & ~Q(position_id=position.id)
@@ -3406,8 +3413,10 @@ def admins_for(
 
 
 # ---------------------------------------------------------------------------
-# People who can be given work on a DMS record (Nishanth's C-local-4, from
-# `main`; rewritten on grants in the merge, 2026-11-23).
+# People who can be given work on, or own, an app's record (Nishanth's
+# C-local-4, from `main`; rewritten on grants in the merge, 2026-11-23). `app`
+# IS ALWAYS NAMED (2026-12-24): these were DMS's alone, and SMS offered DMS's
+# people until its records followed its own grant.
 # ---------------------------------------------------------------------------
 
 
@@ -3418,15 +3427,15 @@ class UnitPerson:
     email: str
 
 
-def dms_place_within(
-    *, organization: Organization, territory_id: uuid.UUID, user_id: uuid.UUID
+def place_within(
+    *, organization: Organization, app: str, territory_id: uuid.UUID, user_id: uuid.UUID
 ) -> uuid.UUID | None:
     """
     WHERE A TECHNICIAN'S APPOINTMENT IS FILED (the owner, 2026-12-03): the
-    place `user_id` holds in DMS at `territory_id` or anywhere under it (open
+    place `user_id` holds in `app` at `territory_id` or anywhere under it (open
     territories only) -- the HIGHEST such place, so the most of the chain above
     them sees it. None when they are placed at none of them (the owner counts
-    as placed at the root). The same people `dms_people_for_territory(...,
+    as placed at the root). The same people `people_for_territory(...,
     include_below=True)` offers.
     """
     territory = Territory.objects.of(organization).filter(id=territory_id).first()
@@ -3439,7 +3448,7 @@ def dms_place_within(
     placed = [
         row.territory
         for row in MembershipAppTerritory.objects.filter(
-            app_access__app_id=AppCode.DMS,
+            app_access__app_id=app,
             app_access__status=GrantStatus.ACTIVE,
             app_access__membership__organization=organization,
             app_access__membership__status=MembershipStatus.ACTIVE,
@@ -3461,14 +3470,18 @@ def dms_place_within(
     return None
 
 
-def dms_people_for_territory(
-    *, organization: Organization, territory_id: uuid.UUID | None, include_below: bool = False
+def people_for_territory(
+    *,
+    organization: Organization,
+    app: str,
+    territory_id: uuid.UUID | None,
+    include_below: bool = False,
 ) -> list[UnitPerson]:
     """
     Who can be assigned work (a visit, a complaint) on a record filed at
-    `territory_id`: the people whose ACTIVE DMS grant places them exactly
+    `territory_id`: the people whose ACTIVE grant for `app` places them exactly
     there. At the ROOT -- the head office (C82 amended) -- that is the
-    organisation's own people, and the owner, who holds DMS by rule.
+    organisation's own people, and the owner, who holds every app by rule.
 
     Never both: a dealer's visit is not handed to head-office staff, nor the
     other way round (Nishanth's rule, kept). EXACTLY there, not the subtree: a
@@ -3506,7 +3519,7 @@ def dms_people_for_territory(
     members = [
         grant.membership
         for grant in MembershipAppAccess.objects.filter(
-            app_id=AppCode.DMS,
+            app_id=app,
             status=GrantStatus.ACTIVE,
             membership__organization=organization,
             membership__status=MembershipStatus.ACTIVE,
@@ -3541,30 +3554,30 @@ def dms_people_for_territory(
     return sorted(people.values(), key=lambda p: p.name.lower())
 
 
-def dms_people(*, organization: Organization) -> list[UnitPerson]:
+def people_in_app(*, organization: Organization, app: str) -> list[UnitPerson]:
     """
-    WHO MAY OWN A DMS RECORD (the owner, 2026-12-09, for now): everybody whose
-    ACTIVE DMS grant places them anywhere in DMS's tree (open territories), and
-    the owner, who holds DMS by rule. By name. No territory rule yet -- the owner
+    WHO MAY OWN ONE OF AN APP'S RECORDS (the owner, 2026-12-09, for now): everybody
+    whose ACTIVE grant for `app` places them anywhere in the tree (open territories),
+    and the owner, who holds every app by rule. By name. No territory rule yet -- the owner
     is to decide who may own what.
     """
     root = Territory.objects.root_for(organization)
-    return dms_people_for_territory(
-        organization=organization, territory_id=root.id, include_below=True
+    return people_for_territory(
+        organization=organization, app=app, territory_id=root.id, include_below=True
     )
 
 
-def dms_people_seeing_territory(
-    *, organization: Organization, territory_id: uuid.UUID | None
+def people_seeing_territory(
+    *, organization: Organization, app: str, territory_id: uuid.UUID | None
 ) -> list[UnitPerson]:
     """
     WHO MAY BE RESPONSIBLE FOR A RECORD FILED AT `territory_id` (Scheduled
-    Maintenance's owner, the owner, 2026-12-08): the people whose ACTIVE DMS
-    grant places them THERE or has it TICKED (T4: exactly what the territory
+    Maintenance's owner, the owner, 2026-12-08): the people whose ACTIVE grant
+    for `app` places them THERE or has it TICKED (T4: exactly what the territory
     wall lets them see; it must be open) -- and the owner, who sees everything.
     By name.
 
-    The opposite direction from `dms_people_for_territory(include_below=True)`
+    The opposite direction from `people_for_territory(include_below=True)`
     (who can be SENT to do the work): this is who can SEE it.
     """
     if territory_id is None:
@@ -3578,7 +3591,7 @@ def dms_people_seeing_territory(
     if territory is None:
         return []
     seeing = MembershipAppAccess.objects.filter(
-        app_id=AppCode.DMS,
+        app_id=app,
         status=GrantStatus.ACTIVE,
         membership__organization=organization,
     ).filter(Q(territories__territory=territory) | Q(view_territories__territory=territory))

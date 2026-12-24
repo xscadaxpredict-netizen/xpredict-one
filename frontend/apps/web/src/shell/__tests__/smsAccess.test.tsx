@@ -10,16 +10,21 @@ import { screen, waitFor, within } from "@testing-library/react";
 
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
+import { fetchTerritories, type Territory } from "@xpredict/api-client";
+import type * as territoriesApi from "../../../../../packages/api-client/src/territories/api";
 import { request } from "../../shared/api/request";
 import SmsRoutes from "../../products/sms/routes";
 import { renderRoute } from "./harness";
 import {
   appAccess,
+  BLANK_CUSTOMER_ADDRESS,
+  CUSTOMER_EXTRAS,
   DMS_TREE,
   DMS_TREE_PERMISSIONS,
   me,
   ownerMembership,
   smsAccessWith,
+  smsOwnerMembership,
 } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
@@ -52,10 +57,31 @@ const DASHBOARD = {
   missed_visits: null,
 };
 
+const NARANG = {
+  id: "c1",
+  name: "Narang Plastics",
+  email: "",
+  ...CUSTOMER_EXTRAS,
+  billing_address: BLANK_CUSTOMER_ADDRESS,
+  shipping_address: BLANK_CUSTOMER_ADDRESS,
+  contacts: [],
+  created_at: "2026-12-20T10:00:00Z",
+  updated_at: "2026-12-20T10:00:00Z",
+  enquiry_count: 4,
+  order_count: 7,
+  territory_name: "Delhi Motors",
+};
+
 vi.mock("../../shared/api/request", () => ({
-  request: vi.fn((url?: string) =>
-    Promise.resolve(url?.includes("/dashboard/") ? DASHBOARD : []),
-  ),
+  request: vi.fn((url?: string) => {
+    if (url?.includes("/dashboard/")) return Promise.resolve(DASHBOARD);
+    return Promise.resolve(url?.includes("/customers/directory/") ? [NARANG] : []);
+  }),
+}));
+
+vi.mock("../../../../../packages/api-client/src/territories/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof territoriesApi>()),
+  fetchTerritories: vi.fn(() => Promise.resolve([])),
 }));
 
 const screens = [{ path: "sms/*", element: <SmsRoutes /> }];
@@ -175,5 +201,71 @@ describe("the Dashboard", () => {
     ]) {
       expect(screen.queryByText(other)).not.toBeInTheDocument();
     }
+  });
+});
+
+describe("their own place in SMS (2026-12-24)", () => {
+  function holding(...apps: ReturnType<typeof appAccess>[]) {
+    vi.mocked(fetchMe).mockResolvedValue(
+      me({ memberships: [{ ...ownerMembership(), role: "member", apps }] }),
+    );
+  }
+
+  it("says so when they have none, whatever they have in DMS", async () => {
+    holding(
+      appAccess("dms", { modules: DMS_TREE, places: ["Delhi Motors"] }),
+      { ...smsAccessWith("sms.request.view"), places: [] },
+    );
+    open("services/requests");
+
+    expect(await screen.findByText(/not been placed in a territory yet/)).toBeInTheDocument();
+  });
+
+  it("says nothing once they have one", async () => {
+    holding({ ...smsAccessWith("sms.request.view"), places: ["Delhi Motors"] });
+    open("services/requests");
+    await screen.findByRole("heading", { level: 1, name: "Requests" });
+
+    expect(screen.queryByText(/not been placed in a territory yet/)).not.toBeInTheDocument();
+  });
+
+  it("offers the owner's new item the territories that run SMS", async () => {
+    const at = (id: string, name: string, ...apps: string[]) =>
+      ({
+        id,
+        name,
+        kind: "dealer",
+        is_root: false,
+        apps: apps.map((code) => ({ code, name: code.toUpperCase() })),
+      }) as unknown as Territory;
+    vi.mocked(fetchTerritories).mockResolvedValue([
+      at("t-both", "North", "dms", "sms"),
+      at("t-dms", "South", "dms"),
+      at("t-sms", "West", "sms"),
+    ]);
+    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [smsOwnerMembership()] }));
+    open("items/new");
+
+    await screen.findByRole("option", { name: "North (Dealer)" });
+    expect(screen.getByRole("option", { name: "West (Dealer)" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "South (Dealer)" })).not.toBeInTheDocument();
+  });
+
+  it("shows how many enquiries and orders a customer has only to somebody DMS shows them to", async () => {
+    holding(smsAccessWith("sms.customer.view"));
+    const { unmount } = open("customers/c1");
+    let panel = await screen.findByRole("complementary", { name: "Narang Plastics" });
+    let details = within(within(panel).getByRole("tabpanel"));
+    expect(details.getByText("Territory")).toBeInTheDocument();
+    expect(details.queryByText("Enquiries")).not.toBeInTheDocument();
+    expect(details.queryByText("Sales orders")).not.toBeInTheDocument();
+    unmount();
+
+    signedInWith("sms.customer.view");
+    open("customers/c1");
+    panel = await screen.findByRole("complementary", { name: "Narang Plastics" });
+    details = within(within(panel).getByRole("tabpanel"));
+    expect(details.getByText("Enquiries").nextSibling).toHaveTextContent("4");
+    expect(details.getByText("Sales orders").nextSibling).toHaveTextContent("7");
   });
 });

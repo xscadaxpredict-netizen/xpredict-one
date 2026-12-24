@@ -640,7 +640,7 @@ def list_contacts(*, search: str = "") -> QuerySet[Contact]:
     return qs
 
 
-def list_customer_directory() -> QuerySet[Customer]:
+def list_customer_directory(*, enquiries=None) -> QuerySet[Customer]:
     """
     Every customer the caller may see (the territory wall applies through the
     manager), for Sales -> Customers, with how many enquiries and sales orders
@@ -651,14 +651,15 @@ def list_customer_directory() -> QuerySet[Customer]:
     seen by them and those above them on the chart (the manager). The counts
     are of the enquiries the caller may see too -- an annotation joins the
     table directly and would otherwise count a colleague's hidden enquiries.
+    `enquiries` (ids) says which, for an app whose own scope is not DMS's: SMS.
     """
-    visible = Q(enquiries__in=visible_enquiry_ids())
+    visible = Q(enquiries__in=visible_enquiry_ids() if enquiries is None else enquiries)
     return Customer.objects.prefetch_related("contacts").annotate(
         enquiry_count=Count("enquiries", filter=visible, distinct=True),
         order_count=Count("enquiries__sales_orders", filter=visible, distinct=True),
     ).order_by("name")
 
 
-def get_customer_record(*, customer_id: uuid.UUID) -> Customer | None:
+def get_customer_record(*, customer_id: uuid.UUID, enquiries=None) -> Customer | None:
     """One customer of the directory, counts included; None when out of reach."""
-    return list_customer_directory().filter(id=customer_id).first()
+    return list_customer_directory(enquiries=enquiries).filter(id=customer_id).first()

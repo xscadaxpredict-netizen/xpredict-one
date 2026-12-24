@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, also_in_dms
 from core.permissions.models import Permission, Role, RolePermission
 from products.sms.site_services.tests.test_requests_api import (  # noqa: F401 -- `world`: a fixture
     _as,
@@ -23,7 +23,13 @@ pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 
 def give(app: str, *codes: str) -> None:
-    """The service desk's role in `app` also holds these (`_role()` makes one in each app)."""
+    """
+    The service desk also holds these in `app`: on their SMS role, or on a DMS
+    one given to them beside it.
+    """
+    if app == "dms":
+        also_in_dms("Service desk", *codes)
+        return
     role = Role.objects.get(name="Service desk", app_id=app)
     for code in codes:
         RolePermission.objects.get_or_create(

@@ -35,6 +35,7 @@ import { formDialogStyles as dialog, formPageStyles as page } from "@xpredict/ui
 import { useShellContext } from "../../../shell/context";
 import {
   isInventoryRoute,
+  isSmsRoute,
   useServiceAccess,
 } from "../../../shared/appContext";
 import type { Item, ItemInput, ItemType } from "./api/items";
@@ -148,8 +149,11 @@ export function ItemForm({
   const isOwner = membership.role === "owner";
   const territories = useTerritories({ enabled: isOwner && !existing });
   const rootId = territories.data?.find((t) => t.is_root)?.id ?? null;
-  const dmsPlaces = (territories.data ?? []).filter(
-    (t) => !t.is_root && t.apps.some((app) => app.code === "dms"),
+  // Where the open app runs, as the server asks: SMS's own territories in SMS.
+  // Accounts, E-commerce and Inventory still file items where DMS runs.
+  const itsApp = isSmsRoute() ? "sms" : "dms";
+  const places = (territories.data ?? []).filter(
+    (t) => !t.is_root && t.apps.some((app) => app.code === itsApp),
   );
   const [territory, setTerritory] = useState("");
   // An organisation item: the owner's at the organisation, or anybody whose one
@@ -453,7 +457,7 @@ export function ItemForm({
                 onChange={(event) => setTerritory(event.target.value)}
               >
                 <option value="">The organisation</option>
-                {dmsPlaces.map((place) => (
+                {places.map((place) => (
                   <option key={place.id} value={place.id}>
                     {`${place.name} (${KIND_LABEL[place.kind]})`}
                   </option>

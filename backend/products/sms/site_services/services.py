@@ -17,10 +17,11 @@ from django.utils import timezone
 
 from config.transactions import tenant_atomic
 from core.organizations.selectors import (
-    dms_people_for_territory,
-    dms_people_seeing_territory,
-    dms_place_within,
+    people_for_territory,
+    people_seeing_territory,
+    place_within,
 )
+from core.permissions.models import AppCode
 from products.dms.amc_types import amc_type_for_record, root_above
 from products.dms.numbering import next_number
 from products.dms.owners import OWNER_FIELD, set_owner
@@ -1270,7 +1271,7 @@ def _assert_work_order_open(work_order: WorkOrder) -> None:
 
 def _technician_home(*, organization, work_order: WorkOrder, technician_user_id) -> uuid.UUID:
     """
-    WHO MAY GO (the owner, 2026-12-03): somebody with DMS placed at the work
+    WHO MAY GO (the owner, 2026-12-03): somebody with SMS placed at the work
     order's territory OR ANYWHERE UNDER IT -- never above, never another
     branch of the tree. Their place there is where the appointment is filed.
     """
@@ -1281,8 +1282,11 @@ def _technician_home(*, organization, work_order: WorkOrder, technician_user_id)
         except ValueError:
             user_id = None
         if user_id is not None:
-            home = dms_place_within(
-                organization=organization, territory_id=work_order.territory_id, user_id=user_id
+            home = place_within(
+                organization=organization,
+                app=AppCode.SMS,
+                territory_id=work_order.territory_id,
+                user_id=user_id,
             )
     if home is None:
         raise InvalidInputError(
@@ -1291,7 +1295,7 @@ def _technician_home(*, organization, work_order: WorkOrder, technician_user_id)
                 FieldError(
                     field="technician_user_id",
                     code="not_assignable",
-                    detail="Choose someone with DMS who is placed at the work order's "
+                    detail="Choose someone with SMS who is placed at the work order's "
                     "territory or under it.",
                 )
             ],
@@ -2940,12 +2944,14 @@ def _set_owner(
     THE OWNER (the owner, 2026-12-08): the daily run makes each
     visit's work order and appointment in their name, so they must be able to
     SEE what is filed at the schedule's territory -- placed there or above it,
-    with an active DMS grant, or the owner (`dms_people_seeing_territory()`).
+    with an active SMS grant, or the owner (`people_seeing_territory()`).
     Anybody else is refused by name, never quietly accepted.
     """
     if not user_id:
         raise InvalidInputError(message="Choose the owner.")
-    people = dms_people_seeing_territory(organization=organization, territory_id=territory_id)
+    people = people_seeing_territory(
+        organization=organization, app=AppCode.SMS, territory_id=territory_id
+    )
     if not any(str(person.user_id) == str(user_id) for person in people):
         raise InvalidInputError(
             message="The owner must be able to see this schedule's work orders: "
@@ -3276,8 +3282,8 @@ def _make_visit(
     `recorded_by` (whoever clicked; the owner for the run).
     """
     actor = schedule.owner_user_id
-    seeing = dms_people_seeing_territory(
-        organization=organization, territory_id=schedule.territory_id
+    seeing = people_seeing_territory(
+        organization=organization, app=AppCode.SMS, territory_id=schedule.territory_id
     )
     if not actor or not any(str(p.user_id) == str(actor) for p in seeing):
         raise ConflictError(
@@ -3534,7 +3540,7 @@ def undo_skipped_visit(
 
 def closed_territory_ids(organization) -> frozenset:
     """
-    The organisation's CLOSED DMS territories, whose records are read only (C63)
+    The organisation's CLOSED territories, whose records are read only (C63)
     -- for code that runs outside `TenantAPIView`, which sets this per request:
     the daily run, and the public sign link.
     """
@@ -3630,8 +3636,8 @@ CLOSED_VISIT_STATUSES = ("COMPLETED", "CANCELLED")
 
 def _assignable_or_raise(*, organization, site: ConfirmedSite, user_id: uuid.UUID) -> str:
     """The person's display name, if they may be given work on this site."""
-    for person in dms_people_for_territory(
-        organization=organization, territory_id=site.territory_id
+    for person in people_for_territory(
+        organization=organization, app=AppCode.SMS, territory_id=site.territory_id
     ):
         if str(person.user_id) == str(user_id):
             return person.name
@@ -3642,7 +3648,7 @@ def _assignable_or_raise(*, organization, site: ConfirmedSite, user_id: uuid.UUI
                 field="technician_user_id",
                 code="not_assignable",
                 detail="Choose someone from this site's own dealership (or the "
-                "organisation, for its own sites) who has access to DMS.",
+                "organisation, for its own sites) who has access to SMS.",
             )
         ],
     )

@@ -34,7 +34,7 @@ class ProcurementProductPresetListView(ProcurementBaseView):
     def get(self, request: Request, org_slug: str) -> Response:
         products = sales_selectors.list_products()
         # R3: `?territory=<id>` -- only items that fit a record filed there.
-        fits = picker_fit(self.organization, request)
+        fits = picker_fit(self, request)
         if fits is not None:
             products = products.filter(fits)
         return Response(
@@ -114,4 +114,4 @@ class ProcurementOwnerChoicesView(ProcurementBaseView):
                 territory_id = self.home_for(Enquiry)
             except ConflictError:
                 territory_id = None
-        return Response(owner_choices(self.organization, territory_id))
+        return Response(owner_choices(self, territory_id))

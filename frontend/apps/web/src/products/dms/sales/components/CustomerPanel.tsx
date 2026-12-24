@@ -110,6 +110,7 @@ export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
 // ---- Tabs -------------------------------------------------------------------
 
 function DetailsTab({ customer }: { customer: CustomerRecord }) {
+  const dms = useDmsAccess();
   return (
     <dl className={styles.details}>
       <Fact label="Display name" wide>
@@ -133,8 +134,9 @@ function DetailsTab({ customer }: { customer: CustomerRecord }) {
         {customer.payment_terms ? PAYMENT_TERMS_LABEL[customer.payment_terms] : ""}
       </Fact>
       <Fact label="Website">{customer.website}</Fact>
-      <Fact label="Enquiries">{customer.enquiry_count}</Fact>
-      <Fact label="Sales orders">{customer.order_count}</Fact>
+      {/* DMS's records: a 0 would read as "none" to somebody who just cannot see them. */}
+      {dms.can("dms.enquiry.view") && <Fact label="Enquiries">{customer.enquiry_count}</Fact>}
+      {dms.can("dms.order.view") && <Fact label="Sales orders">{customer.order_count}</Fact>}
       <Fact label="Territory">{customer.territory_name}</Fact>
       <Fact label="Added">{formatDate(customer.created_at)}</Fact>
     </dl>

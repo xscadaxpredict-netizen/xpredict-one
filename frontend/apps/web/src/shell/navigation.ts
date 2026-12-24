@@ -263,7 +263,7 @@ export const APP_CATALOG: AppDefinition[] = [
             label: "Documents",
             path: "installation/commissioning-documents",
             icon: "file-text",
-            section: "asset",
+            module: null,
             search: "documents",
           },
         ],

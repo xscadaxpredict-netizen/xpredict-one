@@ -26,9 +26,11 @@ from config.private_files import private_file_response
 from core.api import TenantAPIView
 from core.organizations.models import Organization, Territory
 from core.organizations.selectors import (
-    dms_people_for_territory,
-    dms_people_seeing_territory,
+    people_for_territory,
+    people_seeing_territory,
     permissions_for,
+    resolve_allowed_territories,
+    resolve_visible_people,
 )
 from core.permissions.models import AppCode
 from products.dms.item_places import (
@@ -125,18 +127,31 @@ class SmsAPIView(TenantAPIView):
     dashboard, so somebody in SMS needs no DMS role. NO DEFAULT HERE: each view
     names its own (C66).
 
-    THE RECORDS STILL FOLLOW DMS'S GRANT (`app_code`): whose territories and
-    position decide what is seen. SMS's own come next (plan step 3). Somebody
-    with no DMS place files at the root.
+    THE RECORDS FOLLOW THE PERSON'S OWN SMS GRANT (`app_code`, the owner
+    2026-12-24): its place, the territories ticked for them IN SMS, and the
+    position they hold there decide what is seen, and its place where a new
+    record is filed. DMS's decides nothing here. Somebody placed nowhere sees
+    nothing and files nothing (409), as in DMS.
+
+    CUSTOMERS GO BY TERRITORY ALONE: in SMS a person sees every customer of the
+    territories they see, whoever added it (the owner, 2026-12-24) -- a service
+    desk answers for them all. In DMS a customer is still its creator's.
     """
 
-    app_code: str = AppCode.DMS
+    app_code: str = AppCode.SMS
+    by_territory_only: ClassVar[frozenset[str]] = frozenset({Customer._meta.label_lower})
 
-    def home_for(self, model):
-        try:
-            return super().home_for(model)
-        except ConflictError:
-            return Territory.objects.root_for(self.organization).id
+    def deals_seen_in_dms(self):
+        """
+        The enquiries this person sees IN DMS, for the counts on a customer.
+        Enquiries and sales orders are DMS's, so SMS counts what DMS would show
+        them -- nothing for somebody who does not hold DMS.
+        """
+        with (
+            territory_scope(resolve_allowed_territories(self.membership, AppCode.DMS)),
+            people_scope(resolve_visible_people(self.membership, AppCode.DMS)),
+        ):
+            return sales_selectors.visible_enquiry_ids()
 
 
 class SmsDashboardView(SmsAPIView):
@@ -185,7 +200,7 @@ class SmsAssetListView(SmsAPIView):
             territory_id=self.home_for(Asset),
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=self.home_for(Asset),
             ),
@@ -220,9 +235,9 @@ class SmsAssetDetailView(SmsAPIView):
             asset_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
-                territory_id=territory_of(Asset, pk),
+                record=(Asset, pk),
             ),
         )
         return Response(AssetRecordSerializer(self._record(pk)).data)
@@ -259,7 +274,7 @@ class SmsAssetChoicesView(SmsAPIView):
         )
         if kind == "item":
             # R3: `?territory=<id>` -- only items that fit a record filed there.
-            narrowed["fits"] = picker_fit(self.organization, request)
+            narrowed["fits"] = picker_fit(self, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -291,7 +306,7 @@ class SmsRequestListView(SmsAPIView):
             territory_id=self.home_for(ServiceRequest),
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=self.home_for(ServiceRequest),
             ),
@@ -326,9 +341,9 @@ class SmsRequestDetailView(SmsAPIView):
             request_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
-                territory_id=territory_of(ServiceRequest, pk),
+                record=(ServiceRequest, pk),
             ),
         )
         return Response(RequestRecordSerializer(self._record(pk)).data)
@@ -394,7 +409,7 @@ class SmsRequestChoicesView(SmsAPIView):
         )
         if kind == "item":
             # R3: `?territory=<id>` -- only items that fit a record filed there.
-            narrowed["fits"] = picker_fit(self.organization, request)
+            narrowed["fits"] = picker_fit(self, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -427,7 +442,7 @@ class SmsWorkOrderListView(SmsAPIView):
             territory_id=self.home_for(WorkOrder),
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=self.home_for(WorkOrder),
             ),
@@ -462,9 +477,9 @@ class SmsWorkOrderDetailView(SmsAPIView):
             work_order_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
-                territory_id=territory_of(WorkOrder, pk),
+                record=(WorkOrder, pk),
             ),
         )
         return Response(WorkOrderRecordSerializer(self._record(pk)).data)
@@ -525,7 +540,7 @@ class SmsRequestConvertView(SmsAPIView):
             request_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=territory_of(ServiceRequest, pk),
             ),
@@ -561,7 +576,7 @@ class SmsWorkOrderChoicesView(SmsAPIView):
         )
         if kind == "item":
             # R3: `?territory=<id>` -- only items that fit a record filed there.
-            narrowed["fits"] = picker_fit(self.organization, request)
+            narrowed["fits"] = picker_fit(self, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -601,7 +616,7 @@ class SmsAmcPlanListView(SmsAPIView):
             territory_id=self.home_for(AmcPlan),
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=self.home_for(AmcPlan),
             ),
@@ -636,9 +651,9 @@ class SmsAmcPlanDetailView(SmsAPIView):
             plan_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
-                territory_id=territory_of(AmcPlan, pk),
+                record=(AmcPlan, pk),
             ),
         )
         return Response(_plan_out(request, self._record(pk)))
@@ -949,8 +964,10 @@ class SmsMaintenanceScheduleChoicesView(SmsAPIView):
             plan = AmcPlan.objects.filter(id=plan_id).first()
             if plan is None:
                 return Response([])
-            people = dms_people_seeing_territory(
-                organization=self.organization, territory_id=plan.territory_id
+            people = people_seeing_territory(
+                organization=self.organization,
+                app=self.app_code,
+                territory_id=plan.territory_id,
             )
             return Response(
                 [{"user_id": str(p.user_id), "name": p.name, "email": p.email} for p in people]
@@ -962,7 +979,7 @@ class SmsMaintenanceScheduleChoicesView(SmsAPIView):
             {narrowed_by: request.query_params.get(narrowed_by) or None} if narrowed_by else {}
         )
         if kind == "item":
-            narrowed["fits"] = picker_fit(self.organization, request)
+            narrowed["fits"] = picker_fit(self, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
         return Response(serializer(rows, many=True).data)
 
@@ -998,7 +1015,7 @@ class SmsAppointmentListView(SmsAPIView):
             organization=self.organization,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=territory_of(WorkOrder, payload.validated_data.get("work_order_id")),
             ),
@@ -1034,9 +1051,9 @@ class SmsAppointmentDetailView(SmsAPIView):
             appointment_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
-                territory_id=territory_of(ServiceAppointment, pk),
+                record=(ServiceAppointment, pk),
             ),
         )
         # A new technician may move it out of this person's sight; they still
@@ -1089,7 +1106,7 @@ class SmsAppointmentChoicesView(SmsAPIView):
 
     - `work_order`: open work orders the person may see (`search`; `id` for
       one, the work order panel's "Schedule appointment");
-    - `technician`: who may go for the work order named -- DMS people at its
+    - `technician`: who may go for the work order named -- SMS people at its
       territory or under it (`work_order_id`, or `appointment_id` when editing);
     - `service`: that work order's SERVICE lines, each with the appointment that
       holds it (`booked_on`; the one being edited does not count).
@@ -1112,8 +1129,9 @@ class SmsAppointmentChoicesView(SmsAPIView):
         appointment_id = params.get("appointment_id") or None
         work_order = self._work_order(params.get("work_order_id"), appointment_id)
         if kind == "technician":
-            people = dms_people_for_territory(
+            people = people_for_territory(
                 organization=self.organization,
+                app=self.app_code,
                 territory_id=work_order.territory_id,
                 include_below=True,
             )
@@ -1215,9 +1233,9 @@ class SmsAppointmentReportDetailView(_SmsAppointmentReportView):
             report_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
-                territory_id=territory_of(AppointmentReport, pk),
+                record=(AppointmentReport, pk),
             ),
         )
         return self.fresh(request, pk)
@@ -1235,7 +1253,7 @@ class SmsAppointmentReportItemChoicesView(SmsAPIView):
     def get(self, request: Request, org_slug: str) -> Response:
         rows = selectors.work_order_item_choices(
             search=request.query_params.get("search", "").strip(),
-            fits=picker_fit(self.organization, request),
+            fits=picker_fit(self, request),
         )
         return Response(ProductPresetReadSerializer(rows, many=True).data)
 
@@ -1527,14 +1545,14 @@ class SmsOwnerChoicesView(SmsAPIView):
         # WHO MAY OWN IT (2026-12-09): people who can see the record's territory
         # -- the one it is filed at (`territory_id`: an existing record's, or its
         # parent's), else where a new one of yours would be filed. Unsure where
-        # (several places, none chosen): every DMS person; the save checks.
+        # (several places, none chosen): everybody in SMS; the save checks.
         territory_id = request.query_params.get("territory_id") or None
         if territory_id is None:
             try:
                 territory_id = self.home_for(WorkOrder)
             except ConflictError:
                 territory_id = None
-        return Response(owner_choices(self.organization, territory_id))
+        return Response(owner_choices(self, territory_id))
 
 
 class SmsCustomerListView(SmsAPIView):
@@ -1560,7 +1578,9 @@ class SmsCustomerDirectoryView(SmsAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.customer.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        customers = list(sales_selectors.list_customer_directory())
+        customers = list(
+            sales_selectors.list_customer_directory(enquiries=self.deals_seen_in_dms())
+        )
         context = company_context(self.organization, customers)
         return Response(CustomerRecordSerializer(customers, many=True, context=context).data)
 
@@ -1571,12 +1591,14 @@ class SmsCustomerDirectoryView(SmsAPIView):
             territory_id=self.home_for(Customer),
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=self.home_for(Customer),
             ),
         )
-        record = sales_selectors.get_customer_record(customer_id=customer.id)
+        record = sales_selectors.get_customer_record(
+            customer_id=customer.id, enquiries=self.deals_seen_in_dms()
+        )
         context = company_context(self.organization, [record])
         return Response(
             CustomerRecordSerializer(record, context=context).data, status=status.HTTP_201_CREATED
@@ -1604,7 +1626,9 @@ class SmsCustomerDetailView(SmsAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["sms.customer.update"]}
 
     def get(self, request: Request, org_slug: str, pk) -> Response:
-        record = sales_selectors.get_customer_record(customer_id=pk)
+        record = sales_selectors.get_customer_record(
+            customer_id=pk, enquiries=self.deals_seen_in_dms()
+        )
         if not record:
             raise NotFound("Customer not found.")
         context = company_context(self.organization, [record])
@@ -1617,12 +1641,14 @@ class SmsCustomerDetailView(SmsAPIView):
             customer_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
-                territory_id=territory_of(Customer, pk),
+                record=(Customer, pk),
             ),
         )
-        record = sales_selectors.get_customer_record(customer_id=pk)
+        record = sales_selectors.get_customer_record(
+            customer_id=pk, enquiries=self.deals_seen_in_dms()
+        )
         context = company_context(self.organization, [record])
         return Response(CustomerRecordSerializer(record, context=context).data)
 
@@ -1633,7 +1659,7 @@ class _SmsItemView(SmsAPIView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser, JSONParser]
 
     def organisation_level(self, request: Request) -> bool:
-        # Filing at the top of DMS's tree is being organisation-level (the
+        # Filing at the top of the tree is being organisation-level (the
         # owner, an organisation admin, anyone placed at the root).
         return at_the_organisation(request)
 

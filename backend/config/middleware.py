@@ -35,6 +35,7 @@ from core.organizations.tenancy import register_tenant_connection
 from shared.base_models import (
     NOT_SET,
     allowed_territories,
+    by_territory_only,
     closed_territories,
     item_place,
     visible_people,
@@ -133,6 +134,8 @@ class TenantMiddleware:
         # NOTHING CLOSED until `TenantAPIView` says (C63): a previous request's
         # list must never decide this one's.
         closed_token = closed_territories.set(frozenset())
+        # No record type skips the people test until `TenantAPIView` says so.
+        by_territory_token = by_territory_only.set(frozenset())
         # WHERE THEY WORK, for items (R3): NOT_SET until `TenantAPIView` decides.
         place_token = item_place.set(NOT_SET)
 
@@ -154,6 +157,7 @@ class TenantMiddleware:
             allowed_territories.reset(units_token)
             visible_people.reset(people_token)
             closed_territories.reset(closed_token)
+            by_territory_only.reset(by_territory_token)
             item_place.reset(place_token)
 
     def _resolve(self, slug: str) -> Organization | None:

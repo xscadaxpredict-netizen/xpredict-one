@@ -80,7 +80,7 @@ class EnquiryListCreateView(TenantAPIView):
             territory_id=self.home_for(Enquiry),
             created_by_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=self.home_for(Enquiry),
             ),
@@ -129,7 +129,7 @@ class CustomerDirectoryView(TenantAPIView):
             territory_id=self.home_for(Customer),
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=self.home_for(Customer),
             ),
@@ -175,9 +175,9 @@ class CustomerDetailView(TenantAPIView):
             customer_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
-                territory_id=territory_of(Customer, pk),
+                record=(Customer, pk),
             )
         )
         record = selectors.get_customer_record(customer_id=pk)
@@ -230,7 +230,7 @@ class EnquiryDetailView(TenantAPIView):
             enquiry_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=territory_of(Enquiry, pk),
             ),
@@ -375,7 +375,7 @@ class EnquiryQuotationListCreateView(TenantAPIView):
             enquiry_id=pk,
             actor_user_id=request.user.id,
             quote_data=with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=(
                     territory_of(Quotation, existing_quote_id)
@@ -547,7 +547,7 @@ class SalesOrderListView(TenantAPIView):
         payload = SalesOrderCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         data =with_checked_owner(
-            self.organization,
+            self,
             payload.validated_data,
             territory_id=territory_of(Customer, payload.validated_data.get("customer_id")),
         )
@@ -590,7 +590,7 @@ class SalesOrderDetailView(TenantAPIView):
             order_id=order_id,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=territory_of(SalesOrder, order_id),
             )
@@ -690,7 +690,7 @@ class BankAccountListView(_BankAccountView):
         asked = request.query_params.get("territory")
         if asked:
             banks = selectors.list_banks_at(
-                territory_id=record_territory(self.organization, asked), root_id=item_root()
+                territory_id=record_territory(self, asked), root_id=item_root()
             )
         else:
             banks = selectors.list_banks()
@@ -752,7 +752,7 @@ class AmcTypeChoicesView(TenantAPIView):
         asked = request.query_params.get("territory")
         if not asked:
             return Response([])
-        types = offered_amc_types(record_territory(self.organization, asked))
+        types = offered_amc_types(record_territory(self, asked))
         return Response([{"id": str(t.id), "name": t.name} for t in types])
 
 
@@ -768,7 +768,7 @@ class ProductPresetListView(TenantAPIView):
     def get(self, request: Request, org_slug: str) -> Response:
         products = selectors.list_products()
         # R3: `?territory=<id>` -- only items that fit a record filed there.
-        fits = picker_fit(self.organization, request)
+        fits = picker_fit(self, request)
         if fits is not None:
             products = products.filter(fits)
         return Response(
@@ -935,7 +935,7 @@ class TechnoCommercialDocumentListCreateView(TenantAPIView):
             quotation_id=payload.validated_data.get("quotation"),
             quote_number=payload.validated_data.get("quote_number", ""),
             **owner_input(
-                self.organization,
+                self,
                 dict(payload.validated_data),
                 territory_id=request.territory_id,
             ),
@@ -976,7 +976,7 @@ class TechnoCommercialDocumentDetailView(TenantAPIView):
 
         file = request.FILES.get("file")
         updates =with_checked_owner(
-            self.organization,
+            self,
             payload.validated_data,
             territory_id=territory_of(TechnoCommercialDocument, pk),
         )
@@ -1093,7 +1093,7 @@ class SalesOwnerChoicesView(TenantAPIView):
                 territory_id = self.home_for(Enquiry)
             except ConflictError:
                 territory_id = None
-        return Response(owner_choices(self.organization, territory_id))
+        return Response(owner_choices(self, territory_id))
 
 
 def _get_package_or_404(package_id: str):

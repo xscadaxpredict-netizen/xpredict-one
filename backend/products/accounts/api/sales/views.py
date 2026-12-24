@@ -92,7 +92,7 @@ class AccountsSalesOrderListView(AccountsBaseView):
         payload = SalesOrderCreateSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         data = with_checked_owner(
-            self.organization,
+            self,
             payload.validated_data,
             territory_id=territory_of(Customer, payload.validated_data.get("customer_id")),
         )
@@ -135,7 +135,7 @@ class AccountsSalesOrderDetailView(AccountsBaseView):
             order_id=order_id,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
                 territory_id=territory_of(SalesOrder, order_id),
             ),
@@ -321,11 +321,11 @@ class AccountsBankAccountListView(_AccountsBankAccountView):
         if paying is not None:
             # Money going OUT (Record Payment, Record Refund): `?paying=<id>`, the
             # bill's or credit note's territory, or empty when none is known yet.
-            places = [record_territory(self.organization, paying)] if paying else []
+            places = [record_territory(self, paying)] if paying else []
             banks = accounts_selectors.list_paying_banks(*places)
         elif asked:
             banks = sales_selectors.list_banks_at(
-                territory_id=record_territory(self.organization, asked), root_id=item_root()
+                territory_id=record_territory(self, asked), root_id=item_root()
             )
         else:
             banks = sales_selectors.list_banks()
@@ -378,7 +378,7 @@ class AccountsAmcTypeChoicesView(AccountsBaseView):
         asked = request.query_params.get("territory")
         if not asked:
             return Response([])
-        types = offered_amc_types(record_territory(self.organization, asked))
+        types = offered_amc_types(record_territory(self, asked))
         return Response([{"id": str(t.id), "name": t.name} for t in types])
 
 

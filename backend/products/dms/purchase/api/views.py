@@ -110,7 +110,7 @@ class PurchaseOrderListView(TenantAPIView):
             territory_id=territory_id,
             actor_user_id=request.user.id,
             # Its owner (2b-2b): somebody who can see where it is filed.
-            data=with_checked_owner(self.organization, data, territory_id=territory_id),
+            data=with_checked_owner(self, data, territory_id=territory_id),
             send_now=send_now,
             files=files,
         )
@@ -142,7 +142,7 @@ class PurchaseOrderDetailView(TenantAPIView):
             po_id=po_id,
             actor_user_id=request.user.id,
             data=with_checked_owner(
-                self.organization, data, territory_id=territory_of(PurchaseOrder, po_id)
+                self, data, territory_id=territory_of(PurchaseOrder, po_id)
             ),
             files=files,
             remove_attachment_ids=remove,
@@ -214,7 +214,7 @@ class PurchaseOwnerChoicesView(TenantAPIView):
                 territory_id = self.home_for(PurchaseOrder)
             except ConflictError:
                 territory_id = None
-        return Response(owner_choices(self.organization, territory_id))
+        return Response(owner_choices(self, territory_id))
 
 
 class PurchaseOrderAttachmentView(TenantAPIView):

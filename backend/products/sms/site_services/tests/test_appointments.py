@@ -21,7 +21,7 @@ from decimal import Decimal
 import pytest
 from django.core.files.base import ContentFile
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, run_app_at
 from core.accounts.models import User
 from core.organizations.models import (
     Membership,
@@ -29,7 +29,7 @@ from core.organizations.models import (
     Organization,
     Territory,
 )
-from core.organizations.selectors import dms_people_for_territory
+from core.organizations.selectors import people_for_territory
 from core.organizations.services import add_territory, close_territory, grant_app_access
 from core.permissions.models import AppCode, Role
 from products.dms.sales.models import ItemType, ProductCatalog, quote_today
@@ -80,10 +80,11 @@ def job(world):  # noqa: F811
         membership = Membership.objects.create(
             user=user, organization=org, status=MembershipStatus.ACTIVE
         )
+        run_app_at(AppCode.SMS, place)
         grant_app_access(
             membership=membership,
-            app=AppCode.DMS,
-            role=Role.objects.get(code="dms.sales_representative"),
+            app=AppCode.SMS,
+            role=Role.objects.get(code="sms.admin"),
             territories=[place],
         )
         return user
@@ -193,12 +194,15 @@ class TestTheTechnician:
         org, here = job["org"], job["here"]
         below = {
             p.user_id
-            for p in dms_people_for_territory(
-                organization=org, territory_id=here.id, include_below=True
+            for p in people_for_territory(
+                organization=org, app=AppCode.SMS, territory_id=here.id, include_below=True
             )
         }
         exactly = {
-            p.user_id for p in dms_people_for_territory(organization=org, territory_id=here.id)
+            p.user_id
+            for p in people_for_territory(
+                organization=org, app=AppCode.SMS, territory_id=here.id
+            )
         }
         # Never above (head office) nor another dealer (Hosur).
         assert below == {job["tech_here"].id, job["tech_branch"].id}
@@ -209,8 +213,11 @@ class TestTheTechnician:
         close_territory(territory=job["branch"])
         below = {
             p.user_id
-            for p in dms_people_for_territory(
-                organization=job["org"], territory_id=job["here"].id, include_below=True
+            for p in people_for_territory(
+                organization=job["org"],
+                app=AppCode.SMS,
+                territory_id=job["here"].id,
+                include_below=True,
             )
         }
         assert below == {job["tech_here"].id}

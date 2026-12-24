@@ -126,6 +126,17 @@ visible_people: ContextVar[frozenset[uuid.UUID] | _NotSet | None] = ContextVar(
 )
 
 
+# RECORD TYPES THIS REQUEST SHOWS BY TERRITORY ALONE, whoever made them, as
+# model labels ("dms_sales.customer"). The people test above is an app's own
+# rule, and two apps can show one table: a customer is its creator's in DMS,
+# but in SMS everybody's at the territories they see (the owner, 2026-12-24).
+# `TenantAPIView` sets it from the view's `by_territory_only`. EMPTY means the
+# people test applies to everything, so forgetting it shows less, never more.
+by_territory_only: ContextVar[frozenset[str]] = ContextVar(
+    "by_territory_only", default=frozenset()
+)
+
+
 class PeopleScopeMissingError(RuntimeError):
     """
     A people-scoped model was queried with `visible_people` never set. The
@@ -280,7 +291,7 @@ class PeopleScopedManager(TerritoryScopedManager):
                 "wrap the code in `people_scope(...)` -- `people_scope(None)` for everybody's, "
                 "on purpose."
             )
-        if people is None:
+        if people is None or self.model._meta.label_lower in by_territory_only.get():
             return qs
         fields = self.model.people_fields
         if not fields:

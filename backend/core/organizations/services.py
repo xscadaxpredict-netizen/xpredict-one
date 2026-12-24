@@ -2117,7 +2117,7 @@ def _assert_grants_are_legal(
             # outright, because it is not sold (C44).
             raise AppNotSubscribedError
 
-        if unit_id is not None and app != AppCode.DMS:
+        if unit_id is not None and not role.app.unit_aware:
             # C27. CRM does no unit filtering and has no column to filter on,
             # so a dealer-scoped person holding it sees every dealership's
             # customers.

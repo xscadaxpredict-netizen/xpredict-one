@@ -46,9 +46,13 @@ class TestSeed:
         """
         assert set(App.objects.values_list("code", flat=True)) == set(AppCode.values)
 
-    def test_only_dms_belongs_to_dealerships(self):
-        """C5: DMS splits records by dealership; nothing else has dealerships."""
-        assert list(App.objects.filter(unit_aware=True).values_list("code", flat=True)) == ["dms"]
+    def test_only_dms_and_sms_split_records_by_territory(self):
+        """
+        C5: DMS does, and SMS since it reads its own grant (`permissions/0057`,
+        2026-12-24). The rest have no records of their own at territories yet.
+        """
+        aware = App.objects.filter(unit_aware=True).order_by("code")
+        assert list(aware.values_list("code", flat=True)) == ["dms", "sms"]
 
 
 class TestIsUnitAware:

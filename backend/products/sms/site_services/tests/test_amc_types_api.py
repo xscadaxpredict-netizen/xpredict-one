@@ -290,7 +290,7 @@ class TestFiledAtATerritory:
 
         _new_type(types, user=types["planner_b"], name="Dealer B plan")
         grant = MembershipAppAccess.objects.get(
-            membership__user=types["planner_a"], app_id=AppCode.DMS
+            membership__user=types["planner_a"], app_id=AppCode.SMS
         )
         grant.view_territories.create(territory=_dealer("Dealer B"))
         rows = _as(types["planner_a"]).get(f"{types['types']}/").json()

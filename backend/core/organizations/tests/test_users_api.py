@@ -26,7 +26,7 @@ import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, run_app_at
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.exceptions import (
@@ -727,6 +727,16 @@ class TestC27DealerScopedGrants:
         unit = Territory.objects.create(organization=result.organization, name="Whitefield")
 
         edit(result, unit_id=unit.id, apps=[{"app": "dms", "role": "dms.group_operations"}])
+
+    def test_sms_at_a_dealership_too(self):
+        """Its records follow territories as DMS's do (`permissions/0057`, 2026-12-24)."""
+        result = found()
+        unit = Territory.objects.create(organization=result.organization, name="Whitefield")
+        run_app_at("sms", unit)
+
+        person = edit(result, unit_id=unit.id, apps=[{"app": "sms", "role": "sms.admin"}])
+
+        assert [g.app_id for g in person.grants.all()] == ["sms"]
 
     def test_any_dms_role_with_no_place(self):
         """And once refused as dealership-level for somebody not at a dealership."""

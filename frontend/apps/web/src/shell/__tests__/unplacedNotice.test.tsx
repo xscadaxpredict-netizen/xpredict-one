@@ -1,6 +1,6 @@
 /**
- * NO TERRITORY, NO RECORDS (the owner, 2026-11-24): somebody holding DMS with
- * no territory sees a notice on every DMS page saying why the lists are empty.
+ * NO TERRITORY, NO RECORDS (the owner, 2026-11-24): somebody holding DMS or
+ * SMS with no territory sees a notice on every page of it saying why the lists are empty.
  * Never the owner, never somebody placed somewhere.
  */
 
@@ -9,7 +9,7 @@ import { screen, waitFor } from "@testing-library/react";
 
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
-import { UnplacedNotice } from "../../products/dms/UnplacedNotice";
+import { UnplacedNotice } from "../../shared/components/UnplacedNotice";
 import { renderRoute } from "./harness";
 import { appAccess, me, membership, ownerMembership } from "./factories";
 
@@ -30,7 +30,10 @@ vi.mock("../hooks/useNotifications", () => ({
 }));
 
 const mockFetchMe = vi.mocked(fetchMe);
-const screens = [{ path: "dms/*", element: <UnplacedNotice /> }];
+const screens = [
+  { path: "dms/*", element: <UnplacedNotice app="dms" name="DMS" /> },
+  { path: "sms/*", element: <UnplacedNotice app="sms" name="SMS" /> },
+];
 const PAGE = "/acme-motors/dms/welcome";
 const NOTICE = /You have not been placed in a territory yet/;
 
@@ -62,6 +65,19 @@ describe("the not-placed-yet notice", () => {
     await waitFor(() => expect(mockFetchMe).toHaveBeenCalled());
     await screen.findByRole("banner");
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  });
+
+  it("asks the open app's own place: placed in DMS, not yet in SMS", async () => {
+    const both = membership({
+      role: "member",
+      apps: [appAccess("dms", { places: ["Delhi Motors"] }), appAccess("sms", { places: [] })],
+    });
+    mockFetchMe.mockResolvedValue(me({ memberships: [both] }));
+
+    renderRoute({ path: "/acme-motors/sms/services/assets", children: screens });
+
+    expect(await screen.findByText(NOTICE)).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("no SMS records to show");
   });
 
   it("never shows for the owner, who is everywhere and placed nowhere", async () => {

@@ -20,7 +20,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, add_dealer, also_give, subscribe
+from conftest import TEST_TENANT_ALIAS, add_dealer, run_app_at, subscribe
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.models import (
@@ -56,23 +56,9 @@ def _org() -> Organization:
 
 
 def _role(org, name, codes) -> Role:
-    """
-    One of the organisation's own SMS roles, holding exactly `codes` -- and a
-    DMS role of the same name holding NOTHING: which records a person sees still
-    follows their DMS grant (until SMS has its own territories), what they may
-    do only their SMS role.
-    """
-    twin = name.lower().replace(" ", "_")
-    Role.objects.create(
-        code=f"dms.custom_{twin}",
-        name=name,
-        app_id=AppCode.DMS,
-        level=RoleLevel.UNIT,
-        summary="",
-        organization_id=org.id,
-    )
+    """One of the organisation's own SMS roles, holding exactly `codes`."""
     role = Role.objects.create(
-        code=f"sms.custom_{twin}",
+        code=f"sms.custom_{name.lower().replace(' ', '_')}",
         name=name,
         app_id=AppCode.SMS,
         level=RoleLevel.ORG,
@@ -89,19 +75,15 @@ def _person(org, territory, email, role, position):
     membership = Membership.objects.create(
         user=user, organization=org, status=MembershipStatus.ACTIVE
     )
-    # `role`: an SMS role, or a DMS one for somebody who holds DMS alone.
-    in_dms = role
-    if role.app_id == AppCode.SMS:
-        in_dms = Role.objects.get(app_id=AppCode.DMS, organization_id=org.id, name=role.name)
+    # `role`'s app and no other: SMS needs no DMS (the owner, 2026-12-24).
+    run_app_at(role.app_id, territory)
     grant_app_access(
         membership=membership,
-        app=AppCode.DMS,
-        role=in_dms,
+        app=role.app_id,
+        role=role,
         territories=[territory],
         position=position,
     )
-    if role.app_id == AppCode.SMS:
-        also_give(membership, "sms", role=role)
     return user
 
 

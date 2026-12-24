@@ -40,7 +40,7 @@ def _choices(world, user):  # noqa: F811
 
 
 class TestTheOwner:
-    def test_offered_from_the_organisations_dms_people_to_who_may_write(self, world):  # noqa: F811
+    def test_offered_from_the_organisations_sms_people_to_who_may_write(self, world):  # noqa: F811
         answer = _choices(world, world["coord_a"])
         assert answer.status_code == 200
         names = {row["name"] for row in answer.json()}
@@ -69,7 +69,7 @@ class TestTheOwner:
         assert made["owner"]["id"] == str(tech.id)
         assert _make(world, lines=("filter",)).json()["owner"]["id"] == str(coord.id)
 
-    def test_only_one_of_the_organisations_dms_people(self, world):  # noqa: F811
+    def test_only_one_of_the_organisations_sms_people(self, world):  # noqa: F811
         url = f"{world['wo']}/{world['work_order'].id}/"
         refused = _as(world["coord_a"]).patch(
             url, {"owner_user_id": str(uuid.uuid4())}, format="json"

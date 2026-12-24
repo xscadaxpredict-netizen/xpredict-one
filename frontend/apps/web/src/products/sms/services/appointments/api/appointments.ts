@@ -97,7 +97,7 @@ export interface AppointmentWorkOrderChoice {
   customer: Named;
 }
 
-/** Somebody who may go: DMS at the work order's territory or under it. */
+/** Somebody who may go: SMS at the work order's territory or under it. */
 export interface TechnicianChoice {
   user_id: string;
   name: string;

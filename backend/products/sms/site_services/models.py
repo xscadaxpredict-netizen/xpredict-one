@@ -560,7 +560,7 @@ class ServiceAppointment(TerritoryScopedModel, OwnedRecord):
 
     UNASSIGNED, IT IS FILED AT ITS WORK ORDER'S TERRITORY (2026-12-07).
     FILED AT THE TECHNICIAN'S PLACE (the owner, 2026-12-03): the place they
-    hold at the work order's territory or under it (`dms_place_within()`), so
+    hold at the work order's territory or under it (`place_within()`), so
     a branch technician sees a visit for their dealer's work order, and
     everybody above them -- the dealer included -- sees it too; another dealer
     does not. A new technician moves it. Seen by its creator AND its

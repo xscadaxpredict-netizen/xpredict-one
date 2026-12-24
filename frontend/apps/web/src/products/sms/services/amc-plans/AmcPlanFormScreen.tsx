@@ -346,7 +346,7 @@ function AmcPlanForm({
                 <p id="amc-type-hint" className={page.hint}>
                   {pickedType
                     ? `${coversWord(pickedType.covers_parts)}.${pickedType.description ? ` ${pickedType.description}` : ""}`
-                    : "Types are managed in DMS settings → Masters → AMC Types."}
+                    : "Types are managed in SMS settings → Masters → AMC Types."}
                 </p>
               )}
             </div>

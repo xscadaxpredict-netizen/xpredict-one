@@ -175,25 +175,34 @@ def subscribe(organization, *apps):
         )
 
 
+def run_app_at(app, *places):
+    """
+    `app` runs at these territories and at everything above them (each one runs
+    only its parent's apps) -- where somebody must be placed to hold it there.
+    """
+    from core.organizations.models import Territory, TerritoryApp
+
+    for place in places:
+        for here in Territory.objects.filter(organization=place.organization, is_root=None):
+            if place.path.startswith(here.path):
+                TerritoryApp.objects.get_or_create(territory=here, app_id=app)
+
+
 def also_give(membership, app, role=None):
     """
     Somebody who holds DMS is given `app` as well, as its Admin (or `role`), at the same
     territory and position. An app's addresses refuse whoever does not hold it
-    (`OrgScopedAPIView._require_app()`, 2026-12-24), and SMS, Accounts,
-    Inventory, Procurement and E-commerce still read which records a person
-    sees from their DMS grant -- so a test using one of them gives both.
+    (`OrgScopedAPIView._require_app()`, 2026-12-24), and Accounts, Inventory,
+    Procurement and E-commerce still read which records a person sees from
+    their DMS grant -- so a test using one of them gives both. SMS reads its own.
     """
-    from core.organizations.models import Territory, TerritoryApp
     from core.organizations.services import grant_app_access
     from core.permissions.models import Role
 
     subscribe(membership.organization, app)
     dms = membership.grants.get(app_id="dms")
     places = [placed.territory for placed in dms.territories.select_related("territory")]
-    # It runs there and at everything above (each runs only its parent's apps).
-    for here in Territory.objects.filter(organization=membership.organization, is_root=None):
-        if any(place.path.startswith(here.path) for place in places):
-            TerritoryApp.objects.get_or_create(territory=here, app_id=app)
+    run_app_at(app, *places)
     return grant_app_access(
         membership=membership,
         app=app,
@@ -201,6 +210,42 @@ def also_give(membership, app, role=None):
         territories=places,
         position=dms.position,
     )
+
+
+def also_in_dms(role_name, *codes):
+    """
+    Everybody holding SMS's custom role `role_name` also holds a DMS role of that
+    name with exactly these permissions added, at the same place and in the same
+    position -- for a test about somebody in both apps. Answers the DMS role.
+    """
+    from core.organizations.models import MembershipAppAccess
+    from core.organizations.services import grant_app_access
+    from core.permissions.models import Permission, Role, RoleLevel, RolePermission
+
+    in_sms = Role.objects.get(name=role_name, app_id="sms", organization_id__isnull=False)
+    role, _ = Role.objects.get_or_create(
+        code=in_sms.code.replace("sms.", "dms.", 1),
+        defaults={
+            "name": role_name,
+            "app_id": "dms",
+            "level": RoleLevel.UNIT,
+            "organization_id": in_sms.organization_id,
+        },
+    )
+    for grant in MembershipAppAccess.objects.filter(app_id="sms", roles__role=in_sms):
+        if not grant.membership.grants.filter(app_id="dms").exists():
+            grant_app_access(
+                membership=grant.membership,
+                app="dms",
+                role=role,
+                territories=[held.territory for held in grant.territories.all()],
+                position=grant.position,
+            )
+    for code in codes:
+        RolePermission.objects.get_or_create(
+            role=role, permission=Permission.objects.get(code=code)
+        )
+    return role
 
 
 def a_customer(territory_id, name=None):

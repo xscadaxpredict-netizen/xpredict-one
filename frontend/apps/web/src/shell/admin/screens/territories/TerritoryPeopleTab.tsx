@@ -216,11 +216,13 @@ function captionFor(node: TreeNode, app: TerritoryApp): string {
       ? "Admins at the organisation. Their roles are given on Admins and Roles."
       : `Territory admins at ${territory.name}: they manage its people and the territories ticked for them. Their roles are given on Admins and Roles.`;
   }
-  if (app.code !== "dms") return `Placed at ${territory.name} in ${app.name}.`;
+  // The apps whose records follow the place and ticks given here. The others
+  // read DMS's until they have their own.
+  if (app.code !== "dms" && app.code !== "sms") return `Placed at ${territory.name} in ${app.name}.`;
   // EXACT SIGHT (T4): their place, plus only what is ticked for them under it.
   return territory.is_root
-    ? "Placed at the organisation in DMS. They see its own records, and the territories ticked for them."
-    : `Placed at ${territory.name} in DMS. They see its records${
+    ? `Placed at the organisation in ${app.name}. They see its own records, and the territories ticked for them.`
+    : `Placed at ${territory.name} in ${app.name}. They see its records${
         node.below > 0 ? ", and the territories ticked for them under it" : ""
       }.`;
 }

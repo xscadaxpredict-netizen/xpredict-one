@@ -11,7 +11,7 @@ import { Navigate, useLocation } from "react-router-dom";
 import { useAccess } from "../../shell/access";
 import { useShellContext } from "../../shell/context";
 import DmsSettingsRoutes from "./app-settings/routes";
-import { UnplacedNotice } from "./UnplacedNotice";
+import { UnplacedNotice } from "../../shared/components/UnplacedNotice";
 
 /**
  * Load Master Data's old address. It moved behind the gear as DMS settings ->
@@ -58,7 +58,9 @@ const routes: ModuleRoute[] = [
   { path: "items/*", section: "item", element: <ItemsRoutes /> },
   { path: "sales/*", module: "sales", element: <SalesRoutes /> },
   { path: "purchase/*", section: "purchase_order", element: <PurchaseRoutes /> },
-  { path: "installation/*", section: "asset", element: <InstallationRoutes /> },
+  // Nothing is stored here yet, so whoever holds DMS may open it. It borrowed
+  // Assets' section, which went to SMS (2026-12-24) and hid it from everybody.
+  { path: "installation/*", module: null, element: <InstallationRoutes /> },
   // Services lives in SMS only (the owner, 2026-12-16): an old DMS link lands there.
   { path: "services/*", module: null, element: <ToSmsServices /> },
   { path: "tech-support/*", module: "tech-support", element: <TechSupportRoutes /> },
@@ -72,7 +74,7 @@ export default function DmsRoutes() {
   return (
     <>
       {/* Somebody with no territory sees empty lists: this says why (2026-11-24). */}
-      <UnplacedNotice />
+      <UnplacedNotice app="dms" name="DMS" />
       <ModuleRoutes routes={routes} />
     </>
   );
