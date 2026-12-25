@@ -51,13 +51,14 @@ from core.permissions.models import AppCode, Permission, Role, RolePermission
 pytestmark = pytest.mark.django_db
 
 
-def found(name="Acme Motors", email="owner@acme.test", code="CODE-ACME"):
+def found(name="Acme Motors", email="owner@acme.test", code="CODE-ACME", **signup):
     ActivationCode.objects.create(code=code)
     return sign_up(
         activation_code=code,
         organization_name=name,
         email=email,
         password="correct horse battery staple",
+        **signup,
     )
 
 
@@ -316,7 +317,7 @@ class TestTheOwner:
         SHOWN DISABLED rather than hidden -- nobody can ask for a product they
         do not know exists.
         """
-        result = found()
+        result = found(subscribed_apps=(AppCode.DMS,))
         payload = me(result.user)
 
         for key in (AppCode.CRM, AppCode.ECOMMERCE):

@@ -37,6 +37,7 @@ from core.organizations.models import (
     MembershipStatus,
     Organization,
 )
+from core.organizations.selectors import me
 from core.organizations.services import sign_up
 from core.permissions.models import AppCode
 
@@ -160,18 +161,32 @@ class TestWhatTheOwnerIsGiven:
         ).exists()
         assert MembershipAppAccess.objects.filter(app_id=AppCode.DMS).exists()
 
-    def test_only_dms_is_bought(self):
+    def test_every_app_is_on_but_the_admin_panel_and_crm(self):
         """
-        DMS is the product being built. CRM and E-commerce are committed (C4)
-        and do not exist, so a new organization is not sold them.
+        The owner, 2026-12-26: a new organization sees every app. The Admin
+        panel is never sold (C40) and CRM is not built yet.
         """
         make_code()
 
         organization = do_sign_up().organization
 
-        assert list(
-            AppSubscription.objects.filter(organization=organization).values_list("app", flat=True)
-        ) == [AppCode.DMS]
+        on = AppSubscription.objects.filter(
+            organization=organization, status=SubscriptionStatus.ACTIVE
+        ).values_list("app", flat=True)
+        assert set(on) == set(AppCode) - {AppCode.ADMIN, AppCode.CRM}
+
+    def test_the_owner_can_open_every_one_of_them(self):
+        """
+        What the launcher asks. A subscription nobody can open would be a tile
+        that is hidden, which is how this looked from the outside.
+        """
+        make_code()
+
+        result = do_sign_up()
+
+        (membership,) = me(result.user).memberships
+        opens = {app.key for app in membership.apps if app.subscribed and app.accessible}
+        assert opens == set(AppCode) - {AppCode.CRM}
 
     def test_administration_is_never_subscribed_or_granted(self):
         """
@@ -183,15 +198,19 @@ class TestWhatTheOwnerIsGiven:
         with pytest.raises(ValueError, match="not subscribable"):
             do_sign_up(subscribed_apps=(AppCode.ADMIN,))
 
-    def test_an_app_with_no_seed_role_is_refused_rather_than_half_sold(self):
+    def test_an_app_with_no_roles_yet_is_switched_on_without_a_grant(self):
         """
-        E-commerce is deferred and has no roles at all (Q15). Subscribing it
-        would create a membership that cannot open the app it was just sold.
+        Only DMS and CRM have roles, so there is nothing to grant in the
+        others. The owner opens them by rule (C72).
         """
         make_code()
 
-        with pytest.raises(ValueError, match="owner seed role"):
-            do_sign_up(subscribed_apps=(AppCode.ECOMMERCE,))
+        result = do_sign_up(subscribed_apps=(AppCode.ECOMMERCE,))
+
+        assert AppSubscription.objects.filter(
+            organization=result.organization, app_id=AppCode.ECOMMERCE
+        ).exists()
+        assert not MembershipAppAccess.objects.filter(membership=result.membership).exists()
 
 
 class TestTheActivationCode:
@@ -258,15 +277,15 @@ class TestSignupIsAllOrNothing:
         One transaction (CLAUDE.md). A partial signup leaves either a spent
         code with no organization, or an organization nobody can sign in to.
 
-        The failure is forced at the LAST step --- granting an app with no seed
-        role --- so the user, the organization and the membership have all been
-        written by the time it raises. If the transaction were not doing its
-        job, they would survive.
+        The failure is forced at the LAST step --- subscribing to the Admin
+        panel, which is never sold --- so the user, the organization and the
+        membership have all been written by the time it raises. If the
+        transaction were not doing its job, they would survive.
         """
         code = make_code()
 
         with pytest.raises(ValueError):
-            do_sign_up(subscribed_apps=(AppCode.ECOMMERCE,))
+            do_sign_up(subscribed_apps=(AppCode.DMS, AppCode.ADMIN))
 
         assert User.objects.count() == 0
         assert Organization.objects.count() == 0

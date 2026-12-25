@@ -649,7 +649,7 @@ class TestSubscriptionIsRequired:
     def test_an_app_the_organisation_never_bought_is_refused(self):
         result = found()
 
-        # A new organisation subscribes to DMS only (DEFAULT_SUBSCRIBED_APPS).
+        # CRM is the one app a new organisation is not subscribed to.
         with pytest.raises(AppNotSubscribedError):
             edit(result, apps=[{"app": "crm", "role": "crm.member"}])
 

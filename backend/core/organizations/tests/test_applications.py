@@ -38,14 +38,15 @@ def client() -> APIClient:
     return APIClient()
 
 
-def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME"):
-    # Signup subscribes DMS and gives the owner a DMS grant.
+def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME", **signup):
+    # Signup gives the owner a DMS grant.
     ActivationCode.objects.create(code=code)
     return sign_up(
         activation_code=code,
         organization_name=name,
         email=email,
         password="correct horse battery staple",
+        **signup,
     )
 
 
@@ -108,7 +109,7 @@ class TestTheList:
         assert set(body[0]["owner"]) == {"name", "email"}
 
     def test_active_is_an_active_subscription(self, client):
-        result = found()
+        result = found(subscribed_apps=(AppCode.DMS,))
         AppSubscription.objects.create(
             organization=result.organization,
             app_id=AppCode.CRM,
@@ -133,7 +134,7 @@ class TestOwnerAndMembers:
         assert dms["owner"] == {"name": "Asha Rao", "email": "owner@acme.test"}
 
     def test_an_inactive_app_has_no_owner_and_no_members(self, client):
-        result = found()
+        result = found(subscribed_apps=(AppCode.DMS,))
 
         ecommerce = rows(client, result)["ecommerce"]
 
@@ -352,7 +353,7 @@ class TestAnAppsMembers:
         assert [p["email"] for p in members_of(client, acme)] == ["owner@acme.test"]
 
     def test_an_app_not_subscribed_opens_for_nobody(self, client):
-        result = found()
+        result = found(subscribed_apps=(AppCode.DMS,))
 
         assert members_of(client, result, code="ecommerce") == []
 
