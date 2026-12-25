@@ -44,14 +44,14 @@ def client() -> APIClient:
     return APIClient()
 
 
-def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME"):
-    # Signup subscribes DMS.
+def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME", **signup):
     ActivationCode.objects.create(code=code)
     return sign_up(
         activation_code=code,
         organization_name=name,
         email=email,
         password="correct horse battery staple",
+        **signup,
     )
 
 
@@ -203,7 +203,7 @@ class TestTheFields:
         assert row["first_name"] == "Priya"
 
     def test_apps_managed_are_the_active_apps_in_order_for_every_row(self, client):
-        result = found()
+        result = found(subscribed_apps=(AppCode.DMS,))
         AppSubscription.objects.create(
             organization=result.organization, app_id=AppCode.CRM, status=SubscriptionStatus.ACTIVE
         )

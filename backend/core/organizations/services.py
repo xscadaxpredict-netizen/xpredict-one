@@ -187,12 +187,22 @@ from shared.exceptions import (
     not_found,
 )
 
-# WHAT A NEW ORGANIZATION IS SUBSCRIBED TO. DMS only, because DMS is the
-# product being built (C4 commits to CRM and E-commerce; neither exists). It is
-# a parameter rather than a constant inside the function so that the day this
-# becomes a sales decision --- different plans buying different apps --- the
+# The apps no organization is subscribed to: the Admin panel comes with the
+# platform and is never sold (C40), and CRM is not built yet.
+NOT_SWITCHED_ON_AT_SIGNUP: frozenset[str] = frozenset({AppCode.ADMIN, AppCode.CRM})
+
+# WHAT A NEW ORGANIZATION IS SUBSCRIBED TO: EVERY APP THERE IS (the owner,
+# 2026-12-26). It was DMS alone while DMS was the only app; the others were
+# switched on by migrations, for the organizations that existed that day, so one
+# that signed up afterwards could not open them -- not even its owner. Built from
+# `AppCode`, so the next app is on for new organizations without a line here.
+#
+# It is a parameter rather than a constant inside the function so that the day
+# this becomes a sales decision --- different plans buying different apps --- the
 # caller decides and this function does not change.
-DEFAULT_SUBSCRIBED_APPS: tuple[str, ...] = (AppCode.DMS,)
+DEFAULT_SUBSCRIBED_APPS: tuple[str, ...] = tuple(
+    app for app in AppCode if app not in NOT_SWITCHED_ON_AT_SIGNUP
+)
 
 # The role the founding owner is given in each app (C41).
 #
@@ -202,9 +212,9 @@ DEFAULT_SUBSCRIBED_APPS: tuple[str, ...] = (AppCode.DMS,)
 # first. C41 names Group operations: they own the place, and downgrading
 # themselves is one edit.
 #
-# E-commerce is absent because it is deferred and has no roles at all (Q15).
-# Subscribing an app with no entry here raises rather than creating a
-# membership that cannot open the app it was just sold.
+# AN APP WITH NO ENTRY HERE HAS NO ROLES YET (every app but DMS and CRM, the
+# owner 2026-12-16), so there is no grant to write: the owner opens it by rule,
+# from the subscription alone (C72). Give it an entry with its first roles.
 OWNER_SEED_ROLE: dict[str, str] = {
     # DMS Owner since 2026-12-17 (Group operations went with the old roles).
     AppCode.DMS: "dms.owner",
@@ -436,7 +446,7 @@ def _subscribe_and_grant(
     Buy an app for the organization and let the owner into it (C16, C41).
 
     `AppSubscription` says the organization pays; the grant says where the
-    owner sits in it.
+    owner sits in it. An app that has no roles yet gets the subscription only.
 
     C41 REJECTED AN IMPLICIT "OR is_owner" AND C72 REVERSED THAT: since step
     2c the owner holds every permission of every subscribed app by rule
@@ -454,18 +464,13 @@ def _subscribe_and_grant(
             "The owner holds it by rule, through is_owner (C72)."
         )
 
-    try:
-        role_code = OWNER_SEED_ROLE[app]
-    except KeyError as exc:
-        raise ValueError(
-            f"No owner seed role is defined for {app!r}. Add one to "
-            "OWNER_SEED_ROLE, or do not subscribe an app whose roles do not "
-            "exist yet."
-        ) from exc
-
     AppSubscription.objects.create(
         organization=organization, app_id=app, created_by_user_id=actor_id
     )
+
+    role_code = OWNER_SEED_ROLE.get(app)
+    if role_code is None:
+        return
 
     role = Role.objects.get(app=app, code=role_code)
     # THE GRANT ONLY (C72 step 2d-2) -- no `AppAccess` row. The owner is
