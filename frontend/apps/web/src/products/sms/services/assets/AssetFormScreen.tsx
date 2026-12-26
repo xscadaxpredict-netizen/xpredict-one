@@ -51,7 +51,7 @@ import {
   useItemChoices,
   useUpdateAsset,
 } from "./hooks/useAssets";
-import { ASSET_STATUS_LABEL } from "./assetWords";
+import { ASSET_BY_VISIT, ASSET_STATUS_LABEL } from "./assetWords";
 import { assetBack, assetsPath } from "./assetFormPath";
 import styles from "./Assets.module.css";
 import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
@@ -121,10 +121,10 @@ export function AssetFormScreen() {
   const existing = assetId ? assets?.find((asset) => asset.id === assetId) : undefined;
 
   if (assetId && isPending) return <p className={listStyles.missing}>Loading the asset…</p>;
-  if (assetId && !existing) {
+  if (assetId && (!existing || existing.only_by_visit)) {
     return (
       <p className={listStyles.missing} role="status">
-        That asset does not exist.{" "}
+        {existing ? ASSET_BY_VISIT : "That asset does not exist."}{" "}
         <Link to={back} className={listStyles.linkButton}>
           Go back
         </Link>

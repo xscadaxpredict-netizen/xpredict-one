@@ -6,7 +6,8 @@
  *
  *   Details            the job (type, priority, when, its request), whose it
  *                      is (customer, assets, address), the description
- *   Services & parts   the lines and their total
+ *   Services & parts   the lines and their total -- without the prices for
+ *                      somebody who sees it only because of a visit
  *   Appointments       (with `sms.service_appointment.view`, 2026-12-04) the
  *                      work order's visits, and "Schedule appointment" at the
  *                      right -- New Appointment with this work order already
@@ -42,7 +43,8 @@ import {
   PRIORITY_LABEL,
   REQUEST_TYPE_LABEL,
 } from "../requests/requestWords";
-import { WORK_ORDER_STATUS_LABEL, isOpenWorkOrder } from "./workOrderWords";
+import { LinkIfSeen } from "../components/LinkIfSeen";
+import { WORK_ORDER_BY_VISIT, WORK_ORDER_STATUS_LABEL, isOpenWorkOrder } from "./workOrderWords";
 import styles from "../requests/Requests.module.css";
 
 type Tab = "details" | "lines" | "appointments" | "history";
@@ -122,6 +124,7 @@ export function WorkOrderPanel({ workOrder: req, menu, onClose }: WorkOrderPanel
 
 function DetailsTab({ req }: { req: WorkOrder }) {
   const { membership } = useShellContext();
+  const seesRequests = useAccess().canSee("request");
   return (
     <>
       <dl className={styles.details}>
@@ -139,9 +142,12 @@ function DetailsTab({ req }: { req: WorkOrder }) {
         </Fact>
         <Fact label="Request">
           {req.request ? (
-            <Link to={`${requestsPath(membership.org_slug)}/${req.request.id}`}>
+            <LinkIfSeen
+              seen={req.request.in_sight && seesRequests}
+              to={`${requestsPath(membership.org_slug)}/${req.request.id}`}
+            >
               {req.request.request_no}
-            </Link>
+            </LinkIfSeen>
           ) : (
             "None: made directly"
           )}
@@ -203,6 +209,8 @@ function LinesTab({ req }: { req: WorkOrder }) {
   if (req.items.length === 0) {
     return <p className={styles.historyMeta}>No services or parts on this work order.</p>;
   }
+  // NO PRICES FOR THE VISIT'S TECHNICIAN (the owner, 2026-12-26): the server sends none.
+  const priced = !req.only_by_visit;
   return (
     <table className={styles.lines}>
       <caption className={styles.visuallyHidden}>Services and parts</caption>
@@ -211,7 +219,7 @@ function LinesTab({ req }: { req: WorkOrder }) {
           <th scope="col">Item</th>
           <th scope="col">Type</th>
           <th scope="col">Qty</th>
-          <th scope="col">Total</th>
+          {priced && <th scope="col">Total</th>}
         </tr>
       </thead>
       <tbody>
@@ -227,18 +235,20 @@ function LinesTab({ req }: { req: WorkOrder }) {
             <td>
               {line.quantity} {line.unit}
             </td>
-            <td>{money(line.total_amount)}</td>
+            {priced && <td>{money(line.total_amount ?? 0)}</td>}
           </tr>
         ))}
       </tbody>
-      <tfoot>
-        <tr>
-          <th scope="row" colSpan={3}>
-            Total (with tax)
-          </th>
-          <td>{money(req.amount)}</td>
-        </tr>
-      </tfoot>
+      {priced && (
+        <tfoot>
+          <tr>
+            <th scope="row" colSpan={3}>
+              Total (with tax)
+            </th>
+            <td>{money(req.amount ?? 0)}</td>
+          </tr>
+        </tfoot>
+      )}
     </table>
   );
 }
@@ -270,7 +280,9 @@ function AppointmentsTab({
   const open = isOpenWorkOrder(req.status);
   const why = !access.can("sms.service_appointment.create")
     ? "You can view appointments but not make them."
-    : !open
+    : req.only_by_visit
+      ? WORK_ORDER_BY_VISIT
+      : !open
       ? `Only an open work order gets appointments; this one is ${WORK_ORDER_STATUS_LABEL[
           req.status
         ].toLowerCase()}.`

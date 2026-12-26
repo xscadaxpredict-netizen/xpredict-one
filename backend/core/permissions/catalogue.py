@@ -414,7 +414,14 @@ PERMISSIONS: list[tuple[str, str, str, str, str]] = [
         "sms",
         "services",
         "Service Appointments",
-        "Edit a service appointment and move it along",
+        "Edit a service appointment, or restore a cancelled one",
+    ),
+    (
+        "sms.service_appointment.start",
+        "sms",
+        "services",
+        "Service Appointments",
+        "Start a visit",
     ),
     (
         "sms.service_appointment.delete",

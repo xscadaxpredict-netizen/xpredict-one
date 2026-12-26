@@ -60,6 +60,7 @@ function asset(overrides: Partial<Asset>): Asset {
       start_date: "2026-04-01",
       end_date: "2027-03-31",
     },
+    only_by_visit: false,
     status: "ACTIVE",
     notes: "Roof-top",
     territory_id: "t1",

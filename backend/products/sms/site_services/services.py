@@ -35,7 +35,11 @@ from products.shared.numbering import next_number
 from products.shared.owners import OWNER_FIELD, set_owner
 from products.shared.services.amc_types import amc_type_for_record, clean_clauses
 from products.shared.services.items import assert_item_fits, assert_lines_fit
-from products.sms.site_services.exceptions import AssetSerialTakenError, not_found
+from products.sms.site_services.exceptions import (
+    AssetSerialTakenError,
+    SeenOnlyByVisitError,
+    not_found,
+)
 from products.sms.site_services.models import (
     AMC_FREQUENCY_MONTHS,
     ASSET_ADDRESS_PARTS,
@@ -71,6 +75,7 @@ from products.sms.site_services.models import (
     WorkOrderLineType,
     WorkOrderStatus,
 )
+from products.sms.site_services.selectors import assets_in_sight, work_orders_in_sight
 from shared.base_models import (
     NOT_SET,
     closed_territories,
@@ -113,9 +118,14 @@ ASSET_DATE_FIELDS = ("installed_on", "warranty_expires_on")
 
 
 def _get_asset(asset_id: uuid.UUID | str) -> Asset:
-    """An asset the person may see; another territory's or a colleague's is not found."""
+    """
+    An asset the person may CHANGE; another territory's or a colleague's is not
+    found, and one seen only for a visit is refused by name.
+    """
     asset = Asset.objects.filter(id=asset_id).first()
     if asset is None:
+        if assets_in_sight().filter(id=asset_id).exists():
+            raise SeenOnlyByVisitError("asset")
         raise not_found("Asset")
     return asset
 
@@ -645,9 +655,14 @@ _REQUEST_FOLLOWS = {
 
 
 def _get_work_order(work_order_id: uuid.UUID | str) -> WorkOrder:
-    """A work order the person may see; another territory's or a colleague's is not found."""
+    """
+    A work order the person may CHANGE; another territory's or a colleague's is
+    not found, and one seen only for a visit is refused by name.
+    """
     work_order = WorkOrder.objects.filter(id=work_order_id).first()
     if work_order is None:
+        if work_orders_in_sight().filter(id=work_order_id).exists():
+            raise SeenOnlyByVisitError("work order")
         raise not_found("Work order")
     return work_order
 
@@ -725,7 +740,7 @@ def _appointment_named(appointment: ServiceAppointment) -> str:
 
 def _work_order_named(work_order: WorkOrder) -> str:
     """'work order WO/...' -- or 'another work order' when the caller may not see it (step 2)."""
-    if WorkOrder.objects.filter(pk=work_order.pk).exists():
+    if work_orders_in_sight().filter(pk=work_order.pk).exists():
         return f"work order {work_order.wo_no}"
     return "another work order"
 

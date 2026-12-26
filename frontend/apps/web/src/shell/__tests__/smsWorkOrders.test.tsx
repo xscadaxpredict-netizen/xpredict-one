@@ -54,7 +54,7 @@ function wo(overrides: Partial<WorkOrder>): WorkOrder {
   return {
     id: "w1",
     wo_no: "WO/HO/26-27/0001",
-    request: { id: "r1", request_no: "REQ/HO/26-27/0001" },
+    request: { id: "r1", request_no: "REQ/HO/26-27/0001", in_sight: true },
     summary: "RO not producing water",
     description: "Replace the membrane",
     work_type: "BREAKDOWN",
@@ -84,6 +84,7 @@ function wo(overrides: Partial<WorkOrder>): WorkOrder {
       },
     ],
     amount: 1062,
+    only_by_visit: false,
     status: "NEW",
     is_overdue: true,
     completed_at: null,
@@ -200,7 +201,7 @@ function sa(overrides: Partial<Appointment>): Appointment {
   return {
     id: "s1",
     sa_no: "SA/HO/26-27/0001",
-    work_order: { id: "w1", wo_no: "WO/HO/26-27/0001", summary: "RO", status: "IN_PROGRESS" },
+    work_order: { id: "w1", wo_no: "WO/HO/26-27/0001", summary: "RO", status: "IN_PROGRESS", in_sight: true },
     customer: { id: "c1", name: "Narang Plastics" },
     assets: [],
     address: NO_ADDRESS,
@@ -237,7 +238,7 @@ vi.mock(
         sa({
           id: "s9",
           sa_no: "SA/HO/26-27/0009",
-          work_order: { id: "w2", wo_no: "WO/HO/26-27/0002", summary: "Q", status: "IN_PROGRESS" },
+          work_order: { id: "w2", wo_no: "WO/HO/26-27/0002", summary: "Q", status: "IN_PROGRESS", in_sight: true },
         }),
       ]),
     ),

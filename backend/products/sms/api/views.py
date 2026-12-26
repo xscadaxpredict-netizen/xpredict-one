@@ -81,6 +81,7 @@ from products.sms.api.serializers import (
     MaintenanceVisitActionSerializer,
     PublicAppointmentReportSerializer,
     PublicSignSerializer,
+    ReportItemChoiceSerializer,
     RequestAssetChoiceSerializer,
     RequestRecordSerializer,
     RequestStatusSerializer,
@@ -537,6 +538,10 @@ class SmsWorkOrderChoicesView(SmsAPIView):
     The work order form's pickers: `kind` = asset | customer | contact | item,
     `search`. On `sms.work_order.view`: whoever makes work orders may not hold
     the asset, customer or request permissions.
+
+    `item` COMES WITH PRICES, so it also needs `create` or `update`: a
+    technician who may see their job's work order never fills in the form (the
+    owner, 2026-12-26: no prices for them).
     """
 
     required_permissions: ClassVar[list[str]] = ["sms.work_order.view"]
@@ -558,6 +563,9 @@ class SmsWorkOrderChoicesView(SmsAPIView):
             else {}
         )
         if kind == "item":
+            writes = {"sms.work_order.create", "sms.work_order.update"}
+            if not writes & permissions_for(self.membership):
+                self.require_permissions("sms.work_order.update")
             # R3: `?territory=<id>` -- only items that fit a record filed there.
             narrowed["fits"] = picker_fit(self, request)
         rows = choose(search=request.query_params.get("search", "").strip(), **narrowed)
@@ -1053,25 +1061,31 @@ class SmsAppointmentDetailView(SmsAPIView):
 class SmsAppointmentStatusView(SmsAPIView):
     """
     POST {status, reason}: start, complete, cancel or take back an appointment.
-    Cancelling needs `sms.service_appointment.cancel`; every other move
-    `sms.service_appointment.update` -- which one depends on what is sent, so it
-    is checked here, beside the page's `view`. Starting one moves a New work
-    order to In Progress.
+    STARTING a scheduled visit needs `sms.service_appointment.start` (the owner,
+    2026-12-26: a technician starts visits without being able to edit them);
+    cancelling `...cancel`; every other move `...update` -- which one depends on
+    what is sent and where the visit stands, so it is checked here, beside the
+    page's `view`. Starting one moves a New work order to In Progress.
     """
 
     required_permissions: ClassVar[list[str]] = ["sms.service_appointment.view"]
 
     def post(self, request: Request, org_slug: str, pk) -> Response:
-        if not selectors.get_appointment(appointment_id=pk):
+        appointment = selectors.get_appointment(appointment_id=pk)
+        if not appointment:
             raise NotFound("Appointment not found.")
         payload = AppointmentStatusSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         wanted = payload.validated_data["status"]
-        self.require_permissions(
-            "sms.service_appointment.cancel"
-            if wanted == AppointmentStatus.CANCELLED
-            else "sms.service_appointment.update"
-        )
+        needed = "sms.service_appointment.update"
+        if wanted == AppointmentStatus.CANCELLED:
+            needed = "sms.service_appointment.cancel"
+        elif (appointment.status, wanted) == (
+            AppointmentStatus.SCHEDULED,
+            AppointmentStatus.IN_PROGRESS,
+        ):
+            needed = "sms.service_appointment.start"
+        self.require_permissions(needed)
         services.set_appointment_status(
             appointment_id=pk,
             actor_user_id=request.user.id,
@@ -1227,8 +1241,8 @@ class SmsAppointmentReportDetailView(_SmsAppointmentReportView):
 class SmsAppointmentReportItemChoicesView(SmsAPIView):
     """
     GET: the items a report line may be (`search`) -- active items, as a work
-    order's lines -- on `sms.service_report.view`: whoever writes reports may
-    not hold the work order or item permissions.
+    order's lines, WITHOUT THEIR PRICES -- on `sms.service_report.view`:
+    whoever writes reports may not hold the work order or item permissions.
     """
 
     required_permissions: ClassVar[list[str]] = ["sms.service_report.view"]
@@ -1238,7 +1252,7 @@ class SmsAppointmentReportItemChoicesView(SmsAPIView):
             search=request.query_params.get("search", "").strip(),
             fits=picker_fit(self, request),
         )
-        return Response(ProductPresetReadSerializer(rows, many=True).data)
+        return Response(ReportItemChoiceSerializer(rows, many=True).data)
 
 
 class SmsAppointmentReportPhotoListView(_SmsAppointmentReportView):

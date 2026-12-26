@@ -45,7 +45,14 @@ export interface Appointment {
   owner?: { id: string; name: string } | null;
   id: string;
   sa_no: string;
-  work_order: { id: string; wo_no: string; summary: string; status: WorkOrderStatus };
+  /** `in_sight`: the person may open it (a cancelled visit's technician may not). */
+  work_order: {
+    id: string;
+    wo_no: string;
+    summary: string;
+    status: WorkOrderStatus;
+    in_sight: boolean;
+  };
   customer: Named;
   assets: RequestAssetSummary[];
   address: Address;

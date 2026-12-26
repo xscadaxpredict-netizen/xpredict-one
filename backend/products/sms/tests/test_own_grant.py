@@ -360,7 +360,7 @@ class TestWhereSmsRuns:
     def test_a_picker_for_a_record_where_sms_does_not_run_is_not_found(self, world, org):
         dms_only = add_dealer(organization=org, name="Dealer C", code="DLC")
         run_app_at("dms", dms_only)
-        may(world, "Service desk", "sms.work_order.view")
+        may(world, "Service desk", "sms.work_order.view", "sms.work_order.create")
         url = at(world, "work-orders/choices/item/")
         assert _as(world["desk_a"]).get(f"{url}?territory={world['a'].id}").status_code == 200
         assert _as(world["desk_a"]).get(f"{url}?territory={dms_only.id}").status_code == 404

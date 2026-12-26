@@ -25,9 +25,8 @@
 import { request, requestBlob } from "../../../../../shared/api/request";
 import { servicesApiPrefix } from "../../../../../shared/appContext";
 import type { Address, ProductPreset } from "../../../../dms/sales/api/types";
-import type { AppointmentStatus } from "../../appointments/api/appointments";
+import type { Appointment, AppointmentStatus } from "../../appointments/api/appointments";
 import type { RequestAssetSummary } from "../../requests/api/requests";
-import type { WorkOrderStatus } from "../../work-orders/api/workOrders";
 
 export type ReportStatus = "DRAFT" | "SIGNED";
 
@@ -73,7 +72,7 @@ export interface ServiceReport {
     started_at: string | null;
     completed_at: string | null;
   };
-  work_order: { id: string; wo_no: string; summary: string; status: WorkOrderStatus };
+  work_order: Appointment["work_order"];
   customer: { id: string; name: string };
   assets: RequestAssetSummary[];
   address: Address;
@@ -195,12 +194,18 @@ export function fetchServiceReportPdf(orgSlug: string, reportId: string): Promis
   return requestBlob(`${base(orgSlug)}/${reportId}/pdf/`);
 }
 
+/** An item a report line may be: NO PRICES (the owner, 2026-12-26) -- technicians write reports. */
+export type ReportItemChoice = Pick<
+  ProductPreset,
+  "id" | "name" | "item_code" | "item_type" | "unit"
+>;
+
 export function fetchReportItemChoices(
   orgSlug: string,
   search: string,
   territory?: string | null,
-): Promise<ProductPreset[]> {
+): Promise<ReportItemChoice[]> {
   // R3: only items that fit the report's territory.
   const query = new URLSearchParams({ search, ...(territory ? { territory } : {}) });
-  return request<ProductPreset[]>(`${base(orgSlug)}/choices/item/?${query.toString()}`);
+  return request<ReportItemChoice[]>(`${base(orgSlug)}/choices/item/?${query.toString()}`);
 }

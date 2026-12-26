@@ -66,7 +66,8 @@ class TestPermissions:
         # 147: Geography's five (`0052`, 2026-12-22).
         # 168: SMS's fifty-five came and the thirty-four of them that were DMS's
         # Services went (`permissions/0056`, 2026-12-24).
-        assert Permission.objects.count() == 168
+        # 169: starting a visit (`permissions/0058`, 2026-12-26).
+        assert Permission.objects.count() == 169
 
     def test_split_by_app_as_decided(self):
         """
@@ -108,7 +109,7 @@ class TestPermissions:
         # 108: the eighteen car-dealer permissions went (`0050`, 2026-12-17).
         # 74: the seven Services sub-modules' thirty-four went to SMS (`0056`).
         assert Permission.objects.filter(app_id=AppCode.DMS).count() == 74
-        assert Permission.objects.filter(app_id=AppCode.SMS).count() == 55
+        assert Permission.objects.filter(app_id=AppCode.SMS).count() == 56
         assert Permission.objects.filter(app_id=AppCode.CRM).count() == 1
 
     def test_every_code_is_app_resource_action(self):

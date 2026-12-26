@@ -1,6 +1,6 @@
 """
 SMS'S OWN PERMISSIONS AND ITS TWO BUILT-IN ROLES (`permissions/0056`, the owner
-2026-12-24: SMS works like DMS).
+2026-12-24: SMS works like DMS; `0058`, 2026-12-26: starting a visit).
 
 WRITTEN OUT, not read from the migration: a test that read the list it checks
 would pass for anything.
@@ -36,7 +36,7 @@ SECTIONS = {
     "asset": BASIC,
     "request": [*BASIC, "cancel"],
     "work_order": [*BASIC, "cancel"],
-    "service_appointment": [*BASIC, "cancel"],
+    "service_appointment": [*BASIC, "start", "cancel"],
     "service_report": ["view", "create", "update", "sign", "reopen"],
     "amc_plan": [*BASIC, "cancel"],
     "maintenance_schedule": [*BASIC, "cancel"],
@@ -53,7 +53,7 @@ def held(code: str) -> set[str]:
 
 class TestWhatShips:
     def test_these_and_no_others(self):
-        assert len(EVERY) == 55
+        assert len(EVERY) == 56
         assert set(Permission.objects.filter(app_id="sms").values_list("code", flat=True)) == EVERY
 
     def test_the_tree_is_the_menu(self):
@@ -182,6 +182,35 @@ class TestAnOrganisationThatHadSmsAlready:
         self.run()
 
         assert self.held(owner) == self.held(asha) == []
+
+
+class TestStartingAVisitGetsItsOwn:
+    """`permissions/0058`: whoever could start a visit by editing it still can."""
+
+    START, UPDATE = "sms.service_appointment.start", "sms.service_appointment.update"
+
+    def role(self, org, name, *actions):
+        role = Role.objects.create(
+            code=f"sms.{name}", name=name, app_id="sms", level="org", organization_id=org.id
+        )
+        for action in actions:
+            code = f"sms.service_appointment.{action}"
+            role.role_permissions.create(permission=Permission.objects.get(code=code))
+        return role
+
+    def test_every_role_that_edits_visits_is_given_it_and_no_other(self, org):
+        module = importlib.import_module("core.permissions.migrations.0058_start_a_visit")
+        module.backward(django_apps, None)
+        assert not Permission.objects.filter(code=self.START).exists()
+        self.role(org, "dispatcher", "view", "update")
+        self.role(org, "reader", "view", "cancel")
+
+        module.forward(django_apps, None)
+        module.forward(django_apps, None)
+
+        assert held("sms.dispatcher") >= {self.START, self.UPDATE}
+        assert self.START not in held("sms.reader")
+        assert held("sms.owner") == held("sms.admin") == EVERY
 
 
 class TestEveryAddressAsks:

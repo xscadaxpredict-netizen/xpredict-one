@@ -162,7 +162,11 @@ class TestMakingOne:
 
         assert response.status_code == status.HTTP_201_CREATED, response.json()
         body = response.json()
-        assert body["request"] == {"id": raised["id"], "request_no": raised["request_no"]}
+        assert body["request"] == {
+            "id": raised["id"],
+            "request_no": raised["request_no"],
+            "in_sight": True,
+        }
         assert body["summary"] == "RO leaking"
         # The request now shows it, and follows it.
         request_now = _as(world["coord_a"]).get(f"{world['requests']}/{raised['id']}/").json()
@@ -297,10 +301,12 @@ class TestStates:
 
 
 class TestPickers:
-    def test_the_form_finds_items_on_the_work_orders_own_view(self, world):
-        items = _as(world["viewer_a"]).get(f"{world['wo']}/choices/item/?search=filter")
+    def test_the_form_finds_what_it_needs_on_the_work_orders_own_permissions(self, world):
+        items = _as(world["coord_a"]).get(f"{world['wo']}/choices/item/?search=filter")
         assert items.status_code == status.HTTP_200_OK
         assert [row["name"] for row in items.json()] == ["Filter cartridge"]
+        # Items come with prices: not to somebody who only sees work orders (2026-12-26).
+        assert _as(world["viewer_a"]).get(f"{world['wo']}/choices/item/").status_code == 403
         assets = _as(world["viewer_a"]).get(f"{world['wo']}/choices/asset/")
         # The viewer is a manager above the asset's maker, so sees it.
         assert [row["name"] for row in assets.json()] == ["Narang RO - Peenya"]

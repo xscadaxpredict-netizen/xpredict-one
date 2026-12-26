@@ -59,7 +59,12 @@ import {
   useWorkOrders,
 } from "./hooks/useWorkOrders";
 import { PREFERRED_TIME_LABEL, PRIORITY_LABEL, REQUEST_TYPE_LABEL } from "../requests/requestWords";
-import { isOpenWorkOrder, workOrderBack, workOrdersPath } from "./workOrderWords";
+import {
+  WORK_ORDER_BY_VISIT,
+  isOpenWorkOrder,
+  workOrderBack,
+  workOrdersPath,
+} from "./workOrderWords";
 import styles from "../requests/Requests.module.css";
 import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
 
@@ -182,10 +187,10 @@ export function WorkOrderFormScreen() {
       </p>
     );
   }
-  if (workOrderId && !existing) {
+  if (workOrderId && (!existing || existing.only_by_visit)) {
     return (
       <p className={listStyles.missing} role="status">
-        That work order does not exist.{" "}
+        {existing ? WORK_ORDER_BY_VISIT : "That work order does not exist."}{" "}
         <Link to={back} className={listStyles.linkButton}>
           Go back
         </Link>
@@ -256,7 +261,13 @@ function WorkOrderForm({
     existing?.territory_id ?? source?.territory_id,
   );
   const [lines, setLines] = useState<QuotationItem[]>(() =>
-    (existing?.items ?? []).map((line) => ({ ...line })),
+    // The prices are always there: one without them (`only_by_visit`) never opens here.
+    (existing?.items ?? []).map((line) => ({
+      ...line,
+      base_price: line.base_price ?? 0,
+      margin: line.margin ?? 0,
+      gst_rate: line.gst_rate ?? 0,
+    })),
   );
 
   const create = useCreateWorkOrder();

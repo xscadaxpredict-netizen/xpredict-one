@@ -18,7 +18,6 @@ from products.sms.site_services.models import (
     AmcPlanStatus,
     AppointmentReport,
     AppointmentStatus,
-    Asset,
     AssetStatus,
     MaintenanceScheduleStatus,
     ReportState,
@@ -26,7 +25,6 @@ from products.sms.site_services.models import (
     RequestStatus,
     ServiceAppointment,
     ServiceRequest,
-    WorkOrder,
     WorkOrderStatus,
 )
 from products.sms.site_services.services import missed_maintenance_dates, next_maintenance_date
@@ -53,7 +51,7 @@ def dashboard(*, today: datetime.date, sees: set[str] | None = None) -> dict:
     soon = today + SOON
     overdue = Q(due_date__lt=today)
     open_requests = ServiceRequest.objects.filter(status__in=_OPEN_REQUEST)
-    open_orders = WorkOrder.objects.filter(status__in=_OPEN_WORK_ORDER)
+    open_orders = services_selectors.work_orders_in_sight().filter(status__in=_OPEN_WORK_ORDER)
     data: dict = {
         "requests": None,
         "work_orders": None,
@@ -126,7 +124,7 @@ def dashboard(*, today: datetime.date, sees: set[str] | None = None) -> dict:
         }
         data["missed_visits"] = missed[:ROWS]
     if seen("asset"):
-        machines = Asset.objects.filter(status=AssetStatus.ACTIVE)
+        machines = services_selectors.assets_in_sight().filter(status=AssetStatus.ACTIVE)
         data["assets"] = {
             "active": machines.count(),
             "under_amc": AmcPlanAsset.all_territories.filter(

@@ -37,18 +37,27 @@ export interface WorkOrderHistoryEntry {
   reason?: string;
 }
 
-/** A service or part on a work order: the quote's line, with its type and total. */
-export interface WorkOrderLine extends QuotationItem {
+/**
+ * A service or part on a work order: the quote's line, with its type and total.
+ * Its prices are null when the work order is seen `only_by_visit`.
+ */
+export interface WorkOrderLine extends Omit<
+  QuotationItem,
+  "base_price" | "margin" | "gst_rate"
+> {
+  base_price: number | null;
+  margin: number | null;
+  gst_rate: number | null;
   line_type: LineType;
-  total_amount: number;
+  total_amount: number | null;
 }
 
 export interface WorkOrder {
   owner?: { id: string; name: string } | null;
   id: string;
   wo_no: string;
-  /** The request it was made from; null for one made directly. */
-  request: { id: string; request_no: string } | null;
+  /** The request it was made from (`in_sight`: may be opened); null for one made directly. */
+  request: { id: string; request_no: string; in_sight: boolean } | null;
   summary: string;
   description: string;
   work_type: RequestType;
@@ -62,8 +71,13 @@ export interface WorkOrder {
   preferred_date: string | null;
   preferred_time: PreferredTime;
   items: WorkOrderLine[];
-  /** Services and parts, with tax. */
-  amount: number;
+  /** Services and parts, with tax; null when seen `only_by_visit`. */
+  amount: number | null;
+  /**
+   * Seen only because of a visit the person (or somebody below them) goes on
+   * (the owner, 2026-12-26): to read, never to change, and without prices.
+   */
+  only_by_visit: boolean;
   status: WorkOrderStatus;
   is_overdue: boolean;
   completed_at: string | null;

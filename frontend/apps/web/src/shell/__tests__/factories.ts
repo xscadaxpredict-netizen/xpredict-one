@@ -368,6 +368,7 @@ export const SMS_PERMISSIONS: string[] = [
   "sms.service_appointment.view",
   "sms.service_appointment.create",
   "sms.service_appointment.update",
+  "sms.service_appointment.start",
   "sms.service_appointment.delete",
   "sms.service_appointment.cancel",
   "sms.service_report.view",

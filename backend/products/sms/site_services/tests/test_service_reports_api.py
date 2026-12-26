@@ -119,7 +119,8 @@ class TestTheReport:
             f"{url}reopen/", {"reason": "Wrong part"}, format="json"
         )
         assert reopened.json()["status"] == "DRAFT"
-        by_hand = _move(sr, sr["tech_a"], sr["appointment"]["id"], "COMPLETED")
+        # Not even by somebody who may edit the visit.
+        by_hand = _move(sr, sr["coord_a"], sr["appointment"]["id"], "COMPLETED")
         assert by_hand.status_code == status.HTTP_409_CONFLICT
 
     def test_the_appointment_names_its_report_and_lines_pick_from_items(self, sr):

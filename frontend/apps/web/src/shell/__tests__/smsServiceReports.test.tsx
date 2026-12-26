@@ -87,7 +87,7 @@ function report(overrides: Partial<ServiceReport>): ServiceReport {
       started_at: "2026-12-08T09:05:00Z",
       completed_at: null,
     },
-    work_order: { id: "w1", wo_no: "WO/DLA/26-27/0001", summary: "Quarterly service", status: "IN_PROGRESS" },
+    work_order: { id: "w1", wo_no: "WO/DLA/26-27/0001", summary: "Quarterly service", status: "IN_PROGRESS", in_sight: true },
     customer: { id: "c1", name: "Narang Plastics" },
     assets: [{ id: "a1", name: "Narang RO – Peenya", serial_number: "RO1K-0042", item_name: "RO Plant" }],
     address: NO_ADDRESS,
@@ -185,7 +185,7 @@ function appointment(overrides: Partial<Appointment>): Appointment {
   return {
     id: "s1",
     sa_no: "SA/DLA/26-27/0001",
-    work_order: { id: "w1", wo_no: "WO/DLA/26-27/0001", summary: "Quarterly service", status: "IN_PROGRESS" },
+    work_order: { id: "w1", wo_no: "WO/DLA/26-27/0001", summary: "Quarterly service", status: "IN_PROGRESS", in_sight: true },
     customer: { id: "c1", name: "Narang Plastics" },
     assets: [],
     address: NO_ADDRESS,

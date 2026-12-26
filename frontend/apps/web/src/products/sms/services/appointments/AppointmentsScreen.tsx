@@ -104,6 +104,8 @@ export function AppointmentsScreen() {
   const access = useAccess();
   const canCreate = access.can("sms.service_appointment.create");
   const canUpdate = access.can("sms.service_appointment.update");
+  // STARTING A VISIT IS NOT EDITING IT (the owner, 2026-12-26).
+  const canStart = access.can("sms.service_appointment.start");
   const canDelete = access.can("sms.service_appointment.delete");
   const canCancel = access.can("sms.service_appointment.cancel");
   const canSeeReports = access.can("sms.service_report.view");
@@ -212,8 +214,10 @@ export function AppointmentsScreen() {
           disabled:
             step.to === "CANCELLED"
               ? !canCancel
-              : // Nobody starts a visit nobody is going on (2026-12-07).
-                !canUpdate || (step.to === "IN_PROGRESS" && a.technician === null),
+              : step.to === "IN_PROGRESS"
+                ? // Nobody starts a visit nobody is going on (2026-12-07).
+                  !canStart || a.technician === null
+                : !canUpdate,
           onSelect: () => moveTo(a, step.to),
         })),
         {
@@ -223,7 +227,7 @@ export function AppointmentsScreen() {
         },
       ]}
       note={
-        canUpdate || canCancel || canDelete
+        canUpdate || canStart || canCancel || canDelete
           ? a.status === "IN_PROGRESS"
             ? "The visit is completed by signing its service report."
             : a.status === "COMPLETED"

@@ -106,6 +106,8 @@ class TestTheActions:
             ("download", ActionKind.SPECIAL),
             ("print", ActionKind.SPECIAL),
             ("confirm", ActionKind.SPECIAL),
+            # Starting a visit, in SMS (`permissions/0058`, 2026-12-26).
+            ("start", ActionKind.SPECIAL),
             ("record_payout", ActionKind.SPECIAL),
             ("set_status", ActionKind.SPECIAL),
             # The sales order flow (`permissions/0030`): unconfirm became void.

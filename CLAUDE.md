@@ -128,6 +128,8 @@ The notes further down are older: where they disagree with this block, this bloc
 - **PERMISSIONS EXIST FOR THE ADMIN PANEL, DMS AND SMS** (`sms.*`, 2026-12-24; CRM has a single code). `SmsAPIView` supplies no default: every SMS
   view names its codes. SMS's records follow the person's OWN SMS place, ticks and position; its customers go by territory alone (`by_territory_only`),
   and show their details, address and contacts -- never DMS's enquiries, orders or how many (the owner, 2026-12-26).
+  A VISIT'S TECHNICIAN SEES ITS WORK ORDER AND ASSETS, read only and without prices (2026-12-26): to SHOW them use `work_orders_in_sight()` /
+  `assets_in_sight()` (`site_services/selectors.py`), to CHANGE them `WorkOrder.objects` / `Asset.objects`, never the other way round.
   SMS and DMS each have their own Users and Roles pages, one set of code (`core/organizations/api/app_settings_*.py`, `src/shared/app-settings`);
   no other app lists them until it has `<app>.user.*` / `<app>.role.*`.
   An app needs BOTH `App.unit_aware` and `_APPS_WITH_A_PEOPLE_TEST` for that: either alone shows everybody everything.

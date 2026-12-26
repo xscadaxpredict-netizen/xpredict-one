@@ -28,8 +28,7 @@ import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { TrashIcon } from "../../../dms/sales/components/LineItemsCard";
 import lineStyles from "../../../dms/sales/components/QuoteForm.module.css";
-import type { ProductPreset } from "../../../dms/sales/api/types";
-import type { ServiceReport } from "./api/serviceReports";
+import type { ReportItemChoice, ServiceReport } from "./api/serviceReports";
 import {
   useAddReportPhoto,
   useDeleteReportPhoto,
@@ -378,7 +377,7 @@ function LineItemPicker({
   /** R3: the report's territory -- only items that fit it. */
   territory?: string | null;
   disabled: boolean;
-  onPick: (item: ProductPreset) => void;
+  onPick: (item: ReportItemChoice) => void;
 }) {
   const [typed, setTyped] = useState(line.item_name);
   const { data: items } = useReportItemChoices(line.product_id ? "" : typed, territory);

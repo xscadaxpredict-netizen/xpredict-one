@@ -59,6 +59,8 @@ export interface Asset {
   in_warranty: boolean | null;
   /** Null: not under AMC (no plan, or only expired / cancelled ones). */
   amc: AssetAmc | null;
+  /** Seen only because of a visit (the owner, 2026-12-26): to read, never to change. */
+  only_by_visit: boolean;
   status: AssetStatus;
   notes: string;
   territory_id: string;

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 
-from django.db.models import Prefetch, Q, QuerySet
+from django.db.models import Exists, OuterRef, Prefetch, Q, QuerySet
 
 from products.shared.dates import quote_today
 from products.shared.models import Contact, Customer, ItemType, ProductCatalog
@@ -39,7 +39,54 @@ from products.sms.site_services.models import (
     WorkOrderLineType,
     WorkOrderStatus,
 )
-from shared.base_models import people_scope
+from shared.base_models import people_scope, visible_people
+
+# ---------------------------------------------------------------------------
+# WHAT A VISIT LETS ITS TECHNICIAN SEE (the owner, 2026-12-26; Q166)
+#
+# A technician sees THE WORK ORDER AND THE ASSETS of a visit they go on, though
+# somebody else made and owns them: TO READ ONLY, AND WITHOUT PRICES. As for
+# every record, whoever is above the technician sees what the technician does.
+# A cancelled visit, or one given to somebody else, no longer counts.
+#
+# `only_by_visit` on each row says the visit is the ONLY reason it is seen; the
+# serializers leave the prices out of it. Changing one still goes through
+# `WorkOrder.objects` / `Asset.objects`, which never include it.
+# ---------------------------------------------------------------------------
+
+
+def _visits_gone_on() -> QuerySet[ServiceAppointment]:
+    """The visits, not cancelled, whose technician is the person or below them."""
+    visits = ServiceAppointment.objects.exclude(status=AppointmentStatus.CANCELLED)
+    people = visible_people.get()
+    return visits if people is None else visits.filter(technician_user_id__in=people)
+
+
+def work_orders_in_sight() -> QuerySet[WorkOrder]:
+    """
+    Every work order the person may SEE: their own area's and people's, and
+    those of the visits they go on -- filed, perhaps, above the technician's
+    place, so read past both walls by way of the visit.
+    """
+    own = Exists(WorkOrder.objects.filter(pk=OuterRef("pk")))
+    visited = Exists(_visits_gone_on().filter(work_order=OuterRef("pk")))
+    return WorkOrder.all_territories.filter(own | visited).annotate(only_by_visit=~own)
+
+
+def _work_order_seen(field: str) -> Exists:
+    """Whether the work order a row names in `field` is one the person may open."""
+    return Exists(work_orders_in_sight().filter(pk=OuterRef(field)))
+
+
+def assets_in_sight() -> QuerySet[Asset]:
+    """Every asset the person may SEE: `work_orders_in_sight()`'s rule, for a visit's assets."""
+    own = Exists(Asset.objects.filter(pk=OuterRef("pk")))
+    visited = Exists(
+        WorkOrderAsset.all_territories.filter(
+            asset=OuterRef("pk"), work_order__in=_visits_gone_on().values("work_order")
+        )
+    )
+    return Asset.all_territories.filter(own | visited).annotate(only_by_visit=~own)
 
 # ---------------------------------------------------------------------------
 # Assets (Services -> Assets, 2026-12-01)
@@ -74,12 +121,13 @@ def list_assets(
     contact_id: uuid.UUID | str | None = None,
 ) -> QuerySet[Asset]:
     """
-    Every asset the person may see (both walls are the manager's), by name.
+    Every asset the person may see (`assets_in_sight()`), by name.
     `status` ACTIVE / INACTIVE narrows it ("" = all); `search` matches the name,
     serial number, item, customer or contact.
     """
     qs = (
-        Asset.objects.select_related("item", "customer", "contact")
+        assets_in_sight()
+        .select_related("item", "customer", "contact")
         # ITS AMC (2026-12-04): the live plans covering it, read once for the
         # whole list (`asset_amc()`).
         .prefetch_related(
@@ -362,14 +410,28 @@ def list_work_orders(
 ) -> QuerySet[WorkOrder]:
     """
     Services -> Work Orders (2026-12-02): every work order the person may see
-    (both walls are the manager's), newest first, with its customer, request,
+    (`work_orders_in_sight()`), newest first, with its customer, request,
     assets and lines. `status` narrows it ("" = all); `search` matches the
     number, summary, customer, contact, the request's number, an asset's name
     or serial number, or the city.
+
+    Its lines and assets are read with `all_territories`: they are filed with
+    it, which may be above the place of a technician seeing it for a visit.
+    `request_in_sight`: whether the person may open the request it came from.
     """
     qs = (
-        WorkOrder.objects.select_related("customer", "contact", "request")
-        .prefetch_related("work_order_assets__asset__item", "items")
+        work_orders_in_sight()
+        .annotate(
+            request_in_sight=Exists(ServiceRequest.objects.filter(pk=OuterRef("request_id")))
+        )
+        .select_related("customer", "contact", "request")
+        .prefetch_related(
+            Prefetch(
+                "work_order_assets",
+                queryset=WorkOrderAsset.all_territories.select_related("asset__item"),
+            ),
+            Prefetch("items", queryset=WorkOrderItem.all_territories.all()),
+        )
         .order_by("-created_at")
     )
     if status in WorkOrderStatus.values:
@@ -426,9 +488,11 @@ def list_appointments(
     The work order's lines and assets are read with `all_territories`: the
     appointment is filed at its technician's place, which may sit BELOW the
     work order's, and a branch technician still sees what the visit is for.
+    `work_order_in_sight`: whether they may open the work order itself.
     """
     qs = (
-        ServiceAppointment.objects.select_related("work_order__customer", "report")
+        ServiceAppointment.objects.annotate(work_order_in_sight=_work_order_seen("work_order_id"))
+        .select_related("work_order__customer", "report")
         .prefetch_related(
             Prefetch(
                 "lines",
@@ -656,7 +720,10 @@ def list_appointment_reports(
     )
 
     qs = (
-        AppointmentReport.objects.select_related("appointment__work_order__customer")
+        AppointmentReport.objects.annotate(
+            work_order_in_sight=_work_order_seen("appointment__work_order_id")
+        )
+        .select_related("appointment__work_order__customer")
         .prefetch_related(
             Prefetch(
                 "items",
