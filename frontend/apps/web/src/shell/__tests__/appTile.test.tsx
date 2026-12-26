@@ -206,7 +206,7 @@ describe("the tile's actions", () => {
 
   it.each([
     ["self", "You cannot change your own access. Ask somebody above you."],
-    ["peer", "Only somebody above you can change another admin at your territory."],
+    ["peer", "Only somebody above you can change another admin at your business."],
     ["not_below", "Their role is not below your role."],
     ["more_than_you", "Their role is more than you hold."],
   ] as const)("are greyed, with why, on somebody not under you: %s (2026-12-23)", async (why, words) => {

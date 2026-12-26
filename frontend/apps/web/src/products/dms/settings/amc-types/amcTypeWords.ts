@@ -24,6 +24,6 @@ export const SHARED_NOTE = "Shared by the organisation: you can use it, not chan
 /** Where a type is offered: on AMC plans, quotes and sales orders alike. */
 export function offeredAt(type: { shared: boolean; territory_name: string }): string {
   return type.shared
-    ? "AMC quotes, sales orders and plans at every territory"
+    ? "AMC quotes, sales orders and plans at every business"
     : `AMC quotes, sales orders and plans at ${type.territory_name} only`;
 }

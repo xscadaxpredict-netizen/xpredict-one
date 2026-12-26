@@ -45,7 +45,7 @@ export function RootCodeDialog({
         onSuccess: onClose,
         onError: (problem) => {
           const p = asProblem(problem);
-          setError(p.code === "territory_code_taken" ? "Another territory already uses that code." : p.detail);
+          setError(p.code === "territory_code_taken" ? "Another business already uses that code." : p.detail);
         },
       },
     );

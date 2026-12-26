@@ -164,8 +164,8 @@ export function GeographyScreen() {
           )}
           {map.root && map.root.children.length === 0 && !query.trim() && (
             <p className={listStyles.empty}>
-              No locations yet. Add the places your territories are in (a country, a state, a
-              city), then assign each territory to one.
+              No locations yet. Add the places your businesses are in (a country, a state, a
+              city), then assign each business to one.
             </p>
           )}
           {query.trim() && locations && matches.length === 0 && (

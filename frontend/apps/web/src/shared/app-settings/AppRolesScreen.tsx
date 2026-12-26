@@ -142,7 +142,7 @@ export function AppRolesScreen() {
                       Order
                     </th>
                     <th scope="col">Role Name</th>
-                    {showTerritory && <th scope="col">Territory</th>}
+                    {showTerritory && <th scope="col">Business</th>}
                     <th scope="col" className={listStyles.number}>
                       Users
                     </th>

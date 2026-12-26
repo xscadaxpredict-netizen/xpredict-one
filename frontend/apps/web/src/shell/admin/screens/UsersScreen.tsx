@@ -147,8 +147,8 @@ export function UsersScreen() {
             </>
           ) : membership.territory_admin ? (
             <>
-              People at {membership.territory?.name ?? "your territory"} and the territories
-              ticked for you. New people join through an app&rsquo;s Add User, at your territory or
+              People at {membership.territory?.name ?? "your business"} and the businesses
+              ticked for you. New people join through an app&rsquo;s Add User, at your business or
               under it.
             </>
           ) : (
@@ -167,7 +167,7 @@ export function UsersScreen() {
       */}
       {membership.territory_admin && (
         <p className={styles.notice} role="note">
-          You manage {membership.territory?.name ?? "your territory"} and the territories ticked for
+          You manage {membership.territory?.name ?? "your business"} and the businesses ticked for
           you.
         </p>
       )}

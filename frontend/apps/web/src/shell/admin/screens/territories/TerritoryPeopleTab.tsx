@@ -214,16 +214,16 @@ function captionFor(node: TreeNode, app: TerritoryApp): string {
   if (app.code === ADMIN_PANEL) {
     return territory.is_root
       ? "Admins at the organisation. Their roles are given on Admins and Roles."
-      : `Territory admins at ${territory.name}: they manage its people and the territories ticked for them. Their roles are given on Admins and Roles.`;
+      : `Business admins at ${territory.name}: they manage its people and the businesses ticked for them. Their roles are given on Admins and Roles.`;
   }
   // The apps whose records follow the place and ticks given here. The others
   // read DMS's until they have their own.
   if (app.code !== "dms" && app.code !== "sms") return `Placed at ${territory.name} in ${app.name}.`;
   // EXACT SIGHT (T4): their place, plus only what is ticked for them under it.
   return territory.is_root
-    ? `Placed at the organisation in ${app.name}. They see its own records, and the territories ticked for them.`
+    ? `Placed at the organisation in ${app.name}. They see its own records, and the businesses ticked for them.`
     : `Placed at ${territory.name} in ${app.name}. They see its records${
-        node.below > 0 ? ", and the territories ticked for them under it" : ""
+        node.below > 0 ? ", and the businesses ticked for them under it" : ""
       }.`;
 }
 
@@ -262,7 +262,7 @@ function PersonRow({ node, tree, app, person, canPlace, canTick, whyNot }: Perso
     : membership.territory_admin && isSelf
       ? "Set by somebody above you."
       : isPeer
-        ? "Only somebody above you can change another admin at your territory."
+        ? "Only somebody above you can change another admin at your business."
         : null;
   // Remove takes everything they hold, so only from people under you.
   const notUnder = whyNotActOn(person);
@@ -294,7 +294,7 @@ function PersonRow({ node, tree, app, person, canPlace, canTick, whyNot }: Perso
             onSelect: () => setOpened("see"),
           },
           {
-            label: "Remove from territory",
+            label: "Remove from business",
             danger: true,
             disabled: !canPlace || holdsAdminPanel || notUnder !== null,
             onSelect: () => setOpened("remove"),

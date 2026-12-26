@@ -126,7 +126,7 @@ export function TerritoryDetailPanel({ node, tree, onClose }: TerritoryDetailPan
             <TerritoryAppsTab node={node} />
           ) : (
           <div className={own.sections}>
-            <Section id="territory-details" title="Territory details">
+            <Section id="territory-details" title="Business details">
               <Fact icon={<CircleCheckIcon size={18} />} label="Status">
                 <span
                   className={styles.status}
@@ -139,7 +139,7 @@ export function TerritoryDetailPanel({ node, tree, onClose }: TerritoryDetailPan
                 <span>{KIND_LABEL[territory.kind]}</span>
               </Fact>
               {!territory.is_root && (
-                <Fact icon={<GitForkIcon size={18} />} label="Parent territory">
+                <Fact icon={<GitForkIcon size={18} />} label="Parent business">
                   <Value text={node.parent?.territory.name} />
                 </Fact>
               )}
@@ -162,7 +162,7 @@ export function TerritoryDetailPanel({ node, tree, onClose }: TerritoryDetailPan
                 {node.below > 0 && (
                   <span className={styles.note}>
                     {`${String(node.people - territory.people_count)} more in the ${
-                      node.below === 1 ? "territory" : `${String(node.below)} territories`
+                      node.below === 1 ? "business" : `${String(node.below)} businesses`
                     } under it.`}
                   </span>
                 )}

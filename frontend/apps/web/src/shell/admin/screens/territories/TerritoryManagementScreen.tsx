@@ -16,6 +16,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
+  TERRITORIES_PAGE,
   ancestorsOf,
   asProblem,
   buildTree,
@@ -94,10 +95,10 @@ export function TerritoryManagementScreen() {
   return (
     <div className={listStyles.page}>
       <div className={listStyles.heading}>
-        <h1 className={listStyles.title}>Territory Management</h1>
-        <InfoHint label="About territories">
+        <h1 className={listStyles.title}>{TERRITORIES_PAGE}</h1>
+        <InfoHint label="About businesses">
           Where DMS&rsquo;s work happens in {membership.org_name}: dealers, branches and
-          warehouses. People are placed at territories, and see the records there.
+          warehouses. People are placed at businesses, and see the records there.
         </InfoHint>
       </div>
 
@@ -113,8 +114,8 @@ export function TerritoryManagementScreen() {
             {query.trim()
               ? `${String(matches.length)} ${matches.length === 1 ? "match" : "matches"}`
               : total === 1
-                ? "1 territory"
-                : `${String(total)} territories`}
+                ? "1 business"
+                : `${String(total)} businesses`}
           </span>
         )}
         <span className={styles.legend}>
@@ -125,28 +126,28 @@ export function TerritoryManagementScreen() {
         {canCreate ? (
           <Link to={`${basePath}/new`} className={listStyles.primaryButton}>
             <PlusIcon />
-            New Territory
+            New Business
           </Link>
         ) : (
           <button
             type="button"
             className={listStyles.primaryButton}
             aria-disabled="true"
-            title="You do not have permission to add territories"
+            title="You do not have permission to add businesses"
           >
             <PlusIcon />
-            New Territory
+            New Business
           </button>
         )}
       </div>
 
       <div className={listStyles.split} data-detail={selected ? "" : undefined}>
         <div className={listStyles.listArea}>
-          {isPending && <p className={listStyles.missing}>Loading the territory tree…</p>}
+          {isPending && <p className={listStyles.missing}>Loading the business tree…</p>}
 
           {isError && (
             <ErrorState
-              title="Could not load the territory tree"
+              title="Could not load the business tree"
               code={asProblem(error).code}
               traceId={asProblem(error).trace_id}
               onRetry={() => void refetch()}
@@ -155,7 +156,7 @@ export function TerritoryManagementScreen() {
 
           {tree.root && (
             <div className={styles.chart}>
-              <section className={styles.tree} aria-label="DMS territory tree">
+              <section className={styles.tree} aria-label="DMS business tree">
                 <ul>
                   <Branch
                     node={tree.root}
@@ -172,13 +173,13 @@ export function TerritoryManagementScreen() {
           )}
 
           {query.trim() && territories && matches.length === 0 && (
-            <p className={listStyles.empty}>No territories match “{query.trim()}”.</p>
+            <p className={listStyles.empty}>No businesses match “{query.trim()}”.</p>
           )}
 
           {/* An address naming a box that is not in the tree: a stale link. */}
           {territoryId && territories && !selected && (
             <p className={listStyles.missing} role="status">
-              That territory is not in the tree.{" "}
+              That business is not in the tree.{" "}
               <Link to={basePath} className={listStyles.linkButton}>
                 Back to the tree
               </Link>

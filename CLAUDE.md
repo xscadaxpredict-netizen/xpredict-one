@@ -71,7 +71,9 @@ DMS is **unit-aware**: an organization's dealerships are **`Territory`** rows of
 warehouses — C72), and dealers manage their own scoped users. CRM and E-commerce have
 no territories yet; their users belong to the organization directly.
 
-**SAY "TERRITORY", NEVER "BUSINESS UNIT"** (the owner, 2026-11-06). The model was
+**SAY "TERRITORY", NEVER "BUSINESS UNIT"** (the owner, 2026-11-06). **ON THE SCREENS a
+territory is called a "BUSINESS"** (the owner, 2026-12-26): only in what a person reads -- code, API, addresses and the server's own
+messages keep territory (`packages/api-client/src/shownWords.ts` rewords those; `shownWords.test.ts` fails on a new one). The model was
 renamed from `BusinessUnit`. **DMS records carry `territory_id`** (C72 piece 3 step 1,
 was `unit_id`), scoped by `TerritoryScopedModel` / `allowed_territories` /
 `resolve_allowed_territories()` / `territory_scope()`. Where "unit" survives —

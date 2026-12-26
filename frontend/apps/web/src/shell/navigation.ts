@@ -19,6 +19,7 @@
  * typeable.
  */
 
+import { TERRITORIES_PAGE } from "@xpredict/api-client";
 import { allows, type Access, type Gate } from "./access";
 import type { AppAccess, AppKey, Membership } from "./api/auth";
 import type { NavIconName } from "./components/NavIcon";
@@ -331,7 +332,7 @@ export const APP_CATALOG: AppDefinition[] = [
         items: [
           {
             // A pointer to the Admin panel since T2b (2026-12-14): nothing to search here.
-            label: "Territory Management",
+            label: TERRITORIES_PAGE,
             path: "territories",
             icon: "compass",
             permission: "dms.user.view",
@@ -763,11 +764,11 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "shield-check",
         items: [
           {
-            label: "Territory Management",
+            label: TERRITORIES_PAGE,
             path: "territories",
             icon: "compass",
             section: "territory",
-            search: "territories",
+            search: "businesses",
           },
           // The organisation's one position chart (the owner, 2026-12-17; it
           // was DMS settings' Position and Sharing). Organisation-only.

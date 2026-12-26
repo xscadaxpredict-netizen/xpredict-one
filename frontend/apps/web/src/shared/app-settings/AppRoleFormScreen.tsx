@@ -266,7 +266,7 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
             {isOwner && !editing && (
               <div className={page.field}>
                 <label className={page.label} htmlFor="app-role-territory">
-                  Territory
+                  Business
                 </label>
                 <select
                   id="app-role-territory"
@@ -279,7 +279,7 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
                   }}
                 >
                   <option value="">
-                    {places.isPending ? "Loading territories…" : "The organisation"}
+                    {places.isPending ? "Loading businesses…" : "The organisation"}
                   </option>
                   {places.data?.territories
                     .filter((place) => place.kind !== "organisation")
@@ -296,7 +296,7 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
             )}
             {editing?.territoryName && (
               <div className={page.field}>
-                <span className={page.label}>Territory</span>
+                <span className={page.label}>Business</span>
                 <p className={styles.readOnly}>{editing.territoryName}</p>
               </div>
             )}
@@ -309,10 +309,10 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
                     onChange={(event) => setShared(event.target.checked)}
                   />
                   <span>
-                    Shared with every territory
+                    Shared with every business
                     <span className={page.hint}>
                       {" "}
-                      — every territory&rsquo;s admins may give it, but only the organisation
+                      — every business&rsquo;s admins may give it, but only the organisation
                       changes it. Switching it off stops new giving; whoever holds it keeps it.
                     </span>
                   </span>

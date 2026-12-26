@@ -168,7 +168,7 @@ function AmcTypeForm({
             </div>
             <div className={page.field}>
               <label className={page.label} htmlFor="amct-territory">
-                Territory{!existing && <span className={page.required}>*</span>}
+                Business{!existing && <span className={page.required}>*</span>}
               </label>
               {existing ? (
                 <input
@@ -236,10 +236,10 @@ function AmcTypeForm({
                     checked={shared}
                     onChange={(event) => setShared(event.target.checked)}
                   />
-                  Shared with every territory
+                  Shared with every business
                 </label>
                 <p className={page.hint}>
-                  Every territory may use it on its AMC quotes, sales orders and plans, but only the
+                  Every business may use it on its AMC quotes, sales orders and plans, but only the
                   organisation changes it. Switching it off stops new use; whatever is already on it
                   keeps it.
                 </p>

@@ -227,7 +227,7 @@ describe("Sales -> Customers", () => {
     const table = await screen.findByRole("table");
     expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
       "Name",
-      "Territory",
+      "Business",
       "Contact",
       "Phone",
       "Email",

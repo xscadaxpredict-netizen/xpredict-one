@@ -482,7 +482,7 @@ function MaintenanceForm({
               <p id="sm-owner-hint" className={page.hint}>
                 Each visit's work order and appointment are made automatically two days
                 before the visit, in this person's name. Only people placed at the plan's
-                territory or above it can be chosen.
+                business or above it can be chosen.
               </p>
             </div>
           </div>

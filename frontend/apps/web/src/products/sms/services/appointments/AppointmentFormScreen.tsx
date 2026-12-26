@@ -334,7 +334,7 @@ function AppointmentForm({
                 ))}
               </select>
               <p className={page.hint}>
-                People placed at the work order's territory or anywhere under it. Leave it
+                People placed at the work order's business or anywhere under it. Leave it
                 unassigned to choose later; it cannot be started until somebody is assigned.
               </p>
             </div>

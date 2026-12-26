@@ -448,7 +448,7 @@ export function ItemForm({
           {isOwner && !existing && (
             <div className={page.field}>
               <label className={page.label} htmlFor="item-territory">
-                Territory
+                Business
               </label>
               <select
                 id="item-territory"
@@ -464,7 +464,7 @@ export function ItemForm({
                 ))}
               </select>
               <p className={page.hint}>
-                A territory&rsquo;s item is used there only; its own people see and change it.
+                A business&rsquo;s item is used there only; its own people see and change it.
               </p>
             </div>
           )}
@@ -475,12 +475,12 @@ export function ItemForm({
                 checked={shared}
                 onChange={(event) => setShared(event.target.checked)}
               />
-              Shared with every territory
+              Shared with every business
             </label>
           )}
           {atOrganisation && (
             <p className={page.hint}>
-              Every territory may use it on its records, but only the organisation changes it.
+              Every business may use it on its records, but only the organisation changes it.
               Switching it off stops new use; records already using it keep it.
             </p>
           )}

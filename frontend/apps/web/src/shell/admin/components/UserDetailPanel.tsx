@@ -16,7 +16,7 @@
  */
 
 import { useState, type ReactNode } from "react";
-import { asProblem } from "@xpredict/api-client";
+import { TERRITORIES_PAGE, asProblem } from "@xpredict/api-client";
 import { DetailPanel, InvitationActions } from "@xpredict/ui";
 import {
   ChevronDownIcon,
@@ -200,7 +200,7 @@ function InfoTab({ user }: { user: OrgUser }) {
 
             {/* WHERE THEY WORK (2026-12-16): one territory, the same in every
                 app they hold -- changed on the territory's People tab. */}
-            <Fact icon={<MapPinIcon size={18} />} label="Territory">
+            <Fact icon={<MapPinIcon size={18} />} label="Business">
               <Value
                 text={
                   user.territory?.name ??
@@ -315,8 +315,8 @@ function ApplicationsTab({ user }: { user: OrgUser }) {
       )}
       {!isOwner && (
         <p className={styles.note}>
-          Apps are given where somebody works: Security &amp; Controls → Territory Management → a
-          territory → People → Assign users.
+          Apps are given where somebody works: Security &amp; Controls → {TERRITORIES_PAGE} → a
+          business → People → Assign users.
         </p>
       )}
       <div className={styles.apps}>

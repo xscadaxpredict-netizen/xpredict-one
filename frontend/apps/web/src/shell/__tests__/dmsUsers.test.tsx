@@ -351,7 +351,7 @@ describe("Add User", () => {
     await within(dialog).findByRole("option", { name: "South Region (Dealer)" });
 
     fill(dialog);
-    fireEvent.change(within(dialog).getByLabelText("Territory"), { target: { value: "t-south" } });
+    fireEvent.change(within(dialog).getByLabelText("Business"), { target: { value: "t-south" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
 
     await waitFor(() =>
@@ -369,13 +369,13 @@ describe("Add User", () => {
       territories: [{ id: "t-south", name: "South Region", kind: "dealer", depth: 0 }],
     });
     const dialog = await openDialog();
-    await within(dialog).findByRole("option", { name: "Select a territory…" });
+    await within(dialog).findByRole("option", { name: "Select a business…" });
 
     fill(dialog);
     fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
 
     expect(
-      await within(dialog).findByText("Choose the territory where they will work."),
+      await within(dialog).findByText("Choose the business where they will work."),
     ).toBeInTheDocument();
     expect(mockInviteAppUser).not.toHaveBeenCalled();
   });
@@ -428,12 +428,12 @@ describe("Add User", () => {
     // No territory yet: a built-in or a shared role only.
     expect(offered()).toEqual(["Select a role…", "Group operations", "Fleet viewer", "Field Sales"]);
 
-    fireEvent.change(within(dialog).getByLabelText("Territory"), { target: { value: "t-south" } });
+    fireEvent.change(within(dialog).getByLabelText("Business"), { target: { value: "t-south" } });
     expect(offered()).toContain("South Lead");
     expect(offered()).not.toContain("Head Office Desk");
     fill(dialog, "dms.c_south");
 
-    fireEvent.change(within(dialog).getByLabelText("Territory"), { target: { value: "t-org" } });
+    fireEvent.change(within(dialog).getByLabelText("Business"), { target: { value: "t-org" } });
     expect(offered()).toContain("Head Office Desk");
     expect(offered()).not.toContain("South Lead");
     // The South role is CLEARED, not just hidden: saving now asks for a role.
@@ -812,12 +812,12 @@ describe("Edit", () => {
     const dialog = await openEdit();
     await within(dialog).findByRole("list", { name: "Can see records of" });
 
-    const territory = within(dialog).getByLabelText("Territory");
+    const territory = within(dialog).getByLabelText("Business");
     expect(territory).toHaveValue("Chennai — Guindy");
     expect(territory).toHaveAttribute("readonly");
     expect(
       within(dialog).getByText(
-        "Changed in the Admin panel: Territory Management → the territory's People tab.",
+        "Changed in the Admin panel: Business Management → the business's People tab.",
       ),
     ).toBeInTheDocument();
     expect(within(dialog).queryByLabelText("Add a place")).not.toBeInTheDocument();
@@ -900,7 +900,7 @@ describe("Edit", () => {
     const dialog = await openEdit("Priya M");
     await within(dialog).findByRole("option", { name: "Fleet viewer" });
 
-    expect(within(dialog).getByLabelText("Territory")).toHaveValue("Placed once they have joined");
+    expect(within(dialog).getByLabelText("Business")).toHaveValue("Placed once they have joined");
     fireEvent.change(within(dialog).getByLabelText("Role in DMS"), {
       target: { value: "dms.fleet_viewer" },
     });

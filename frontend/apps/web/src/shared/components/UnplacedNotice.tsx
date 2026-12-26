@@ -21,7 +21,7 @@ export function UnplacedNotice({ app, name }: { app: "dms" | "sms"; name: string
 
   return (
     <p className={styles.notice} role="status">
-      <strong>You have not been placed in a territory yet</strong>, so there are no {name} records
+      <strong>You have not been placed in a business yet</strong>, so there are no {name} records
       to show. Ask your administrator to assign you to one.
     </p>
   );

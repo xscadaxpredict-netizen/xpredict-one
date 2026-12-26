@@ -205,7 +205,7 @@ describe("a role opened beside the list", () => {
   it("says when a role is only for the whole organisation (TB2)", async () => {
     const admin = await openRole("admin.org_admin", "Organization Admin");
     expect(
-      within(admin).getByText("Organisation only — never given to a territory admin"),
+      within(admin).getByText("Organisation only — never given to a business admin"),
     ).toBeInTheDocument();
   });
 

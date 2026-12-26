@@ -112,7 +112,7 @@ export function BankAccountModal({ open, onClose, bank }: Props) {
           {choosesTerritory && (
             <div className={styles.field}>
               <label className={styles.label} htmlFor="bank-territory">
-                Territory
+                Business
               </label>
               <select
                 id="bank-territory"
@@ -127,7 +127,7 @@ export function BankAccountModal({ open, onClose, bank }: Props) {
                   </option>
                 ))}
               </select>
-              <span className={styles.label}>Used only on records filed at this territory.</span>
+              <span className={styles.label}>Used only on records filed at this business.</span>
             </div>
           )}
           <div className={styles.field}>

@@ -329,7 +329,7 @@ describe("roles belong to a territory (R2)", () => {
     renderRoute({ path: PAGE, children: screens });
 
     const table = await screen.findByRole("table");
-    expect(within(table).getByRole("columnheader", { name: "Territory" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Business" })).toBeInTheDocument();
     const north = within(table).getByRole("row", { name: /North Lead/ });
     expect(within(north).getByText("North")).toBeInTheDocument();
     const desk = within(table).getByRole("row", { name: /Desk/ });
@@ -355,10 +355,10 @@ describe("roles belong to a territory (R2)", () => {
 
     fireEvent.change(screen.getByLabelText(/Role name/), { target: { value: "North Lead" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "View Enquiries" }));
-    expect(screen.getByRole("checkbox", { name: /Shared with every territory/ })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Territory"), { target: { value: "t-north" } });
+    expect(screen.getByRole("checkbox", { name: /Shared with every business/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Business"), { target: { value: "t-north" } });
     expect(
-      screen.queryByRole("checkbox", { name: /Shared with every territory/ }),
+      screen.queryByRole("checkbox", { name: /Shared with every business/ }),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -379,7 +379,7 @@ describe("roles belong to a territory (R2)", () => {
 
     fireEvent.change(screen.getByLabelText(/Role name/), { target: { value: "Desk" } });
     fireEvent.click(screen.getByRole("checkbox", { name: "View Enquiries" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /Shared with every territory/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Shared with every business/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
@@ -405,10 +405,10 @@ describe("roles belong to a territory (R2)", () => {
     renderRoute({ path: `${PAGE}/dms.custom_north/edit`, children: screens });
     await screen.findByDisplayValue("North Lead");
 
-    expect(screen.queryByRole("combobox", { name: "Territory" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Business" })).not.toBeInTheDocument();
     expect(screen.getByText("North")).toBeInTheDocument();
     expect(
-      screen.queryByRole("checkbox", { name: /Shared with every territory/ }),
+      screen.queryByRole("checkbox", { name: /Shared with every business/ }),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 

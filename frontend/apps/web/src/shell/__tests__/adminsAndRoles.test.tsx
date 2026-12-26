@@ -299,6 +299,18 @@ describe("the topbar search follows the tab", () => {
     expect(screen.queryByText("Organization Admin")).not.toBeInTheDocument();
   });
 
+  it("shows a built-in role in the screens' words, and the organisation's own as it was written", async () => {
+    mockFetchPanelRoles.mockResolvedValue([
+      { ...ROLES[1]!, summary: "Runs the organisation: its people and territories." },
+      { ...ROLES[1]!, code: "admin.c1", name: "Territory Admin", built_in: false, summary: "Our territories" },
+    ]);
+    renderRoute({ path: `${BASE}/roles`, children: withAdmin });
+
+    expect(await screen.findByText("Runs the organisation: its people and businesses.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Territory Admin" })).toBeInTheDocument();
+    expect(screen.getByText("Our territories")).toBeInTheDocument();
+  });
+
   it("empties when the tab changes", async () => {
     const { router } = renderRoute({ path: BASE, children: withAdmin });
     await screen.findByRole("table");
@@ -778,7 +790,7 @@ describe("a territory admin's Admins tab (TB2)", () => {
 
     await waitFor(() =>
       expect(menu).toHaveTextContent(
-        "Only somebody above you can change another admin at your territory.",
+        "Only somebody above you can change another admin at your business.",
       ),
     );
     expect(within(menu).getByRole("menuitem", { name: "Unassign" })).toHaveAttribute(

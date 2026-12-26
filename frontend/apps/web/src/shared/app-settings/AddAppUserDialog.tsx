@@ -137,7 +137,7 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
   async function onSubmit(values: InviteFields) {
     setFormError(null);
     if (mustPlace && values.territory === "") {
-      setError("territory", { message: "Choose the territory where they will work." });
+      setError("territory", { message: "Choose the business where they will work." });
       return;
     }
     try {
@@ -262,7 +262,7 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
             ) : (
               !territory && (
                 <p className={pickerStyles.hint}>
-                  With no territory, only built-in and shared roles fit. Choose a territory
+                  With no business, only built-in and shared roles fit. Choose a business
                   below for its own roles.
                 </p>
               )
@@ -280,7 +280,7 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
               so nobody they add vanishes from their sight. */}
           <div className={pickerStyles.field}>
             <label className={pickerStyles.label} htmlFor="app-invite-territory">
-              Territory
+              Business
             </label>
             <select
               id="app-invite-territory"
@@ -292,11 +292,11 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
             >
               <option value="">
                 {places.isPending
-                  ? "Loading territories…"
+                  ? "Loading businesses…"
                   : places.isError
-                    ? "Could not load territories"
+                    ? "Could not load businesses"
                     : mustPlace
-                      ? "Select a territory…"
+                      ? "Select a business…"
                       : "Place them later"}
               </option>
               {places.data?.territories.map((place) => (

@@ -234,7 +234,7 @@ describe("the Items list", () => {
     ).toEqual([
       "Item",
       // The owner sees whose each item is (R3).
-      "Territory",
+      "Business",
       "Type",
       "Unit",
       "Selling price",
@@ -604,10 +604,10 @@ describe("items belong to a territory (R3)", () => {
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("option", { name: "North (Dealer)" });
 
-    expect(screen.getByRole("checkbox", { name: "Shared with every territory" })).toBeChecked();
-    fireEvent.change(screen.getByLabelText("Territory"), { target: { value: "t-north" } });
+    expect(screen.getByRole("checkbox", { name: "Shared with every business" })).toBeChecked();
+    fireEvent.change(screen.getByLabelText("Business"), { target: { value: "t-north" } });
     expect(
-      screen.queryByRole("checkbox", { name: "Shared with every territory" }),
+      screen.queryByRole("checkbox", { name: "Shared with every business" }),
     ).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "North visit" } });
     fireEvent.change(screen.getByLabelText(/Selling price/), { target: { value: "50" } });
@@ -634,7 +634,7 @@ describe("items belong to a territory (R3)", () => {
       }),
     );
     renderRoute({ path: `${BASE}/new`, children: screens });
-    await screen.findByRole("checkbox", { name: "Shared with every territory" });
+    await screen.findByRole("checkbox", { name: "Shared with every business" });
 
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Pump" } });
     fireEvent.change(screen.getByLabelText(/Selling price/), { target: { value: "50" } });

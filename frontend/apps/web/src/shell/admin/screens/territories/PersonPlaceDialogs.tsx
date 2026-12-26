@@ -71,11 +71,11 @@ export function RemovePersonDialog({ territory, app, person, open, onOpenChange 
             {person.role ? ` (${app.name}: ${person.role.name})` : ""} — with{" "}
             {apps.length === 1 ? "its role and position" : "their roles and positions"}.
             {ticks > 0 &&
-              ` The ${String(ticks)} ${ticks === 1 ? "territory" : "territories"} ticked under "Can see records of" ${ticks === 1 ? "is" : "are"} cleared too.`}{" "}
+              ` The ${String(ticks)} ${ticks === 1 ? "business" : "businesses"} ticked under "Can see records of" ${ticks === 1 ? "is" : "are"} cleared too.`}{" "}
             They stay in the organisation, holding no app.
           </Dialog.Description>
           <p className={confirm.alternative}>
-            To put them at another territory, remove them here, then assign them there,
+            To put them at another business, remove them here, then assign them there,
             choosing their apps, roles and positions again.
           </p>
 

@@ -25,7 +25,14 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { asProblem, buildTree, sightRows, useTerritories, whyNotGiven } from "@xpredict/api-client";
+import {
+  TERRITORIES_PAGE,
+  asProblem,
+  buildTree,
+  sightRows,
+  useTerritories,
+  whyNotGiven,
+} from "@xpredict/api-client";
 
 import { TerritoryTickList } from "@xpredict/ui";
 
@@ -250,7 +257,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
           )}
 
           <TextField
-            label="Territory"
+            label="Business"
             readOnly
             aria-describedby="app-territory-note"
             value={
@@ -262,7 +269,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
             }
           />
           <p id="app-territory-note" className={styles.hint}>
-            Changed in the Admin panel: Territory Management → the territory's People tab.
+            Changed in the Admin panel: {TERRITORIES_PAGE} → the business's People tab.
           </p>
 
           {!isPending && !user.is_you && territories && (
@@ -275,8 +282,8 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
                 label="Can see records of"
               />
               <p className={pickerStyles.hint}>
-                Territories under where they work. A tick gives that territory only — not what is
-                under it, and not territories added later.
+                Businesses under where they work. A tick gives that business only — not what is
+                under it, and not businesses added later.
               </p>
             </div>
           )}

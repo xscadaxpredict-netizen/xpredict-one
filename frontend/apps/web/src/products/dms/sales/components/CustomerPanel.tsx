@@ -154,7 +154,7 @@ function DetailsTab({ customer, tabs }: { customer: CustomerRecord; tabs: TabSpe
       {keeps("orders") && access.can("dms.order.view") && (
         <Fact label="Sales orders">{customer.order_count}</Fact>
       )}
-      <Fact label="Territory">{customer.territory_name}</Fact>
+      <Fact label="Business">{customer.territory_name}</Fact>
       <Fact label="Created in">{appName(customer.source_app)}</Fact>
       <Fact label="Added">{formatDate(customer.created_at)}</Fact>
     </dl>

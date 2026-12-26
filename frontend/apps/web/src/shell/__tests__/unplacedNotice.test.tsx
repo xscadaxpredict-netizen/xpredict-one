@@ -35,7 +35,7 @@ const screens = [
   { path: "sms/*", element: <UnplacedNotice app="sms" name="SMS" /> },
 ];
 const PAGE = "/acme-motors/dms/welcome";
-const NOTICE = /You have not been placed in a territory yet/;
+const NOTICE = /You have not been placed in a business yet/;
 
 function dmsMember(places: string[]) {
   return membership({

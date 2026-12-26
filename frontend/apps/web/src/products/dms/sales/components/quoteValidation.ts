@@ -9,7 +9,7 @@
  * server's own field errors are mapped onto the same keys for the rest.
  */
 
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, asShown } from "@xpredict/api-client";
 
 /** Keys are the server's field paths: "from_details.email", "items.0.description". */
 export type FieldErrors = Record<string, string>;
@@ -127,7 +127,8 @@ const LABELS: Record<string, string> = {
 export function fieldLabel(path: string): string {
   const parts = path.split(".");
   const last = parts[parts.length - 1] ?? path;
-  const name = LABELS[last] ?? last.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+  const name =
+    LABELS[last] ?? asShown(last.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()));
   if (parts[0] === "from_details") return `From (our details) – ${name}`;
   if (parts[0] === "to_details") return `To (customer) – ${name}`;
   if (parts[0] === "items" && parts.length === 3) return `Line ${Number(parts[1]) + 1} – ${name}`;

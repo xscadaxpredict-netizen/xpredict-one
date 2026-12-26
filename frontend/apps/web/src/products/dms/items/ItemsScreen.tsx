@@ -249,7 +249,7 @@ export function ItemsScreen({
                 <thead>
                   <tr>
                     <th scope="col">Item</th>
-                    {showTerritory && <th scope="col">Territory</th>}
+                    {showTerritory && <th scope="col">Business</th>}
                     <th scope="col">Type</th>
                     <th scope="col">Unit</th>
                     <th scope="col" className={styles.numeric}>

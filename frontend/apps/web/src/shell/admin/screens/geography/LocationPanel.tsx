@@ -92,7 +92,7 @@ export function LocationPanel({ node, onClose }: { node: LocationNode; onClose: 
             className={panel.tab}
             onClick={() => setTab("territories")}
           >
-            Territories ({String(location.territory_count)})
+            Businesses ({String(location.territory_count)})
           </button>
         )}
       </div>
@@ -132,7 +132,7 @@ function BasicInfo({ node }: { node: LocationNode }) {
       )}
       {!location.is_root && (
         <div>
-          <dt>Territories assigned</dt>
+          <dt>Businesses assigned</dt>
           <dd>{territoriesWord(location.territory_count)}</dd>
         </div>
       )}
@@ -144,8 +144,8 @@ function BasicInfo({ node }: { node: LocationNode }) {
         <div>
           <dt>About the map</dt>
           <dd>
-            Every territory is assigned to one location. It is a label: records are filtered by
-            territory, and the map lets territories be picked by place.
+            Every business is assigned to one location. It is a label: records are filtered by
+            business, and the map lets businesses be picked by place.
           </dd>
         </div>
       )}
@@ -169,17 +169,17 @@ function TerritoriesTab({ node }: { node: LocationNode }) {
           type="button"
           className={peopleStyles.assign}
           aria-disabled={canAssign ? undefined : "true"}
-          title={canAssign ? undefined : "Your role lets you see the map, not assign territories"}
+          title={canAssign ? undefined : "Your role lets you see the map, not assign businesses"}
           onClick={() => canAssign && setAssigning(true)}
         >
-          + Assign territories
+          + Assign businesses
         </button>
       </div>
 
-      {isPending && <p className={peopleStyles.caption}>Loading territories…</p>}
+      {isPending && <p className={peopleStyles.caption}>Loading businesses…</p>}
       {isError && (
         <ErrorState
-          title="Could not load the territories here"
+          title="Could not load the businesses here"
           code={asProblem(error).code}
           traceId={asProblem(error).trace_id}
           onRetry={() => void refetch()}
@@ -188,9 +188,9 @@ function TerritoriesTab({ node }: { node: LocationNode }) {
 
       {territories &&
         (territories.length === 0 ? (
-          <p className={peopleStyles.empty}>No territory is assigned to {location.name} yet.</p>
+          <p className={peopleStyles.empty}>No business is assigned to {location.name} yet.</p>
         ) : (
-          <ul className={peopleStyles.list} aria-label={`Territories in ${location.name}`}>
+          <ul className={peopleStyles.list} aria-label={`Businesses in ${location.name}`}>
             {territories.map((territory) => (
               <li key={territory.id} className={peopleStyles.row}>
                 <span className={peopleStyles.badge} aria-hidden="true">
@@ -257,7 +257,7 @@ function LocationActions({
           location.is_root
             ? "This is the top of the map, not a place: it is not edited or deleted."
             : canDelete && (hasChildren || used)
-              ? "To delete it, first move the locations under it and assign its territories to another location."
+              ? "To delete it, first move the locations under it and assign its businesses to another location."
               : !canEdit && !canDelete
                 ? "Your role lets you see the map, not change it."
                 : undefined
@@ -266,7 +266,7 @@ function LocationActions({
       <ConfirmDialog
         open={confirming}
         title={`Delete ${location.name}?`}
-        message="It comes off the map. No territory is assigned to it and nothing sits under it."
+        message="It comes off the map. No business is assigned to it and nothing sits under it."
         confirmLabel="Delete"
         intent="danger"
         onCancel={() => setConfirming(false)}

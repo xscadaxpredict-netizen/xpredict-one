@@ -216,7 +216,7 @@ describe("their own place in SMS (2026-12-24)", () => {
     );
     open("services/requests");
 
-    expect(await screen.findByText(/not been placed in a territory yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/not been placed in a business yet/)).toBeInTheDocument();
   });
 
   it("says nothing once they have one", async () => {
@@ -224,7 +224,7 @@ describe("their own place in SMS (2026-12-24)", () => {
     open("services/requests");
     await screen.findByRole("heading", { level: 1, name: "Requests" });
 
-    expect(screen.queryByText(/not been placed in a territory yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/not been placed in a business yet/)).not.toBeInTheDocument();
   });
 
   it("offers the owner's new item the territories that run SMS", async () => {
@@ -261,7 +261,9 @@ describe("their own place in SMS (2026-12-24)", () => {
       "Contacts",
     ]);
     const details = within(within(panel).getByRole("tabpanel"));
-    expect(details.getByText("Territory")).toBeInTheDocument();
+    // Twice: its type (a business, not an individual), and whose customer it is.
+    expect(details.getAllByText("Business").map((word) => word.tagName)).toEqual(["DD", "DT"]);
+    expect(details.getByText("Delhi Motors")).toBeInTheDocument();
     expect(details.queryByText("Enquiries")).not.toBeInTheDocument();
     expect(details.queryByText("Sales orders")).not.toBeInTheDocument();
   });

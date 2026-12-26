@@ -244,7 +244,7 @@ describe("the tree", () => {
   it("draws the organisation at the top and every box with its kind and counts", async () => {
     await showTree();
 
-    expect(screen.getByRole("heading", { name: "Territory Management" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Business Management" })).toBeInTheDocument();
     expect(boxNamed("Acme Motors")).toHaveTextContent("Organisation");
     expect(boxNamed("Acme Motors")).toHaveTextContent("5 below · 6 people");
     expect(boxNamed("North")).toHaveTextContent("Dealer");
@@ -252,7 +252,7 @@ describe("the tree", () => {
     expect(boxNamed("Delhi Motors")).toHaveTextContent("1 below · 5 people");
     expect(boxNamed("Noida")).toHaveTextContent("2 people");
     // Not counting the organisation itself.
-    expect(screen.getByText("5 territories")).toBeInTheDocument();
+    expect(screen.getByText("5 businesses")).toBeInTheDocument();
   });
 
   it("shows a closed territory as closed", async () => {
@@ -293,7 +293,7 @@ describe("the tree", () => {
     await showTree();
     fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
 
-    fireEvent.change(screen.getByPlaceholderText("Search territories"), {
+    fireEvent.change(screen.getByPlaceholderText("Search businesses"), {
       target: { value: "noida" },
     });
 
@@ -315,7 +315,7 @@ describe("a box's panel", () => {
     expect(within(panel).getByText(GSTIN)).toBeInTheDocument();
     expect(within(panel).getByText("DLM")).toBeInTheDocument();
     expect(within(panel).getByText("New Delhi")).toBeInTheDocument();
-    expect(within(panel).getByText("2 more in the territory under it.")).toBeInTheDocument();
+    expect(within(panel).getByText("2 more in the business under it.")).toBeInTheDocument();
     expect(boxNamed("Delhi Motors")).toHaveAttribute("aria-current", "true");
   });
 
@@ -383,20 +383,20 @@ describe("a box's panel", () => {
     fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Edit" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe(`${PAGE}/delhi/edit`));
-    expect(await screen.findByRole("heading", { name: "Edit territory" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Edit business" })).toBeInTheDocument();
   });
 });
 
 describe("New Territory", () => {
   async function openNew() {
     const rendered = renderRoute({ path: `${PAGE}/new`, children: screens });
-    await screen.findByRole("heading", { name: "New Territory" });
+    await screen.findByRole("heading", { name: "New Business" });
     await screen.findByRole("option", { name: /Acme Motors/ });
     return rendered;
   }
 
   function parentOptions() {
-    return within(screen.getByLabelText(/Parent territory/))
+    return within(screen.getByLabelText(/Parent business/))
       .getAllByRole("option")
       .map((option) => option.textContent);
   }
@@ -449,7 +449,7 @@ describe("New Territory", () => {
     const { router } = await openNew();
 
     fireEvent.change(screen.getByLabelText(/Name/), { target: { value: " Chandigarh Auto " } });
-    fireEvent.change(screen.getByLabelText(/Parent territory/), { target: { value: "root" } });
+    fireEvent.change(screen.getByLabelText(/Parent business/), { target: { value: "root" } });
     fireEvent.change(screen.getByLabelText(/Code/), { target: { value: "CHA" } });
     fireEvent.change(screen.getByLabelText(/GSTIN/), { target: { value: GSTIN } });
     fireEvent.change(screen.getByLabelText("City"), { target: { value: "Chandigarh" } });
@@ -545,7 +545,7 @@ describe("New Territory", () => {
     fireEvent.change(screen.getByLabelText(/^Code/), { target: { value: "NTH" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("Another territory already uses that name.")).toBeInTheDocument();
+    expect(await screen.findByText("Another business already uses that name.")).toBeInTheDocument();
   });
 });
 
@@ -559,7 +559,7 @@ describe("Edit territory", () => {
     expect(screen.getByLabelText(/GSTIN/)).toHaveValue(GSTIN);
     // The kind is shown, not offered: the only box is the parent territory.
     expect(screen.getAllByRole("combobox")).toHaveLength(1);
-    expect(screen.getByLabelText(/Parent territory/)).toHaveValue("north");
+    expect(screen.getByLabelText(/Parent business/)).toHaveValue("north");
 
     fireEvent.change(name, { target: { value: "Delhi Motors Ltd" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -585,7 +585,7 @@ describe("Edit territory", () => {
   it("moves it by choosing another parent territory, never itself or below it", async () => {
     mockUpdateTerritory.mockResolvedValue({ ...TREE[2]!, parent_id: "root" });
     renderRoute({ path: `${PAGE}/delhi/edit`, children: screens });
-    const parent = await screen.findByLabelText(/Parent territory/);
+    const parent = await screen.findByLabelText(/Parent business/);
 
     // A branch's parent: a dealer -- never Delhi itself or what is under it.
     expect(
@@ -610,7 +610,7 @@ describe("Edit territory", () => {
   it("greys a parent that does not run all of its apps, saying which", async () => {
     mockFetchTerritories.mockResolvedValue(treeWith("south", []));
     renderRoute({ path: `${PAGE}/delhi/edit`, children: screens });
-    const parent = await screen.findByLabelText(/Parent territory/);
+    const parent = await screen.findByLabelText(/Parent business/);
 
     expect(
       within(parent).getByRole("option", { name: "South (Dealer) — doesn't run DMS" }),
@@ -713,7 +713,7 @@ describe("a territory's People tab", () => {
     expect(within(list).getByText(/also at Jaipur Motors/)).toBeInTheDocument();
     expect(
       within(panel).getByText(
-        "Placed at Delhi Motors in DMS. They see its records, and the territories ticked for them under it.",
+        "Placed at Delhi Motors in DMS. They see its records, and the businesses ticked for them under it.",
       ),
     ).toBeInTheDocument();
   });
@@ -726,7 +726,7 @@ describe("a territory's People tab", () => {
 
     expect(
       within(panel).getByText(
-        "Placed at Delhi Motors in SMS. They see its records, and the territories ticked for them under it.",
+        "Placed at Delhi Motors in SMS. They see its records, and the businesses ticked for them under it.",
       ),
     ).toBeInTheDocument();
   });
@@ -826,7 +826,7 @@ describe("a territory's People tab", () => {
     expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeDisabled();
     expect(within(list).getByRole("checkbox", { name: /Delhi Motors \(Branch\)/ })).toBeChecked();
     expect(
-      within(within(list).getByRole("list", { name: "Territories in Test Location" }))
+      within(within(list).getByRole("list", { name: "Businesses in Test Location" }))
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
     ).toEqual(["Delhi Motors (Branch)Their place", "Noida (Warehouse)"]);
@@ -938,7 +938,7 @@ describe("a territory's People tab", () => {
 
     // Never beside their territory (Jaipur, South) nor above it (North, Acme).
     expect(
-      within(within(list).getByRole("list", { name: "Territories in Test Location" }))
+      within(within(list).getByRole("list", { name: "Businesses in Test Location" }))
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
     ).toEqual(["Delhi Motors (Branch)Their place", "Noida (Warehouse)"]);
@@ -977,7 +977,7 @@ describe("a territory's People tab", () => {
     const list = within(dialog).getByRole("group", { name: "Priya Mehta can see records of" });
 
     expect(
-      within(within(list).getByRole("list", { name: "Territories in Test Location" }))
+      within(within(list).getByRole("list", { name: "Businesses in Test Location" }))
         .getAllByRole("checkbox")
         .map((box) => box.closest("label")?.textContent),
     ).toEqual([
@@ -1090,7 +1090,7 @@ describe("a territory's People tab", () => {
     const dialog = await screen.findByRole("dialog", { name: "What Priya Mehta can see" });
 
     expect(within(dialog).queryByRole("list", { name: /can see records of/ })).not.toBeInTheDocument();
-    expect(within(dialog).getByText("Place them at a territory first.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Place them at a business first.")).toBeInTheDocument();
   });
 
   it("is greyed without the Admin panel's assign_people", async () => {
@@ -1126,7 +1126,7 @@ describe("a territory's People tab", () => {
     mockRemovePerson.mockResolvedValue(undefined);
     await openPeople();
 
-    await rowAction("Ravi Sharma", "Remove from territory");
+    await rowAction("Ravi Sharma", "Remove from business");
     const dialog = await screen.findByRole("dialog", {
       name: "Remove Ravi Sharma from Delhi Motors?",
     });
@@ -1136,7 +1136,7 @@ describe("a territory's People tab", () => {
     // No Move (2026-12-15): elsewhere is remove, give again, then assign.
     expect(
       within(dialog).getByText(
-        "To put them at another territory, remove them here, then assign them there, choosing their apps, roles and positions again.",
+        "To put them at another business, remove them here, then assign them there, choosing their apps, roles and positions again.",
       ),
     ).toBeInTheDocument();
 
@@ -1181,7 +1181,7 @@ describe("a territory's People tab", () => {
     const { panel } = await openTab("delhi", "Delhi Motors", /People/);
     await within(panel).findByText("Ravi Sharma");
 
-    await rowAction("Ravi Sharma", "Remove from territory");
+    await rowAction("Ravi Sharma", "Remove from business");
     const dialog = await screen.findByRole("dialog", {
       name: "Remove Ravi Sharma from Delhi Motors?",
     });
@@ -1208,7 +1208,7 @@ describe("a territory's People tab", () => {
     });
     const menu = await screen.findByRole("menu");
 
-    expect(within(menu).getByRole("menuitem", { name: "Remove from territory" })).toHaveAttribute(
+    expect(within(menu).getByRole("menuitem", { name: "Remove from business" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
@@ -1233,7 +1233,7 @@ describe("a territory's People tab", () => {
     });
     const menu = await screen.findByRole("menu");
 
-    expect(within(menu).getByRole("menuitem", { name: "Remove from territory" })).toHaveAttribute(
+    expect(within(menu).getByRole("menuitem", { name: "Remove from business" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
@@ -1252,7 +1252,7 @@ describe("a territory's People tab", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Edit what they can see", "Remove from territory"]);
+    ).toEqual(["Edit what they can see", "Remove from business"]);
   });
 });
 
@@ -1368,7 +1368,7 @@ describe("Delete territory", () => {
       "aria-disabled",
       "true",
     );
-    expect(within(menu).getByText(/first move or delete the territories under it/)).toBeInTheDocument();
+    expect(within(menu).getByText(/first move or delete the businesses under it/)).toBeInTheDocument();
   });
 
   it("transfers its records and people to the chosen territory, then goes back to the tree", async () => {
@@ -1417,7 +1417,7 @@ function ravi() {
 
 const RAVIS_TREE = TREE.filter((t) => ["north", "delhi", "noida"].includes(t.id));
 
-describe("a territory admin's Territory Management (TB2)", () => {
+describe("a territory admin's Business Management (TB2)", () => {
   beforeEach(() => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ravi()] }));
     mockFetchTerritories.mockResolvedValue(RAVIS_TREE);
@@ -1445,7 +1445,7 @@ describe("a territory admin's Territory Management (TB2)", () => {
         "true",
       );
     }
-    expect(within(menu).getByText("Your own territory is changed by somebody above you.")).toBeInTheDocument();
+    expect(within(menu).getByText("Your own business is changed by somebody above you.")).toBeInTheDocument();
   });
 
   it("greys Assign app on their own territory", async () => {
@@ -1453,7 +1453,7 @@ describe("a territory admin's Territory Management (TB2)", () => {
 
     expect(within(panel).getByRole("button", { name: "+ Assign app" })).toHaveAttribute(
       "title",
-      "Your own territory is changed by somebody above you",
+      "Your own business is changed by somebody above you",
     );
   });
 
@@ -1535,7 +1535,7 @@ describe("the Admin panel's people on a territory (TB2)", () => {
     ]);
 
     expect(
-      within(menu).getByText("Only somebody above you can change another admin at your territory."),
+      within(menu).getByText("Only somebody above you can change another admin at your business."),
     ).toBeInTheDocument();
   });
 });

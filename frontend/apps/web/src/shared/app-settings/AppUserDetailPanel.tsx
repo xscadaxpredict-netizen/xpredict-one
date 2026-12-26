@@ -158,7 +158,7 @@ function BasicInfo({ user }: { user: AppUser }) {
             <span className={styles.role}>{user.is_owner ? "Owner" : (user.role?.name ?? "—")}</span>
           </Fact>
 
-          <Fact icon={<MapPinIcon size={18} />} label="Territory">
+          <Fact icon={<MapPinIcon size={18} />} label="Business">
             {user.is_owner ? (
               <span>All</span>
             ) : user.territories.length > 0 ? (

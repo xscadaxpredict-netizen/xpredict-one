@@ -1,4 +1,4 @@
-import { asProblem } from "@xpredict/api-client";
+import { asProblem, asShown } from "@xpredict/api-client";
 
 /**
  * The sentence to show a person when an API call fails.
@@ -18,7 +18,8 @@ const GENERIC_DETAILS = new Set([
 const NON_FIELD = new Set(["", "non_field_errors", "detail", "__all__"]);
 
 function fieldLabel(field: string): string {
-  return field.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+  // The field's name is the API's ("territory"); a person reads the screens' word.
+  return asShown(field.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()));
 }
 
 export function apiErrorMessage(error: unknown, fallback: string): string {

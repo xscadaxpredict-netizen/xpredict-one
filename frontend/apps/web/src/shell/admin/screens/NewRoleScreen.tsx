@@ -266,7 +266,7 @@ function RoleForm({ editing }: { editing?: EditedRole }) {
         </p>
         <p className={styles.notice}>
           Actions marked <strong>Organisation only</strong> are for the whole organisation: a role
-          holding any of them is given only to people at the organisation, never to a territory
+          holding any of them is given only to people at the organisation, never to a business
           admin.
         </p>
       </div>

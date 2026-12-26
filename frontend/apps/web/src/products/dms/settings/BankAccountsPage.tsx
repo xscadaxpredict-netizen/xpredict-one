@@ -37,7 +37,7 @@ type Filter = "all" | "org" | "dealer";
 const FILTERS = [
   { value: "all", label: "All accounts" },
   { value: "org", label: "Organisation" },
-  { value: "dealer", label: "Territories" },
+  { value: "dealer", label: "Businesses" },
 ] as const;
 
 function isOrgBank(bank: BankAccount): boolean {
@@ -115,7 +115,7 @@ export function BankAccountsPage() {
                   <th scope="col">Account no.</th>
                   <th scope="col">IFSC</th>
                   <th scope="col">Branch</th>
-                  {showTerritory && <th scope="col">Territory</th>}
+                  {showTerritory && <th scope="col">Business</th>}
                   <th scope="col">Created in</th>
                   <th scope="col" className={listStyles.actions}>
                     <span className={listStyles.visuallyHidden}>Actions</span>

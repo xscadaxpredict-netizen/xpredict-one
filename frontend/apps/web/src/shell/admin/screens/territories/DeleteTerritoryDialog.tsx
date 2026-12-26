@@ -84,11 +84,11 @@ export function DeleteTerritoryDialog({
                   preview.people,
                   "person",
                   "people",
-                )} work at ${territory.name}. They move to the territory you choose, then ${
+                )} work at ${territory.name}. They move to the business you choose, then ${
                   territory.name
                 } is deleted.`
               : previewFailed
-                ? `Its DMS records and people move to the territory you choose, then ${territory.name} is deleted.`
+                ? `Its DMS records and people move to the business you choose, then ${territory.name} is deleted.`
                 : "Counting its records and people…"}
           </Dialog.Description>
 
@@ -102,7 +102,7 @@ export function DeleteTerritoryDialog({
               value={to}
               onChange={(event) => setTo(event.target.value)}
             >
-              <option value="">Choose a territory…</option>
+              <option value="">Choose a business…</option>
               {options.map((node) => {
                 const note = lackingNote(tree, node.territory, preview?.apps ?? []);
                 return (

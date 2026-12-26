@@ -144,7 +144,7 @@ export function AppUsersScreen() {
                   <tr>
                     <th scope="col">User details</th>
                     <th scope="col">Role</th>
-                    <th scope="col">Territory</th>
+                    <th scope="col">Business</th>
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>

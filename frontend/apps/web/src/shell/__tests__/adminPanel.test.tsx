@@ -178,13 +178,13 @@ describe("the Admin panel's accordion", () => {
     expect(within(sidebar()).queryByRole("link", { name: /Dashboard/ })).not.toBeInTheDocument();
   });
 
-  it("keeps Territory Management under Security & Controls (T2b)", async () => {
+  it("keeps Business Management under Security & Controls (T2b)", async () => {
     renderRoute({ path: "/acme-motors/admin/profile", children: withAdmin });
     await screen.findByRole("heading", { name: "Acme Motors" });
 
     fireEvent.click(moduleRow("Security & Controls"));
 
-    expect(within(sidebar()).getByRole("link", { name: "Territory Management" })).toHaveAttribute(
+    expect(within(sidebar()).getByRole("link", { name: "Business Management" })).toHaveAttribute(
       "href",
       "/acme-motors/admin/territories",
     );

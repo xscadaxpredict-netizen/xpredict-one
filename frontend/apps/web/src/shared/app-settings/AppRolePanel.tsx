@@ -117,7 +117,7 @@ function RoleOwnership({ role }: { role: AppRole }) {
   let words = `Belongs to ${role.territory_name}`;
   if (role.shared) {
     words += role.editable || !role.grantable
-      ? " · Shared with every territory"
+      ? " · Shared with every business"
       : " · Shared by the organisation: you can give it, not change it";
   }
   return <p className={panel.description}>{words}</p>;

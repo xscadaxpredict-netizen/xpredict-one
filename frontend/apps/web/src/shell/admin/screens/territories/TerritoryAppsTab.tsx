@@ -52,7 +52,7 @@ export function TerritoryAppsTab({ node }: TerritoryAppsTabProps) {
     return (
       <div className={styles.tab}>
         <p className={styles.caption}>
-          The organisation runs every app it subscribes to. Each territory under it runs only the
+          The organisation runs every app it subscribes to. Each business under it runs only the
           apps assigned to it.
         </p>
         <AppList apps={territory.apps} label={`Apps at ${territory.name}`} />
@@ -66,7 +66,7 @@ export function TerritoryAppsTab({ node }: TerritoryAppsTabProps) {
   );
   const parentName = parent?.territory.name ?? "its parent";
   const whyNotOn = isOwn
-    ? "Your own territory is changed by somebody above you"
+    ? "Your own business is changed by somebody above you"
     : !hasLocation(territory)
     ? `${territory.name} has no location yet. Assign it to one in Geography first`
     : !canChange
@@ -214,7 +214,7 @@ function SwitchOffDialog({ node, app, open, onOpenChange }: SwitchDialogProps & 
           </Dialog.Title>
           <Dialog.Description className={confirm.description}>
             {app.name} stops running at {territory.name}. Nobody can be placed here in it and no{" "}
-            {app.name} record filed here. It is refused while a territory under {territory.name}{" "}
+            {app.name} record filed here. It is refused while a business under {territory.name}{" "}
             still runs it, or people or records are here in it — move them first. You can assign
             it again at any time.
           </Dialog.Description>
@@ -271,7 +271,7 @@ function SwitchOnDialog({
           <Dialog.Title className={confirm.title}>Assign an app to {territory.name}</Dialog.Title>
           <Dialog.Description className={confirm.description}>
             People can then be placed here in it, and its records filed here. It does not reach
-            the territories under {territory.name}: assign it to each.
+            the businesses under {territory.name}: assign it to each.
           </Dialog.Description>
 
           <div className={pickerStyles.field}>

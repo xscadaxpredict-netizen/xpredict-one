@@ -221,21 +221,21 @@ describe("DMS settings", () => {
     const sidebar = settingsSidebar();
     fireEvent.click(within(sidebar).getByRole("button", { name: "Security & Controls" }));
     expect(within(sidebar).queryByRole("link", { name: "Position and Sharing" })).toBeNull();
-    expect(within(sidebar).getByRole("link", { name: "Territory Management" })).toHaveAttribute(
+    expect(within(sidebar).getByRole("link", { name: "Business Management" })).toHaveAttribute(
       "href",
       "/acme-motors/dms/settings/territories",
     );
   });
 
-  it("points Territory Management to the Admin panel (T2b)", async () => {
+  it("points Business Management to the Admin panel (T2b)", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
 
     renderRoute({ path: "/acme-motors/dms/settings/territories", children: screens });
 
     expect(
-      await screen.findByRole("heading", { name: "Territories are managed in the Admin panel" }),
+      await screen.findByRole("heading", { name: "Businesses are managed in the Admin panel" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Territory Management" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open Business Management" })).toHaveAttribute(
       "href",
       "/acme-motors/admin/territories",
     );
