@@ -132,7 +132,7 @@ describe("the gear in the topbar", () => {
     expect(screen.queryByRole("link", { name: /settings/ })).not.toBeInTheDocument();
   });
 
-  it("is not in an app without settings, nor in the Admin panel", async () => {
+  it("is not in an app without settings (step 4, 2026-12-24), nor in the Admin panel", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
 
     const { router } = renderRoute({ path: "/acme-motors/crm", children: screens });

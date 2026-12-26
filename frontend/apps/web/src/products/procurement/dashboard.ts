@@ -1,9 +1,25 @@
-/** Procurement -> Dashboard (2026-12-24): `GET /orgs/<org>/procurement/dashboard/?from=&to=`. */
+/**
+ * Procurement -> Dashboard (2026-12-24): `GET /orgs/<org>/procurement/dashboard/?from=&to=`,
+ * and the whole list behind its Items to reorder: `.../procurement/reorder-items/`.
+ */
 
 import { useOrgQuery } from "@xpredict/api-client";
 
 import { request } from "../../shared/api/request";
 import { rangeQuery, type DateRange } from "../../shared/components/PeriodFilter";
+
+/** An item the store is running out of. */
+export interface ReorderItem {
+  item_id: string;
+  name: string;
+  item_code: string;
+  unit: string;
+  on_hand: number;
+  reorder_point: number | null;
+  /** On purchase orders and still to arrive. */
+  incoming: number;
+  status: "LOW" | "OUT";
+}
 
 export interface ProcurementDashboard {
   /** Sent orders whose goods have not all arrived. */
@@ -33,14 +49,17 @@ export interface ProcurementDashboard {
     days_late: number;
     units: number;
   }[];
-  items_to_reorder: {
-    item_id: string;
-    name: string;
-    on_hand: number;
-    reorder_point: number;
-    incoming: number;
-    status: "LOW" | "OUT";
-  }[];
+  items_to_reorder: ReorderItem[];
+}
+
+/** Always asked again on opening: selling and receiving change it in other apps. */
+export function useReorderItems() {
+  return useOrgQuery({
+    key: ["procurement", "reorder-items"],
+    queryFn: (orgSlug) =>
+      request<ReorderItem[]>(`/api/v1/orgs/${orgSlug}/procurement/reorder-items/`),
+    staleTime: 0,
+  });
 }
 
 /** Always asked again on opening: receiving and selling change these in other apps. */

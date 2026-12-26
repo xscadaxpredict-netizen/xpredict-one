@@ -29,7 +29,15 @@ import pytest
 
 from conftest import TEST_TENANT_ALIAS
 from products.accounts import selectors, services
-from products.accounts.models import CreditNoteApplicationKind, CreditNoteStatus
+from products.accounts.models import (
+    CreditNoteApplicationKind,
+    CreditNoteStatus,
+    DepositKind,
+    InvoiceStatus,
+    PaymentMode,
+    PaymentStatus,
+)
+from products.accounts.receivables import services as receivable_services
 from products.accounts.tests.test_returns_credits import (  # noqa: F401 -- fixtures
     ACTOR,
     a_return,
@@ -40,13 +48,7 @@ from products.accounts.tests.test_returns_credits import (  # noqa: F401 -- fixt
     pune,
     receive,
 )
-from products.dms.sales import services as sales_services
-from products.dms.sales.models import (
-    DepositKind,
-    InvoiceStatus,
-    PaymentMode,
-    PaymentStatus,
-)
+from products.shared.services import sales_orders as order_services
 from shared.exceptions import ConflictError, InvalidInputError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -76,7 +78,7 @@ def refund(cn, amount, **kw):
 
 
 def pay(inv, amount, day=None):
-    return sales_services.record_payment(
+    return receivable_services.record_payment(
         actor_user_id=ACTOR,
         amount=amount,
         mode=PaymentMode.CASH,
@@ -142,7 +144,7 @@ class TestLimits:
         with pytest.raises(ConflictError, match="paid or voided"):
             apply(cn, paid, "10")
         other = invoice(pune, comp)
-        sales_services.void_invoice(invoice_id=other.id, actor_user_id=ACTOR, reason="Typo")
+        receivable_services.void_invoice(invoice_id=other.id, actor_user_id=ACTOR, reason="Typo")
         with pytest.raises(ConflictError, match="paid or voided"):
             apply(cn, other, "10")
 
@@ -195,7 +197,7 @@ class TestCreditingAnInvoice:
 
     def test_a_void_invoice_is_never_credited(self, pune):
         inv = invoice(pune, company(pune))
-        sales_services.void_invoice(invoice_id=inv.id, actor_user_id=ACTOR, reason="Typo")
+        receivable_services.void_invoice(invoice_id=inv.id, actor_user_id=ACTOR, reason="Typo")
         with pytest.raises(ConflictError, match="void invoice"):
             services.create_credit_note(
                 territory_id=pune.pk,
@@ -207,7 +209,7 @@ class TestCreditingAnInvoice:
     def test_a_draft_return_on_an_invoice_voided_since_cannot_be_received(self, pune):
         inv = invoice(pune, company(pune))
         sr = a_return(inv, {"Pump": 1})
-        sales_services.void_invoice(invoice_id=inv.id, actor_user_id=ACTOR, reason="Typo")
+        receivable_services.void_invoice(invoice_id=inv.id, actor_user_id=ACTOR, reason="Typo")
         with pytest.raises(ConflictError, match="void invoice"):
             services.receive_sales_return(return_id=sr.id, actor_user_id=ACTOR)
         assert services.live_credit_note_for_return(sr.id) is None
@@ -228,7 +230,9 @@ class TestPartlyPaidInvoice:
         inv = invoice(pune, company(pune))
         payment = pay(inv, D("1000"))
         receive(a_return(inv, {"Valve": 2}))  # 590 credited
-        sales_services.void_payment(payment_id=payment.id, actor_user_id=ACTOR, reason="Bounced")
+        receivable_services.void_payment(
+            payment_id=payment.id, actor_user_id=ACTOR, reason="Bounced"
+        )
         inv.refresh_from_db()
         assert inv.amount_paid == D("590.00")
         assert inv.status == InvoiceStatus.PARTIALLY_PAID
@@ -246,7 +250,7 @@ class TestDashboard:
         inv_b = invoice(pune, b)
         pay(inv_b, D("1000"))
         voided = invoice(pune, b)
-        sales_services.void_invoice(invoice_id=voided.id, actor_user_id=ACTOR, reason="Typo")
+        receivable_services.void_invoice(invoice_id=voided.id, actor_user_id=ACTOR, reason="Typo")
 
         data = selectors.accounts_dashboard()
         r = data["receivables"]
@@ -268,7 +272,7 @@ class TestDashboard:
 
     def test_date_range(self, pune):
         comp = company(pune)
-        old = sales_services.create_invoice(
+        old = receivable_services.create_invoice(
             actor_user_id=ACTOR,
             territory_id=pune.pk,
             company_id=comp.id,
@@ -306,7 +310,7 @@ class TestStatement:
 
     def test_balance_brought_forward(self, pune):
         comp = company(pune)
-        sales_services.create_invoice(
+        receivable_services.create_invoice(
             actor_user_id=ACTOR,
             territory_id=pune.pk,
             company_id=comp.id,
@@ -333,7 +337,7 @@ class TestOrderAndInvoice:
         """The owner, 2026-12-16: a return names an order and an invoice only when they agree."""
         comp = company(pune)
         inv = invoice(pune, comp)  # standalone: no order
-        other = sales_services.create_direct_sales_order(
+        other = order_services.create_direct_sales_order(
             customer_id=comp.id,
             actor_user_id=ACTOR,
             items=[

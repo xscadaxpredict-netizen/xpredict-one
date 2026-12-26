@@ -242,6 +242,17 @@ describe("Purchase's own section (2b-2a)", () => {
 });
 
 describe("New Purchase Order: from the organization or a vendor (2026-12-15)", () => {
+  it("a vendor's Create Purchase Order starts with that vendor (2026-12-24)", async () => {
+    renderRoute({
+      path: "/acme-motors/dms/purchase/orders/new?vendor=v1",
+      children: [{ path: "dms/*", element: <DmsRoutes /> }],
+    });
+
+    await waitFor(() => expect(screen.getByLabelText("Order From")).toHaveValue("VENDOR"));
+    expect(screen.getByLabelText(/Vendor Name/)).toHaveValue("Apex Pumps Pvt Ltd");
+    expect(screen.getByDisplayValue("27AAACA1234A1Z5")).toBeInTheDocument();
+  });
+
   it("a vendor picked fills the To card, and the order goes to that vendor", async () => {
     mockedPurchase.createPurchaseOrder.mockResolvedValue(po());
     renderRoute({

@@ -7,22 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
-from products.dms.purchase import selectors as purchase_selectors
-from products.dms.sales import selectors as sales_selectors
-from products.dms.sales.models import (
-    BankAccount,
-    Customer,
-    Invoice,
-    InvoiceStatus,
-    PaymentReceived,
-    PaymentStatus,
-    SalesOrder,
-    bank_accounts_at_q,
-)
-from shared.base_models import ItemPlace, item_place
-from shared.exceptions import NotFoundError
-
-from .models import (
+from products.accounts.models import (
     LIVE_BILL_STATUSES,
     PAYABLE_BILL_STATUSES,
     Bill,
@@ -30,47 +15,61 @@ from .models import (
     CreditNote,
     CreditNoteApplicationKind,
     CreditNoteStatus,
+    Invoice,
+    InvoiceStatus,
     PaymentMade,
     PaymentMadeStatus,
+    PaymentReceived,
+    PaymentStatus,
     SalesReturn,
     SalesReturnStatus,
 )
+from products.accounts.receivables import selectors as receivable_selectors
+from products.shared.models import BankAccount, Customer, SalesOrder, bank_accounts_at_q
+from products.shared.selectors import banks as bank_selectors
+from products.shared.selectors import customers as customer_selectors
+from products.shared.selectors import items as item_selectors
+from products.shared.selectors import purchase_orders as po_selectors
+from products.shared.selectors import sales_orders as order_selectors
+from products.shared.selectors import vendors as vendor_selectors
+from shared.base_models import ItemPlace, item_place
+from shared.exceptions import NotFoundError
 
-list_customers = sales_selectors.list_customers
-list_customer_directory = sales_selectors.list_customer_directory
-get_customer_record = sales_selectors.get_customer_record
-list_items = sales_selectors.list_items
-get_item = sales_selectors.get_item
-list_vendors = purchase_selectors.list_vendors
-get_vendor = purchase_selectors.get_vendor
-vendor_purchase_orders = purchase_selectors.vendor_purchase_orders
-list_purchase_orders = purchase_selectors.list_purchase_orders
-get_purchase_order = purchase_selectors.get_purchase_order
+list_customers = customer_selectors.list_customers
+list_customer_directory = customer_selectors.list_customer_directory
+get_customer_record = customer_selectors.get_customer_record
+list_items = item_selectors.list_items
+get_item = item_selectors.get_item
+list_vendors = vendor_selectors.list_vendors
+get_vendor = vendor_selectors.get_vendor
+vendor_purchase_orders = vendor_selectors.vendor_purchase_orders
+list_purchase_orders = po_selectors.list_purchase_orders
+get_purchase_order = po_selectors.get_purchase_order
 
 
 def list_sales_orders() -> QuerySet[SalesOrder]:
     """Return sales orders from the shared DMS sales ledger."""
-    return sales_selectors.list_sales_orders()
+    return order_selectors.list_sales_orders()
 
 
 def list_invoices() -> QuerySet[Invoice]:
     """Return invoices from the shared DMS sales ledger."""
-    return sales_selectors.list_invoices()
+    return receivable_selectors.list_invoices()
 
 
 def list_payments() -> QuerySet[PaymentReceived]:
     """Return payments received from the shared DMS sales ledger."""
-    return sales_selectors.list_payments()
+    return receivable_selectors.list_payments()
 
 
 def list_commissions():
     """Return agent commissions from the shared DMS sales ledger."""
-    return sales_selectors.list_agent_commissions()
+    return receivable_selectors.list_agent_commissions()
 
 
 def list_bank_accounts() -> QuerySet[BankAccount]:
     """Return organization bank accounts."""
-    return sales_selectors.list_banks()
+    return bank_selectors.list_banks()
 
 
 def paying_places(*territories) -> tuple:
@@ -273,13 +272,15 @@ def _receivable_rows(*, date_from=None, date_to=None, customer: str | None = Non
     invoices = [
         (k, i.buyer_name, i)
         for i in list_invoices().exclude(status=InvoiceStatus.VOID)
-        if wanted(k := _party_key(i.company_id, i.buyer_name), i.invoice_date)
+        if wanted(k := _party_key(i.customer_id, i.buyer_name), i.invoice_date)
     ]
     payments = [
-        (k, p.customer_name or (p.company.name if p.company else ""), p)
+        (k, p.customer_name or (p.customer.name if p.customer else ""), p)
         for p in list_payments().exclude(status=PaymentStatus.VOID)
         if wanted(
-            k := _party_key(p.company_id, p.customer_name or (p.company.name if p.company else "")),
+            k := _party_key(
+                p.customer_id, p.customer_name or (p.customer.name if p.customer else "")
+            ),
             p.payment_date,
         )
     ]
@@ -336,12 +337,12 @@ def accounts_dashboard(
         return r
 
     for key, name, inv in invoices:
-        r = row(key, name, inv.company_id)
+        r = row(key, name, inv.customer_id)
         r["invoice_count"] += 1
         r["invoiced"] += inv.total
         r["due"] += inv.balance_due
     for key, name, pay in payments:
-        row(key, name, pay.company_id)["received"] += pay.amount
+        row(key, name, pay.customer_id)["received"] += pay.amount
     for key, name, cn in notes:
         r = row(key, name, cn.customer_id)
         r["credit_notes"] += cn.total

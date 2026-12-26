@@ -20,8 +20,8 @@ from decimal import Decimal
 import pytest
 
 from conftest import TEST_TENANT_ALIAS
-from products.dms.sales.exceptions import ItemNotForThisTerritoryError
-from products.dms.sales.models import ItemType, ProductCatalog
+from products.shared.exceptions import ItemNotForThisTerritoryError
+from products.shared.models import ItemType, ProductCatalog
 from products.sms.site_services import services
 from products.sms.site_services.models import (
     RequestStatus,

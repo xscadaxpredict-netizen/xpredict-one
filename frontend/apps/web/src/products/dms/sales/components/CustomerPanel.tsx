@@ -14,11 +14,14 @@
  * person may already read, so they show exactly what those pages would. A tab
  * the person may not read (no `dms.enquiry.view` / `dms.order.view`) says so
  * instead of loading anything.
+ *
+ * ONLY WHAT THE OPEN APP KEEPS (the owner, 2026-12-24): enquiries and quotations
+ * are DMS's; Accounts has its own Sales Orders; SMS has none of the three.
  */
 
-import { isAccountsRoute } from "../../../../shared/appContext";
+import { isAccountsRoute, isSmsRoute, useServiceAccess } from "../../../../shared/appContext";
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { DetailPanel, listPageStyles as listStyles, recordPanelStyles as panel } from "@xpredict/ui";
 
 import type { CustomerRecord } from "../api/customers";
@@ -28,8 +31,8 @@ import { CUSTOMER_TYPE_LABEL, GST_TREATMENT_LABEL, PAYMENT_TERMS_LABEL } from ".
 import { useEnquiries, useQuotations } from "../hooks/useEnquiries";
 import { useSalesOrders } from "../hooks/useSalesOrders";
 import { formatDate } from "../../../../shared/format/date";
-import { accessFor } from "../../../../shell/access";
 import { useShellContext } from "../../../../shell/context";
+import { appName } from "../../../../shared/createdIn";
 import styles from "../screens/Sales.module.css";
 import {
   ENQUIRY_STATUS_LABEL,
@@ -52,6 +55,13 @@ const TABS: TabSpec<Tab>[] = [
   { id: "orders", label: "Sales Orders" },
 ];
 
+function tabsFor(pathname: string): TabSpec<Tab>[] {
+  if (isSmsRoute(pathname)) return TABS.slice(0, 3);
+  if (isAccountsRoute(pathname))
+    return TABS.filter((tab) => tab.id !== "enquiries" && tab.id !== "quotations");
+  return TABS;
+}
+
 interface CustomerPanelProps {
   customer: CustomerRecord;
   /** The row's ⋮, drawn again in the header. */
@@ -61,6 +71,8 @@ interface CustomerPanelProps {
 
 export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
   const [tab, setTab] = useState<Tab>("details");
+  const { pathname } = useLocation();
+  const tabs = tabsFor(pathname);
 
   return (
     <DetailPanel
@@ -78,9 +90,9 @@ export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
         </>
       }
     >
-      {/* Six tabs are wider than the panel: what does not fit goes into a ⋮. */}
+      {/* DMS's six tabs are wider than the panel: what does not fit goes into a ⋮. */}
       <OverflowTabs
-        tabs={TABS}
+        tabs={tabs}
         current={tab}
         onSelect={setTab}
         label={`${customer.name} details`}
@@ -95,7 +107,7 @@ export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
       >
         {/* THE ONLY PART THAT SCROLLS: header and tabs stay where they are. */}
         <div className={panel.scroll}>
-          {tab === "details" && <DetailsTab customer={customer} />}
+          {tab === "details" && <DetailsTab customer={customer} tabs={tabs} />}
           {tab === "address" && <AddressTab customer={customer} />}
           {tab === "contacts" && <ContactsTab customer={customer} />}
           {tab === "enquiries" && <EnquiriesTab customer={customer} />}
@@ -109,8 +121,9 @@ export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
 
 // ---- Tabs -------------------------------------------------------------------
 
-function DetailsTab({ customer }: { customer: CustomerRecord }) {
-  const dms = useDmsAccess();
+function DetailsTab({ customer, tabs }: { customer: CustomerRecord; tabs: TabSpec<Tab>[] }) {
+  const keeps = (id: Tab) => tabs.some((tab) => tab.id === id);
+  const access = useServiceAccess();
   return (
     <dl className={styles.details}>
       <Fact label="Display name" wide>
@@ -134,10 +147,15 @@ function DetailsTab({ customer }: { customer: CustomerRecord }) {
         {customer.payment_terms ? PAYMENT_TERMS_LABEL[customer.payment_terms] : ""}
       </Fact>
       <Fact label="Website">{customer.website}</Fact>
-      {/* DMS's records: a 0 would read as "none" to somebody who just cannot see them. */}
-      {dms.can("dms.enquiry.view") && <Fact label="Enquiries">{customer.enquiry_count}</Fact>}
-      {dms.can("dms.order.view") && <Fact label="Sales orders">{customer.order_count}</Fact>}
+      {/* A 0 would read as "none" to somebody who just cannot see them. */}
+      {keeps("enquiries") && access.can("dms.enquiry.view") && (
+        <Fact label="Enquiries">{customer.enquiry_count}</Fact>
+      )}
+      {keeps("orders") && access.can("dms.order.view") && (
+        <Fact label="Sales orders">{customer.order_count}</Fact>
+      )}
       <Fact label="Territory">{customer.territory_name}</Fact>
+      <Fact label="Created in">{appName(customer.source_app)}</Fact>
       <Fact label="Added">{formatDate(customer.created_at)}</Fact>
     </dl>
   );
@@ -228,7 +246,7 @@ function QuotationsTab({ customer }: { customer: CustomerRecord }) {
   // The customer's quotes from the quote list (2026-12-09: with or without an
   // enquiry, and those the person sees as their owner); without the
   // permission to list quotes, those of the enquiries they see.
-  const canSeeQuotes = useDmsAccess().can("dms.quotation.view");
+  const canSeeQuotes = useServiceAccess().can("dms.quotation.view");
   const quoteList = useQuotations({ enabled: canSeeQuotes });
   if (enquiries.state !== "ready") return <Waiting state={enquiries.state} what="quotations" />;
   if (canSeeQuotes && !quoteList.data && !quoteList.isError) return <Waiting state="loading" what="quotations" />;
@@ -272,6 +290,8 @@ function QuotationsTab({ customer }: { customer: CustomerRecord }) {
 
 function OrdersTab({ customer }: { customer: CustomerRecord }) {
   const { membership } = useShellContext();
+  const { pathname } = useLocation();
+  const app = isAccountsRoute(pathname) ? "accounts" : "dms";
   const orders = useCompanyOrders(customer.id);
   if (orders.state !== "ready") return <Waiting state={orders.state} what="sales orders" />;
   if (orders.list.length === 0) {
@@ -292,7 +312,7 @@ function OrdersTab({ customer }: { customer: CustomerRecord }) {
         {orders.list.map((order) => (
           <tr key={order.id}>
             <td className={styles.nowrap}>
-              <Link to={`/${membership.org_slug}/dms/sales/orders/${order.id}`}>
+              <Link to={`/${membership.org_slug}/${app}/sales/orders/${order.id}`}>
                 {order.order_no}
               </Link>
             </td>
@@ -312,18 +332,9 @@ type Loaded<T> =
   | { state: "forbidden" | "loading" | "error"; list?: undefined }
   | { state: "ready"; list: T[] };
 
-/**
- * Enquiries and quotations are DMS's, whichever app this panel is open in (SMS
- * and Accounts show it too): DMS answers only somebody who holds DMS, so ask
- * their DMS role, never the open app (2026-12-24).
- */
-function useDmsAccess() {
-  return accessFor(useShellContext().membership, "dms");
-}
-
 /** The customer's enquiries, from the Enquiries list the person may read. */
 function useCompanyEnquiries(companyId: string): Loaded<Enquiry> {
-  const allowed = useDmsAccess().can("dms.enquiry.view");
+  const allowed = useServiceAccess().can("dms.enquiry.view");
   const query = useEnquiries({ enabled: allowed });
   if (!allowed) return { state: "forbidden" };
   if (query.isError) return { state: "error" };
@@ -331,19 +342,13 @@ function useCompanyEnquiries(companyId: string): Loaded<Enquiry> {
   return { state: "ready", list: query.data.filter((e) => e.customer_id === companyId) };
 }
 
-/**
- * The company's sales orders. Inside Accounts they are Accounts' own list
- * (`useSalesOrders()` asks it there), open to whoever holds Accounts; anywhere
- * else they are DMS's.
- */
+/** The customer's sales orders: every order names its customer (2026-12-02), enquiry or not. */
 function useCompanyOrders(companyId: string): Loaded<SalesOrder> {
-  const dms = useDmsAccess();
-  const allowed = isAccountsRoute() || dms.can("dms.order.view");
+  const allowed = useServiceAccess().can("dms.order.view");
   const query = useSalesOrders({ enabled: allowed });
   if (!allowed) return { state: "forbidden" };
   if (query.isError) return { state: "error" };
   if (!query.data) return { state: "loading" };
-  // Every order is for a customer now (2026-12-02), with or without an enquiry.
   return { state: "ready", list: query.data.filter((o) => o.customer_id === companyId) };
 }
 

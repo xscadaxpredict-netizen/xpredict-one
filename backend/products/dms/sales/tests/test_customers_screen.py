@@ -30,7 +30,9 @@ from core.organizations.models import (
 from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Role
 from products.dms.sales import services
-from products.dms.sales.models import Quotation, QuoteType
+from products.dms.sales.models import Quotation
+from products.shared.models import QuoteType
+from products.shared.services import sales_orders as order_services
 from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -137,7 +139,7 @@ def _draft_order(enquiry_id, actor_id):
                 },
             )
             quote = Quotation.objects.get(enquiry_id=enquiry_id)
-            return services.create_sales_order(
+            return order_services.create_sales_order(
                 enquiry_id=enquiry_id, quote_id=quote.id, actor_user_id=actor_id
             )
     finally:

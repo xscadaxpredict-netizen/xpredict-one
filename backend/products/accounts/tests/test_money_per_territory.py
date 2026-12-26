@@ -16,8 +16,8 @@ from conftest import TEST_TENANT_ALIAS
 from core.organizations.models import Territory
 from products.accounts import selectors, services
 from products.accounts.models import BillStatus, PaymentMadeStatus
-from products.dms.sales.exceptions import ItemNotForThisTerritoryError
-from products.dms.sales.models import BankAccount, ProductCatalog
+from products.shared.exceptions import ItemNotForThisTerritoryError
+from products.shared.models import BankAccount, ProductCatalog
 from shared.base_models import ItemPlace, item_scope, people_scope, territory_scope
 from shared.exceptions import InvalidInputError
 

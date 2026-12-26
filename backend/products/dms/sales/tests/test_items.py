@@ -29,7 +29,9 @@ from core.organizations.models import (
 from core.organizations.services import grant_app_access
 from core.permissions.models import AppCode, Role
 from products.dms.sales import services
-from products.dms.sales.models import Enquiry, ProductCatalog
+from products.dms.sales.models import Enquiry
+from products.shared.models import ProductCatalog
+from products.shared.services import items as item_services
 from shared.base_models import ItemPlace, item_scope, people_scope, territory_scope
 from shared.exceptions import AuthorizationError
 
@@ -300,14 +302,14 @@ class TestTheSharingDefault:
         token = self._tenant()
         try:
             with territory_scope(None), people_scope(None), item_scope(None):
-                shared = services.create_item(
+                shared = item_services.create_item(
                     territory_id=None, actor_user_id=uuid.uuid4(), name="Shared", base_price=1,
                     shared=True,
                 )
-                unshared = services.create_item(
+                unshared = item_services.create_item(
                     territory_id=None, actor_user_id=uuid.uuid4(), name="Head office", base_price=1
                 )
-                own = services.create_item(
+                own = item_services.create_item(
                     territory_id=world["a"].pk, actor_user_id=uuid.uuid4(), name="A's", base_price=1
                 )
             with territory_scope(frozenset({world["b"].pk})), item_scope(
@@ -329,7 +331,7 @@ class TestTheSharingDefault:
         token = self._tenant()
         try:
             with territory_scope(None), people_scope(None), item_scope(None):
-                company = services.create_item(
+                company = item_services.create_item(
                     territory_id=None, actor_user_id=uuid.uuid4(), name="Customer", base_price=1,
                     shared=True,
                 )
@@ -337,16 +339,16 @@ class TestTheSharingDefault:
                 ItemPlace(territory_id=world["a"].pk, root_id=uuid.uuid4())
             ):
                 with pytest.raises(AuthorizationError) as refused:
-                    services.update_item(
+                    item_services.update_item(
                         item_id=company.id,
                         actor_user_id=uuid.uuid4(),
                         organisation_level=False,
                         base_price=2,
                     )
-                own = services.create_item(
+                own = item_services.create_item(
                     territory_id=world["a"].pk, actor_user_id=uuid.uuid4(), name="A's", base_price=1
                 )
-                services.update_item(
+                item_services.update_item(
                     item_id=own.id,
                     actor_user_id=uuid.uuid4(),
                     organisation_level=False,

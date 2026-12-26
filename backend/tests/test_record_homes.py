@@ -47,20 +47,17 @@ from core.api import home_for
 from core.organizations.models import TerritoryKind
 from core.organizations.services import add_territory
 from core.permissions.models import AppCode
-from products.dms.homes import DEALERSHIP_RECORD
-from products.dms.sales import services
-from products.dms.sales.models import (
+from products.dms.sales.models import Enquiry, Followup, Quotation, QuotationItem
+from products.shared.homes import DEALERSHIP_RECORD
+from products.shared.models import (
     BankAccount,
     ConfirmedSite,
     Customer,
-    Enquiry,
-    Followup,
     ProductCatalog,
-    Quotation,
-    QuotationItem,
     SalesOrder,
     SalesOrderItem,
 )
+from products.shared.services import items as item_services
 from shared.base_models import HomeMissingError, TerritoryScopedModel, people_scope, territory_scope
 from shared.exceptions import ConflictError
 from tests.test_subtrees import build_tree, found, person
@@ -448,7 +445,7 @@ class TestThroughTheApi:
         t, _client, _base = self.setup()
 
         with territory_scope(None), people_scope(None):
-            item = services.create_item(
+            item = item_services.create_item(
                 territory_id=t.delhi.pk,
                 actor_user_id=uuid.uuid4(),
                 name="Filter",

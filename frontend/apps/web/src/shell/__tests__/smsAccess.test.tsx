@@ -67,8 +67,6 @@ const NARANG = {
   contacts: [],
   created_at: "2026-12-20T10:00:00Z",
   updated_at: "2026-12-20T10:00:00Z",
-  enquiry_count: 4,
-  order_count: 7,
   territory_name: "Delhi Motors",
 };
 
@@ -251,21 +249,20 @@ describe("their own place in SMS (2026-12-24)", () => {
     expect(screen.queryByRole("option", { name: "South (Dealer)" })).not.toBeInTheDocument();
   });
 
-  it("shows how many enquiries and orders a customer has only to somebody DMS shows them to", async () => {
-    holding(smsAccessWith("sms.customer.view"));
-    const { unmount } = open("customers/c1");
-    let panel = await screen.findByRole("complementary", { name: "Narang Plastics" });
-    let details = within(within(panel).getByRole("tabpanel"));
+  it("shows a customer's details, address and contacts, and nothing of DMS's to anybody", async () => {
+    // The owner, 2026-12-26 -- the same for somebody who sees its enquiries in DMS.
+    signedInWith("sms.customer.view");
+    open("customers/c1");
+    const panel = await screen.findByRole("complementary", { name: "Narang Plastics" });
+
+    expect(within(panel).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Details",
+      "Address",
+      "Contacts",
+    ]);
+    const details = within(within(panel).getByRole("tabpanel"));
     expect(details.getByText("Territory")).toBeInTheDocument();
     expect(details.queryByText("Enquiries")).not.toBeInTheDocument();
     expect(details.queryByText("Sales orders")).not.toBeInTheDocument();
-    unmount();
-
-    signedInWith("sms.customer.view");
-    open("customers/c1");
-    panel = await screen.findByRole("complementary", { name: "Narang Plastics" });
-    details = within(within(panel).getByRole("tabpanel"));
-    expect(details.getByText("Enquiries").nextSibling).toHaveTextContent("4");
-    expect(details.getByText("Sales orders").nextSibling).toHaveTextContent("7");
   });
 });

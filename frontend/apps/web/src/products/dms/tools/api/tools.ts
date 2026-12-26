@@ -1,7 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useOrgQuery } from "@xpredict/api-client";
 import { request } from "../../../../shared/api/request";
-import type { Address } from "../../sales/api/types";
 import type {
   Brochure,
   Video,
@@ -14,29 +12,6 @@ import type {
   ECDosingCalculation,
   CreateECDosingCalculationPayload,
 } from "./types";
-
-/**
- * A customer's machine, to choose on EC Dosing and Feasibility (2026-12-24).
- * DMS's own address for SMS's assets: nobody needs SMS to use Tools. Read only,
- * and only what the two pages show.
- */
-export interface CustomerAsset {
-  id: string;
-  name: string;
-  serial_number: string | null;
-  item_name: string;
-  customer_name: string;
-  address: Address;
-  installed_on: string | null;
-}
-
-export function useCustomerAssets() {
-  return useOrgQuery({
-    key: ["dms", "tools", "customer-assets"],
-    queryFn: (orgSlug) =>
-      request<CustomerAsset[]>(`/api/v1/orgs/${orgSlug}/dms/tools/customer-assets/`),
-  });
-}
 
 export function useTools(orgSlug: string) {
   const queryClient = useQueryClient();

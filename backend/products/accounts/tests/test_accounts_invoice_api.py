@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from conftest import also_give
 from core.organizations.models import Membership
-from products.dms.sales.models import Customer, Invoice
+from products.accounts.models import Invoice
 from products.dms.sales.tests.test_sales_permissions import (  # noqa: F401 -- `org` is a fixture
     enquiry_of,
     invoice_on,
@@ -22,6 +22,7 @@ from products.dms.sales.tests.test_sales_permissions import (  # noqa: F401 -- `
     tenant_db,
 )
 from products.dms.sales.tests.test_sales_permissions import person as dms_person
+from products.shared.models import Customer
 from shared.base_models import people_scope, territory_scope
 
 

@@ -17,13 +17,15 @@ from decimal import Decimal
 from django.utils import timezone
 
 from config.transactions import tenant_atomic
-from products.dms.numbering import FY_ZONE, financial_year_label
-from products.dms.purchase import receiving
-from products.dms.purchase.exceptions import PurchaseOrderNotFoundError
-from products.dms.purchase.models import PurchaseOrder, PurchaseOrderStatus
-from products.dms.sales import selectors as sales_selectors
-from products.dms.sales import services as sales_services
-from products.dms.sales.models import ItemType, Package, PackageStatus, ProductCatalog
+from products.inventory.models import Package, PackageStatus
+from products.inventory.packages import selectors as package_selectors
+from products.inventory.packages import services as package_services
+from products.shared import receiving
+from products.shared.exceptions import PurchaseOrderNotFoundError
+from products.shared.models import ItemType, ProductCatalog, PurchaseOrder, PurchaseOrderStatus
+from products.shared.numbering import FY_ZONE, financial_year_label
+from products.shared.services import items as item_services
+from products.shared.services.files import keep_files
 from shared.exceptions import ConflictError, InvalidInputError
 
 from . import challan
@@ -38,7 +40,6 @@ from .models import (
     AdjustmentReason,
     AdjustmentStatus,
     GoodsReceive,
-    GoodsReceiveAttachment,
     GoodsReceiveLine,
     GoodsReceiveStatus,
     MovementKind,
@@ -53,8 +54,8 @@ from .models import (
 )
 
 # Packaging still lives in DMS Sales; Inventory's screens call it through here.
-set_item_active = sales_services.set_item_active
-create_package = sales_services.create_package
+set_item_active = item_services.set_item_active
+create_package = package_services.create_package
 
 
 # ============================================================================
@@ -154,7 +155,7 @@ def _start_tracking(item: ProductCatalog, actor_user_id: uuid.UUID) -> None:
 
 @tenant_atomic
 def create_item(*, territory_id, actor_user_id: uuid.UUID, image=None, **fields) -> ProductCatalog:
-    item = sales_services.create_item(
+    item = item_services.create_item(
         territory_id=territory_id, actor_user_id=actor_user_id, image=image, **fields
     )
     _start_tracking(item, actor_user_id)
@@ -171,7 +172,7 @@ def update_item(
     remove_image: bool = False,
     **fields,
 ) -> ProductCatalog:
-    item = sales_services.update_item(
+    item = item_services.update_item(
         item_id=item_id,
         actor_user_id=actor_user_id,
         organisation_level=organisation_level,
@@ -606,31 +607,6 @@ def stock_in_for_sales_return(*, sales_return, actor_user_id: uuid.UUID) -> None
 # Purchases: goods received come IN (Step 2, 2026-12-23)
 # ============================================================================
 
-#: The biggest file kept on a receive, and what it may be (as a purchase order's).
-_FILE_MAX_BYTES = 10 * 1024 * 1024
-_FILE_TYPES = ("application/pdf", "image/")
-
-
-def _save_receive_files(receive: GoodsReceive, files, actor_user_id) -> None:
-    for f in files or []:
-        name = getattr(f, "name", "") or "attachment"
-        size = getattr(f, "size", 0) or 0
-        mime = getattr(f, "content_type", "") or ""
-        if size > _FILE_MAX_BYTES:
-            raise InvalidInputError(f"{name} is larger than 10 MB.")
-        if not mime.startswith(_FILE_TYPES):
-            raise InvalidInputError(f"{name}: attach a PDF or an image.")
-        GoodsReceiveAttachment.objects.create(
-            territory_id=receive.territory_id,
-            created_by_user_id=actor_user_id,
-            receive=receive,
-            file=f,
-            file_name=name[:255],
-            file_size=size,
-            mime_type=mime[:100],
-        )
-
-
 def _save_receive(*, lines: list[dict], actor_user_id: uuid.UUID, **fields) -> GoodsReceive:
     """The receive, its lines, and one stock movement per tracked item accepted."""
     receive = GoodsReceive.all_territories.create(
@@ -737,7 +713,7 @@ def receive_goods(
         challan_no=(challan_no or "").strip(),
         notes=(notes or "").strip(),
     )
-    _save_receive_files(receive, files, actor_user_id)
+    keep_files(files, actor_user_id=actor_user_id, goods_receive=receive)
     return receive
 
 
@@ -844,7 +820,7 @@ def void_receive_of_bill(*, bill, actor_user_id: uuid.UUID) -> None:
 
 def _visible_package(package_id) -> Package:
     """In the person's reach (as Packaging's list decides), and locked."""
-    if sales_selectors.get_package(package_id=package_id) is None:
+    if package_selectors.get_package(package_id=package_id) is None:
         raise InventoryRecordNotFoundError("Package")
     return Package.all_territories.select_for_update().get(id=package_id)
 
@@ -969,6 +945,6 @@ def void_package(*, package_id, actor_user_id: uuid.UUID, reason: str = "") -> P
             f"{package.package_no} is shipped. Cancel the shipment first.",
             code="package_shipped",
         )
-    return sales_services.void_package(
+    return package_services.void_package(
         package_id=package_id, actor_user_id=actor_user_id, reason=reason
     )

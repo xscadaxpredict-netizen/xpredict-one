@@ -3,6 +3,7 @@ import { ModulePlaceholderScreen } from "../../shell/screens/ModulePlaceholderSc
 import { ProcurementDashboardScreen } from "./screens/ProcurementDashboardScreen";
 import { PurchaseOrderFormScreen } from "./screens/PurchaseOrderFormScreen";
 import { PurchaseOrdersScreen } from "./screens/PurchaseOrdersScreen";
+import { ReorderItemsScreen } from "./screens/ReorderItemsScreen";
 import { VendorFormScreen } from "./screens/VendorFormScreen";
 import { VendorsScreen } from "./screens/VendorsScreen";
 
@@ -29,6 +30,7 @@ const routes: ModuleRoute[] = [
       />
     ),
   },
+  { path: "buying/reorder", module: null, element: <ReorderItemsScreen /> },
   // Buying: Purchase Orders (mirrored from DMS)
   { path: "buying/orders", module: null, element: <PurchaseOrdersScreen /> },
   { path: "buying/orders/new", module: null, element: <PurchaseOrderFormScreen /> },

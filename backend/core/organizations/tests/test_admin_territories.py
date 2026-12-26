@@ -62,13 +62,14 @@ def client() -> APIClient:
     return APIClient()
 
 
-def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME"):
+def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME", **signup):
     ActivationCode.objects.create(code=code)
     return sign_up(
         activation_code=code,
         organization_name=name,
         email=email,
         password="correct horse battery staple",
+        **signup,
     )
 
 
@@ -240,7 +241,7 @@ class TestTheTree:
 
     def test_each_box_says_the_apps_that_run_there(self, client, territories_run_nothing):
         """T3: the organisation runs what it subscribes to; a box what is switched on."""
-        result = found()
+        result = found(subscribed_apps=(AppCode.DMS,))
         north = box(result, "North")
         delhi = box(result, "Delhi Motors", None, north)
         switch_on_app(territory=north, app=AppCode.DMS)
@@ -248,7 +249,7 @@ class TestTheTree:
         apps = {row["name"]: [a["code"] for a in row["apps"]] for row in tree(client, result)}
 
         # The organisation runs the Admin panel too (TB1), for its territories to switch on.
-        assert apps["Acme Water"] == ["admin", "dms", "sms"]
+        assert apps["Acme Water"] == ["admin", "dms"]
         assert apps["North"] == ["dms"]
         assert apps["Delhi Motors"] == []
         assert delhi.pk

@@ -48,7 +48,6 @@ import { StockShortNote } from "../components/StockShortNote";
 import { CustomerFormDialog } from "../../dms/sales/components/CustomerFormDialog";
 import { apiErrorMessage } from "../../../shared/api/errorMessage";
 import { GST_STATES, cleanGstin, looksLikeGstin } from "../../dms/shared/gstStates";
-import { safeBack } from "../../dms/sales/quoteFormPath";
 import { InvoicePaper } from "../components/InvoiceDocument";
 import { ItemSearch } from "../../dms/sales/components/SearchSelect";
 import { rupees } from "../../dms/sales/components/salesWords";
@@ -90,13 +89,8 @@ export function InvoiceFormScreen({
   const navigate = useNavigate();
   const invoicesPath = customInvoicesPath ?? `/${membership.org_slug}/accounts/sales/invoices`;
   const rawBack = search.get("back");
-  const back = customInvoicesPath
-    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
-      ? rawBack
-      : invoicesPath
-    : rawBack
-      ? safeBack(rawBack, membership.org_slug)
-      : invoicesPath;
+  // Back to the page they came from, in this organisation; never DMS's list (2026-12-24).
+  const back = rawBack?.startsWith(`/${membership.org_slug}/`) ? rawBack : invoicesPath;
   const orderId = search.get("order") ?? undefined;
   const fromOrder = Boolean(orderId);
 

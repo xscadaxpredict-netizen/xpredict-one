@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from products.dms.sales.api.serializers import ItemReadSerializer
+from products.shared.api.serializers import ItemReadSerializer
 
 
 class StoreCheckoutLineSerializer(serializers.Serializer):

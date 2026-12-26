@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from django.db import models
 
-from products.dms.homes import DEALERSHIP_RECORD
+from products.shared.homes import DEALERSHIP_RECORD
 from shared.base_models import BaseModel, TerritoryScopedModel
 
 # ============================================================================
@@ -35,6 +35,7 @@ class UserManual(BaseModel):
     file_size = models.CharField(max_length=50, blank=True, default="")
 
     class Meta:
+        db_table = "dms_user_manual"
         indexes = [
             models.Index(fields=["category"]),
             models.Index(fields=["-created_at"]),
@@ -66,6 +67,7 @@ class MachineVideo(BaseModel):
     resolution = models.CharField(max_length=20, blank=True, default="")
 
     class Meta:
+        db_table = "dms_machine_video"
         indexes = [
             models.Index(fields=["category"]),
             models.Index(fields=["-created_at"]),
@@ -115,6 +117,7 @@ class CallRequest(TerritoryScopedModel):
     attachment_name = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
+        db_table = "dms_call_request"
         indexes = [
             models.Index(fields=["territory_id", "status"]),
             models.Index(fields=["territory_id", "-created_at"]),

@@ -37,7 +37,8 @@ from core.organizations.selectors import _APPS_WITH_A_PEOPLE_TEST, resolve_visib
 from core.organizations.services import add_territory, grant_app_access
 from core.permissions.models import AppCode, Permission, Role, RolePermission
 from core.permissions.registry import is_unit_aware
-from products.dms.sales.models import Customer, Enquiry, ItemType, ProductCatalog
+from products.dms.sales.models import Enquiry
+from products.shared.models import Customer, ItemType, ProductCatalog
 from products.sms.site_services.models import Asset
 from products.sms.site_services.tests.test_requests_api import (  # noqa: F401 -- `world`: a fixture
     _as,
@@ -273,33 +274,30 @@ class TestCustomersByTerritory:
         assert self.seen(world, world["peer_a"], at(world, "customers/")) == {"Narang Plastics"}
         assert by_territory_only.get() == frozenset()
 
-    def test_the_counts_are_what_dms_would_show_them(self, world, org):
-        """Enquiries are DMS's: none for somebody without it, theirs for somebody with."""
+    def test_how_many_enquiries_or_orders_is_never_said(self, world, org):
+        """
+        Those are DMS's (the owner, 2026-12-26): a customer in SMS is its details,
+        address and contacts -- whoever asks, even somebody who sees them in DMS.
+        """
         may(world, "Service desk", *CUSTOMERS)
-
-        def enquire():
-            for number, maker in enumerate((world["desk_a"], world["rep_a"])):
-                Enquiry.all_territories.create(
-                    enquiry_no=f"ENQ/DLA/26-27/000{number + 1}",
-                    territory_id=world["a"].id,
-                    customer=world["narang"],
-                    created_by_user_id=maker.id,
-                )
-
-        _tenant_rows(enquire)
-
-        def counted(user) -> int:
-            rows = _as(user).get(at(world, "customers/directory/")).json()
-            one = _as(user).get(at(world, f"customers/{world['narang'].id}/")).json()
-            assert one["enquiry_count"] == rows[0]["enquiry_count"]
-            return rows[0]["enquiry_count"]
-
-        assert counted(world["desk_a"]) == 0
+        _tenant_rows(
+            lambda: Enquiry.all_territories.create(
+                enquiry_no="ENQ/DLA/26-27/0001",
+                territory_id=world["a"].id,
+                customer=world["narang"],
+                created_by_user_id=world["desk_a"].id,
+            )
+        )
         give(world["desk_a"], org, "dms", world["a"])
-        assert counted(world["desk_a"]) == 1
-        # Above the rep in DMS, whose enquiry it is; the desk is a peer there.
-        give(world["boss_a"], org, "dms", world["a"], held="Service Manager")
-        assert counted(world["boss_a"]) == 2
+        desk = _as(world["desk_a"])
+        one = at(world, f"customers/{world['narang'].id}/")
+
+        [listed] = desk.get(at(world, "customers/directory/")).json()
+        answers = [listed, desk.get(one).json(), desk.patch(one, {}, format="json").json()]
+
+        for answer in answers:
+            assert answer["name"] == "Narang Plastics"
+            assert not {"enquiry_count", "order_count"} & set(answer)
 
 
 class TestTheOwnerOfARecord:

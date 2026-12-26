@@ -9,8 +9,8 @@ from core.api import TenantAPIView
 from ..feasibility_engine import calculate_reclaimer_feasibility
 from ..models import CalculatorSettings
 from ..selectors import (
+    asset_choices,
     get_active_feasibility_template,
-    get_customer_assets,
     get_ec_calculation,
     get_ec_calculations,
     get_feasibility_attachments,
@@ -30,8 +30,8 @@ from ..services import (
     update_feasibility_report,
 )
 from .serializers import (
+    AssetChoiceSerializer,
     CalculatorSettingsSerializer,
-    CustomerAssetSerializer,
     ECDosingCalculationSerializer,
     FeasibilityAttachmentSerializer,
     FeasibilityReportSerializer,
@@ -290,18 +290,18 @@ class CalculatorSettingsView(TenantAPIView):
             raise e
 
 
-class CustomerAssetListView(TenantAPIView):
+class AssetChoiceListView(TenantAPIView):
     """
-    GET: the customers' machines EC Dosing and Feasibility may be for -- DMS's
-    own address for them (the owner, 2026-12-24), since SMS's refuses whoever
-    has not been given SMS. Read only; assets are managed in SMS.
+    The machine a calculation or proposal is for. DMS's OWN view (the owner, 2026-12-24:
+    an app's pages call only that app), so it works for somebody who has no SMS --
+    SMS's own refuses them. Read only; machines are managed in SMS.
     """
 
-    # Open to everybody who holds DMS, as the two pages it serves are.
+    # Open to every DMS user, as the calculators it fills are.
     required_permissions: ClassVar[list[str]] = []
 
     def get(self, request, org_slug: str):
-        return Response(CustomerAssetSerializer(get_customer_assets(), many=True).data)
+        return Response(AssetChoiceSerializer(asset_choices(), many=True).data)
 
 
 class ECDosingCalculationListView(TenantAPIView):

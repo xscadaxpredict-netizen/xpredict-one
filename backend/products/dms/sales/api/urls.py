@@ -12,7 +12,6 @@ from .views import (
     AmcTypeChoicesView,
     BankAccountDetailView,
     BankAccountListView,
-    ConfirmedSiteListView,
     ContactPickerView,
     CurrentDealerProfileView,
     CustomerDetailView,
@@ -28,10 +27,6 @@ from .views import (
     ItemDetailView,
     ItemListCreateView,
     ItemStatusView,
-    PackableOrdersView,
-    PackageDetailView,
-    PackageListView,
-    PackageVoidView,
     ProductPresetListView,
     QuotationConvertView,
     QuotationListCreateView,
@@ -44,6 +39,7 @@ from .views import (
     SalesOrderSiteChoicesView,
     SalesOrderVoidView,
     SalesOwnerChoicesView,
+    TechnoCommercialChoicesView,
     TechnoCommercialDocumentDetailView,
     TechnoCommercialDocumentListCreateView,
 )
@@ -138,11 +134,6 @@ urlpatterns = [
     ),
     # Sales Orders
     path("sales-orders/", SalesOrderListView.as_view(), name="sales-order-list"),
-    path("sales-orders/packable/", PackableOrdersView.as_view(), name="sales-order-packable"),
-    # Packaging
-    path("packages/", PackageListView.as_view(), name="package-list"),
-    path("packages/<uuid:package_id>/", PackageDetailView.as_view(), name="package-detail"),
-    path("packages/<uuid:package_id>/void/", PackageVoidView.as_view(), name="package-void"),
     path(
         "sales-orders/<uuid:order_id>/",
         SalesOrderDetailView.as_view(),
@@ -180,13 +171,16 @@ urlpatterns = [
     path("items/", ItemListCreateView.as_view(), name="item-list-create"),
     path("items/<uuid:pk>/", ItemDetailView.as_view(), name="item-detail"),
     path("items/<uuid:pk>/status/", ItemStatusView.as_view(), name="item-status"),
-    # Confirmed sites, for a techno-commercial document (2026-12-16).
-    path("confirmed-sites/", ConfirmedSiteListView.as_view(), name="confirmed-site-list"),
     # Techno-Commercial Documents
     path(
         "techno-commercial/",
         TechnoCommercialDocumentListCreateView.as_view(),
         name="techno-commercial-list-create",
+    ),
+    path(
+        "techno-commercial/choices/",
+        TechnoCommercialChoicesView.as_view(),
+        name="techno-commercial-choices",
     ),
     path(
         "techno-commercial/<uuid:pk>/",

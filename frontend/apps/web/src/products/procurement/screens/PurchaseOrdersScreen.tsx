@@ -1,5 +1,5 @@
 import { useShellContext } from "../../../shell/context";
-import { receivesPath } from "../../inventory/receivesPath";
+import { pathInApp } from "../../../shared/otherApp";
 import { PurchaseOrdersScreen as DmsPurchaseOrdersScreen } from "../../dms/purchase/screens/PurchaseOrdersScreen";
 
 export function PurchaseOrdersScreen() {
@@ -7,7 +7,7 @@ export function PurchaseOrdersScreen() {
   return (
     <DmsPurchaseOrdersScreen
       basePath={`/${membership.org_slug}/procurement/buying/orders`}
-      receivesPath={receivesPath(membership)}
+      receivesPath={pathInApp(membership, "inventory", "inbound/receives")}
     />
   );
 }

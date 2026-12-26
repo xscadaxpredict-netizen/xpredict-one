@@ -30,8 +30,7 @@ import pytest
 
 from conftest import TEST_TENANT_ALIAS
 from products.dms.sales import services
-from products.dms.sales.models import Quotation, QuotationStatus, SalesOrder
-from products.dms.sales.selectors import list_sales_orders
+from products.dms.sales.models import Quotation, QuotationStatus
 from products.dms.sales.tests.test_people_test import (  # noqa: F401 -- fixture
     client_for,
     enquiry_by,
@@ -39,6 +38,9 @@ from products.dms.sales.tests.test_people_test import (  # noqa: F401 -- fixture
     tenant_db,
     world,
 )
+from products.shared.models import SalesOrder
+from products.shared.selectors.sales_orders import list_sales_orders
+from products.shared.services import sales_orders as order_services
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import ConflictError, NotFoundError
 
@@ -203,7 +205,7 @@ class TestTheDealStaysWhole:
         sent(second)
         owned_by(second, w.sunil)
         with territory_scope(None), as_person(w.ravi):
-            order = services.create_sales_order(
+            order = order_services.create_sales_order(
                 enquiry_id=ravis.pk, quote_id=first.pk, actor_user_id=w.ravi.user_id
             )
         # Ravi's draft order is out of Sunil's sight...
@@ -211,7 +213,7 @@ class TestTheDealStaysWhole:
             assert not list_sales_orders().filter(pk=order.pk).exists()
             # ...and still stops Sunil converting the other quote on the deal.
             with pytest.raises(ConflictError) as refused:
-                services.create_sales_order(
+                order_services.create_sales_order(
                     enquiry_id=ravis.pk, quote_id=second.pk, actor_user_id=w.sunil.user_id
                 )
         assert refused.value.code == "enquiry_has_order"
@@ -227,7 +229,7 @@ class TestASalesOrdersOwnPeople:
         quote = quote_on(ravis, w.ravi)
         sent(quote)
         with territory_scope(None), as_person(w.ravi):
-            order = services.create_sales_order(
+            order = order_services.create_sales_order(
                 enquiry_id=ravis.pk, quote_id=quote.pk, actor_user_id=w.ravi.user_id
             )
         owned_by(order, w.sunil)
@@ -281,13 +283,13 @@ class TestWorkingOnTheirOwn:
         quote = quote_on(ravis, w.ravi)
         sent(quote)
         with territory_scope(None), as_person(w.ravi):
-            order = services.create_sales_order(
+            order = order_services.create_sales_order(
                 enquiry_id=ravis.pk, quote_id=quote.pk, actor_user_id=w.ravi.user_id
             )
         owned_by(order, w.sunil)
 
         with territory_scope(None), as_person(w.kiran), pytest.raises(NotFoundError):
-            services.delete_sales_order(order_id=order.pk, actor_user_id=w.kiran.user_id)
+            order_services.delete_sales_order(order_id=order.pk, actor_user_id=w.kiran.user_id)
         with territory_scope(None), as_person(w.sunil):
-            services.delete_sales_order(order_id=order.pk, actor_user_id=w.sunil.user_id)
+            order_services.delete_sales_order(order_id=order.pk, actor_user_id=w.sunil.user_id)
         assert not SalesOrder.all_territories.filter(pk=order.pk).exists()

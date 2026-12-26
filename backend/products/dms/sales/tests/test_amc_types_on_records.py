@@ -20,16 +20,14 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from django.apps import apps as django_apps
 
 from conftest import TEST_TENANT_ALIAS, a_customer
-from products.dms.sales.models import Quotation, SalesOrder
+from products.dms.sales.models import Quotation
+from products.shared.models import AmcPlanType, SalesOrder
+from tests.old_places import apps_before_the_move
 
 from .test_bank_accounts_per_territory import Tenant, _enquiry, _tick
 from .test_items_per_territory import _as, world  # noqa: F401
-
-# SMS's model, found by name: Sales does not import it (import-linter).
-AmcPlanType = django_apps.get_model("sms_services", "AmcPlanType")
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
@@ -109,7 +107,7 @@ class TestWhatTheFormsOffer:
 def _quote(world, enquiry, plan_type, over=None, **extra):  # noqa: F811
     asked = f"?quote_id={over.pk}" if over else ""
     with Tenant():
-        from products.dms.sales.models import BankAccount
+        from products.shared.models import BankAccount
 
         bank, _ = BankAccount.all_territories.get_or_create(
             territory_id=enquiry.territory_id, bank_name="B", account_no="1", ifsc_code="I"
@@ -296,7 +294,7 @@ class TestTheMigrations:
         from django.db import connections
 
         step = getattr(importlib.import_module(module), function)
-        step(django_apps, SimpleNamespace(connection=connections[TEST_TENANT_ALIAS]))
+        step(apps_before_the_move, SimpleNamespace(connection=connections[TEST_TENANT_ALIAS]))
 
     def test_old_records_find_their_type(self, world, types):  # noqa: F811
         with Tenant():

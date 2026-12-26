@@ -29,21 +29,9 @@ from core.organizations.selectors import (
     people_for_territory,
     people_seeing_territory,
     permissions_for,
-    resolve_allowed_territories,
-    resolve_visible_people,
 )
 from core.permissions.models import AppCode
-from products.dms.item_places import (
-    at_the_organisation,
-    filing_place,
-    item_root,
-    picker_fit,
-)
-from products.dms.owners import owner_choices, territory_of, with_checked_owner
-from products.dms.sales import selectors as sales_selectors
-from products.dms.sales import services as sales_services
-from products.dms.sales.api.serializers import (
-    CustomerRecordSerializer,
+from products.shared.api.serializers import (
     CustomerSerializer,
     CustomerWriteSerializer,
     ItemReadSerializer,
@@ -51,10 +39,16 @@ from products.dms.sales.api.serializers import (
     ItemWriteSerializer,
     ProductPresetReadSerializer,
 )
-from products.dms.sales.models import (
-    Customer,
-    quote_today,
-)
+from products.shared.dates import quote_today
+from products.shared.item_places import at_the_organisation, filing_place, item_root, picker_fit
+from products.shared.models import Customer
+from products.shared.owners import owner_choices, territory_of, with_checked_owner
+from products.shared.selectors import amc_types as amc_type_selectors
+from products.shared.selectors import customers as customer_selectors
+from products.shared.selectors import items as item_selectors
+from products.shared.services import amc_types as amc_type_services
+from products.shared.services import customers as customer_services
+from products.shared.services import items as item_services
 from products.sms import selectors as sms_selectors
 from products.sms.api.serializers import (
     AmcPlanRecordSerializer,
@@ -91,6 +85,7 @@ from products.sms.api.serializers import (
     RequestRecordSerializer,
     RequestStatusSerializer,
     RequestWriteSerializer,
+    SmsCustomerSerializer,
     UnitPersonSerializer,
     WorkOrderRecordSerializer,
     WorkOrderStatusSerializer,
@@ -140,18 +135,6 @@ class SmsAPIView(TenantAPIView):
 
     app_code: str = AppCode.SMS
     by_territory_only: ClassVar[frozenset[str]] = frozenset({Customer._meta.label_lower})
-
-    def deals_seen_in_dms(self):
-        """
-        The enquiries this person sees IN DMS, for the counts on a customer.
-        Enquiries and sales orders are DMS's, so SMS counts what DMS would show
-        them -- nothing for somebody who does not hold DMS.
-        """
-        with (
-            territory_scope(resolve_allowed_territories(self.membership, AppCode.DMS)),
-            people_scope(resolve_visible_people(self.membership, AppCode.DMS)),
-        ):
-            return sales_selectors.visible_enquiry_ids()
 
 
 class SmsDashboardView(SmsAPIView):
@@ -587,7 +570,7 @@ def _plan_out(request: Request, record):
 
 
 def _type_out(request: Request, record, many: bool = False):
-    context = {"request": request, "amc_type_use": sales_services.amc_type_use()}
+    context = {"request": request, "amc_type_use": amc_type_services.amc_type_use()}
     return AmcTypeRecordSerializer(record, many=many, context=context).data
 
 
@@ -733,12 +716,12 @@ class SmsAmcPlanChoicesView(SmsAPIView):
             plan = selectors.get_amc_plan(plan_id=plan_id)
             if not plan:
                 raise NotFound("AMC plan not found.")
-            return selectors.amc_type_choices(territory_id=plan.territory_id)
+            return amc_type_selectors.amc_type_choices(territory_id=plan.territory_id)
         try:
             home = self.home_for(AmcPlan)
         except ConflictError:
             home = None
-        return selectors.amc_type_choices(territory_id=home)
+        return amc_type_selectors.amc_type_choices(territory_id=home)
 
 
 class _SmsAmcTypeView(SmsAPIView):
@@ -747,7 +730,7 @@ class _SmsAmcTypeView(SmsAPIView):
     changes only the former; the owner sees and changes all."""
 
     def record(self, pk):
-        record = selectors.get_amc_type(type_id=pk)
+        record = amc_type_selectors.get_amc_type(type_id=pk)
         if not record:
             raise NotFound("AMC type not found.")
         return record
@@ -763,7 +746,7 @@ class SmsAmcTypeListView(_SmsAmcTypeView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.amc_type.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        rows = selectors.list_amc_types(fits=selectors.visible_amc_types_q())
+        rows = amc_type_selectors.list_amc_types(fits=amc_type_selectors.visible_amc_types_q())
         return Response(_type_out(request, rows, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
@@ -776,7 +759,7 @@ class SmsAmcTypeListView(_SmsAmcTypeView):
             filing_place(self, request, data.pop("territory_id", None), what="an AMC type")
             or item_root()
         )
-        made = services.create_amc_type(
+        made = amc_type_services.create_amc_type(
             territory_id=territory_id, actor_user_id=request.user.id, **data
         )
         record = self.record(made.id)
@@ -1562,32 +1545,32 @@ class SmsCustomerListView(SmsAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         search = request.query_params.get("search", "").strip()
-        qs = sales_selectors.list_customers(search=search)
+        qs = customer_selectors.list_customers(search=search)
         return Response(CustomerSerializer(qs, many=True).data)
 
 
 class SmsCustomerDirectoryView(SmsAPIView):
     """
-    SMS -> Customers. GET: every customer the person may see, with enquiry and
-    order counts. POST: New Customer, filed where the person files new records
-    (`home_for`). THE SAME RECORDS AS DMS'S (one customer, two apps), on SMS's
-    own permissions.
+    SMS -> Customers. GET: every customer the person may see. POST: New Customer,
+    filed where the person files new records (`home_for`). THE SAME RECORDS AS
+    DMS'S (one customer, two apps), on SMS's own permissions.
+
+    NOT HOW MANY ENQUIRIES OR ORDERS (the owner, 2026-12-26): those are DMS's, and
+    a customer in SMS shows its details, address and contacts.
     """
 
     required_permissions: ClassVar[list[str]] = ["sms.customer.view"]
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.customer.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        customers = list(
-            sales_selectors.list_customer_directory(enquiries=self.deals_seen_in_dms())
-        )
+        customers = list(customer_selectors.list_customers())
         context = company_context(self.organization, customers)
-        return Response(CustomerRecordSerializer(customers, many=True, context=context).data)
+        return Response(SmsCustomerSerializer(customers, many=True, context=context).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = CustomerWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        customer = sales_services.create_customer(
+        customer = customer_services.create_customer(
             territory_id=self.home_for(Customer),
             actor_user_id=request.user.id,
             **with_checked_owner(
@@ -1596,13 +1579,16 @@ class SmsCustomerDirectoryView(SmsAPIView):
                 territory_id=self.home_for(Customer),
             ),
         )
-        record = sales_selectors.get_customer_record(
-            customer_id=customer.id, enquiries=self.deals_seen_in_dms()
-        )
+        record = _customer(customer.id)
         context = company_context(self.organization, [record])
         return Response(
-            CustomerRecordSerializer(record, context=context).data, status=status.HTTP_201_CREATED
+            SmsCustomerSerializer(record, context=context).data, status=status.HTTP_201_CREATED
         )
+
+
+def _customer(customer_id) -> Customer | None:
+    """One customer this person may see, or None."""
+    return customer_selectors.list_customers().filter(id=customer_id).first()
 
 
 def company_context(organization, companies) -> dict:
@@ -1626,18 +1612,16 @@ class SmsCustomerDetailView(SmsAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["sms.customer.update"]}
 
     def get(self, request: Request, org_slug: str, pk) -> Response:
-        record = sales_selectors.get_customer_record(
-            customer_id=pk, enquiries=self.deals_seen_in_dms()
-        )
+        record = _customer(pk)
         if not record:
             raise NotFound("Customer not found.")
         context = company_context(self.organization, [record])
-        return Response(CustomerRecordSerializer(record, context=context).data)
+        return Response(SmsCustomerSerializer(record, context=context).data)
 
     def patch(self, request: Request, org_slug: str, pk) -> Response:
         payload = CustomerWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
-        sales_services.update_customer(
+        customer_services.update_customer(
             customer_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
@@ -1646,11 +1630,9 @@ class SmsCustomerDetailView(SmsAPIView):
                 record=(Customer, pk),
             ),
         )
-        record = sales_selectors.get_customer_record(
-            customer_id=pk, enquiries=self.deals_seen_in_dms()
-        )
+        record = _customer(pk)
         context = company_context(self.organization, [record])
-        return Response(CustomerRecordSerializer(record, context=context).data)
+        return Response(SmsCustomerSerializer(record, context=context).data)
 
 
 class _SmsItemView(SmsAPIView):
@@ -1678,7 +1660,7 @@ class _SmsItemView(SmsAPIView):
         }
 
     def respond(self, request: Request, item_id, *, status_code=status.HTTP_200_OK) -> Response:
-        item = sales_selectors.get_item(item_id=item_id)
+        item = item_selectors.get_item(item_id=item_id)
         if item is None:
             raise NotFound("Item not found.")
         context = self.item_context(request, [item])
@@ -1697,7 +1679,7 @@ class SmsItemListCreateView(_SmsItemView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["sms.item.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        items = list(sales_selectors.list_items())
+        items = list(item_selectors.list_items())
         context = self.item_context(request, items)
         return Response(ItemReadSerializer(items, many=True, context=context).data)
 
@@ -1706,7 +1688,7 @@ class SmsItemListCreateView(_SmsItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("remove_image", None)
-        item = sales_services.create_item(
+        item = item_services.create_item(
             territory_id=filing_place(self, request, data.pop("territory", None), what="an item"),
             actor_user_id=request.user.id,
             **data,
@@ -1728,7 +1710,7 @@ class SmsItemDetailView(_SmsItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("territory", None)  # fixed once made (R3)
-        sales_services.update_item(
+        item_services.update_item(
             item_id=pk,
             actor_user_id=request.user.id,
             organisation_level=self.organisation_level(request),
@@ -1745,7 +1727,7 @@ class SmsItemStatusView(_SmsItemView):
     def post(self, request: Request, org_slug: str, pk) -> Response:
         payload = ItemStatusSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        sales_services.set_item_active(
+        item_services.set_item_active(
             item_id=pk,
             actor_user_id=request.user.id,
             organisation_level=self.organisation_level(request),
@@ -1778,12 +1760,12 @@ class SmsAmcTypeDetailView(_SmsAmcTypeView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("territory_id", None)  # a type never moves
-        services.update_amc_type(type_id=pk, actor_user_id=request.user.id, **data)
+        amc_type_services.update_amc_type(type_id=pk, actor_user_id=request.user.id, **data)
         return Response(_type_out(request, self.record(pk)))
 
     def delete(self, request: Request, org_slug: str, pk) -> Response:
         self.record(pk)
-        services.delete_amc_type(type_id=pk)
+        amc_type_services.delete_amc_type(type_id=pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -1800,7 +1782,7 @@ class SmsAmcTypeDocumentListView(_SmsAmcTypeView):
         self.record(pk)
         payload = AmcTypeDocumentWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        services.add_amc_type_document(
+        amc_type_services.add_amc_type_document(
             type_id=pk, actor_user_id=request.user.id, **payload.validated_data
         )
         record = self.record(pk)
@@ -1817,7 +1799,7 @@ class SmsAmcTypeDocumentDetailView(_SmsAmcTypeView):
 
     def delete(self, request: Request, org_slug: str, pk, document_id) -> Response:
         self.record(pk)
-        services.delete_amc_type_document(type_id=pk, document_id=document_id)
+        amc_type_services.delete_amc_type_document(type_id=pk, document_id=document_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -1832,7 +1814,7 @@ class SmsAmcTypeTerritoryChoicesView(SmsAPIView):
     required_permissions: ClassVar[list[str]] = ["sms.amc_type.create"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        places = selectors.amc_type_homes(
+        places = amc_type_selectors.amc_type_homes(
             organization=self.organization,
             app=self.app_code,
             allowed=None if self.membership.is_owner else frozenset({request.territory_id}),
@@ -1860,5 +1842,5 @@ class SmsContactPickerView(SmsAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         search = request.query_params.get("search", "").strip()
-        contacts = sales_selectors.list_contacts(search=search)
+        contacts = customer_selectors.list_contacts(search=search)
         return Response(ContactPickerSerializer(contacts, many=True).data)

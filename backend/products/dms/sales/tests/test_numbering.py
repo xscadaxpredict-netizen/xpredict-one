@@ -14,13 +14,15 @@ from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS, a_customer
 from core.organizations.models import Organization, OrganizationStatus, Territory
 from products.dms.sales import services
-from products.dms.sales.exceptions import TerritoryNeedsACodeError
 from products.dms.sales.models import Enquiry, Quotation
+from products.shared import numbering
+from products.shared.numbering import TerritoryNeedsACodeError
+from products.shared.services import sales_orders as order_services
 from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
-FY = services._financial_year_label(timezone.now().astimezone(services._FY_ZONE).date())
+FY = numbering.financial_year_label(timezone.now().astimezone(numbering.FY_ZONE).date())
 
 
 @pytest.fixture
@@ -94,7 +96,7 @@ class TestTheFormat:
     def test_confirmed_orders_are_oc_without_stp(self, tenant):
         delhi = place(tenant, "Delhi Motors", "DLM")
 
-        assert services._generate_order_number(delhi.pk) == f"OC/DLM/{FY}/0001"
+        assert order_services._generate_order_number(delhi.pk) == f"OC/DLM/{FY}/0001"
 
 
 class TestUniqueAcrossTheOrganisation:

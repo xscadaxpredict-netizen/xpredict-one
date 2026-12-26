@@ -13,19 +13,19 @@ from decimal import Decimal
 import pytest
 
 from conftest import TEST_TENANT_ALIAS
-from products.dms.sales import services as sales_services
-from products.dms.sales.api.serializers import PackageReadSerializer
-from products.dms.sales.models import ProductCatalog, SalesOrderItem
-from products.dms.sales.tests.test_packaging import (  # noqa: F401 -- fixtures
+from products.inventory import selectors, services
+from products.inventory.api.package_serializers import PackageReadSerializer
+from products.inventory.models import ShipmentStatus, StockMovement
+from products.inventory.packages import services as package_services
+from products.inventory.tests.test_packaging import (  # noqa: F401 -- fixtures
     ACTOR,
     _customer,
     _won_order,
     delhi,
     org,
 )
-from products.inventory import selectors, services
-from products.inventory.models import ShipmentStatus, StockMovement
 from products.inventory.tests.test_sales_stock import on_hand, tracked
+from products.shared.models import ProductCatalog, SalesOrderItem
 from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -39,7 +39,7 @@ def order(delhi):
 @pytest.fixture
 def package(order):
     line = order.items.get()
-    return sales_services.create_package(
+    return package_services.create_package(
         actor_user_id=ACTOR,
         order_id=order.id,
         lines=[{"order_item_id": line.id, "quantity": line.quantity}],
@@ -145,7 +145,7 @@ def test_a_package_line_says_the_items_name(order):
     """A picked item's line has a name and often no description of its own."""
     order.items.update(item_name="STP machine", description="")
     line = order.items.get()
-    package = sales_services.create_package(
+    package = package_services.create_package(
         actor_user_id=ACTOR,
         order_id=order.id,
         lines=[{"order_item_id": line.id, "quantity": 1}],

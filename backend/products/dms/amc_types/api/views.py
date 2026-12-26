@@ -26,9 +26,10 @@ from products.dms.amc_types.api.serializers import (
     AmcTypeRecordSerializer,
     AmcTypeWriteSerializer,
 )
-from products.dms.item_places import filing_place, item_root
-from products.dms.sales.services import amc_type_use
-from products.sms.site_services import selectors, services
+from products.shared.item_places import filing_place, item_root
+from products.shared.selectors import amc_types as amc_type_selectors
+from products.shared.services import amc_types as amc_type_services
+from products.shared.services.amc_types import amc_type_use
 
 
 def _type_out(request: Request, record, many: bool = False):
@@ -44,7 +45,7 @@ class _DmsAmcTypeView(TenantAPIView):
     """
 
     def record(self, pk):
-        record = selectors.get_amc_type(type_id=pk)
+        record = amc_type_selectors.get_amc_type(type_id=pk)
         if not record:
             raise NotFound("AMC type not found.")
         return record
@@ -60,7 +61,7 @@ class DmsAmcTypeListView(_DmsAmcTypeView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.amc_type.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        rows = selectors.list_amc_types(fits=selectors.visible_amc_types_q())
+        rows = amc_type_selectors.list_amc_types(fits=amc_type_selectors.visible_amc_types_q())
         return Response(_type_out(request, rows, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
@@ -73,7 +74,7 @@ class DmsAmcTypeListView(_DmsAmcTypeView):
             filing_place(self, request, data.pop("territory_id", None), what="an AMC type")
             or item_root()
         )
-        made = services.create_amc_type(
+        made = amc_type_services.create_amc_type(
             territory_id=territory_id, actor_user_id=request.user.id, **data
         )
         record = self.record(made.id)
@@ -104,12 +105,12 @@ class DmsAmcTypeDetailView(_DmsAmcTypeView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("territory_id", None)  # a type never moves
-        services.update_amc_type(type_id=pk, actor_user_id=request.user.id, **data)
+        amc_type_services.update_amc_type(type_id=pk, actor_user_id=request.user.id, **data)
         return Response(_type_out(request, self.record(pk)))
 
     def delete(self, request: Request, org_slug: str, pk) -> Response:
         self.record(pk)
-        services.delete_amc_type(type_id=pk)
+        amc_type_services.delete_amc_type(type_id=pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -126,7 +127,7 @@ class DmsAmcTypeDocumentListView(_DmsAmcTypeView):
         self.record(pk)
         payload = AmcTypeDocumentWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        services.add_amc_type_document(
+        amc_type_services.add_amc_type_document(
             type_id=pk, actor_user_id=request.user.id, **payload.validated_data
         )
         record = self.record(pk)
@@ -143,7 +144,7 @@ class DmsAmcTypeDocumentDetailView(_DmsAmcTypeView):
 
     def delete(self, request: Request, org_slug: str, pk, document_id) -> Response:
         self.record(pk)
-        services.delete_amc_type_document(type_id=pk, document_id=document_id)
+        amc_type_services.delete_amc_type_document(type_id=pk, document_id=document_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -158,7 +159,7 @@ class DmsAmcTypeTerritoryChoicesView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.amc_type.create"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        places = selectors.amc_type_homes(
+        places = amc_type_selectors.amc_type_homes(
             organization=self.organization,
             app=self.app_code,
             allowed=None if self.membership.is_owner else frozenset({request.territory_id}),

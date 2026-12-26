@@ -23,7 +23,7 @@ from core.organizations.models import Territory, TerritoryKind
 from core.organizations.selectors import territory_tree
 from core.organizations.services import _resolve_unit
 from core.permissions.models import AppCode
-from products.dms.sales.models import Customer
+from products.shared.models import Customer
 from shared.exceptions import NotFoundError
 from tests.test_subtrees import found, person
 

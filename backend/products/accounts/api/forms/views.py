@@ -17,12 +17,12 @@ from products.accounts.api.forms.serializers import (
     ProductPresetReadSerializer,
 )
 from products.accounts.api.views import AccountsBaseView
-from products.dms.item_places import picker_fit
-from products.dms.owners import owner_choices
-from products.dms.sales import selectors as sales_selectors
 from products.dms.sales.models import (
     Enquiry,
 )
+from products.shared.item_places import picker_fit
+from products.shared.owners import owner_choices
+from products.shared.selectors import items as item_selectors
 from shared.exceptions import ConflictError
 
 
@@ -36,7 +36,7 @@ class AccountsProductPresetListView(AccountsBaseView):
     required_permissions: ClassVar[list[str]] = []
 
     def get(self, request: Request, org_slug: str) -> Response:
-        products = sales_selectors.list_products()
+        products = item_selectors.list_products()
         # R3: `?territory=<id>` -- only items that fit a record filed there.
         fits = picker_fit(self, request)
         if fits is not None:

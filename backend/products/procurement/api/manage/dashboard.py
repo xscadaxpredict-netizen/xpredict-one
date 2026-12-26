@@ -5,9 +5,9 @@ from __future__ import annotations
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from products.dms.sales.models import quote_today
 from products.procurement import selectors
 from products.procurement.api.manage.base import ProcurementBaseView
+from products.shared.dates import quote_today
 from shared.query_params import date_param
 
 

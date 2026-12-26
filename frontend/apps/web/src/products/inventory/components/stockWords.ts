@@ -49,17 +49,15 @@ export function documentNo(movement: Movement): string {
   return movement.source_type === "item" ? "" : movement.source_number;
 }
 
-/** Where a movement's document opens, inside the Inventory app; null when it has no page. */
+/**
+ * Where a movement's document opens, inside the Inventory app; null when it has no page
+ * here -- an invoice or a sales return is Accounts', so its number is only named.
+ */
 export function movementLink(orgSlug: string, movement: Movement): string | null {
   if (!movement.source_id) return null;
   if (movement.source_type === "adjustment")
     return `/${orgSlug}/inventory/stock/adjustments/${movement.source_id}`;
-  // Sales move stock from Accounts (2026-12-22): the invoice, the sales return.
-  if (movement.source_type === "invoice")
-    return `/${orgSlug}/accounts/sales/invoices/${movement.source_id}`;
   if (movement.source_type === "receive")
     return `/${orgSlug}/inventory/inbound/receives/${movement.source_id}`;
-  if (movement.source_type === "sales_return")
-    return `/${orgSlug}/accounts/sales/returns/${movement.source_id}`;
   return null;
 }

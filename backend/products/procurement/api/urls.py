@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from django.urls import path
 
-from .manage import dashboard, forms, orders, ratings, vendors
+from .manage import dashboard, forms, items, orders, ratings, vendors
 
 urlpatterns = [
     path(
@@ -61,7 +61,14 @@ urlpatterns = [
         orders.ProcurementPurchaseOrderCancelView.as_view(),
         name="procurement-purchase-order-cancel",
     ),
-    # The purchase-order form's helpers: Owner, item presets, your company.
+    # Buying -> Items to Reorder.
+    path(
+        "reorder-items/",
+        items.ProcurementReorderItemListView.as_view(),
+        name="procurement-reorder-items",
+    ),
+    # The purchase-order form's helpers: a new item, Owner, item presets, your company.
+    path("items/", items.ProcurementItemCreateView.as_view(), name="procurement-items"),
     path(
         "owner-choices/",
         forms.ProcurementOwnerChoicesView.as_view(),

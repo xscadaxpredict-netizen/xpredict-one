@@ -14,7 +14,6 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from products.dms.purchase.api.uploads import body_and_files
 from products.inventory import selectors, services
 from products.inventory.api.manage.base import InventoryBaseView
 from products.inventory.api.serializers import (
@@ -23,6 +22,7 @@ from products.inventory.api.serializers import (
     ReceiveWriteSerializer,
     VoidSerializer,
 )
+from products.shared.api.uploads import body_and_files
 
 
 def _respond(receive_id, *, status_code=status.HTTP_200_OK) -> Response:

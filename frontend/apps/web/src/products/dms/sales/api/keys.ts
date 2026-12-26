@@ -15,9 +15,6 @@ export interface EnquiryFilters {
 
 export const salesKeys = {
   all: () => ["dms", "sales"] as const,
-  // The confirmed sites a techno-commercial document is filed against (2026-12-16).
-  confirmedSites: () => [...salesKeys.all(), "confirmed-sites"] as const,
-
   enquiries: () => [...salesKeys.all(), "enquiries"] as const,
   enquiryList: (filters?: EnquiryFilters) =>
     [...salesKeys.enquiries(), "list", filters] as const,
@@ -49,4 +46,5 @@ export const salesKeys = {
   technoCommercial: () => [...salesKeys.all(), "techno-commercial"] as const,
   technoCommercialList: (filters?: ListTechnoCommercialFilters) =>
     [...salesKeys.technoCommercial(), "list", filters] as const,
+  technoCommercialChoices: () => [...salesKeys.technoCommercial(), "choices"] as const,
 };

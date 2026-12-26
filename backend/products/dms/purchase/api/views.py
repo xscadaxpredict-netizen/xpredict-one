@@ -6,13 +6,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from core.api import TenantAPIView
-from products.dms.owners import owner_choices, territory_of, with_checked_owner
-from shared.exceptions import ConflictError
-
-from .. import selectors, services
-from ..exceptions import PurchaseOrderNotFoundError, VendorNotFoundError
-from ..models import PurchaseOrder, Vendor
-from .serializers import (
+from products.shared.api.serializers import (
     CancelPurchaseOrderSerializer,
     PurchaseOrderHistorySerializer,
     PurchaseOrderReadSerializer,
@@ -21,7 +15,15 @@ from .serializers import (
     VendorStatusSerializer,
     VendorWriteSerializer,
 )
-from .uploads import body_and_files
+from products.shared.api.uploads import body_and_files
+from products.shared.exceptions import PurchaseOrderNotFoundError, VendorNotFoundError
+from products.shared.models import PurchaseOrder, Vendor
+from products.shared.owners import owner_choices, territory_of, with_checked_owner
+from products.shared.selectors import purchase_orders as po_selectors
+from products.shared.selectors import vendors as vendor_selectors
+from products.shared.services import purchase_orders as po_services
+from products.shared.services import vendors as vendor_services
+from shared.exceptions import ConflictError
 
 
 class VendorListView(TenantAPIView):
@@ -32,13 +34,13 @@ class VendorListView(TenantAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         status_filter = request.query_params.get("status")
-        vendors = selectors.list_vendors(status=status_filter)
+        vendors = vendor_selectors.list_vendors(status=status_filter)
         return Response(VendorReadSerializer(vendors, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = VendorWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        vendor = services.create_vendor(
+        vendor = vendor_services.create_vendor(
             territory_id=self.home_for(Vendor),
             actor_user_id=request.user.id,
             data=dict(payload.validated_data),
@@ -51,17 +53,19 @@ class VendorDetailView(TenantAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["dms.order.update"]}
 
     def get(self, request: Request, org_slug: str, vendor_id: str) -> Response:
-        vendor = selectors.get_vendor(vendor_id=vendor_id)
+        vendor = vendor_selectors.get_vendor(vendor_id=vendor_id)
         if not vendor:
             raise VendorNotFoundError()
         data = VendorReadSerializer(vendor).data
-        data["purchase_orders"] = selectors.vendor_purchase_orders(vendor_id=vendor.id)
+        data["purchase_orders"] = vendor_selectors.vendor_purchase_orders(vendor_id=vendor.id)
         return Response(data)
 
     def patch(self, request: Request, org_slug: str, vendor_id: str) -> Response:
         payload = VendorWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
-        vendor = services.update_vendor(vendor_id=vendor_id, data=dict(payload.validated_data))
+        vendor = vendor_services.update_vendor(
+            vendor_id=vendor_id, data=dict(payload.validated_data)
+        )
         return Response(VendorReadSerializer(vendor).data)
 
 
@@ -71,7 +75,7 @@ class VendorStatusView(TenantAPIView):
     def post(self, request: Request, org_slug: str, vendor_id: str) -> Response:
         payload = VendorStatusSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        vendor = services.set_vendor_status(
+        vendor = vendor_services.set_vendor_status(
             vendor_id=vendor_id,
             status=payload.validated_data["status"],
         )
@@ -93,7 +97,7 @@ class PurchaseOrderListView(TenantAPIView):
     def get(self, request: Request, org_slug: str) -> Response:
         status_filter = request.query_params.get("status")
         vendor_id = request.query_params.get("vendor_id")
-        orders = selectors.list_purchase_orders(status=status_filter, vendor_id=vendor_id)
+        orders = po_selectors.list_purchase_orders(status=status_filter, vendor_id=vendor_id)
         return Response(PurchaseOrderReadSerializer(orders, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
@@ -106,7 +110,7 @@ class PurchaseOrderListView(TenantAPIView):
             # Made AND sent in one go: sending is its own permission.
             self.require_permissions("dms.purchase_order.send")
         territory_id = self.home_for(PurchaseOrder)
-        po = services.create_purchase_order(
+        po = po_services.create_purchase_order(
             territory_id=territory_id,
             actor_user_id=request.user.id,
             # Its owner (2b-2b): somebody who can see where it is filed.
@@ -127,7 +131,7 @@ class PurchaseOrderDetailView(TenantAPIView):
     }
 
     def get(self, request: Request, org_slug: str, po_id: str) -> Response:
-        po = selectors.get_purchase_order(po_id=po_id)
+        po = po_selectors.get_purchase_order(po_id=po_id)
         if not po:
             raise PurchaseOrderNotFoundError()
         return Response(PurchaseOrderReadSerializer(po).data)
@@ -138,7 +142,7 @@ class PurchaseOrderDetailView(TenantAPIView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("send_now", None)
-        po = services.update_purchase_order(
+        po = po_services.update_purchase_order(
             po_id=po_id,
             actor_user_id=request.user.id,
             data=with_checked_owner(
@@ -150,7 +154,7 @@ class PurchaseOrderDetailView(TenantAPIView):
         return Response(PurchaseOrderReadSerializer(po).data)
 
     def delete(self, request: Request, org_slug: str, po_id: str) -> Response:
-        services.delete_purchase_order(po_id=po_id)
+        po_services.delete_purchase_order(po_id=po_id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -162,7 +166,7 @@ class PurchaseOrderSendView(TenantAPIView):
     ]
 
     def post(self, request: Request, org_slug: str, po_id: str) -> Response:
-        po = services.send_purchase_order(po_id=po_id, actor_user_id=request.user.id)
+        po = po_services.send_purchase_order(po_id=po_id, actor_user_id=request.user.id)
         return Response(PurchaseOrderReadSerializer(po).data)
 
 
@@ -175,7 +179,7 @@ class PurchaseOrderCancelView(TenantAPIView):
     def post(self, request: Request, org_slug: str, po_id: str) -> Response:
         payload = CancelPurchaseOrderSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        po = services.cancel_purchase_order(
+        po = po_services.cancel_purchase_order(
             po_id=po_id,
             actor_user_id=request.user.id,
             reason=payload.validated_data.get("reason", ""),
@@ -187,7 +191,7 @@ class PurchaseOrderHistoryView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.purchase_order.view"]
 
     def get(self, request: Request, org_slug: str, po_id: str) -> Response:
-        po = selectors.get_purchase_order(po_id=po_id)
+        po = po_selectors.get_purchase_order(po_id=po_id)
         if not po:
             raise PurchaseOrderNotFoundError()
         return Response(PurchaseOrderHistorySerializer(po.history.all(), many=True).data)
@@ -224,9 +228,9 @@ class PurchaseOrderAttachmentView(TenantAPIView):
     parser_classes: ClassVar[list] = [MultiPartParser, FormParser]
 
     def post(self, request: Request, org_slug: str, po_id: str) -> Response:
-        if not selectors.get_purchase_order(po_id=po_id):  # in reach, or 404
+        if not po_selectors.get_purchase_order(po_id=po_id):  # in reach, or 404
             raise PurchaseOrderNotFoundError()
-        po = services.add_purchase_order_attachments(
+        po = po_services.add_purchase_order_attachments(
             po_id=po_id,
             files=request.FILES.getlist("attachments"),
             actor_user_id=request.user.id,

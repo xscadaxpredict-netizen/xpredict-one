@@ -20,9 +20,9 @@ from conftest import TEST_TENANT_ALIAS, a_customer, a_dms_position, add_dealer, 
 from core.organizations.models import ActivationCode, Organization, Position
 from core.organizations.services import grant_app_access, sign_up
 from core.permissions.models import Role
-from products.dms.sales.models import ProductCatalog
 from products.dms.tools import services
 from products.dms.tools.models import ECDosingCalculation, FeasibilityReport
+from products.shared.models import ProductCatalog
 from products.sms.site_services.models import Asset
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import NotFoundError
@@ -97,18 +97,18 @@ def ravi(world):
 
 class TestTheList:
     def test_the_machines_of_their_territory_whoever_recorded_them(self, world, ravi):
-        rows = ravi.get(f"{world['base']}/customer-assets/").json()
+        rows = ravi.get(f"{world['base']}/asset-choices/").json()
         assert [row["name"] for row in rows] == ["Narang"]
 
     def test_only_what_the_two_pages_use(self, world, ravi):
         """Not its AMC, warranty or notes: those are SMS's."""
-        [row] = ravi.get(f"{world['base']}/customer-assets/").json()
+        [row] = ravi.get(f"{world['base']}/asset-choices/").json()
         assert row == {
             "id": str(world["ours"].pk),
             "name": "Narang",
             "serial_number": "SN-Narang",
-            "item_name": "RO Plant",
-            "customer_name": "Narang Plastics",
+            "party_name": "Narang Plastics",
+            "item": {"id": str(world["ours"].item_id), "name": "RO Plant"},
             "address": {
                 "street1": "", "street2": "", "city": "Peenya",
                 "state": "", "zip_code": "", "country": "",
@@ -120,7 +120,7 @@ class TestTheList:
         assert ravi.get(f"/api/v1/orgs/{world['org'].slug}/sms/assets/").status_code == 403
 
     def test_nothing_can_be_changed_through_it(self, world, ravi):
-        url = f"{world['base']}/customer-assets/"
+        url = f"{world['base']}/asset-choices/"
         for method in (ravi.post, ravi.put, ravi.patch, ravi.delete):
             assert method(url, {"name": "x"}, format="json").status_code == 405
         assert Asset.all_territories.count() == 2
@@ -128,7 +128,7 @@ class TestTheList:
     def test_somebody_without_dms_is_refused(self, world):
         client = APIClient()
         client.force_authenticate(user=joined(world["org"], "new@apex.test").user)
-        assert client.get(f"{world['base']}/customer-assets/").status_code == 403
+        assert client.get(f"{world['base']}/asset-choices/").status_code == 403
 
 
 class TestChoosingOne:

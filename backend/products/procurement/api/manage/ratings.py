@@ -11,11 +11,11 @@ from rest_framework import serializers, status
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from products.dms.purchase import selectors as purchase_selectors
-from products.dms.purchase.exceptions import VendorNotFoundError
 from products.procurement import selectors, services
 from products.procurement.api.manage.base import ProcurementBaseView
 from products.procurement.models import SCORE_FIELDS
+from products.shared.exceptions import VendorNotFoundError
+from products.shared.selectors import vendors as vendor_selectors
 
 
 class RatingReadSerializer(serializers.Serializer):
@@ -57,12 +57,12 @@ class ProcurementVendorRatingsView(ProcurementBaseView):
     """GET a vendor's ratings; POST one with no bill."""
 
     def get(self, request: Request, org_slug: str, vendor_id: str) -> Response:
-        if not purchase_selectors.get_vendor(vendor_id=vendor_id):
+        if not vendor_selectors.get_vendor(vendor_id=vendor_id):
             raise VendorNotFoundError()
         return Response(RatingReadSerializer(selectors.vendor_ratings(vendor_id), many=True).data)
 
     def post(self, request: Request, org_slug: str, vendor_id: str) -> Response:
-        if not purchase_selectors.get_vendor(vendor_id=vendor_id):
+        if not vendor_selectors.get_vendor(vendor_id=vendor_id):
             raise VendorNotFoundError()
         payload = RatingWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)

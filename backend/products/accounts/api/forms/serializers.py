@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from products.dms.sales.models import (
-    ProductCatalog,
-)
+from products.shared.models import ProductCatalog
 
 
 class ProductPresetReadSerializer(serializers.ModelSerializer):

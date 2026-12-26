@@ -207,3 +207,11 @@ class ErrorAccumulator:
     def raise_if_any(self, message: str = "The submitted data is not valid.") -> None:
         if self.items:
             raise InvalidInputError(message, field_errors=self.items)
+
+
+
+def field_error(field: str, code: str, detail: str, message: str = "") -> InvalidInputError:
+    return InvalidInputError(
+        message=message or detail,
+        field_errors=[FieldError(field=field, code=code, detail=detail)],
+    )

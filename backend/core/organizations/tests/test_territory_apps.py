@@ -75,9 +75,11 @@ def client() -> APIClient:
     return APIClient()
 
 
-def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME", own_database=True):
+def found(
+    name="Acme Water", email="owner@acme.test", code="CODE-ACME", own_database=True, **signup
+):
     """
-    An organisation subscribed to DMS (sign-up's default) and CRM. Only one
+    An organisation subscribed to sign-up's apps and CRM. Only one
     organisation may use the test tenant database: a second says
     `own_database=False`.
     """
@@ -87,6 +89,7 @@ def found(name="Acme Water", email="owner@acme.test", code="CODE-ACME", own_data
         organization_name=name,
         email=email,
         password="correct horse battery staple",
+        **signup,
     )
     if own_database:
         result.organization.db_name = TEST_TENANT_ALIAS
@@ -151,8 +154,8 @@ def an_enquiry_at(territory):
 
 class TestWhatRunsWhere:
     def test_the_organisation_runs_what_it_subscribes_to_and_the_admin_panel(self):
-        result = found()
-        assert apps_running_at(root(result)) == {"dms", "sms", "crm", "admin"}
+        result = found(subscribed_apps=(AppCode.DMS,))
+        assert apps_running_at(root(result)) == {"dms", "crm", "admin"}
 
     def test_a_new_territory_runs_nothing_until_switched_on(self):
         result = found()
@@ -177,7 +180,7 @@ class TestWhatRunsWhere:
         assert "crm" not in runs(Territory.objects.get(name="Delhi Motors"))
 
     def test_nor_an_app_the_organisation_does_not_subscribe_to(self):
-        result = found()
+        result = found(subscribed_apps=(AppCode.DMS,))
         with pytest.raises(AppNotRunByParentError) as refused:
             box(result, "North", apps=["inventory"])
         assert "does not subscribe" in refused.value.message
@@ -231,7 +234,8 @@ class TestSwitchOff:
         result = found()
         north = box(result, "North", apps=["dms", "crm"])
 
-        switch_off_app(territory=north, app="crm")
+        with tenant():
+            switch_off_app(territory=north, app="crm")
 
         assert runs(north) == {"dms"}
 
@@ -276,7 +280,8 @@ class TestSwitchOff:
         member(result, email="a@acme.test", places=[north])
         an_enquiry_at(north)
 
-        switch_off_app(territory=north, app="crm")
+        with tenant():
+            switch_off_app(territory=north, app="crm")
 
         assert runs(north) == {"dms"}
 
@@ -345,7 +350,8 @@ class TestUnsubscribing:
     def test_allowed_once_no_territory_runs_it(self):
         result = found()
         north = box(result, "North", apps=["crm"])
-        switch_off_app(territory=north, app="crm")
+        with tenant():
+            switch_off_app(territory=north, app="crm")
         subscription = AppSubscription.objects.get(
             organization=result.organization, app_id=AppCode.CRM
         )

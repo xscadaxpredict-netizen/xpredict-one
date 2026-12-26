@@ -21,7 +21,6 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from django.apps import apps as django_apps
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -38,11 +37,12 @@ from core.organizations.models import (
 )
 from core.organizations.services import grant_app_access
 from core.permissions.models import AppCode, Role
-from products.dms.sales import services
-from products.dms.sales.exceptions import ItemNotForThisTerritoryError
-from products.dms.sales.models import ProductCatalog
+from products.shared.exceptions import ItemNotForThisTerritoryError
+from products.shared.models import ProductCatalog
+from products.shared.services import items as item_services
 from shared.base_models import ItemPlace, item_scope, people_scope, territory_scope
 from shared.exceptions import NotFoundError
+from tests.old_places import apps_before_the_move
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
@@ -106,7 +106,7 @@ def _item(territory=None, name="Pump", shared=False, **extra):
     token = current_tenant_db.set(TEST_TENANT_ALIAS)
     try:
         with territory_scope(None), people_scope(None), item_scope(None):
-            return services.create_item(
+            return item_services.create_item(
                 territory_id=territory.pk if territory else None,
                 actor_user_id=uuid.uuid4(),
                 name=name,
@@ -252,7 +252,7 @@ class TestLinesFitTheirRecord:
         token = current_tenant_db.set(TEST_TENANT_ALIAS)
         try:
             with territory_scope(None), item_scope(place):
-                services.assert_lines_fit(product_ids, record_territory, kept=kept)
+                item_services.assert_lines_fit(product_ids, record_territory, kept=kept)
         finally:
             current_tenant_db.reset(token)
 
@@ -316,8 +316,8 @@ class TestTheSwitchOver:
         try:
             # The live model's manager needs a scope; a migration's historical one does not.
             with territory_scope(None), item_scope(None):
-                migration.share_the_organisations_items(django_apps, editor)
-                migration.share_the_organisations_items(django_apps, editor)  # idempotent
+                migration.share_the_organisations_items(apps_before_the_move, editor)
+                migration.share_the_organisations_items(apps_before_the_move, editor)  # idempotent
         finally:
             current_tenant_db.reset(token)
 

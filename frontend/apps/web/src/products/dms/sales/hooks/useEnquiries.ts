@@ -29,13 +29,10 @@ import {
   createBank,
   updateBank,
   deleteBank,
-  createProductPreset,
-  updateProductPreset,
-  deleteProductPreset,
   fetchCustomers,
 } from "../api/enquiries";
 import { salesKeys } from "../api/keys";
-import type { NewEnquiry, NewFollowup, NewQuotation, BankAccount, NewBankAccount, ProductPreset } from "../api/types";
+import type { NewEnquiry, NewFollowup, NewQuotation, BankAccount, NewBankAccount } from "../api/types";
 
 // ---- Queries ---------------------------------------------------------------
 
@@ -113,7 +110,7 @@ export function useAddFollowup() {
       orgSlug,
       variables: { enquiryId: string; body: NewFollowup },
     ) => addFollowup(orgSlug, variables.enquiryId, variables.body),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -123,7 +120,7 @@ export function useUpdateFollowup() {
       orgSlug,
       variables: { enquiryId: string; followupId: string; body: Partial<NewFollowup> },
     ) => updateFollowup(orgSlug, variables.enquiryId, variables.followupId, variables.body),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -133,7 +130,7 @@ export function useDeleteFollowup() {
       orgSlug,
       variables: { enquiryId: string; followupId: string },
     ) => deleteFollowup(orgSlug, variables.enquiryId, variables.followupId),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -153,7 +150,7 @@ export function useSaveQuotation() {
         variables.body,
         variables.existingQuoteId,
       ),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -207,7 +204,7 @@ export function useDeleteQuotation() {
       variables: { enquiryId: string | null; quoteId: string; confirm?: boolean },
     ) =>
       deleteQuotation(orgSlug, variables.enquiryId, variables.quoteId, variables.confirm),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -222,7 +219,7 @@ export function useQuotationDependencies() {
 export function useDeleteEnquiry() {
   return useOrgMutation({
     mutationFn: (orgSlug, enquiryId: string) => deleteEnquiry(orgSlug, enquiryId),
-    invalidates: [salesKeys.enquiries(), salesKeys.confirmedSites()],
+    invalidates: [salesKeys.enquiries()],
   });
 }
 
@@ -257,28 +254,5 @@ export function useDeleteBank() {
   return useOrgMutation({
     mutationFn: (orgSlug, bankId: string) => deleteBank(orgSlug, bankId),
     invalidates: [salesKeys.banks()],
-  });
-}
-
-export function useCreateProductPreset() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, body: Partial<ProductPreset> | FormData) =>
-      createProductPreset(orgSlug, body),
-    invalidates: [salesKeys.products()],
-  });
-}
-
-export function useUpdateProductPreset() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, variables: { productId: string; body: Partial<ProductPreset> | FormData }) =>
-      updateProductPreset(orgSlug, variables.productId, variables.body),
-    invalidates: [salesKeys.products()],
-  });
-}
-
-export function useDeleteProductPreset() {
-  return useOrgMutation({
-    mutationFn: (orgSlug, productId: string) => deleteProductPreset(orgSlug, productId),
-    invalidates: [salesKeys.products()],
   });
 }

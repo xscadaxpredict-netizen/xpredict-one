@@ -1,7 +1,6 @@
 """
-PROCUREMENT'S OWN TABLES (2026-12-19). Vendors and purchase orders live in DMS
-Purchase (`dms_purchase`), shared by the apps; what is Procurement's alone is
-how a vendor is judged.
+PROCUREMENT'S OWN TABLES (2026-12-19). Vendors and purchase orders are shared by the
+apps (`products/shared`); what is Procurement's alone is how a vendor is judged.
 """
 
 from __future__ import annotations
@@ -28,9 +27,7 @@ class VendorRating(TerritoryScopedModel):
 
     home_follows = ("vendor",)
 
-    vendor = models.ForeignKey(
-        "dms_purchase.Vendor", on_delete=models.CASCADE, related_name="ratings"
-    )
+    vendor = models.ForeignKey("shared.Vendor", on_delete=models.CASCADE, related_name="ratings")
     bill = models.OneToOneField(
         "product_accounts.Bill",
         on_delete=models.SET_NULL,
@@ -39,7 +36,7 @@ class VendorRating(TerritoryScopedModel):
         related_name="vendor_rating",
     )
     purchase_order = models.ForeignKey(
-        "dms_purchase.PurchaseOrder",
+        "shared.PurchaseOrder",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -53,6 +50,7 @@ class VendorRating(TerritoryScopedModel):
     comment = models.TextField(blank=True, default="")
 
     class Meta:
+        db_table = "procurement_vendor_rating"
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["territory_id", "vendor", "-created_at"])]
         constraints = [

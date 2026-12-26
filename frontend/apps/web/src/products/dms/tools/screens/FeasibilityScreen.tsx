@@ -20,7 +20,8 @@ import {
   Plus,
 } from "lucide-react";
 import { ConfirmDialog } from "@xpredict/ui";
-import { useCustomerAssets, useTools } from "../api/tools";
+import { useTools } from "../api/tools";
+import { useAssetChoices } from "../api/assetChoices";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
 import { formatAddress } from "../../sales/components/salesWords";
 import { FeasibilityReportsTable } from "../components/FeasibilityReportsTable";
@@ -152,7 +153,7 @@ export function FeasibilityScreen() {
   const dbTemplates = feasibilityTemplate?.page_templates || {};
 
   // Load Assets
-  const { data: assets = [] } = useCustomerAssets();
+  const { data: assets = [] } = useAssetChoices();
 
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [assetSearch, setAssetSearch] = useState<string>("");
@@ -246,7 +247,7 @@ export function FeasibilityScreen() {
     if (found) {
       setSelectedAssetId(found.id);
       setAssetSearch(found.name);
-      setSiteName(found.name || found.customer_name);
+      setSiteName(found.name || found.party_name);
       const loc = formatAddress(found.address).replace(/\n/g, ", ");
       setSiteLocation(loc || "");
       if (found.installed_on) {
@@ -1170,8 +1171,8 @@ export function FeasibilityScreen() {
                   if (!text.trim()) setSelectedAssetId(null);
                 }}
                 onPick={(picked) => handleAssetSelect(picked.id)}
-                meta={(a) => [a.customer_name, a.serial_number, a.item_name].filter(Boolean).join(" · ")}
-                searchText={(a) => [a.customer_name, a.serial_number, a.item_name].filter(Boolean).join(" ")}
+                meta={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" · ")}
+                searchText={(a) => [a.party_name, a.serial_number, a.item.name].filter(Boolean).join(" ")}
                 noun={{ one: "asset", many: "assets" }}
                 emptyHint="Optional: search an asset, or type details below."
               />

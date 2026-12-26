@@ -5,27 +5,23 @@ from decimal import Decimal
 
 from django.db.models import Avg, Count, QuerySet, Sum
 
-from products.dms.purchase import receiving
-from products.dms.purchase import selectors as purchase_selectors
-from products.dms.purchase.models import (
-    PurchaseOrder,
-    PurchaseOrderStatus,
-    Vendor,
-    VendorStatus,
-)
 from products.inventory import selectors as inventory_selectors
+from products.shared import receiving
+from products.shared.models import PurchaseOrder, PurchaseOrderStatus, Vendor, VendorStatus
+from products.shared.selectors import purchase_orders as po_selectors
+from products.shared.selectors import vendors as vendor_selectors
 
 from .models import VendorRating
 
 
 def list_purchase_orders() -> QuerySet[PurchaseOrder]:
     """Return purchase orders from the shared DMS purchase ledger."""
-    return purchase_selectors.list_purchase_orders()
+    return po_selectors.list_purchase_orders()
 
 
 def list_vendors() -> QuerySet[Vendor]:
     """Return vendors from the shared DMS purchase directory."""
-    return purchase_selectors.list_vendors()
+    return vendor_selectors.list_vendors()
 
 
 # ---- Vendor ratings (the owner, 2026-12-19) ---------------------------------------
@@ -70,6 +66,11 @@ def with_ratings(vendors: list[dict]) -> list[dict]:
 ROWS = 8
 
 
+def items_to_reorder() -> list[dict]:
+    """What the store is running out of, the emptiest first (Inventory's own rule)."""
+    return inventory_selectors.items_needing_stock()
+
+
 def dashboard(
     *,
     today: datetime.date,
@@ -104,7 +105,7 @@ def dashboard(
     ]
     waiting.sort(key=lambda row: (-row["days_late"], row["po_date"]))
     vendors = Vendor.objects.filter(status=VendorStatus.ACTIVE)
-    needing = inventory_selectors.items_needing_stock()
+    needing = items_to_reorder()
     return {
         "waiting": len(waiting),
         "waiting_units": sum(row["units"] for row in waiting),
@@ -127,7 +128,7 @@ def _top_vendors(sent: QuerySet[PurchaseOrder]) -> list[dict]:
         .order_by()
         .values("vendor_id", "vendor__name")
         .annotate(orders=Count("id"), value=Sum("total_amount"))
-        .order_by("-value")[:ROWS]
+        .order_by("-value", "vendor__name", "vendor_id")[:ROWS]  # a tie keeps its order
     )
     stars = rating_summary(row["vendor_id"] for row in rows)
     none = {"rating": 0, "rating_count": 0}

@@ -13,53 +13,18 @@ whose default manager filters by the `allowed_territories` contextvar --- so
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
 
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Prefetch, Q, QuerySet
 
-from shared.base_models import NOT_SET, PeopleScopeMissingError, visible_people
-
-from .models import (
-    PAYABLE_INVOICE_STATUSES,
-    WON_ORDER_STATUSES,
-    BankAccount,
-    ConfirmedSite,
-    Contact,
-    Customer,
+from products.dms.sales.models import (
     Enquiry,
-    EnquiryStatus,
     Followup,
-    Invoice,
-    Package,
-    PackageItem,
-    PackageStatus,
-    PaymentReceived,
-    ProductCatalog,
     Quotation,
     QuotationStatus,
-    QuoteType,
-    SalesOrder,
-    SalesStatusChange,
     TechnoCommercialDocument,
-    bank_accounts_at_q,
 )
-
-if TYPE_CHECKING:
-    from django.db.models import QuerySet
-
-
-def list_confirmed_sites() -> QuerySet[ConfirmedSite]:
-    """
-    Live confirmed sites, newest first: made by a confirmed sales order (their
-    enquiry is Closed). Techno-commercial documents pick one. (Served by the old
-    Site Services' `sites/` until it was removed, 2026-12-16.)
-    """
-    return (
-        ConfirmedSite.objects.filter(is_active=True, enquiry__status=EnquiryStatus.CLOSED)
-        .select_related("enquiry__customer")
-        .prefetch_related("enquiry__quotations", "sales_orders__quotation")
-        .order_by("-created_at")
-    )
+from products.shared.models import WON_ORDER_STATUSES, Customer, QuoteType, SalesOrder
+from shared.base_models import NOT_SET, PeopleScopeMissingError, visible_people
 
 
 def list_enquiries() -> QuerySet[Enquiry]:
@@ -175,210 +140,6 @@ def get_quote_without_enquiry(*, quote_id: uuid.UUID | str) -> Quotation | None:
     return list_quotes_without_enquiry().filter(pk=quote_id).first()
 
 
-def list_sales_orders() -> QuerySet[SalesOrder]:
-    """
-    Sales -> Sales Orders: every order whose enquiry the caller may see (both
-    walls come from the enquiry) -- or, for an order with no enquiry
-    (2026-12-02), whose quote they may see -- newest first, with lines and quote.
-    """
-    return (
-        SalesOrder.objects.filter(visible_orders_q())
-        .select_related("enquiry", "customer", "quotation", "site")
-        .prefetch_related("items", "invoices")
-        .order_by("-created_at")
-    )
-
-
-def list_invoices() -> QuerySet[Invoice]:
-    """
-    Sales -> Invoices (2026-11-30), newest first: an ORDER'S invoice is seen
-    when its order/enquiry is; a STANDALONE one by both territory and people.
-    """
-    people = visible_people.get()
-    if people is NOT_SET:
-        raise PeopleScopeMissingError("Invoices were listed with nobody deciding whose.")
-    standalone = Q(enquiry__isnull=True, sales_order__isnull=True)
-    if people is not None:
-        standalone &= Q(created_by_user_id__in=people)
-    visible = (
-        Q(enquiry__in=visible_enquiry_ids())
-        | Q(sales_order_id__in=SalesOrder.objects.filter(visible_orders_q()).values("id"))
-        | standalone
-    )
-    return (
-        Invoice.objects.filter(visible)
-        .select_related("enquiry", "sales_order", "bank_account", "company", "contact")
-        .prefetch_related("items")
-        .order_by("-created_at")
-    )
-
-
-def get_invoice(*, invoice_id: uuid.UUID | str) -> Invoice | None:
-    """One invoice of `list_invoices()`; None when out of reach (the view 404s)."""
-    return list_invoices().filter(pk=invoice_id).first()
-
-
-def list_open_invoices(
-    *,
-    company_id: uuid.UUID | str | None = None,
-    contact_id: uuid.UUID | str | None = None,
-    invoice_id: uuid.UUID | str | None = None,
-) -> QuerySet[Invoice]:
-    """Payable invoices (Sent / Partially paid with balance > 0) for Record Payment."""
-    qs = list_invoices().filter(status__in=PAYABLE_INVOICE_STATUSES, balance_due__gt=0)
-    if invoice_id:
-        return qs.filter(pk=invoice_id)
-    if company_id and contact_id:
-        return qs.filter(Q(company_id=company_id) | Q(contact_id=contact_id))
-    if company_id:
-        return qs.filter(company_id=company_id)
-    if contact_id:
-        return qs.filter(contact_id=contact_id)
-    return qs
-
-
-def list_payments() -> QuerySet[PaymentReceived]:
-    """
-    Sales -> Payments Received, newest first: scoped by territory (via
-    `PaymentReceived.objects`) and by the people test on `created_by_user_id`.
-    """
-    people = visible_people.get()
-    if people is NOT_SET:
-        raise PeopleScopeMissingError("Payments were listed with nobody deciding whose.")
-    qs = PaymentReceived.objects.select_related(
-        "company", "contact", "bank_account"
-    ).prefetch_related("allocations__invoice", "attachments")
-    if people is not None:
-        qs = qs.filter(created_by_user_id__in=people)
-    return qs.order_by("-payment_date", "-created_at")
-
-
-def get_payment(*, payment_id: uuid.UUID | str) -> PaymentReceived | None:
-    """One payment of `list_payments()`; None when out of reach (the view 404s)."""
-    return list_payments().filter(pk=payment_id).first()
-
-
-def list_packages() -> QuerySet[Package]:
-    """Sales -> Packaging, newest first: visible when its sales order is."""
-    return (
-        Package.objects.filter(
-            sales_order_id__in=SalesOrder.objects.filter(visible_orders_q()).values("id")
-        )
-        .select_related("sales_order", "customer")
-        .prefetch_related("items__order_item")
-        .order_by("-package_date", "-created_at")
-    )
-
-
-def get_package(*, package_id: uuid.UUID | str) -> Package | None:
-    """One package of `list_packages()`; None when out of reach (the view 404s)."""
-    return list_packages().filter(pk=package_id).first()
-
-
-def packed_quantities_for_order(order_id: uuid.UUID | str) -> dict[uuid.UUID, int]:
-    """Return {order_item_id: total_packed_qty} across non-void packages for `order_id`."""
-    totals: dict[uuid.UUID, int] = {}
-    rows = PackageItem.all_territories.filter(
-        package__sales_order_id=order_id,
-        package__status=PackageStatus.PACKED,
-    ).values_list("order_item_id", "quantity")
-    for item_id, qty in rows:
-        totals[item_id] = totals.get(item_id, 0) + qty
-    return totals
-
-
-def packing_status_for_order(order: SalesOrder) -> str:
-    """Computed packing summary: NOT_APPLICABLE / NOT_PACKED / PARTIALLY_PACKED / PACKED."""
-    if order.order_type == QuoteType.AMC or order.status not in WON_ORDER_STATUSES:
-        return "NOT_APPLICABLE"
-    items = list(order.items.all())
-    if not items:
-        return "NOT_APPLICABLE"
-    packed = packed_quantities_for_order(order.id)
-    total_packed = sum(packed.values())
-    if total_packed <= 0:
-        return "NOT_PACKED"
-    if all(packed.get(item.id, 0) >= item.quantity for item in items):
-        return "PACKED"
-    return "PARTIALLY_PACKED"
-
-
-def list_packable_orders(*, customer_id: uuid.UUID | str | None = None) -> list[SalesOrder]:
-    """Non-AMC won sales orders that still have remaining quantity to pack."""
-    qs = (
-        list_sales_orders()
-        .filter(status__in=WON_ORDER_STATUSES)
-        .exclude(order_type=QuoteType.AMC)
-    )
-    if customer_id:
-        qs = qs.filter(Q(customer_id=customer_id) | Q(enquiry__customer_id=customer_id))
-    result: list[SalesOrder] = []
-    for order in qs:
-        packed = packed_quantities_for_order(order.id)
-        if any(item.quantity - packed.get(item.id, 0) > 0 for item in order.items.all()):
-            result.append(order)
-    return result
-
-
-def visible_orders_q() -> Q:
-    """
-    WHICH SALES ORDERS THE CALLER MAY SEE (the territory wall is the manager's,
-    which -- as `Quotation.objects` -- stays the wall alone so a deal's checks
-    read all of it). An order is seen by:
-
-    - ITS OWN PEOPLE -- its owner or creator, or somebody above either; or
-    - whoever may see ITS ENQUIRY; or
-    - whoever may see ITS QUOTE (`visible_quotes_q()`).
-
-    Piece 2-0 (2026-12-09): before it, an order of an enquiry was seen only
-    through that enquiry, whoever owned the order.
-    """
-    people = visible_people.get()
-    if people is NOT_SET:
-        raise PeopleScopeMissingError(
-            "Sales orders were read with nobody deciding whose records may be shown."
-        )
-    if people is None:
-        return Q()
-    return (
-        Q(created_by_user_id__in=people)
-        | Q(owner_user_id__in=people)
-        | Q(enquiry__in=visible_enquiry_ids())
-        | Q(quotation__in=Quotation.objects.filter(visible_quotes_q()).values("pk"))
-    )
-
-
-def party_sites(record: Enquiry | SalesOrder) -> Q:
-    """
-    THE SITES OF WHOEVER AN ENQUIRY (or a sales order) IS FOR: its customer's
-    (2026-12-01: every enquiry has one; every order too, 2026-12-02) -- the
-    sites an AMC order may cover.
-    """
-    return Q(enquiry__customer_id=record.customer_id)
-
-
-def get_sales_order(*, order_id: uuid.UUID | str) -> SalesOrder | None:
-    """One order of `list_sales_orders()`; None when out of reach (the view 404s)."""
-    return list_sales_orders().filter(pk=order_id).first()
-
-
-def status_history(*, document_id: uuid.UUID) -> QuerySet[SalesStatusChange]:
-    """A document's status changes, newest first (its enquiry is already checked)."""
-    return SalesStatusChange.objects.filter(document_id=document_id).order_by("-created_at")
-
-
-def amc_site_choices(*, order: SalesOrder):
-    """
-    The sites an AMC order may cover: the customer's active sites (made by
-    any of their enquiries' confirmed orders). Empty means a new site is made.
-    """
-    from .models import ConfirmedSite
-
-    return ConfirmedSite.objects.filter(
-        party_sites(order), is_active=True
-    ).order_by("-created_at")
-
-
 def confirmed_amc_quotes(*, site_id: uuid.UUID) -> QuerySet[Quotation]:
     """
     The AMC quotes whose sales orders are confirmed on this site, latest
@@ -398,49 +159,6 @@ def confirmed_amc_quotes(*, site_id: uuid.UUID) -> QuerySet[Quotation]:
     )
 
 
-def list_banks() -> QuerySet[BankAccount]:
-    """The active bank accounts the person may see (`BankAccountManager`), defaults first."""
-    return BankAccount.objects.filter(is_active=True).order_by("-is_default", "bank_name")
-
-
-def list_banks_at(*, territory_id, root_id) -> QuerySet[BankAccount]:
-    """
-    The active accounts of ONE territory, for a form writing a record filed
-    there (R4). The caller checks the person may write there: a regional
-    manager quoting for a ticked dealer prints the DEALER's account, though
-    Masters -> Bank Accounts never lists it for them.
-    """
-    return BankAccount.all_territories.filter(
-        bank_accounts_at_q(territory_id, root_id), is_active=True
-    ).order_by("-is_default", "bank_name")
-
-
-def list_products() -> QuerySet[ProductCatalog]:
-    """
-    The quote form's item picker: active items with Sales information switched
-    on, that the person may see. A purchase-only item is never quoted.
-    """
-    return ProductCatalog.objects.filter(is_active=True, is_sellable=True).order_by("name")
-
-
-def list_items() -> QuerySet[ProductCatalog]:
-    """
-    DMS -> Items: every item the person may see -- the organisation's (Public:
-    Read) and their part of the tree's (`ProductCatalogManager`) -- active or
-    not, with how many quote lines use each.
-    """
-    return (
-        ProductCatalog.objects.annotate(
-            quote_count=Count("quotation_items__quotation", distinct=True)
-        )
-        .order_by("name")
-    )
-
-
-def get_item(*, item_id: uuid.UUID) -> ProductCatalog | None:
-    return list_items().filter(id=item_id).first()
-
-
 def list_techno_commercial_documents(
     *,
     actor_user_id: uuid.UUID | None = None,
@@ -457,10 +175,11 @@ def list_techno_commercial_documents(
             Q(title__icontains=search)
             | Q(file_name__icontains=search)
             | Q(notes__icontains=search)
+            | Q(customer__name__icontains=search)
             | Q(site_name__icontains=search)
             | Q(quote_number__icontains=search)
         )
-    return qs.select_related("site", "quotation").order_by("-created_at")
+    return qs.select_related("customer").order_by("-created_at")
 
 
 def get_techno_commercial_document(
@@ -469,197 +188,20 @@ def get_techno_commercial_document(
     actor_user_id: uuid.UUID | None = None,
     is_manager_or_admin: bool = True,
 ) -> TechnoCommercialDocument | None:
-    return TechnoCommercialDocument.objects.filter(pk=document_id).first()
+    return (
+        TechnoCommercialDocument.objects.filter(pk=document_id).select_related("customer").first()
+    )
 
 
-def list_agent_commissions(
-    *, territory_id: uuid.UUID | None = None, is_org_admin: bool = False
-) -> list[dict]:
+def techno_commercial_choices() -> tuple[QuerySet[Customer], QuerySet[Quotation]]:
     """
-    Returns list of all pending / payable / partially paid / paid agent commissions and lead fees.
+    Who a document may be for (the owner, 2026-12-24): the customers the caller may see, and
+    the quotations, newest first -- each quotation once, its latest version.
     """
-    # The quotes the caller may see (`visible_quotes_q()`: its own people, or
-    # its enquiry's); `Quotation.objects` is the territory wall alone.
-    quotes_qs = (
-        Quotation.objects.filter(commission_amount__gt=0)
-        .filter(visible_quotes_q())
-        # An earlier version of a revised quote owes nothing: its revision
-        # carries the commission (2026-11-30).
+    quotations = (
+        Quotation.objects.filter(visible_quotes_q())
         .exclude(status=QuotationStatus.REVISED)
-        .select_related("enquiry__customer")
-        .prefetch_related("payouts__attachments")
-        .order_by("-created_at")
-    )
-    enquiries_qs = (
-        Enquiry.objects.filter(lead_fee__gt=0)
         .select_related("customer")
-        .prefetch_related("lead_fee_payouts__attachments")
         .order_by("-created_at")
     )
-
-    results = []
-    for q in quotes_qs:
-        # A LOST deal owes nothing: a rejected quote's commission is left off,
-        # unless something was already paid on it (2026-12-16).
-        if q.status == QuotationStatus.REJECTED and not q.payouts.all():
-            continue
-        payouts_data = []
-        total_paid = 0.0
-        for p in q.payouts.all():
-            p_amount = float(p.amount)
-            total_paid += p_amount
-            payouts_data.append(
-                {
-                    "id": str(p.id),
-                    "amount": p_amount,
-                    "payment_ref": p.payment_ref,
-                    "paid_at": p.paid_at.isoformat() if p.paid_at else None,
-                    "notes": p.notes,
-                    "attachments": [
-                        {
-                            "id": str(att.id),
-                            "file_url": att.file.url if att.file else "",
-                            "file_name": att.file_name
-                            or (att.file.name.split("/")[-1] if att.file else ""),
-                            "file_size": att.file_size,
-                        }
-                        for att in p.attachments.all()
-                    ],
-                }
-            )
-
-        total_amount = float(q.commission_amount)
-        balance = max(0.0, total_amount - total_paid)
-
-        results.append(
-            {
-                "type": "COMMISSION",
-                "id": f"comm-{q.id}",
-                "reference_id": str(q.id),
-                "enquiry_id": str(q.enquiry_id) if q.enquiry_id else "",
-                "deal_title": q.title or q.quote_no,
-                "quote_no": q.quote_no,
-                "customer_name": q.to_company_name
-                or (q.enquiry.party_name if q.enquiry else ""),
-                "agent_id": str(q.agent_id) if q.agent_id else None,
-                "agent_name": q.agent_name,
-                "amount": total_amount,
-                "paid_amount": total_paid,
-                "balance_amount": balance,
-                "rate": float(q.commission_rate),
-                "commission_type": q.commission_type,
-                "status": q.commission_status,
-                "payment_ref": q.commission_payment_ref,
-                "paid_at": q.commission_paid_at.isoformat() if q.commission_paid_at else None,
-                "created_at": q.created_at.isoformat() if q.created_at else None,
-                "payouts": payouts_data,
-            }
-        )
-
-    for e in enquiries_qs:
-        payouts_data = []
-        total_paid = 0.0
-        for p in e.lead_fee_payouts.all():
-            p_amount = float(p.amount)
-            total_paid += p_amount
-            payouts_data.append(
-                {
-                    "id": str(p.id),
-                    "amount": p_amount,
-                    "payment_ref": p.payment_ref,
-                    "paid_at": p.paid_at.isoformat() if p.paid_at else None,
-                    "notes": p.notes,
-                    "attachments": [
-                        {
-                            "id": str(att.id),
-                            "file_url": att.file.url if att.file else "",
-                            "file_name": att.file_name
-                            or (att.file.name.split("/")[-1] if att.file else ""),
-                            "file_size": att.file_size,
-                        }
-                        for att in p.attachments.all()
-                    ],
-                }
-            )
-
-        total_amount = float(e.lead_fee)
-        balance = max(0.0, total_amount - total_paid)
-
-        results.append(
-            {
-                "type": "LEAD_FEE",
-                "id": f"lead-{e.id}",
-                "reference_id": str(e.id),
-                "enquiry_id": str(e.id),
-                "deal_title": f"Lead Fee: {e.party_name}",
-                "quote_no": "-",
-                "customer_name": e.party_name,
-                "agent_id": str(e.agent_id) if e.agent_id else None,
-                "agent_name": e.agent_name,
-                "amount": total_amount,
-                "paid_amount": total_paid,
-                "balance_amount": balance,
-                "rate": 0,
-                "commission_type": "FIXED",
-                "status": e.lead_fee_status,
-                "payment_ref": e.lead_fee_payment_ref,
-                "paid_at": e.lead_fee_paid_at.isoformat() if e.lead_fee_paid_at else None,
-                "created_at": e.created_at.isoformat() if e.created_at else None,
-                "payouts": payouts_data,
-            }
-        )
-
-    return results
-
-
-def list_customers(*, search: str = "") -> QuerySet[Customer]:
-    """Dealer-scoped list of customers."""
-    qs = Customer.objects.prefetch_related("contacts").order_by("name")
-    if search:
-        qs = qs.filter(name__icontains=search)
-    return qs
-
-
-def list_contacts(*, search: str = "") -> QuerySet[Contact]:
-    """
-    The enquiry form's contact-person picker (2026-12-01): the people of every
-    customer the person may see -- a contact person is seen with its customer --
-    each with its customer, primaries first.
-    """
-    qs = (
-        Contact.objects.select_related("customer")
-        .filter(customer__in=Customer.objects.all())
-        .order_by("first_name", "last_name")
-    )
-    if search:
-        qs = qs.filter(
-            Q(first_name__icontains=search)
-            | Q(last_name__icontains=search)
-            | Q(customer__name__icontains=search)
-        )
-    return qs
-
-
-def list_customer_directory(*, enquiries=None) -> QuerySet[Customer]:
-    """
-    Every customer the caller may see (the territory wall applies through the
-    manager), for Sales -> Customers, with how many enquiries and sales orders
-    point at each. Sales orders of ANY status (2026-11-30): the panel's Sales
-    Orders tab lists drafts and voided ones too, and the count matches it.
-
-    WHOSE (C72 piece 4, the owner, 2026-11-27): a customer is its creator's,
-    seen by them and those above them on the chart (the manager). The counts
-    are of the enquiries the caller may see too -- an annotation joins the
-    table directly and would otherwise count a colleague's hidden enquiries.
-    `enquiries` (ids) says which, for an app whose own scope is not DMS's: SMS.
-    """
-    visible = Q(enquiries__in=visible_enquiry_ids() if enquiries is None else enquiries)
-    return Customer.objects.prefetch_related("contacts").annotate(
-        enquiry_count=Count("enquiries", filter=visible, distinct=True),
-        order_count=Count("enquiries__sales_orders", filter=visible, distinct=True),
-    ).order_by("name")
-
-
-def get_customer_record(*, customer_id: uuid.UUID, enquiries=None) -> Customer | None:
-    """One customer of the directory, counts included; None when out of reach."""
-    return list_customer_directory(enquiries=enquiries).filter(id=customer_id).first()
+    return Customer.objects.order_by("name"), quotations

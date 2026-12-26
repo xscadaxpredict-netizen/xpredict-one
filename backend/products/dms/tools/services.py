@@ -13,13 +13,13 @@ from .models import (
     FeasibilityReport,
     MarketingAsset,
 )
-from .selectors import get_customer_assets
+from .selectors import asset_choices
 
 
 def _chosen_asset(asset_id: str | None, *, kept=None):
     """
     The customer's machine a calculation or report is for: one the person may
-    choose (`get_customer_assets()`), else 404 -- as an asset that never
+    choose (`asset_choices()`), else 404 -- as an asset that never
     existed. `kept`, the one the report already names, stays whoever edits it.
     """
     if not asset_id:
@@ -27,7 +27,7 @@ def _chosen_asset(asset_id: str | None, *, kept=None):
     if kept is not None and str(kept) == str(asset_id):
         return kept
     try:
-        found = get_customer_assets().filter(id=asset_id).values_list("id", flat=True).first()
+        found = asset_choices().filter(id=asset_id).values_list("id", flat=True).first()
     except (DjangoValidationError, ValueError):
         found = None
     if found is None:

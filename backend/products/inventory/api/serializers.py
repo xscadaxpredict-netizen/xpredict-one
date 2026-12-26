@@ -6,12 +6,12 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from products.dms.purchase import receiving
-from products.dms.purchase.api.serializers import PurchaseOrderAttachmentSerializer
-from products.dms.sales.api.serializers import (
+from products.inventory.api.package_serializers import PackageReadSerializer
+from products.shared import receiving
+from products.shared.api.serializers import (
     ItemReadSerializer,
     ItemWriteSerializer,
-    PackageReadSerializer,
+    PurchaseOrderAttachmentSerializer,
 )
 
 from .. import selectors

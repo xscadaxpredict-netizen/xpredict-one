@@ -34,7 +34,7 @@ from core.organizations.models import (
 )
 from core.organizations.services import add_position, grant_app_access
 from core.permissions.models import AppCode, Permission, Role, RoleLevel, RolePermission
-from products.dms.sales.models import Contact, Customer, ItemType, ProductCatalog
+from products.shared.models import Contact, Customer, ItemType, ProductCatalog
 from products.sms.site_services import services
 from products.sms.site_services.models import ServiceRequest
 from shared.base_models import people_scope, territory_scope

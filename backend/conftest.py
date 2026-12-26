@@ -258,7 +258,7 @@ def a_customer(territory_id, name=None):
     """
     import uuid
 
-    from products.dms.sales.models import Customer
+    from products.shared.models import Customer
 
     return Customer.all_territories.create(
         territory_id=territory_id, name=name or f"Customer {uuid.uuid4().hex[:8]}"
@@ -268,6 +268,19 @@ def a_customer(territory_id, name=None):
 def code_for(name: str) -> str:
     """A territory code from a test territory's name: "Delhi Motors" -> DELHIMOTOR."""
     return "".join(ch for ch in name.upper() if ch.isalnum())[:10] or "TEST"
+
+
+@pytest.fixture(autouse=True)
+def made_in_dms():
+    """
+    A TEST THAT CALLS A SERVICE ITSELF, with no request to say which app it is in, is in DMS, where
+    these tests began (2026-12-24, `products/shared/source.py`). One about another app says so:
+    `with app_scope("accounts"):`. A request through the client decides for itself, by its address.
+    """
+    from shared.base_models import app_scope
+
+    with app_scope("dms"):
+        yield
 
 
 @pytest.fixture(autouse=True)

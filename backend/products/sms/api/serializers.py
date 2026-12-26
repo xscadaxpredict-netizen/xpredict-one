@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
-from products.dms.owners import owner_of
-from products.dms.sales.models import Contact, quote_today
+from products.shared.api.serializers import CustomerRecordSerializer
+from products.shared.dates import quote_today
+from products.shared.models import AmcPlanType, Contact
+from products.shared.owners import owner_of
 from products.sms.site_services.models import (
     ASSET_ADDRESS_PARTS,
     AmcFrequency,
     AmcPlan,
     AmcPlanStatus,
-    AmcPlanType,
     AmcTenure,
     AppointmentReport,
     AppointmentStatus,
@@ -36,6 +37,24 @@ class UnitPersonSerializer(serializers.Serializer):
     user_id = serializers.UUIDField()
     name = serializers.CharField()
     email = serializers.CharField()
+
+
+class SmsCustomerSerializer(CustomerRecordSerializer):
+    """
+    A customer in SMS: its details, address and contacts. NOT how many enquiries
+    or sales orders point at it (the owner, 2026-12-26) -- those are DMS's, and
+    counted here they would be counted by the person's SMS access, not their DMS one.
+    """
+
+    enquiry_count = None
+    order_count = None
+
+    class Meta(CustomerRecordSerializer.Meta):
+        fields = [
+            name
+            for name in CustomerRecordSerializer.Meta.fields
+            if name not in ("enquiry_count", "order_count")
+        ]
 
 
 class AssetWriteSerializer(serializers.Serializer):
@@ -314,6 +333,7 @@ class AmcTypeRecordSerializer(serializers.ModelSerializer):
     class Meta:
         model = AmcPlanType
         fields = [
+            "source_app",
             "id",
             "territory_id",
             "territory_name",
@@ -691,7 +711,7 @@ class MaintenanceScheduleRecordSerializer(serializers.ModelSerializer):
         return next_maintenance_date(obj)
 
     def get_visits(self, obj: MaintenanceSchedule) -> list[dict]:
-        from products.dms.sales.models import quote_today
+        from products.shared.dates import quote_today
         from products.sms.site_services.services import maintenance_dates, schedule_makes_visits
 
         today = quote_today()

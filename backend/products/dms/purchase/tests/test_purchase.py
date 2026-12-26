@@ -18,22 +18,24 @@ from django.utils import timezone
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS
 from core.organizations.models import Organization, OrganizationStatus, Territory
-from products.dms.purchase import selectors, services
-from products.dms.purchase.exceptions import (
+from products.shared.exceptions import (
     DuplicateVendorNameError,
     PurchaseOrderInvalidTransitionError,
     PurchaseOrderNotEditableError,
 )
-from products.dms.purchase.models import PurchaseOrderStatus, VendorStatus
-from products.dms.sales.models import TaxMode
-from products.dms.sales.services import _invoice_fy
+from products.shared.models import PurchaseOrderStatus, TaxMode, VendorStatus
+from products.shared.numbering import short_financial_year
+from products.shared.selectors import purchase_orders as po_selectors
+from products.shared.selectors import vendors as vendor_selectors
+from products.shared.services import purchase_orders as po_services
+from products.shared.services import vendors as vendor_services
 from shared.base_models import people_scope, territory_scope
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 ACTOR = uuid.uuid4()
 MAHARASHTRA_GSTIN = "27AAPFU0939F1ZV"
-FY4 = _invoice_fy(timezone.localdate())
+FY4 = short_financial_year(timezone.localdate())
 
 
 @pytest.fixture
@@ -66,7 +68,7 @@ def pune(org):
 
 
 def test_vendor_crud_contacts_and_status(pune):
-    vendor = services.create_vendor(
+    vendor = vendor_services.create_vendor(
         territory_id=pune.pk,
         actor_user_id=ACTOR,
         data={
@@ -91,30 +93,30 @@ def test_vendor_crud_contacts_and_status(pune):
     assert vendor.primary_contact.first_name == "Ravi"
 
     with pytest.raises(DuplicateVendorNameError):
-        services.create_vendor(
+        vendor_services.create_vendor(
             territory_id=pune.pk,
             actor_user_id=ACTOR,
             data={"name": "Apex Pumps Pvt Ltd"},
         )
 
-    inactive = services.set_vendor_status(vendor_id=vendor.id, status=VendorStatus.INACTIVE)
+    inactive = vendor_services.set_vendor_status(vendor_id=vendor.id, status=VendorStatus.INACTIVE)
     assert inactive.status == VendorStatus.INACTIVE
-    assert selectors.list_vendors(status=VendorStatus.ACTIVE).count() == 0
+    assert vendor_selectors.list_vendors(status=VendorStatus.ACTIVE).count() == 0
 
 
 def test_purchase_order_lifecycle_and_gst(pune):
-    local_vendor = services.create_vendor(
+    local_vendor = vendor_services.create_vendor(
         territory_id=pune.pk,
         actor_user_id=ACTOR,
         data={"name": "Local Spares", "source_of_supply": "Maharashtra"},
     )
-    inter_vendor = services.create_vendor(
+    inter_vendor = vendor_services.create_vendor(
         territory_id=pune.pk,
         actor_user_id=ACTOR,
         data={"name": "Gujarat Motors", "source_of_supply": "Gujarat"},
     )
 
-    po1 = services.create_purchase_order(
+    po1 = po_services.create_purchase_order(
         territory_id=pune.pk,
         actor_user_id=ACTOR,
         data={
@@ -139,7 +141,7 @@ def test_purchase_order_lifecycle_and_gst(pune):
     assert po1.igst_total == Decimal("0.00")
     assert po1.total_amount == Decimal("2360.00")
 
-    po1 = services.update_purchase_order(
+    po1 = po_services.update_purchase_order(
         po_id=po1.id,
         actor_user_id=ACTOR,
         data={
@@ -160,17 +162,17 @@ def test_purchase_order_lifecycle_and_gst(pune):
     assert po1.igst_total == Decimal("180.00")
     assert po1.total_amount == Decimal("1180.00")
 
-    po1 = services.send_purchase_order(po_id=po1.id, actor_user_id=ACTOR)
+    po1 = po_services.send_purchase_order(po_id=po1.id, actor_user_id=ACTOR)
     assert po1.status == PurchaseOrderStatus.SENT
     assert po1.sent_at is not None
 
     with pytest.raises(PurchaseOrderNotEditableError):
-        services.update_purchase_order(po_id=po1.id, actor_user_id=ACTOR, data={"notes": "nope"})
+        po_services.update_purchase_order(po_id=po1.id, actor_user_id=ACTOR, data={"notes": "nope"})
 
     with pytest.raises(PurchaseOrderInvalidTransitionError):
-        services.delete_purchase_order(po_id=po1.id)
+        po_services.delete_purchase_order(po_id=po1.id)
 
-    po1 = services.cancel_purchase_order(
+    po1 = po_services.cancel_purchase_order(
         po_id=po1.id, actor_user_id=ACTOR, reason="Vendor out of stock"
     )
     assert po1.status == PurchaseOrderStatus.CANCELLED
@@ -179,12 +181,12 @@ def test_purchase_order_lifecycle_and_gst(pune):
 
 
 def test_delete_draft_purchase_order(pune):
-    vendor = services.create_vendor(
+    vendor = vendor_services.create_vendor(
         territory_id=pune.pk,
         actor_user_id=ACTOR,
         data={"name": "Draft Vendor", "source_of_supply": "Maharashtra"},
     )
-    po = services.create_purchase_order(
+    po = po_services.create_purchase_order(
         territory_id=pune.pk,
         actor_user_id=ACTOR,
         data={
@@ -193,5 +195,5 @@ def test_delete_draft_purchase_order(pune):
         },
     )
     po_id = po.id
-    services.delete_purchase_order(po_id=po_id)
-    assert selectors.get_purchase_order(po_id=po_id) is None
+    po_services.delete_purchase_order(po_id=po_id)
+    assert po_selectors.get_purchase_order(po_id=po_id) is None

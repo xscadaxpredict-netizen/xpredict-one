@@ -548,6 +548,7 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Buying",
         icon: "store",
         items: [
+          { label: "Items to Reorder", path: "buying/reorder", icon: "package", module: null, search: "items" },
           { label: "Purchase Indents", path: "buying/indents", icon: "clipboard-check", module: null, search: "indents" },
           { label: "Purchase Orders", path: "buying/orders", icon: "file-text", module: null, search: "purchase orders" },
           { label: "Vendor Credits", path: "buying/vendor-credits", icon: "file-text", module: null, search: "vendor credits" },

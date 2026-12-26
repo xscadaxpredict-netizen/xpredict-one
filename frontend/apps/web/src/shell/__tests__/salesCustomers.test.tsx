@@ -35,7 +35,9 @@ import {
   CUSTOMER_EXTRAS,
   me,
   ownerMembership,
+  ownerWithApps,
   smsAccessWith,
+  smsOwnerMembership,
 } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
@@ -268,6 +270,43 @@ describe("Sales -> Customers", () => {
     expect(within(details).getByText("Sales orders").nextSibling).toHaveTextContent("1");
   });
 
+  it.each([
+    ["enquiries", "dms.order.view", "Enquiries", "Sales orders"],
+    ["orders", "dms.enquiry.view", "Sales orders", "Enquiries"],
+  ])("leaves out how many %s for somebody who cannot see them: a 0 would say none", async (_what, may, hidden, shown) => {
+    signedInWith(["dms.customer.view", may]);
+    renderRoute({ path: `${BASE}/c1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+    const details = within(within(panel).getByRole("tabpanel"));
+    expect(details.getByText(shown)).toBeInTheDocument();
+    expect(details.queryByText(hidden)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["sms", "/acme-motors/sms/customers/c1", ["Details", "Address", "Contacts"]],
+    ["accounts", "/acme-motors/accounts/sales/customers/c1", ["Details", "Address", "Contacts", "Sales Orders"]],
+  ] as const)("in %s shows only what that app keeps (2026-12-24)", async (app, path, tabs) => {
+    const owner = app === "sms" ? smsOwnerMembership() : ownerWithApps(app);
+    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [owner] }));
+    window.history.pushState({}, "", path);
+    const Screens = app === "sms" ? SmsRoutes : AccountsRoutes;
+    renderRoute({ path, children: [{ path: `${app}/*`, element: <Screens /> }] });
+
+    const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+    expect(within(panel).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(tabs);
+    expect(within(panel).queryByText("Enquiries")).not.toBeInTheDocument();
+    if (app === "accounts") {
+      fireEvent.click(within(panel).getByRole("tab", { name: "Sales Orders" }));
+      expect(await within(panel).findByRole("link", { name: "OC/DLM/26-27/0001" })).toHaveAttribute(
+        "href",
+        "/acme-motors/accounts/sales/orders/o1",
+      );
+    }
+    expect(fetchEnquiries).not.toHaveBeenCalled();
+    window.history.pushState({}, "", "/");
+  });
+
   it("shows the billing and shipping addresses on Address", async () => {
     renderRoute({ path: `${BASE}/c1`, children: screens });
     const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
@@ -348,14 +387,11 @@ describe("Sales -> Customers", () => {
       });
       const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
 
-      for (const [tab, what] of [
-        ["Enquiries", "enquiries"],
-        ["Quotations", "quotations"],
-        ["Sales Orders", "sales orders"],
-      ] as const) {
-        fireEvent.click(within(panel).getByRole("tab", { name: tab }));
-        expect(within(panel).getByText(`You cannot see ${what}.`)).toBeInTheDocument();
-      }
+      expect(within(panel).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+        "Details",
+        "Address",
+        "Contacts",
+      ]);
       expect(fetchEnquiries).not.toHaveBeenCalled();
       expect(fetchQuotations).not.toHaveBeenCalled();
       expect(fetchSalesOrders).not.toHaveBeenCalled();
@@ -372,8 +408,7 @@ describe("Sales -> Customers", () => {
 
       fireEvent.click(within(panel).getByRole("tab", { name: "Sales Orders" }));
       expect(await within(panel).findByRole("link", { name: "OC/DLM/26-27/0001" })).toBeVisible();
-      fireEvent.click(within(panel).getByRole("tab", { name: "Enquiries" }));
-      expect(within(panel).getByText("You cannot see enquiries.")).toBeInTheDocument();
+      expect(within(panel).queryByRole("tab", { name: "Enquiries" })).not.toBeInTheDocument();
       expect(fetchEnquiries).not.toHaveBeenCalled();
     });
   });

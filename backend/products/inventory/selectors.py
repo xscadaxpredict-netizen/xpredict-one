@@ -17,17 +17,19 @@ from django.db.models import (
     Window,
 )
 
-from products.dms.purchase import receiving
-from products.dms.purchase import selectors as purchase_selectors
-from products.dms.purchase.models import PurchaseOrder, PurchaseOrderItem, PurchaseOrderStatus
-from products.dms.sales import selectors as sales_selectors
-from products.dms.sales.models import (
-    Package,
-    PackageStatus,
+from products.inventory.models import Package, PackageStatus
+from products.inventory.packages import selectors as package_selectors
+from products.shared import receiving
+from products.shared.models import (
     ProductCatalog,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    PurchaseOrderStatus,
     SalesOrderItem,
     SalesOrderStatus,
 )
+from products.shared.selectors import items as item_selectors
+from products.shared.selectors import purchase_orders as po_selectors
 
 from .models import (
     AdjustmentReason,
@@ -44,12 +46,12 @@ from .models import (
 
 def list_items() -> QuerySet[ProductCatalog]:
     """Return catalog items from the shared ProductCatalog."""
-    return sales_selectors.list_items()
+    return item_selectors.list_items()
 
 
 def list_packages() -> QuerySet[Package]:
     """Return packaging slips from the shared DMS sales/logistics records."""
-    return sales_selectors.list_packages()
+    return package_selectors.list_packages()
 
 
 def on_hand_by_item(item_ids) -> dict[uuid.UUID, int]:
@@ -301,7 +303,7 @@ def sellable_stock(*, except_order_id=None) -> list[dict]:
 
 def receivable_orders() -> list[PurchaseOrder]:
     """Sent purchase orders with goods still to arrive, the longest waiting first."""
-    orders = purchase_selectors.list_purchase_orders(status=PurchaseOrderStatus.SENT).order_by(
+    orders = po_selectors.list_purchase_orders(status=PurchaseOrderStatus.SENT).order_by(
         "po_date", "created_at"
     )
     waiting = (receiving.NOT_RECEIVED, receiving.PARTIALLY_RECEIVED)
@@ -331,7 +333,7 @@ def live_shipment(package: Package) -> Shipment | None:
 def shippable_packages() -> QuerySet[Package]:
     """Every package that is not void, with its shipment when it has gone out."""
     return (
-        sales_selectors.list_packages()
+        package_selectors.list_packages()
         .filter(status=PackageStatus.PACKED)
         .prefetch_related("shipments")
     )

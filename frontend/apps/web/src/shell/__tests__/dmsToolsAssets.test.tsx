@@ -34,15 +34,15 @@ const MACHINE = {
   id: "a1",
   name: "Narang RO",
   serial_number: "SN-1",
-  item_name: "RO Plant",
-  customer_name: "Narang Plastics",
+  item: { id: "i1", name: "RO Plant" },
+  party_name: "Narang Plastics",
   address: { street1: "Plot 4", street2: "", city: "Peenya", state: "", zip_code: "560058", country: "" },
   installed_on: "2026-06-02",
 };
 
 vi.mock("../../shared/api/request", () => ({
   request: vi.fn((url: string) => {
-    if (url.endsWith("/customer-assets/")) return Promise.resolve([MACHINE]);
+    if (url.endsWith("/asset-choices/")) return Promise.resolve([MACHINE]);
     // The live figures never arrive: this is about the box, not the sums.
     if (url.endsWith("/calculate/")) return new Promise(() => {});
     return Promise.resolve(/template|settings/.test(url) ? {} : []);
@@ -82,7 +82,7 @@ describe("the machine picker in Tools", () => {
     // Found by its serial number, shown with whose it is.
     fireEvent.mouseDown(await screen.findByRole("option", { name: /Narang RO.*Narang Plastics/ }));
     expect(box).toHaveValue("Narang RO");
-    expect(asked()).toContain("/api/v1/orgs/acme-motors/dms/tools/customer-assets/");
+    expect(asked()).toContain("/api/v1/orgs/acme-motors/dms/tools/asset-choices/");
     expect(asked().filter((url) => url.includes("/sms/"))).toEqual([]);
   });
 

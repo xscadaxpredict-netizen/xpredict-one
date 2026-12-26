@@ -24,14 +24,7 @@ from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS
 from core.organizations.models import Organization, OrganizationStatus, Territory
 from products.dms.sales import services
-from products.dms.sales.models import (
-    EnquiryStatus,
-    Quotation,
-    QuotationStatus,
-    QuoteType,
-    SalesDocument,
-    SalesStatusChange,
-)
+from products.dms.sales.models import EnquiryStatus, Quotation, QuotationStatus
 from products.dms.sales.tests.test_sales_order_flow import (
     ACTOR,
     FY,
@@ -39,6 +32,8 @@ from products.dms.sales.tests.test_sales_order_flow import (
     new_enquiry,
     save_quote,
 )
+from products.shared.models import QuoteType, SalesDocument, SalesStatusChange
+from products.shared.services import sales_orders as order_services
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import ConflictError, InvalidInputError
 
@@ -161,10 +156,10 @@ class TestRevise:
 
     def test_a_confirmed_quote_is_not_revised(self, delhi):
         enquiry, quote = sent_quote(delhi)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
-        services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
         fresh(quote)
         with pytest.raises(ConflictError) as refused:
             revise(quote)
@@ -172,7 +167,9 @@ class TestRevise:
 
     def test_not_while_the_quote_has_a_draft_order(self, delhi):
         enquiry, quote = sent_quote(delhi)
-        services.create_sales_order(enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR)
+        order_services.create_sales_order(
+            enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
+        )
         with pytest.raises(ConflictError) as refused:
             revise(quote)
         assert refused.value.code == "quote_has_order"
@@ -204,7 +201,7 @@ class TestTheRevisedVersion:
             lambda: services.reopen_quotation(
                 enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
             ),
-            lambda: services.create_sales_order(
+            lambda: order_services.create_sales_order(
                 enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
             ),
         ):
@@ -264,10 +261,10 @@ class TestTheEnquiry:
         enquiry, quote = sent_quote(delhi)
         revision = revise(quote)
         save_quote(enquiry, quote=revision)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=revision.id, actor_user_id=ACTOR
         )
-        services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
 
         fresh(quote, revision, enquiry, order)
         assert order.quotation_id == revision.id
@@ -278,12 +275,14 @@ class TestTheEnquiry:
 
 class TestCommissions:
     def test_an_earlier_version_owes_no_commission(self, delhi):
-        from products.dms.sales import selectors
+        from products.accounts.receivables import selectors as receivable_selectors
 
         _, quote = sent_quote(delhi, agent_name="Rajesh", commission_amount=500)
         revision = revise(quote)
 
-        listed = [row["id"] for row in selectors.list_agent_commissions(is_org_admin=True)]
+        listed = [
+            row["id"] for row in receivable_selectors.list_agent_commissions(is_org_admin=True)
+        ]
         assert f"comm-{revision.id}" in listed
         assert f"comm-{quote.id}" not in listed
 

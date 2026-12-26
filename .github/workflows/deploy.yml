@@ -18,6 +18,9 @@ jobs:
           key: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
           port: 22
           script_stop: true
+          # The action cuts a run off after 10 minutes by default, and being cut off in the
+          # middle of a database change is the one failure that is hard to repair.
+          command_timeout: 30m
           script: |
             echo "🚀 1. Pulling latest commit..."
             cd /srv/xpredict

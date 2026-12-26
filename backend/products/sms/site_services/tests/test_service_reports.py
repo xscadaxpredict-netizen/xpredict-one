@@ -38,7 +38,7 @@ from django.core.files.base import ContentFile
 from django.utils import timezone
 
 from conftest import TEST_TENANT_ALIAS
-from products.dms.sales.models import ItemType, ProductCatalog
+from products.shared.models import ItemType, ProductCatalog
 from products.sms.site_services import services
 from products.sms.site_services.models import (
     AppointmentReport,

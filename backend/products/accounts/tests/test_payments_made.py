@@ -23,7 +23,8 @@ from products.accounts.exceptions import (
     InvalidPaymentMadeError,
 )
 from products.accounts.models import BillStatus, PaymentMadeStatus
-from products.dms.sales.models import BankAccount
+from products.shared.models import BankAccount
+from products.shared.services import files
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import InvalidInputError
 
@@ -273,7 +274,7 @@ class TestProof:
         with pytest.raises(InvalidInputError, match="PDF or an image"):
             pay(vendor, part, proof_files=[a_file("run.exe", b"MZ", "application/x-msdownload")])
         big = a_file("big.pdf")
-        big.size = services.PROOF_MAX_BYTES + 1
+        big.size = files.MAX_BYTES + 1
         with pytest.raises(InvalidInputError, match="larger than 10 MB"):
             pay(vendor, part, proof_files=[big])
 

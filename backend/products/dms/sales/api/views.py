@@ -9,47 +9,15 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 from core.organizations.models import Territory
 from core.organizations.selectors import permissions_for
-from products.dms.amc_types import offered_amc_types
-from products.dms.item_places import (
-    at_the_organisation,
-    filing_place,
-    item_root,
-    picker_fit,
-    record_territory,
-)
-from products.dms.owners import owner_choices, owner_input, territory_of, with_checked_owner
-from shared.exceptions import ConflictError
-
-from .. import selectors, services
-from ..models import (
-    Customer,
-    Enquiry,
-    Quotation,
-    QuotationStatus,
-    SalesOrder,
-    TechnoCommercialDocument,
-)
-from .serializers import (
-    BankAccountReadSerializer,
-    BankAccountWriteSerializer,
+from products.dms.sales import selectors, services
+from products.dms.sales.api.serializers import (
     ContactPickerSerializer,
-    CreatePackageSerializer,
-    CustomerRecordSerializer,
-    CustomerSerializer,
-    CustomerWriteSerializer,
     EnquiryCreateSerializer,
     EnquiryReadSerializer,
     EnquiryUpdateSerializer,
     FollowupCreateSerializer,
-    ItemReadSerializer,
-    ItemStatusSerializer,
-    ItemWriteSerializer,
-    PackableOrderSerializer,
-    PackageReadSerializer,
-    ProductPresetReadSerializer,
     QuotationCreateSerializer,
     QuotationReadSerializer,
-    ReasonSerializer,
     ReviseSerializer,
     SalesOrderConfirmSerializer,
     SalesOrderCreateSerializer,
@@ -57,9 +25,42 @@ from .serializers import (
     SalesOrderWriteSerializer,
     SiteChoiceSerializer,
     StatusChangeSerializer,
+    TechnoCommercialChoicesSerializer,
     TechnoCommercialDocumentReadSerializer,
     TechnoCommercialDocumentWriteSerializer,
 )
+from products.dms.sales.models import Enquiry, Quotation, QuotationStatus, TechnoCommercialDocument
+from products.shared.api.serializers import (
+    BankAccountReadSerializer,
+    BankAccountWriteSerializer,
+    CustomerRecordSerializer,
+    CustomerSerializer,
+    CustomerWriteSerializer,
+    ItemReadSerializer,
+    ItemStatusSerializer,
+    ItemWriteSerializer,
+    ProductPresetReadSerializer,
+    ReasonSerializer,
+)
+from products.shared.item_places import (
+    at_the_organisation,
+    filing_place,
+    item_root,
+    picker_fit,
+    record_territory,
+)
+from products.shared.models import Customer, SalesOrder
+from products.shared.owners import owner_choices, owner_input, territory_of, with_checked_owner
+from products.shared.selectors import banks as bank_selectors
+from products.shared.selectors import customers as customer_selectors
+from products.shared.selectors import items as item_selectors
+from products.shared.selectors import sales_orders as order_selectors
+from products.shared.selectors.amc_types import offered_amc_types
+from products.shared.services import banks as bank_services
+from products.shared.services import customers as customer_services
+from products.shared.services import items as item_services
+from products.shared.services import sales_orders as order_services
+from shared.exceptions import ConflictError
 
 
 class EnquiryListCreateView(TenantAPIView):
@@ -99,7 +100,7 @@ class CustomerListView(TenantAPIView):
         # (the owner, 2026-11-27). Was the one territory the enquiry would be
         # filed in; `create_enquiry` now takes any customer within reach.
         search = request.query_params.get("search", "").strip()
-        qs = selectors.list_customers(search=search)
+        qs = customer_selectors.list_customers(search=search)
         return Response(CustomerSerializer(qs, many=True).data)
 
 
@@ -118,14 +119,14 @@ class CustomerDirectoryView(TenantAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.customer.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        customers = list(selectors.list_customer_directory())
+        customers = list(customer_selectors.list_customer_directory())
         context = company_context(self.organization, customers)
         return Response(CustomerRecordSerializer(customers, many=True, context=context).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = CustomerWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        customer = services.create_customer(
+        customer = customer_services.create_customer(
             territory_id=self.home_for(Customer),
             actor_user_id=request.user.id,
             **with_checked_owner(
@@ -134,7 +135,7 @@ class CustomerDirectoryView(TenantAPIView):
                 territory_id=self.home_for(Customer),
             ),
         )
-        record = selectors.get_customer_record(customer_id=customer.id)
+        record = customer_selectors.get_customer_record(customer_id=customer.id)
         context = company_context(self.organization, [record])
         return Response(
             CustomerRecordSerializer(record, context=context).data, status=status.HTTP_201_CREATED
@@ -162,7 +163,7 @@ class CustomerDetailView(TenantAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"PATCH": ["dms.customer.update"]}
 
     def get(self, request: Request, org_slug: str, pk) -> Response:
-        record = selectors.get_customer_record(customer_id=pk)
+        record = customer_selectors.get_customer_record(customer_id=pk)
         if not record:
             raise NotFound("Customer not found.")
         context = company_context(self.organization, [record])
@@ -171,7 +172,7 @@ class CustomerDetailView(TenantAPIView):
     def patch(self, request: Request, org_slug: str, pk) -> Response:
         payload = CustomerWriteSerializer(data=request.data, partial=True)
         payload.is_valid(raise_exception=True)
-        services.update_customer(
+        customer_services.update_customer(
             customer_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
@@ -180,7 +181,7 @@ class CustomerDetailView(TenantAPIView):
                 record=(Customer, pk),
             )
         )
-        record = selectors.get_customer_record(customer_id=pk)
+        record = customer_selectors.get_customer_record(customer_id=pk)
         context = company_context(self.organization, [record])
         return Response(CustomerRecordSerializer(record, context=context).data)
 
@@ -197,7 +198,7 @@ class ContactPickerView(TenantAPIView):
 
     def get(self, request: Request, org_slug: str) -> Response:
         search = request.query_params.get("search", "").strip()
-        contacts = selectors.list_contacts(search=search)
+        contacts = customer_selectors.list_contacts(search=search)
         return Response(ContactPickerSerializer(contacts, many=True).data)
 
 
@@ -502,14 +503,14 @@ class QuotationConvertView(TenantAPIView):
     ) -> Response:
         _quote_in_reach(pk, quote_id)
         # A quote with no enquiry makes an order with none (2026-12-02, step B).
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=pk,
             quote_id=quote_id,
             actor_user_id=request.user.id,
             confirm=_may_confirm(self),
         )
         return Response(
-            SalesOrderReadSerializer(selectors.get_sales_order(order_id=order.id)).data,
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order.id)).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -525,7 +526,7 @@ def _may_confirm(view) -> bool:
 
 def _get_order_or_404(order_id: str):
     # Out of either wall (its enquiry's) is "not found", never "forbidden".
-    order = selectors.get_sales_order(order_id=order_id)
+    order = order_selectors.get_sales_order(order_id=order_id)
     if not order:
         raise NotFound("Sales order not found or access denied.")
     return order
@@ -541,7 +542,9 @@ class SalesOrderListView(TenantAPIView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        return Response(SalesOrderReadSerializer(selectors.list_sales_orders(), many=True).data)
+        return Response(
+            SalesOrderReadSerializer(order_selectors.list_sales_orders(), many=True).data
+        )
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = SalesOrderCreateSerializer(data=request.data)
@@ -551,7 +554,7 @@ class SalesOrderListView(TenantAPIView):
             payload.validated_data,
             territory_id=territory_of(Customer, payload.validated_data.get("customer_id")),
         )
-        order = services.create_direct_sales_order(
+        order = order_services.create_direct_sales_order(
             customer_id=data.pop("customer_id"),
             contact_id=data.pop("contact_id"),
             order_type=data.pop("type"),
@@ -560,7 +563,7 @@ class SalesOrderListView(TenantAPIView):
             **data,
         )
         return Response(
-            SalesOrderReadSerializer(selectors.get_sales_order(order_id=order.id)).data,
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order.id)).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -578,7 +581,7 @@ class SalesOrderDetailView(TenantAPIView):
         order = _get_order_or_404(order_id)
         data = SalesOrderReadSerializer(order).data
         data["history"] = StatusChangeSerializer(
-            selectors.status_history(document_id=order.id), many=True
+            order_selectors.status_history(document_id=order.id), many=True
         ).data
         return Response(data)
 
@@ -586,7 +589,7 @@ class SalesOrderDetailView(TenantAPIView):
         _get_order_or_404(order_id)
         payload = SalesOrderWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        services.update_sales_order(
+        order_services.update_sales_order(
             order_id=order_id,
             actor_user_id=request.user.id,
             **with_checked_owner(
@@ -595,11 +598,13 @@ class SalesOrderDetailView(TenantAPIView):
                 territory_id=territory_of(SalesOrder, order_id),
             )
         )
-        return Response(SalesOrderReadSerializer(selectors.get_sales_order(order_id=order_id)).data)
+        return Response(
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order_id)).data
+        )
 
     def delete(self, request: Request, org_slug: str, order_id: str) -> Response:
         _get_order_or_404(order_id)
-        services.delete_sales_order(order_id=order_id, actor_user_id=request.user.id)
+        order_services.delete_sales_order(order_id=order_id, actor_user_id=request.user.id)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -610,12 +615,14 @@ class SalesOrderConfirmView(TenantAPIView):
         _get_order_or_404(order_id)
         payload = SalesOrderConfirmSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        services.confirm_sales_order(
+        order_services.confirm_sales_order(
             order_id=order_id,
             actor_user_id=request.user.id,
             site_id=payload.validated_data["site_id"],
         )
-        return Response(SalesOrderReadSerializer(selectors.get_sales_order(order_id=order_id)).data)
+        return Response(
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order_id)).data
+        )
 
 
 class SalesOrderVoidView(TenantAPIView):
@@ -625,13 +632,15 @@ class SalesOrderVoidView(TenantAPIView):
         _get_order_or_404(order_id)
         payload = ReasonSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        services.void_sales_order(
+        order_services.void_sales_order(
             order_id=order_id,
             actor_user_id=request.user.id,
             reason=payload.validated_data["reason"],
             confirmed=payload.validated_data["confirm"],
         )
-        return Response(SalesOrderReadSerializer(selectors.get_sales_order(order_id=order_id)).data)
+        return Response(
+            SalesOrderReadSerializer(order_selectors.get_sales_order(order_id=order_id)).data
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -653,7 +662,7 @@ class SalesOrderSiteChoicesView(TenantAPIView):
                 "site_name": site.site_name,
                 "address": site.address,
             }
-            for site in selectors.amc_site_choices(order=order)
+            for site in order_selectors.amc_site_choices(order=order)
         ]
         return Response(SiteChoiceSerializer(sites, many=True).data)
 
@@ -689,18 +698,18 @@ class BankAccountListView(_BankAccountView):
     def get(self, request: Request, org_slug: str) -> Response:
         asked = request.query_params.get("territory")
         if asked:
-            banks = selectors.list_banks_at(
+            banks = bank_selectors.list_banks_at(
                 territory_id=record_territory(self, asked), root_id=item_root()
             )
         else:
-            banks = selectors.list_banks()
+            banks = bank_selectors.list_banks()
         return Response(self.out(banks, many=True))
 
     def post(self, request: Request, org_slug: str) -> Response:
         payload = BankAccountWriteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
-        bank = services.create_bank_account(
+        bank = bank_services.create_bank_account(
             territory_id=filing_place(
                 self, request, data.pop("territory", None), what="a bank account"
             ),
@@ -722,11 +731,11 @@ class BankAccountDetailView(_BankAccountView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("territory", None)  # fixed once made
-        bank = services.update_bank_account(bank_id=pk, actor_user_id=request.user.id, **data)
+        bank = bank_services.update_bank_account(bank_id=pk, actor_user_id=request.user.id, **data)
         return Response(self.out(bank))
 
     def delete(self, request: Request, org_slug: str, pk: str) -> Response:
-        services.delete_bank_account(bank_id=pk)
+        bank_services.delete_bank_account(bank_id=pk)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -766,7 +775,7 @@ class ProductPresetListView(TenantAPIView):
     required_permissions: ClassVar[list[str]] = ["dms.enquiry.view"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        products = selectors.list_products()
+        products = item_selectors.list_products()
         # R3: `?territory=<id>` -- only items that fit a record filed there.
         fits = picker_fit(self, request)
         if fits is not None:
@@ -801,7 +810,7 @@ class _ItemView(TenantAPIView):
         }
 
     def respond(self, request: Request, item_id, *, status_code=status.HTTP_200_OK) -> Response:
-        item = selectors.get_item(item_id=item_id)
+        item = item_selectors.get_item(item_id=item_id)
         if item is None:
             raise NotFound("Item not found.")
         context = self.item_context(request, [item])
@@ -819,7 +828,7 @@ class ItemListCreateView(_ItemView):
     method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.item.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
-        items = list(selectors.list_items())
+        items = list(item_selectors.list_items())
         context = self.item_context(request, items)
         return Response(ItemReadSerializer(items, many=True, context=context).data)
 
@@ -828,7 +837,7 @@ class ItemListCreateView(_ItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("remove_image", None)
-        item = services.create_item(
+        item = item_services.create_item(
             territory_id=filing_place(self, request, data.pop("territory", None), what="an item"),
             actor_user_id=request.user.id,
             **data,
@@ -850,7 +859,7 @@ class ItemDetailView(_ItemView):
         payload.is_valid(raise_exception=True)
         data = dict(payload.validated_data)
         data.pop("territory", None)  # fixed once made (R3)
-        services.update_item(
+        item_services.update_item(
             item_id=pk,
             actor_user_id=request.user.id,
             organisation_level=self.organisation_level(request),
@@ -867,7 +876,7 @@ class ItemStatusView(_ItemView):
     def post(self, request: Request, org_slug: str, pk) -> Response:
         payload = ItemStatusSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        services.set_item_active(
+        item_services.set_item_active(
             item_id=pk,
             actor_user_id=request.user.id,
             organisation_level=self.organisation_level(request),
@@ -876,26 +885,23 @@ class ItemStatusView(_ItemView):
         return self.respond(request, pk)
 
 
-class ConfirmedSiteListView(TenantAPIView):
-    """
-    GET: the confirmed sites a techno-commercial document can be filed against
-    -- id, name, customer, order confirmation number and the site's quotes.
-    """
+class TechnoCommercialChoicesView(TenantAPIView):
+    """GET: the customers and quotations a document can be uploaded to."""
 
-    required_permissions: ClassVar[list[str]] = ["dms.techno_commercial.view"]
+    # Nothing on its own: uploading a document or editing one opens it.
+    required_permissions: ClassVar[list[str]] = []
+    required_any_permission: ClassVar[list[str]] = [
+        "dms.techno_commercial.create",
+        "dms.techno_commercial.update",
+    ]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        rows = [
-            {
-                "id": str(site.id),
-                "site_name": site.site_name,
-                "customer_name": site.enquiry.party_name if site.enquiry else "",
-                "oc_number": site.oc_number,
-                "quotes": [{"id": str(q.id), "quote_no": q.quote_no} for q in site.site_quotes],
-            }
-            for site in selectors.list_confirmed_sites()
-        ]
-        return Response(rows)
+        customers, quotations = selectors.techno_commercial_choices()
+        return Response(
+            TechnoCommercialChoicesSerializer(
+                {"customers": customers, "quotations": quotations}
+            ).data
+        )
 
 
 class TechnoCommercialDocumentListCreateView(TenantAPIView):
@@ -924,21 +930,19 @@ class TechnoCommercialDocumentListCreateView(TenantAPIView):
                 {"file": ["This field is required."]}, status=status.HTTP_400_BAD_REQUEST
             )
 
+        attached = {
+            "customer_id": payload.validated_data.get("customer"),
+            "quotation_id": payload.validated_data.get("quotation"),
+        }
+        home = services.techno_commercial_home(**attached) or request.territory_id
         doc = services.create_techno_commercial_document(
-            territory_id=request.territory_id,
+            territory_id=home,
             created_by_user_id=request.user.id,
             file=file,
             title=payload.validated_data["title"],
             notes=payload.validated_data.get("notes", ""),
-            site_id=payload.validated_data.get("site"),
-            site_name=payload.validated_data.get("site_name", ""),
-            quotation_id=payload.validated_data.get("quotation"),
-            quote_number=payload.validated_data.get("quote_number", ""),
-            **owner_input(
-                self,
-                dict(payload.validated_data),
-                territory_id=request.territory_id,
-            ),
+            **attached,
+            **owner_input(self, dict(payload.validated_data), territory_id=home),
         )
         doc_fetched = selectors.get_techno_commercial_document(
             document_id=doc.id,
@@ -975,15 +979,16 @@ class TechnoCommercialDocumentDetailView(TenantAPIView):
         payload.is_valid(raise_exception=True)
 
         file = request.FILES.get("file")
-        updates =with_checked_owner(
-            self,
-            payload.validated_data,
-            territory_id=territory_of(TechnoCommercialDocument, pk),
-        )
+        # Moved to another customer, it is filed where that one is.
+        home = services.techno_commercial_home(
+            customer_id=payload.validated_data.get("customer"),
+            quotation_id=payload.validated_data.get("quotation"),
+        ) or territory_of(TechnoCommercialDocument, pk)
+        updates = with_checked_owner(self, payload.validated_data, territory_id=home)
         if file:
             updates["file"] = file
-        if "site" in updates:
-            updates["site_id"] = updates.pop("site")
+        if "customer" in updates:
+            updates["customer_id"] = updates.pop("customer")
         if "quotation" in updates:
             updates["quotation_id"] = updates.pop("quotation")
 
@@ -1094,68 +1099,3 @@ class SalesOwnerChoicesView(TenantAPIView):
             except ConflictError:
                 territory_id = None
         return Response(owner_choices(self, territory_id))
-
-
-def _get_package_or_404(package_id: str):
-    package = selectors.get_package(package_id=package_id)
-    if not package:
-        raise NotFound("Package not found.")
-    return package
-
-
-class PackableOrdersView(TenantAPIView):
-    """Non-AMC won sales orders with remaining quantities to pack."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
-
-    def get(self, request: Request, org_slug: str) -> Response:
-        orders = selectors.list_packable_orders(
-            customer_id=request.query_params.get("customer_id") or None,
-        )
-        return Response(PackableOrderSerializer(orders, many=True).data)
-
-
-class PackageListView(TenantAPIView):
-    """Sales -> Packaging; POST creates a new package slip from a sales order."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.order.confirm"]}
-
-    def get(self, request: Request, org_slug: str) -> Response:
-        return Response(PackageReadSerializer(selectors.list_packages(), many=True).data)
-
-    def post(self, request: Request, org_slug: str) -> Response:
-        payload = CreatePackageSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        package = services.create_package(
-            actor_user_id=request.user.id,
-            **payload.validated_data,
-        )
-        fresh = selectors.get_package(package_id=package.id) or package
-        return Response(PackageReadSerializer(fresh).data, status=status.HTTP_201_CREATED)
-
-
-class PackageDetailView(TenantAPIView):
-    """One package slip."""
-
-    required_permissions: ClassVar[list[str]] = ["dms.order.view"]
-
-    def get(self, request: Request, org_slug: str, package_id: str) -> Response:
-        package = _get_package_or_404(package_id)
-        return Response(PackageReadSerializer(package).data)
-
-
-class PackageVoidView(TenantAPIView):
-    required_permissions: ClassVar[list[str]] = ["dms.order.view", "dms.order.confirm"]
-
-    def post(self, request: Request, org_slug: str, package_id: str) -> Response:
-        _get_package_or_404(package_id)
-        payload = ReasonSerializer(data=request.data)
-        payload.is_valid(raise_exception=True)
-        services.void_package(
-            package_id=package_id,
-            actor_user_id=request.user.id,
-            reason=payload.validated_data["reason"],
-        )
-        fresh = _get_package_or_404(package_id)
-        return Response(PackageReadSerializer(fresh).data)

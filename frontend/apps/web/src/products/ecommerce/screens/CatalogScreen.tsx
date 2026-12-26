@@ -3,11 +3,11 @@ import { PlusIcon } from "lucide-react";
 import { asProblem } from "@xpredict/api-client";
 import { ErrorState, ListFilter, listPageStyles as listStyles } from "@xpredict/ui";
 
-import { accessFor } from "../../../shell/access";
 import { useShellContext } from "../../../shell/context";
 import { usePageSearch } from "../../../stores/pageSearchStore";
 import type { Item } from "../../dms/items/api/items";
 import { apiErrorMessage } from "../../../shared/api/errorMessage";
+import { dmsAccess } from "../../../shared/appContext";
 import { ItemFormDialog } from "../components/ItemFormDialog";
 import { OrderCartCard, type CartEntry } from "../components/OrderCartCard";
 import { ProductCard } from "../components/ProductCard";
@@ -16,7 +16,8 @@ import styles from "../Ecommerce.module.css";
 
 export function CatalogScreen() {
   const { membership } = useShellContext();
-  const dmsAccess = accessFor(membership, "dms");
+  // Open to everybody in E-commerce until it has its own permissions (the owner, 2026-12-16).
+  const access = dmsAccess(membership);
   const { data: items = [], isPending, isError, error, refetch } = useStoreCatalog();
   const placeOrder = usePlaceStoreOrder();
   const query = usePageSearch((state) => state.query);
@@ -28,8 +29,8 @@ export function CatalogScreen() {
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [formState, setFormState] = useState<{ open: boolean; existing?: Item }>({ open: false });
 
-  const canCreate = dmsAccess.can("dms.item.create");
-  const canUpdate = dmsAccess.can("dms.item.update");
+  const canCreate = access.can("dms.item.create");
+  const canUpdate = access.can("dms.item.update");
 
   const filterOptions = useMemo(() => {
     const groups = Array.from(

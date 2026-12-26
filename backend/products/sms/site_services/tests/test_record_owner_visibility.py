@@ -15,7 +15,8 @@ import pytest
 
 from conftest import TEST_TENANT_ALIAS
 from products.dms.sales import services as sales_services
-from products.dms.sales.models import Customer, Enquiry
+from products.dms.sales.models import Enquiry
+from products.shared.models import Customer
 from products.sms.site_services import services
 from products.sms.site_services.models import AmcPlan, MaintenanceSchedule, WorkOrder
 from products.sms.site_services.tests.test_maintenance_schedules import (  # noqa: F401

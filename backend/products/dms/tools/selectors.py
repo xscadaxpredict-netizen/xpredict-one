@@ -20,11 +20,12 @@ def get_active_feasibility_template(water_type: str | None = None) -> dict:
     return get_master_template_seed_data()
 
 
-def get_customer_assets() -> QuerySet:
+def asset_choices() -> QuerySet:
     """
-    The customers' machines EC Dosing and Feasibility may be for (2026-12-24).
-    SMS's records, read through the function it offers other apps: nobody
-    needs SMS to use Tools, and nothing here can change an asset.
+    The customers' machines the calculators may be for (2026-12-24): every one in the
+    territories the person sees in DMS, WHOEVER RECORDED IT. SMS's records, read
+    through the function it offers other apps -- not its own list, which keeps to
+    the person's own records and would leave a salesperson almost none.
     """
     return assets_for_other_apps()
 

@@ -1,4 +1,5 @@
 import { request } from "../../../../shared/api/request";
+import type { QuotationStatus } from "./types";
 
 export interface TechnoCommercialDocument {
   owner?: { id: string; name: string } | null;
@@ -10,6 +11,11 @@ export interface TechnoCommercialDocument {
   file_size: string;
   mime_type: string;
   notes: string;
+  /** Who it is for (2026-12-24): a customer, maybe one of its quotations; neither: general. */
+  customer?: string | null;
+  /** The customer's name -- or one typed, on a document from before it had a customer. */
+  customer_name?: string;
+  /** Only on older documents: the confirmed site it was filed against. */
   site?: string | null;
   site_name?: string;
   quotation?: string | null;
@@ -78,15 +84,25 @@ export async function deleteTechnoCommercialDocument(
   );
 }
 
-/** A confirmed site, as a techno-commercial document picks one (2026-12-16). */
-export interface ConfirmedSiteChoice {
-  id: string;
-  site_name: string;
-  customer_name: string;
-  oc_number: string;
-  quotes: { id: string; quote_no: string }[];
+/** The customers and quotations a document can be uploaded to, as the person may see them. */
+export interface TechnoCommercialChoices {
+  customers: { id: string; name: string; detail: string }[];
+  /** Newest first; a revised quotation as its latest version only. */
+  quotations: TechnoCommercialQuotation[];
 }
 
-export function fetchConfirmedSites(orgSlug: string): Promise<ConfirmedSiteChoice[]> {
-  return request<ConfirmedSiteChoice[]>(`/api/v1/orgs/${orgSlug}/dms/sales/confirmed-sites/`);
+export interface TechnoCommercialQuotation {
+  id: string;
+  quote_no: string;
+  title: string;
+  status: QuotationStatus;
+  created_at: string;
+  customer_id: string;
+  customer_name: string;
+}
+
+export function fetchTechnoCommercialChoices(orgSlug: string): Promise<TechnoCommercialChoices> {
+  return request<TechnoCommercialChoices>(
+    `/api/v1/orgs/${orgSlug}/dms/sales/techno-commercial/choices/`,
+  );
 }

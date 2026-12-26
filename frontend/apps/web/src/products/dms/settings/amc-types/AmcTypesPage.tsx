@@ -30,6 +30,7 @@ import { useShellContext } from "../../../../shell/context";
 import { useAccess } from "../../../../shell/access";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
+import { appName } from "../../../../shared/createdIn";
 import styles from "./AmcTypes.module.css";
 import { PlusIcon } from "../../../../shared/components/icons";
 import type { AmcTypeRecord } from "./amcTypes";
@@ -169,6 +170,7 @@ export function AmcTypesPage() {
                     <th scope="col">Clauses</th>
                     <th scope="col">Documents</th>
                     <th scope="col">Plans</th>
+                    <th scope="col">Created in</th>
                     <th scope="col">Status</th>
                     <th scope="col" className={listStyles.actions}>
                       <span className={listStyles.visuallyHidden}>Actions</span>
@@ -208,6 +210,7 @@ export function AmcTypesPage() {
                         <td>{type.clauses.length}</td>
                         <td>{type.documents.length}</td>
                         <td>{type.plan_count}</td>
+                        <td>{appName(type.source_app)}</td>
                         <td>
                           <span
                             className={styles.status}

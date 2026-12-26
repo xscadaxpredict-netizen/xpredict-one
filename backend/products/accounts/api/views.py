@@ -15,12 +15,7 @@ from rest_framework.response import Response
 from core.api import TenantAPIView
 from core.organizations.models import Territory
 from core.permissions.models import AppCode
-from products.dms.item_places import at_the_organisation, filing_place
-from products.dms.owners import territory_of, with_checked_owner
-from products.dms.purchase.api.uploads import body_and_files
-from products.dms.purchase.exceptions import PurchaseOrderNotFoundError, VendorNotFoundError
-from products.dms.purchase.models import PurchaseOrder, Vendor
-from products.dms.sales.models import Customer
+from products.accounts.models import Bill, CreditNote, SalesReturn
 from products.inventory import selectors as inventory_selectors
 from products.procurement import selectors as procurement_selectors
 from products.procurement import services as procurement_services
@@ -29,10 +24,14 @@ from products.procurement.api.manage.ratings import (
     RatingWriteSerializer,
     scores_of,
 )
+from products.shared.api.uploads import body_and_files
+from products.shared.exceptions import PurchaseOrderNotFoundError, VendorNotFoundError
+from products.shared.item_places import at_the_organisation, filing_place
+from products.shared.models import Customer, PurchaseOrder, Vendor
+from products.shared.owners import territory_of, with_checked_owner
 from shared.exceptions import ConflictError, InvalidInputError
 
 from .. import selectors, services
-from ..models import Bill, CreditNote, SalesReturn
 from .serializers import (
     AccountsPurchaseOrderSerializer,
     ApplyCreditInvoiceSerializer,

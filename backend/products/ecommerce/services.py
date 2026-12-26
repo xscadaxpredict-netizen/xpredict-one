@@ -3,9 +3,8 @@ from __future__ import annotations
 import uuid
 
 from config.transactions import tenant_atomic
-from products.dms.purchase.models import PurchaseOrder
-from products.dms.purchase.services import create_purchase_order
-from products.dms.sales.models import ItemType, ProductCatalog
+from products.shared.models import ItemType, ProductCatalog, PurchaseOrder
+from products.shared.services.purchase_orders import create_purchase_order
 
 from .exceptions import EmptyCartError, StoreProductNotFoundError
 from .selectors import ECOMMERCE_ORDER_REF
@@ -21,7 +20,7 @@ def place_store_order(
 ) -> PurchaseOrder:
     """
     Validate cart items against ProductCatalog (single source of truth) and
-    raise a PurchaseOrder via dms_purchase.services.create_purchase_order.
+    raise a PurchaseOrder via `products/shared/services/purchase_orders.py`.
     """
     if not items:
         raise EmptyCartError()

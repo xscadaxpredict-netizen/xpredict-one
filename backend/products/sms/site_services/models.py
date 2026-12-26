@@ -19,16 +19,16 @@ from decimal import Decimal
 
 from django.db import models
 
-from products.dms.homes import DEALERSHIP_RECORD
-from shared.base_models import BaseModel, OwnedRecord, PeopleScopedManager, TerritoryScopedModel
-from shared.exceptions import ConflictError
+from products.shared.homes import DEALERSHIP_RECORD
+from products.shared.models import AmcPlanType
+from shared.base_models import OwnedRecord, PeopleScopedManager, TerritoryScopedModel
 
 # ============================================================================
 # Asset -- one installed machine (Services, 2026-12-01)
 # ============================================================================
 
 #: The parts of an asset's address -- the same block as a customer's
-#: (`dms_sales.ADDRESS_PARTS`), repeated here because this module may not
+#: (`products/shared/models/customers.py`), repeated here from when this module could not
 #: import Sales' models for a constant.
 ASSET_ADDRESS_PARTS = ("street1", "street2", "city", "state", "zip_code", "country")
 
@@ -62,7 +62,7 @@ class Asset(TerritoryScopedModel, OwnedRecord):
 
     name = models.CharField(max_length=255)
     item = models.ForeignKey(
-        "dms_sales.ProductCatalog",
+        "shared.ProductCatalog",
         on_delete=models.PROTECT,
         related_name="assets",
     )
@@ -71,12 +71,12 @@ class Asset(TerritoryScopedModel, OwnedRecord):
     # PROTECT: an asset never loses its customer quietly. Deleting a contact
     # an asset names is refused by `delete_contact()` with a named error first.
     customer = models.ForeignKey(
-        "dms_sales.Customer",
+        "shared.Customer",
         on_delete=models.PROTECT,
         related_name="assets",
     )
     contact = models.ForeignKey(
-        "dms_sales.Contact",
+        "shared.Contact",
         on_delete=models.PROTECT,
         null=True,
         blank=True,
@@ -103,6 +103,7 @@ class Asset(TerritoryScopedModel, OwnedRecord):
     all_territories = models.Manager()
 
     class Meta:
+        db_table = "sms_asset"
         indexes = [
             models.Index(fields=["territory_id", "status"]),
             models.Index(fields=["territory_id", "-created_at"]),
@@ -214,12 +215,12 @@ class ServiceRequest(TerritoryScopedModel, OwnedRecord):
     )
 
     customer = models.ForeignKey(
-        "dms_sales.Customer",
+        "shared.Customer",
         on_delete=models.PROTECT,
         related_name="service_requests",
     )
     contact = models.ForeignKey(
-        "dms_sales.Contact",
+        "shared.Contact",
         on_delete=models.PROTECT,
         null=True,
         blank=True,
@@ -255,6 +256,7 @@ class ServiceRequest(TerritoryScopedModel, OwnedRecord):
     all_territories = models.Manager()
 
     class Meta:
+        db_table = "sms_request"
         indexes = [
             models.Index(fields=["territory_id", "status"]),
             models.Index(fields=["territory_id", "-created_at"]),
@@ -283,6 +285,7 @@ class RequestAsset(TerritoryScopedModel):
     asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="request_links")
 
     class Meta:
+        db_table = "sms_request_asset"
         constraints = [
             models.UniqueConstraint(fields=["request", "asset"], name="uq_request_asset"),
         ]
@@ -359,12 +362,12 @@ class WorkOrder(TerritoryScopedModel, OwnedRecord):
     )
 
     customer = models.ForeignKey(
-        "dms_sales.Customer",
+        "shared.Customer",
         on_delete=models.PROTECT,
         related_name="work_orders",
     )
     contact = models.ForeignKey(
-        "dms_sales.Contact",
+        "shared.Contact",
         on_delete=models.PROTECT,
         null=True,
         blank=True,
@@ -416,6 +419,7 @@ class WorkOrder(TerritoryScopedModel, OwnedRecord):
     all_territories = models.Manager()
 
     class Meta:
+        db_table = "sms_work_order"
         indexes = [
             models.Index(fields=["territory_id", "status"]),
             models.Index(fields=["territory_id", "-created_at"]),
@@ -450,6 +454,7 @@ class WorkOrderAsset(TerritoryScopedModel):
     asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="work_order_links")
 
     class Meta:
+        db_table = "sms_work_order_asset"
         constraints = [
             models.UniqueConstraint(fields=["work_order", "asset"], name="uq_work_order_asset"),
         ]
@@ -486,7 +491,7 @@ class WorkOrderItem(TerritoryScopedModel):
 
     work_order = models.ForeignKey(WorkOrder, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
-        "dms_sales.ProductCatalog",
+        "shared.ProductCatalog",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -505,6 +510,7 @@ class WorkOrderItem(TerritoryScopedModel):
     )
 
     class Meta:
+        db_table = "sms_work_order_line"
         ordering = ["created_at"]
 
     @property
@@ -596,6 +602,7 @@ class ServiceAppointment(TerritoryScopedModel, OwnedRecord):
     all_territories = models.Manager()
 
     class Meta:
+        db_table = "sms_appointment"
         indexes = [
             models.Index(fields=["territory_id", "scheduled_date"]),
             # "My appointments": one technician's visits in date order.
@@ -632,6 +639,7 @@ class ServiceAppointmentLine(TerritoryScopedModel):
     )
 
     class Meta:
+        db_table = "sms_appointment_line"
         constraints = [
             models.UniqueConstraint(
                 fields=["appointment", "work_order_item"], name="uq_appointment_line"
@@ -769,6 +777,7 @@ class AppointmentReport(TerritoryScopedModel, OwnedRecord):
     all_territories = models.Manager()
 
     class Meta:
+        db_table = "sms_report"
         indexes = [models.Index(fields=["territory_id", "status"])]
         ordering = ["-created_at"]
 
@@ -789,7 +798,7 @@ class AppointmentReportItem(TerritoryScopedModel):
         AppointmentReport, on_delete=models.CASCADE, related_name="items"
     )
     product = models.ForeignKey(
-        "dms_sales.ProductCatalog",
+        "shared.ProductCatalog",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -802,6 +811,7 @@ class AppointmentReportItem(TerritoryScopedModel):
     position = models.PositiveIntegerField(default=0)
 
     class Meta:
+        db_table = "sms_report_line"
         ordering = ["position", "created_at"]
 
     def __str__(self) -> str:
@@ -822,128 +832,11 @@ class AppointmentReportPhoto(TerritoryScopedModel):
     caption = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
+        db_table = "sms_report_photo"
         ordering = ["created_at"]
 
     def __str__(self) -> str:
         return f"{self.report_id} photo"
-
-
-# ============================================================================
-# AMC plans -- THE CONTRACT ONLY (the owner, 2026-12-04; split 2026-12-07)
-# ============================================================================
-
-
-class AmcPlanType(TerritoryScopedModel):
-    """
-    AN AMC TYPE -- THE ORGANISATION'S OWN (the owner, 2026-12-07: "what if users
-    want a new type with defined clauses and documents?"), managed in DMS
-    settings -> Masters -> AMC Types.
-
-    FILED AT A TERRITORY (2026-12-08), AND THE ORGANISATION MAY SHARE ITS OWN
-    (R4, the owner 2026-12-19, as items and roles): a territory's type is used
-    there only; the organisation's at the organisation, and everywhere when
-    SHARED -- used there, never changed there. See `amc_types_fitting_q()`.
-    The territory is fixed once made.
-
-    - a name (unique at its territory, case ignored) and a short description;
-    - COVERS PARTS: what "Comprehensive" really means -- whether a visit's
-      parts are part of the contract (later billing reads it);
-    - CLAUSES (`AmcPlanTypeClause`, in order): COPIED onto each plan when it is
-      made, so a signed plan never changes when the type is edited later;
-    - DOCUMENTS (`AmcPlanTypeDocument`): the terms PDF, a brochure, a rate
-      card -- read from the type, not copied;
-    - Active / Inactive: an inactive type is not offered on new plans; plans
-      already on it keep it. A type in use is never deleted.
-
-    Every organisation starts with Comprehensive (covers parts) and
-    Non-Comprehensive (does not), shared -- the two fixed choices this replaces.
-    """
-
-    home_kinds = DEALERSHIP_RECORD
-
-    name = models.CharField(max_length=100)
-    description = models.CharField(max_length=255, blank=True, default="")
-    covers_parts = models.BooleanField(default=True)
-    is_active = models.BooleanField(default=True)
-    # "Shared with territories" (R4): only on the organisation's own types.
-    # Switched off, it is not offered on new plans there; plans on it keep it.
-    shared = models.BooleanField(default=False)
-
-    class Meta:
-        ordering = ["name"]
-        constraints = [
-            # Unique PER TERRITORY: North and South may each have their own
-            # "Gold" (case is ignored by the services, which say so by name).
-            models.UniqueConstraint(
-                fields=["territory_id", "name"], name="uq_amc_plan_type_territory_name"
-            ),
-        ]
-
-    @classmethod
-    def assert_may_move(cls, *, from_id, to_id) -> None:
-        """
-        DELETE TERRITORY moves its types with its records; names are unique at a
-        territory, so a clash refuses first, naming the type (R4).
-        """
-        there = {
-            name.lower()
-            for name in cls.all_territories.filter(territory_id=to_id).values_list(
-                "name", flat=True
-            )
-        }
-        for name in cls.all_territories.filter(territory_id=from_id).values_list(
-            "name", flat=True
-        ):
-            if name.lower() in there:
-                raise ConflictError(
-                    code="amc_type_name_clash_at_target",
-                    message=f"The chosen territory already has an AMC type named {name}. "
-                    "Rename one of them first, or choose another territory.",
-                )
-
-    def __str__(self) -> str:
-        return self.name
-
-
-class AmcPlanTypeClause(BaseModel):
-    """
-    One clause of an AMC type, in order (`position`). NOT territory-scoped on
-    purpose: it is only ever reached through its type, which is the gate -- a
-    territory filter here would hand a dealership a root type with its clauses
-    missing.
-    """
-
-    plan_type = models.ForeignKey(
-        AmcPlanType, on_delete=models.CASCADE, related_name="clauses"
-    )
-    text = models.TextField()
-    position = models.PositiveIntegerField(default=0)
-
-    class Meta:
-        ordering = ["position", "created_at"]
-
-    def __str__(self) -> str:
-        return f"{self.plan_type_id} #{self.position}"
-
-
-class AmcPlanTypeDocument(BaseModel):
-    """
-    A document of an AMC type: a title and the file. Reached only through its
-    type, like the clauses. NOTE (Q48, open): an uploaded file can be opened by
-    anybody who has its address today.
-    """
-
-    plan_type = models.ForeignKey(
-        AmcPlanType, on_delete=models.CASCADE, related_name="documents"
-    )
-    title = models.CharField(max_length=255)
-    file = models.FileField(upload_to="site_services/amc_types/%Y/%m/")
-
-    class Meta:
-        ordering = ["created_at"]
-
-    def __str__(self) -> str:
-        return self.title
 
 
 class AmcFrequency(models.TextChoices):
@@ -1027,7 +920,7 @@ class AmcPlan(TerritoryScopedModel, OwnedRecord):
 
     amc_no = models.CharField(max_length=50, unique=True)
     customer = models.ForeignKey(
-        "dms_sales.Customer",
+        "shared.Customer",
         on_delete=models.PROTECT,
         related_name="amc_plans",
     )
@@ -1058,6 +951,7 @@ class AmcPlan(TerritoryScopedModel, OwnedRecord):
     all_territories = models.Manager()
 
     class Meta:
+        db_table = "sms_amc_plan"
         indexes = [
             models.Index(fields=["territory_id", "status"]),
             models.Index(fields=["territory_id", "end_date"]),
@@ -1095,6 +989,7 @@ class AmcPlanClause(TerritoryScopedModel):
     position = models.PositiveIntegerField(default=0)
 
     class Meta:
+        db_table = "sms_amc_plan_clause"
         ordering = ["position", "created_at"]
 
     def __str__(self) -> str:
@@ -1110,6 +1005,7 @@ class AmcPlanAsset(TerritoryScopedModel):
     asset = models.ForeignKey(Asset, on_delete=models.PROTECT, related_name="amc_plan_links")
 
     class Meta:
+        db_table = "sms_amc_plan_asset"
         constraints = [
             models.UniqueConstraint(fields=["plan", "asset"], name="uq_amc_plan_asset"),
         ]
@@ -1226,6 +1122,7 @@ class MaintenanceSchedule(TerritoryScopedModel):
     all_territories = models.Manager()
 
     class Meta:
+        db_table = "sms_schedule"
         indexes = [
             models.Index(fields=["territory_id", "status"]),
         ]
@@ -1259,7 +1156,7 @@ class MaintenanceScheduleItem(TerritoryScopedModel):
         MaintenanceSchedule, on_delete=models.CASCADE, related_name="items"
     )
     product = models.ForeignKey(
-        "dms_sales.ProductCatalog",
+        "shared.ProductCatalog",
         on_delete=models.PROTECT,
         related_name="maintenance_schedule_items",
     )
@@ -1271,12 +1168,13 @@ class MaintenanceScheduleItem(TerritoryScopedModel):
     gst_rate = models.DecimalField(max_digits=5, decimal_places=2, default=18)
 
     class Meta:
+        db_table = "sms_schedule_line"
         ordering = ["created_at"]
 
     @property
     def line_type(self) -> str:
         """Service or Part, as the item is -- a work order line's rule (`_line_type`)."""
-        from products.dms.sales.models import ItemType
+        from products.shared.models import ItemType
 
         return (
             WorkOrderLineType.SERVICE

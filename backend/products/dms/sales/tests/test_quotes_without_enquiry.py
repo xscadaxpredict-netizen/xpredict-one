@@ -23,19 +23,7 @@ import pytest
 
 from conftest import TEST_TENANT_ALIAS, a_customer
 from products.dms.sales import selectors, services
-from products.dms.sales.exceptions import ItemNotForThisTerritoryError
-from products.dms.sales.models import (
-    Contact,
-    Customer,
-    ProductCatalog,
-    Quotation,
-    QuotationStatus,
-    QuoteType,
-    SalesDocument,
-    SalesOrder,
-    SalesOrderStatus,
-    SalesStatusChange,
-)
+from products.dms.sales.models import Quotation, QuotationStatus
 from products.dms.sales.tests.test_sales_order_flow import (
     ACTOR,
     FY,
@@ -53,6 +41,18 @@ from products.dms.sales.tests.test_sales_permissions import (
     quote_payload,
     tenant_db,  # noqa: F401 -- a fixture
 )
+from products.shared.exceptions import ItemNotForThisTerritoryError
+from products.shared.models import (
+    Contact,
+    Customer,
+    ProductCatalog,
+    QuoteType,
+    SalesDocument,
+    SalesOrder,
+    SalesOrderStatus,
+    SalesStatusChange,
+)
+from products.shared.services import sales_orders as order_services
 from shared.base_models import (
     NOT_SET,
     ItemPlace,
@@ -303,7 +303,9 @@ class TestOrdersWithNoEnquiry:
             extra.setdefault("amc_type_id", an_amc_type(customer.territory_id).id)
         extra.setdefault("service_interval", "3 Months" if quote_type == QuoteType.AMC else "")
         quote = loose_quote(customer, type=quote_type, **extra)
-        order = services.create_sales_order(enquiry_id=None, quote_id=quote.id, actor_user_id=ACTOR)
+        order = order_services.create_sales_order(
+            enquiry_id=None, quote_id=quote.id, actor_user_id=ACTOR
+        )
         return quote, order
 
     def test_is_for_the_quotes_customer_and_lives_where_they_live(self, delhi):  # noqa: F811
@@ -319,18 +321,22 @@ class TestOrdersWithNoEnquiry:
     def test_one_live_order_per_quote(self, delhi):  # noqa: F811
         quote, _ = self._order(a_customer(delhi.pk))
         with pytest.raises(ConflictError):
-            services.create_sales_order(enquiry_id=None, quote_id=quote.id, actor_user_id=ACTOR)
+            order_services.create_sales_order(
+                enquiry_id=None, quote_id=quote.id, actor_user_id=ACTOR
+            )
 
     def test_a_standard_one_is_confirmed_with_no_site_and_voided(self, delhi):  # noqa: F811
         quote, order = self._order(a_customer(delhi.pk))
 
-        services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+        order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
         fresh(quote, order)
         assert order.status == SalesOrderStatus.CONFIRMED
         assert order.site_id is None
         assert quote.status == QuotationStatus.CONFIRMED
 
-        services.void_sales_order(order_id=order.id, actor_user_id=ACTOR, reason="Wrong price")
+        order_services.void_sales_order(
+            order_id=order.id, actor_user_id=ACTOR, reason="Wrong price"
+        )
         fresh(quote, order)
         assert order.status == SalesOrderStatus.VOID
         assert quote.status == QuotationStatus.SENT
@@ -340,18 +346,18 @@ class TestOrdersWithNoEnquiry:
     def test_an_amc_one_must_cover_one_of_the_customers_sites(self, delhi):  # noqa: F811
         customer = a_customer(delhi.pk)
         _, order = self._order(customer, quote_type=QuoteType.AMC)
-        services.update_sales_order(
+        order_services.update_sales_order(
             order_id=order.id,
             actor_user_id=ACTOR,
             amc_start=datetime.date(2027, 1, 1),
             amc_end=datetime.date(2027, 12, 31),
         )
         with pytest.raises(InvalidInputError):
-            services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
+            order_services.confirm_sales_order(order_id=order.id, actor_user_id=ACTOR)
 
     def test_a_draft_is_deleted(self, delhi):  # noqa: F811
         quote, order = self._order(a_customer(delhi.pk))
-        assert services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR) is None
+        assert order_services.delete_sales_order(order_id=order.id, actor_user_id=ACTOR) is None
         assert not SalesOrder.objects.filter(pk=order.pk).exists()
         fresh(quote)
         assert quote.status == QuotationStatus.SENT

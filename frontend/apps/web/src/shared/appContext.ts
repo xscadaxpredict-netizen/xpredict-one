@@ -86,18 +86,13 @@ export function isOpenAppRoute(pathname?: string): boolean {
 /**
  * UI route prefix for the Services pages. They live in SMS only since
  * 2026-12-16 (the owner: "remove it in DMS, keep it only in SMS"), so every
- * link -- from SMS, or from a DMS screen that still shows service data --
- * opens SMS.
+ * link opens SMS.
  */
 export function servicesUiPrefix(orgSlug: string): string {
   return `/${orgSlug}/sms`;
 }
 
-/**
- * API base for Services: SMS's own endpoints, always (the owner, 2026-12-16).
- * DMS no longer serves Services; a DMS screen that reads service data (Tools'
- * asset picker) reads it from SMS too.
- */
+/** API base for Services: SMS's own endpoints, always (the owner, 2026-12-16). */
 export function servicesApiPrefix(orgSlug: string): string {
   return `/api/v1/orgs/${orgSlug}/sms`;
 }

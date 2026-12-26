@@ -7,10 +7,15 @@ from decimal import Decimal
 from django.db.models import Count, Q, QuerySet, Sum
 
 from core.accounts.models import User
-from products.dms.purchase import receiving
-from products.dms.purchase.models import PurchaseOrder, PurchaseOrderItem, PurchaseOrderStatus
-from products.dms.sales.models import ItemType, ProductCatalog
 from products.inventory import selectors as inventory_selectors
+from products.shared import receiving
+from products.shared.models import (
+    ItemType,
+    ProductCatalog,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    PurchaseOrderStatus,
+)
 
 #: What marks an online order: checkout files it as a purchase order (for now).
 ECOMMERCE_ORDER_REF = receiving.STORE_REFERENCE

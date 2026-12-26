@@ -19,6 +19,7 @@ import {
   isAccountsRoute,
   isEcommerceRoute,
   isInventoryRoute,
+  isProcurementRoute,
   isSmsRoute,
 } from "../../../../shared/appContext";
 import type { ProductPreset } from "../../sales/api/types";
@@ -26,6 +27,8 @@ import type { ProductPreset } from "../../sales/api/types";
 export type ItemType = "GOODS" | "SERVICE";
 
 export interface Item extends ProductPreset {
+  /** The app it was made in (2026-12-24). */
+  source_app?: string;
   item_code: string | null;
   item_type: ItemType;
   unit: string;
@@ -86,11 +89,19 @@ export interface ItemInput {
  * Which app's item endpoint this page reads. Each app answers differently (Inventory adds
  * real stock and value), so the cache keeps one copy per app (`itemKeys.list()`).
  */
-export function itemsApp(): "sms" | "accounts" | "ecommerce" | "inventory" | "dms" {
+export function itemsApp():
+  | "sms"
+  | "accounts"
+  | "ecommerce"
+  | "inventory"
+  | "procurement"
+  | "dms" {
   if (isSmsRoute()) return "sms";
   if (isAccountsRoute()) return "accounts";
   if (isEcommerceRoute()) return "ecommerce";
   if (isInventoryRoute()) return "inventory";
+  // Procurement only adds one, from a purchase order (2026-12-24).
+  if (isProcurementRoute()) return "procurement";
   return "dms";
 }
 

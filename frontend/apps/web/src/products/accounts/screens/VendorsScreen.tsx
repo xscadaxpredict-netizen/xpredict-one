@@ -6,7 +6,7 @@ export function VendorsScreen() {
   return (
     <DmsVendorsScreen
       basePath={`/${membership.org_slug}/accounts/payables/vendors`}
-      ordersPath={`/${membership.org_slug}/accounts/sales/orders`}
+      ordersPath={`/${membership.org_slug}/accounts/payables/purchase-orders`}
     />
   );
 }

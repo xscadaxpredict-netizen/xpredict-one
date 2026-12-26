@@ -31,16 +31,17 @@ from products.accounts.exceptions import (
     PurchaseOrderNotBillableError,
 )
 from products.accounts.models import Bill, BillStatus
-from products.dms.purchase import services as purchase_services
-from products.dms.sales.models import TaxMode
-from products.dms.sales.services import _invoice_fy
+from products.shared.models import TaxMode
+from products.shared.numbering import short_financial_year
+from products.shared.services import purchase_orders as po_services
+from products.shared.services import vendors as vendor_services
 from shared.base_models import people_scope, territory_scope
 from shared.exceptions import InvalidInputError
 
 pytestmark = [pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])]
 
 ACTOR = uuid.uuid4()
-FY4 = _invoice_fy(timezone.localdate())
+FY4 = short_financial_year(timezone.localdate())
 LINE = {"item_name": "Dosing Pump", "hsn_code": "8413", "quantity": 2, "rate": "1000.00"}
 
 
@@ -80,7 +81,7 @@ def nashik(org):
 
 def a_vendor(place, *, state=""):
     with territory_scope(None), people_scope(None):
-        return purchase_services.create_vendor(
+        return vendor_services.create_vendor(
             territory_id=place.pk,
             actor_user_id=ACTOR,
             data={"name": f"V {uuid.uuid4().hex[:6]}", "source_of_supply": state},
@@ -90,7 +91,7 @@ def a_vendor(place, *, state=""):
 def a_sent_order(place, vendor=None, *, by=ACTOR):
     vendor = vendor or a_vendor(place)
     with territory_scope(None), people_scope(None):
-        return purchase_services.create_purchase_order(
+        return po_services.create_purchase_order(
             territory_id=place.pk,
             actor_user_id=by,
             data={"vendor_id": vendor.id, "items": [LINE]},
@@ -151,7 +152,7 @@ class TestFromAPurchaseOrder:
     def test_only_a_sent_order(self, pune):
         vendor = a_vendor(pune)
         with territory_scope(None), people_scope(None):
-            draft = purchase_services.create_purchase_order(
+            draft = po_services.create_purchase_order(
                 territory_id=pune.pk,
                 actor_user_id=ACTOR,
                 data={"vendor_id": vendor.id, "items": [LINE]},

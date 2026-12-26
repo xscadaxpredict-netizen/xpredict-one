@@ -20,9 +20,11 @@ from decimal import Decimal
 
 from core.organizations.identifiers import is_valid_territory_code
 from core.organizations.models import Territory
-from products.dms.sales import services as sales_services
-from products.dms.sales.exceptions import InvoiceCodeNotThreeError
-from products.dms.sales.models import InvoiceStatus, Package
+from products.accounts.exceptions import InvoiceCodeNotThreeError
+from products.accounts.models import InvoiceStatus
+from products.accounts.receivables import services as receivable_services
+from products.inventory.models import Package
+from products.shared import numbering
 from shared.exceptions import ConflictError, InvalidInputError
 
 from .models import Shipment, TransportReason
@@ -36,8 +38,8 @@ def next_number(territory_id, day: datetime.date) -> str:
     territory = Territory.objects.using("default").get(pk=territory_id)
     if not is_valid_territory_code(territory.code or ""):
         raise InvoiceCodeNotThreeError(territory.display_name, territory.code or "")
-    head = f"DC/{territory.code}/{sales_services._invoice_fy(day)}/"
-    number = sales_services._next_in_series(Shipment, "challan_no", head, territory_id)
+    head = f"DC/{territory.code}/{numbering.short_financial_year(day)}/"
+    number = numbering.next_in_series(Shipment, "challan_no", head, territory_id)
     if len(number) > 16:
         raise ConflictError(
             f"{territory.display_name} has used all 9999 challan numbers this year.",
@@ -65,7 +67,7 @@ def work_out(package: Package, *, reason: str, place_of_supply: str = "") -> dic
         .first()
     )
     # The whole order as its invoice would be; the package's lines are picked from it.
-    paper, items = sales_services.prepare_invoice(
+    paper, items = receivable_services.prepare_invoice(
         order_id=order.id,
         place_of_supply=place_of_supply or (invoice.place_of_supply if invoice else None) or None,
         shipping_address=package.shipping_address,
@@ -98,7 +100,7 @@ def work_out(package: Package, *, reason: str, place_of_supply: str = "") -> dic
             "must show it.",
             code="hsn_missing",
         )
-    sales_services._work_out_totals(paper, lines)
+    receivable_services.work_out_totals(paper, lines)
 
     return {
         "consignor": {

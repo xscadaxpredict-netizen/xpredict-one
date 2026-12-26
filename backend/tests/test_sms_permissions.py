@@ -129,7 +129,8 @@ class TestANewOrganisation:
 
     def test_has_sms_and_its_owner_holds_sms_owner(self, org):
         owner = Membership.objects.get(organization=org, is_owner=True)
-        assert apps_open_to(owner) == {"dms", "sms"}
+        # Every app is on for a new organisation (2026-12-26); SMS with its own Owner role.
+        assert {"dms", "sms"} <= apps_open_to(owner)
         grant = MembershipAppAccess.objects.get(membership=owner, app_id="sms")
         assert grant.roles.get().role.code == "sms.owner"
         assert grant.territories.get().territory.is_root

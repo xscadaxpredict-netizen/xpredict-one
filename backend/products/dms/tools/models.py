@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from django.db import models
 
-from products.dms.homes import DEALERSHIP_RECORD
+from products.shared.homes import DEALERSHIP_RECORD
 from shared.base_models import BaseModel, TerritoryScopedModel
 
 # ============================================================================
@@ -49,6 +49,7 @@ class MarketingAsset(BaseModel):
     format = models.CharField(max_length=50, blank=True, default="")
 
     class Meta:
+        db_table = "dms_marketing_material"
         indexes = [
             models.Index(fields=["material_type"]),
             models.Index(fields=["-created_at"]),
@@ -70,6 +71,7 @@ class CalculatorSettings(BaseModel):
     ec_constants = models.JSONField(default=dict, blank=True)
 
     class Meta:
+        db_table = "dms_calculator_settings"
         indexes = [
             models.Index(fields=["-created_at"]),
         ]
@@ -88,7 +90,7 @@ class ECDosingCalculation(TerritoryScopedModel):
     # Filed where its author works: its site is optional (merge, 2026-11-23).
     home_kinds = DEALERSHIP_RECORD
     site = models.ForeignKey(
-        "dms_sales.ConfirmedSite",
+        "shared.ConfirmedSite",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -113,6 +115,7 @@ class ECDosingCalculation(TerritoryScopedModel):
     created_by_user_id = models.UUIDField(null=True, blank=True)
 
     class Meta:
+        db_table = "dms_ec_calculation"
         indexes = [
             models.Index(fields=["territory_id", "-created_at"]),
             models.Index(fields=["territory_id", "site_id"]),
@@ -136,7 +139,7 @@ class FeasibilityReport(BaseModel):
     """
 
     site = models.ForeignKey(
-        "dms_sales.ConfirmedSite",
+        "shared.ConfirmedSite",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -178,6 +181,7 @@ class FeasibilityReport(BaseModel):
     )
 
     class Meta:
+        db_table = "dms_feasibility_report"
         indexes = [
             models.Index(fields=["-created_at"]),
             models.Index(fields=["site_name"]),
@@ -217,6 +221,7 @@ class FeasibilityLineItem(BaseModel):
     display_order = models.PositiveIntegerField(default=0)
 
     class Meta:
+        db_table = "dms_feasibility_line"
         indexes = [
             models.Index(fields=["report_id", "display_order"]),
             models.Index(fields=["-created_at"]),
@@ -265,6 +270,7 @@ class FeasibilityAttachment(BaseModel):
     caption = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
+        db_table = "dms_feasibility_file"
         indexes = [
             models.Index(fields=["report_id", "category"]),
             models.Index(fields=["-created_at"]),

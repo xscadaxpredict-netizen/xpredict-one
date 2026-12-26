@@ -16,10 +16,10 @@ import type { Customer } from "./types";
 
 export interface CustomerRecord extends Customer {
   updated_at: string;
-  /** Enquiries that name this customer. */
-  enquiry_count: number;
-  /** Sales orders of those enquiries, any status (draft, confirmed, void). */
-  order_count: number;
+  /** Enquiries that name this customer. Not sent by SMS: they are DMS's (2026-12-26). */
+  enquiry_count?: number;
+  /** Its sales orders, any status (draft, confirmed, void). Not sent by SMS either. */
+  order_count?: number;
   /**
    * Where it is filed, by name (2026-11-30): two customers may share a name
    * in two territories, and the list tells them apart by this.

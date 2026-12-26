@@ -114,9 +114,9 @@ services (`_assert_organisation_wide`), not the database constraint it used to b
 **The frontend ships Administration; the backend runs on MySQL and signs people in.**
 Keep this section current — it is the first thing a new developer reads.
 
-**START HERE (2026-12-24): THE LATEST CODE IS `nishanth/apps-ecommerce-accounts-inventory-procurement`.** It contains
-all of `feat/users-role-order` plus the apps beside DMS. Not on `main`, so not deployed. The notes further down are older:
-where they disagree with this block, this block is right.
+**START HERE (2026-12-26): `main` (`a0da92e`) IS LIVE WITH EVERY APP, and `feat/app-access-gate` IS `main` PLUS WHO MAY USE WHAT:** an app refuses
+whoever does not hold it, SMS has its own permissions, place, ticks, Users and Roles. Not on `main` yet, so production has none of that.
+The notes further down are older: where they disagree with this block, this block is right.
 
 - **After pulling:** in `backend`, `pip install -r requirements.lock.txt` (reportlab makes the service report PDFs), then **`manage.py migrate`, then
   `manage.py migrate_all_tenants`** (`--plan` first). Together they rename the old `dms_site_services` tables to `sms_services`
@@ -124,9 +124,10 @@ where they disagree with this block, this block is right.
 - **Twelve apps** (`AppCode`): `admin` (the Admin panel), `dms`, `sms`, `accounts`, `inventory`, `procurement`, `ecommerce`, `crm` (a stub), and four
   EMPTY ones (Dashboard + Settings only): `hr`, `administration` (the office: help desk, reception -- NOT the Admin panel), `mis`, `rnd`.
 - **AN APP'S ADDRESSES REFUSE WHOEVER DOES NOT HOLD THAT APP** (403 `app_not_held`, 2026-12-24): `OrgScopedAPIView` reads the app from the
-  address, so no view declares it. Built on `feat/app-access-gate`, which is cut from Nishanth's branch.
+  address, so no view declares it.
 - **PERMISSIONS EXIST FOR THE ADMIN PANEL, DMS AND SMS** (`sms.*`, 2026-12-24; CRM has a single code). `SmsAPIView` supplies no default: every SMS
-  view names its codes. SMS's records follow the person's OWN SMS place, ticks and position; its customers go by territory alone (`by_territory_only`).
+  view names its codes. SMS's records follow the person's OWN SMS place, ticks and position; its customers go by territory alone (`by_territory_only`),
+  and show their details, address and contacts -- never DMS's enquiries, orders or how many (the owner, 2026-12-26).
   SMS and DMS each have their own Users and Roles pages, one set of code (`core/organizations/api/app_settings_*.py`, `src/shared/app-settings`);
   no other app lists them until it has `<app>.user.*` / `<app>.role.*`.
   An app needs BOTH `App.unit_aware` and `_APPS_WITH_A_PEOPLE_TEST` for that: either alone shows everybody everything.
@@ -138,7 +139,24 @@ where they disagree with this block, this block is right.
 - **Services belongs to SMS** (`products/sms/site_services`, label `sms_services`; screens in `src/products/sms/services`). Invoices, Payments
   Received and Commissions are Accounts'; Packaging, stock, receives and shipments are Inventory's. DMS's old links redirect.
 - **Every app has its own views**, even for a page two apps share; the tables and rules stay with the module that owns them.
-  Items, bank accounts and AMC types follow the territory rules (R3 / R4) in every app: `products/dms/item_places.py`.
+  Items, bank accounts and AMC types follow the territory rules (R3 / R4) in every app: `products/shared/item_places.py`.
+- **A page links only to its own app and asks only its own app's endpoints**; another app's record is named, not linked. An action that hands
+  work to another app uses `pathInApp()` (`src/shared/otherApp.ts`). `appBoundaries.test.tsx` fails on a new crossing.
+- **NOT DONE YET: Accounts, Inventory, Procurement and E-commerce still go by the person's DMS place** (their base views say `app_code = AppCode.DMS`), so
+  somebody given only e.g. Procurement sees no records there. SMS is the pattern to follow.
+- **EVERY TENANT TABLE LIVES WITH THE APP THAT MAKES IT (2026-12-24), and is named after it**: `dms_quotation`, `accounts_invoice`,
+  `inventory_package`, `sms_work_order`. What two or more apps make with their own screens -- customers, vendors, items, bank accounts, sales
+  orders, purchase orders, AMC types, and the files kept with any record -- is in **`products/shared/`** (`shared_customer`, ...), one file per
+  subject in `models/`, `services/` and `selectors/`. A new table: give its model a `db_table` starting with its app's name.
+  - **Your branch still imports the old places?** `products.dms.sales.models` -> `products.shared.models` (Customer, Contact, ProductCatalog, BankAccount,
+    SalesOrder, ConfirmedSite, SalesStatusChange, QuoteType, TaxMode ...), `products.accounts.models` (Invoice, PaymentReceived, AgentPayout ...) or
+    `products.inventory.models` (Package). `products.dms.purchase` -> `products.shared` (Vendor, PurchaseOrder). `AmcPlanType` -> `products.shared.models`.
+    `products/dms/{numbering,owners,item_places,homes}.py` -> `products/shared/`. Functions: `products/shared/services/<subject>.py`,
+    `products/accounts/receivables/`, `products/inventory/packages/`.
+  - **After pulling: back up, then `manage.py migrate_all_tenants`.** Tables are renamed in place; six tables of files become `shared_file`.
+- **A SHARED RECORD SAYS WHICH APP IT WAS MADE IN: `source_app`** (`products/shared/source.py`, which also says which app's lists show it). The tenant
+  middleware reads the app from the address; no form sends it. A script or task that makes one wraps it in `app_scope("<app>")`, or it is refused.
+  A new shared model inherits `SourceAppRecord`, or says whose it follows (`source_follows`): `tests/test_source_app.py`.
 - **Stock is written only by `products/inventory/services.py` `post_movement()`**: whole numbers, never below 0.
 
 **`feat/admin-panel` NOW CONTAINS `main` (`450598a`, PRs #32-#35) -- merged 2026-11-23,
@@ -575,6 +593,9 @@ Every module has the same anatomy:
 | `handlers.py` | Reactions to other modules' events; **idempotent** | — |
 | `tasks.py` | Celery tasks; each takes `org_id` and sets its own context | — |
 | `migrations/` | This module's own history | — |
+
+**`products/shared/`** is the one module every app uses: the records several apps make. It has `models/`, `services/` and
+`selectors/` as folders, a file per subject, and imports no app from its models.
 
 Adding a module means adding it to `TENANT_APPS` (or `CONTROL_PLANE_APPS`) in
 `config/settings/base.py`. A module missing from those lists never migrates, silently.

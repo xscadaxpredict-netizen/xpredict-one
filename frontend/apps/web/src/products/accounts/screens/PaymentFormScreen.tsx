@@ -5,7 +5,6 @@ import { formPageStyles as page } from "@xpredict/ui";
 
 import { useShellContext } from "../../../shell/context";
 import { apiErrorMessage } from "../../../shared/api/errorMessage";
-import { safeBack } from "../../dms/sales/quoteFormPath";
 import type { DepositKind, Invoice, PaymentMode } from "../../dms/sales/api/types";
 import { useBanks, useCustomers } from "../../dms/sales/hooks/useEnquiries";
 import { useContactPicker } from "../../dms/sales/hooks/useContacts";
@@ -36,13 +35,8 @@ export function PaymentFormScreen({
   const navigate = useNavigate();
   const paymentsPath = customPaymentsPath ?? `/${membership.org_slug}/accounts/sales/payments`;
   const rawBack = search.get("back");
-  const back = customPaymentsPath
-    ? rawBack && rawBack.startsWith(`/${membership.org_slug}/`) && !rawBack.startsWith("//")
-      ? rawBack
-      : paymentsPath
-    : rawBack
-      ? safeBack(rawBack, membership.org_slug)
-      : paymentsPath;
+  // Back to the page they came from, in this organisation; never DMS's list (2026-12-24).
+  const back = rawBack?.startsWith(`/${membership.org_slug}/`) ? rawBack : paymentsPath;
   const prefillInvoiceId = search.get("invoice") ?? undefined;
 
   const { data: prefillInvoice } = useInvoice(prefillInvoiceId);

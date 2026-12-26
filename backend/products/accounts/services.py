@@ -11,26 +11,53 @@ from django.utils import timezone
 from config.transactions import tenant_atomic
 from core.organizations.identifiers import gst_state_code, is_valid_territory_code
 from core.organizations.models import Territory
-from products.dms.numbering import next_number
-from products.dms.purchase import receiving
-from products.dms.purchase import services as purchase_services
-from products.dms.purchase.exceptions import PurchaseOrderNotFoundError, VendorNotFoundError
-from products.dms.purchase.models import PurchaseOrder, PurchaseOrderStatus, Vendor
-from products.dms.sales import services as sales_services
-from products.dms.sales.models import (
-    BankAccount,
-    Contact,
-    Customer,
+from products.accounts.models import (
+    LIVE_BILL_STATUSES,
+    PAYABLE_BILL_STATUSES,
+    Bill,
+    BillItem,
+    BillStatus,
+    CreditNote,
+    CreditNoteApplication,
+    CreditNoteApplicationKind,
+    CreditNoteItem,
+    CreditNoteStatus,
     Invoice,
     InvoiceItem,
     InvoiceReturnStatus,
     InvoiceStatus,
+    PaidThrough,
+    PaymentMade,
+    PaymentMadeAllocation,
+    PaymentMadeStatus,
     PaymentMode,
+    SalesReturn,
+    SalesReturnItem,
+    SalesReturnStatus,
+)
+from products.accounts.receivables import services as receivable_services
+from products.inventory import services as inventory_services
+from products.shared import numbering, receiving
+from products.shared.exceptions import PurchaseOrderNotFoundError, VendorNotFoundError
+from products.shared.models import (
+    BankAccount,
+    Contact,
+    Customer,
     ProductCatalog,
+    PurchaseOrder,
+    PurchaseOrderStatus,
     SalesOrder,
     TaxMode,
+    Vendor,
 )
-from products.inventory import services as inventory_services
+from products.shared.numbering import next_number
+from products.shared.services import banks as bank_services
+from products.shared.services import customers as customer_services
+from products.shared.services import items as item_services
+from products.shared.services import purchase_orders as po_services
+from products.shared.services import sales_orders as order_services
+from products.shared.services import vendors as vendor_services
+from products.shared.services.files import keep_files
 from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
 
 from . import selectors
@@ -46,44 +73,23 @@ from .exceptions import (
     PurchaseOrderAlreadyBilledError,
     PurchaseOrderNotBillableError,
 )
-from .models import (
-    LIVE_BILL_STATUSES,
-    PAYABLE_BILL_STATUSES,
-    Bill,
-    BillAttachment,
-    BillItem,
-    BillStatus,
-    CreditNote,
-    CreditNoteApplication,
-    CreditNoteApplicationKind,
-    CreditNoteItem,
-    CreditNoteStatus,
-    PaidThrough,
-    PaymentMade,
-    PaymentMadeAllocation,
-    PaymentMadeAttachment,
-    PaymentMadeStatus,
-    SalesReturn,
-    SalesReturnItem,
-    SalesReturnStatus,
-)
 
-create_sales_order = sales_services.create_sales_order
-record_payment = sales_services.record_payment
-create_bank_account = sales_services.create_bank_account
-create_customer = sales_services.create_customer
-update_customer = sales_services.update_customer
-create_item = sales_services.create_item
-update_item = sales_services.update_item
-set_item_active = sales_services.set_item_active
-create_vendor = purchase_services.create_vendor
-update_vendor = purchase_services.update_vendor
-set_vendor_status = purchase_services.set_vendor_status
-create_purchase_order = purchase_services.create_purchase_order
-update_purchase_order = purchase_services.update_purchase_order
-add_purchase_order_attachments = purchase_services.add_purchase_order_attachments
-send_purchase_order = purchase_services.send_purchase_order
-delete_purchase_order = purchase_services.delete_purchase_order
+create_sales_order = order_services.create_sales_order
+record_payment = receivable_services.record_payment
+create_bank_account = bank_services.create_bank_account
+create_customer = customer_services.create_customer
+update_customer = customer_services.update_customer
+create_item = item_services.create_item
+update_item = item_services.update_item
+set_item_active = item_services.set_item_active
+create_vendor = vendor_services.create_vendor
+update_vendor = vendor_services.update_vendor
+set_vendor_status = vendor_services.set_vendor_status
+create_purchase_order = po_services.create_purchase_order
+update_purchase_order = po_services.update_purchase_order
+add_purchase_order_attachments = po_services.add_purchase_order_attachments
+send_purchase_order = po_services.send_purchase_order
+delete_purchase_order = po_services.delete_purchase_order
 
 
 def _paise(value: Decimal | int | float | str) -> Decimal:
@@ -108,7 +114,7 @@ def _line_products(lines: list[dict], territory_id, *source_lines) -> dict[str, 
     kept: set = set()
     for rows in source_lines:
         kept.update(rows.exclude(product_id=None).values_list("product_id", flat=True))
-    sales_services.assert_lines_fit(wanted, territory_id, kept=kept)
+    item_services.assert_lines_fit(wanted, territory_id, kept=kept)
     return {str(p.pk): p for p in ProductCatalog.all_territories.filter(pk__in=wanted)}
 
 
@@ -211,7 +217,7 @@ def refresh_invoice_return_status(invoice_id) -> str:
         status = InvoiceReturnStatus.RETURNED
     else:
         status = InvoiceReturnStatus.PARTIALLY_RETURNED
-    sales_services.set_invoice_return_status(invoice_id=invoice_id, return_status=status)
+    receivable_services.set_invoice_return_status(invoice_id=invoice_id, return_status=status)
     return status
 
 
@@ -262,14 +268,14 @@ def create_sales_return(
 
     if invoice is not None:
         _check_invoice_of_order(invoice, order)
-        customer_id = customer_id or invoice.company_id
+        customer_id = customer_id or invoice.customer_id
         contact_id = contact_id or invoice.contact_id
         order = order or invoice.sales_order
         customer_name = customer_name or invoice.buyer_name
         territory_id = invoice.territory_id
     elif order is not None:
-        customer_id = customer_id or order.company_id
-        contact_id = contact_id or order.contact_id
+        customer_id = customer_id or order.customer_id
+        contact_id = contact_id or (order.enquiry.contact_id if order.enquiry_id else None)
         customer_name = customer_name or order.customer_name
         territory_id = order.territory_id
 
@@ -353,7 +359,7 @@ def create_invoice(*, actor_user_id: uuid.UUID, **choices) -> Invoice:
     cannot be invoiced beyond what is on hand -- the whole invoice is refused, naming
     every short item.
     """
-    invoice = sales_services.create_invoice(actor_user_id=actor_user_id, **choices)
+    invoice = receivable_services.create_invoice(actor_user_id=actor_user_id, **choices)
     inventory_services.stock_out_for_invoice(invoice=invoice, actor_user_id=actor_user_id)
     return invoice
 
@@ -361,7 +367,7 @@ def create_invoice(*, actor_user_id: uuid.UUID, **choices) -> Invoice:
 @tenant_atomic
 def void_invoice(*, invoice_id: uuid.UUID, actor_user_id: uuid.UUID, reason: str) -> Invoice:
     """Void an invoice; whatever stock it took out comes back."""
-    invoice = sales_services.void_invoice(
+    invoice = receivable_services.void_invoice(
         invoice_id=invoice_id, actor_user_id=actor_user_id, reason=reason
     )
     inventory_services.stock_back_for_void_invoice(
@@ -611,7 +617,7 @@ def create_credit_note(
         if invoice.status == InvoiceStatus.VOID:
             raise ConflictError(code="invoice_void", message="A void invoice cannot be credited.")
         territory_id = invoice.territory_id
-        customer_id = customer_id or invoice.company_id
+        customer_id = customer_id or invoice.customer_id
         contact_id = contact_id or invoice.contact_id
         buyer_name = buyer_name or invoice.buyer_name
         buyer_gstin = buyer_gstin or invoice.buyer_gstin
@@ -701,8 +707,8 @@ def _same_customer(cn: CreditNote, invoice: Invoice) -> bool:
     both have one, else by name -- a note typed for a name-only buyer used to
     fit anybody's invoice (found 2026-12-16).
     """
-    if cn.customer_id or invoice.company_id:
-        return cn.customer_id == invoice.company_id
+    if cn.customer_id or invoice.customer_id:
+        return cn.customer_id == invoice.customer_id
     return cn.buyer_name.strip().lower() == invoice.buyer_name.strip().lower()
 
 
@@ -770,7 +776,7 @@ def apply_credit_to_invoice(
 
     # The invoice is Sales': its own service moves paid / balance / status and
     # its sales order, as a payment would.
-    sales_services.apply_invoice_credit(
+    receivable_services.apply_invoice_credit(
         invoice_id=invoice.pk,
         amount=apply_amount,
         actor_user_id=actor_user_id,
@@ -787,7 +793,7 @@ def apply_credit_to_invoice(
 
 def _bank_money_leaves(bank_account_id, *territories) -> BankAccount | None:
     """The account a refund or a payment made goes out of: one of `paying_places`' own."""
-    return sales_services._bank_for_record(
+    return bank_services.bank_for_record(
         bank_account_id, *selectors.paying_places(*territories), field="bank_account_id"
     )
 
@@ -884,8 +890,8 @@ def _generate_bill_number(territory_id: uuid.UUID, bill_date: datetime.date) -> 
     code = territory.code or ""
     if not is_valid_territory_code(code):
         raise BillCodeNotThreeError(territory.display_name, code)
-    head = f"BL/{code}/{sales_services._invoice_fy(bill_date)}/"
-    return sales_services._next_in_series(Bill, "bill_no", head, territory_id)
+    head = f"BL/{code}/{numbering.short_financial_year(bill_date)}/"
+    return numbering.next_in_series(Bill, "bill_no", head, territory_id)
 
 
 def live_bill_for(purchase_order_id: uuid.UUID | str) -> Bill | None:
@@ -981,7 +987,7 @@ def _order_vendor_snapshot(po: PurchaseOrder) -> dict[str, str]:
 
 
 def _buyer_snapshot(territory_id: uuid.UUID) -> dict[str, str]:
-    snap = purchase_services._territory_from_snapshot(territory_id)
+    snap = po_services.territory_from_snapshot(territory_id)
     return {
         "buyer_name": snap["company_name"],
         "buyer_gstin": snap["gst"],
@@ -1115,7 +1121,7 @@ def _work_out_bill(
 
     buyer = _buyer_snapshot(territory_id)
     tax_mode, subtotal, cgst, sgst, igst, round_off, total = (
-        purchase_services._compute_tax_and_totals(
+        po_services.compute_tax_and_totals(
             from_state=buyer["buyer_state"],
             source_of_supply=vendor_snap["source_of_supply"],
             lines=lines,
@@ -1252,7 +1258,7 @@ def create_bill(
     )
     _save_bill_items(bill, lines)
     # The vendor's own bill, scanned or sent as a PDF (the owner, 2026-12-18).
-    _save_proofs(BillAttachment, "bill", bill, files, actor_user_id)
+    keep_files(files, actor_user_id=actor_user_id, bill=bill)
     # Goods nobody received yet come into stock with the bill (2026-12-23).
     inventory_services.receive_for_bill(bill=bill, actor_user_id=actor_user_id)
     return bill
@@ -1286,7 +1292,7 @@ def cancel_purchase_order(
             code="purchase_order_billed",
             message=f"This purchase order has bill {existing.bill_no}. Void the bill first.",
         )
-    return purchase_services.cancel_purchase_order(
+    return po_services.cancel_purchase_order(
         po_id=po_id, actor_user_id=actor_user_id, reason=reason
     )
 
@@ -1303,8 +1309,8 @@ def _territory_number(model, field: str, prefix: str, territory_id, day, error_c
     code = territory.code or ""
     if not is_valid_territory_code(code):
         raise error_cls(territory.display_name, code)
-    head = f"{prefix}/{code}/{sales_services._invoice_fy(day)}/"
-    return sales_services._next_in_series(model, field, head, territory_id)
+    head = f"{prefix}/{code}/{numbering.short_financial_year(day)}/"
+    return numbering.next_in_series(model, field, head, territory_id)
 
 
 def _money(value, what: str) -> Decimal:
@@ -1471,7 +1477,7 @@ def record_payment_made(
             amount=part,
         )
         _apply_bill_payment(bill, part)
-    _save_proofs(PaymentMadeAttachment, "payment", payment, proof_files, actor_user_id)
+    keep_files(proof_files, actor_user_id=actor_user_id, payment_made=payment)
     return payment
 
 
@@ -1510,31 +1516,6 @@ def void_payment_made(
 
 # ---- Attached files ---------------------------------------------------------
 
-#: The biggest proof file kept, and what it may be.
-PROOF_MAX_BYTES = 10 * 1024 * 1024
-PROOF_TYPES = ("application/pdf", "image/")
-
-
-def _save_proofs(model, field: str, record, files, actor_user_id) -> None:
-    """Keep files on a payment or bill -- PDFs and images, up to 10 MB each."""
-    for f in files or []:
-        name = getattr(f, "name", "") or "proof"
-        size = getattr(f, "size", 0) or 0
-        mime = getattr(f, "content_type", "") or ""
-        if size > PROOF_MAX_BYTES:
-            raise InvalidInputError(f"{name} is larger than 10 MB.")
-        if not mime.startswith(PROOF_TYPES):
-            raise InvalidInputError(f"{name}: attach a PDF or an image.")
-        model.objects.create(
-            territory_id=record.territory_id,
-            created_by_user_id=actor_user_id,
-            file=f,
-            file_name=name[:255],
-            file_size=size,
-            mime_type=mime[:100],
-            **{field: record},
-        )
-
 
 @tenant_atomic
 def add_payment_made_proof(*, payment_id, files, actor_user_id) -> PaymentMade:
@@ -1546,7 +1527,7 @@ def add_payment_made_proof(*, payment_id, files, actor_user_id) -> PaymentMade:
         raise AlreadyVoidError("payment")
     if not files:
         raise InvalidInputError("Choose a file to attach.")
-    _save_proofs(PaymentMadeAttachment, "payment", payment, files, actor_user_id)
+    keep_files(files, actor_user_id=actor_user_id, payment_made=payment)
     return payment
 
 
@@ -1560,7 +1541,7 @@ def add_bill_attachments(*, bill_id, files, actor_user_id) -> Bill:
         raise AlreadyVoidError("bill")
     if not files:
         raise InvalidInputError("Choose a file to attach.")
-    _save_proofs(BillAttachment, "bill", bill, files, actor_user_id)
+    keep_files(files, actor_user_id=actor_user_id, bill=bill)
     return bill
 
 

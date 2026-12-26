@@ -13,8 +13,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import TEST_TENANT_ALIAS
-from products.dms.sales import services
-from products.dms.sales.models import ProductCatalog, QuotationItem, SalesOrderItem
+from products.dms.sales.models import QuotationItem
 from products.dms.sales.tests.test_sales_order_flow import (
     ACTOR,
     LINE,
@@ -22,6 +21,8 @@ from products.dms.sales.tests.test_sales_order_flow import (
     new_enquiry,
     save_quote,
 )
+from products.shared.models import ProductCatalog, SalesOrderItem
+from products.shared.services import sales_orders as order_services
 from shared.exceptions import InvalidInputError
 
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
@@ -65,7 +66,7 @@ class TestOrderLines:
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry, items=[item_line(product)])
 
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
 
@@ -77,16 +78,16 @@ class TestOrderLines:
         product = membrane(delhi)
         enquiry = new_enquiry(delhi)
         quote = save_quote(enquiry)
-        order = services.create_sales_order(
+        order = order_services.create_sales_order(
             enquiry_id=enquiry.id, quote_id=quote.id, actor_user_id=ACTOR
         )
 
-        services.update_sales_order(
+        order_services.update_sales_order(
             order_id=order.id, actor_user_id=ACTOR, items=[item_line(product)]
         )
         assert SalesOrderItem.objects.get(sales_order=order).item_name == "RO Membrane 4040"
 
         with pytest.raises(InvalidInputError):
-            services.update_sales_order(
+            order_services.update_sales_order(
                 order_id=order.id, actor_user_id=ACTOR, items=[{**LINE, "description": ""}]
             )
