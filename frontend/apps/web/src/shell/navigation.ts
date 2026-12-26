@@ -146,6 +146,11 @@ export interface AppDefinition {
    * page at `/<org>/<app>/settings` whose sidebar is this accordion of modules
    * instead of the app's `nav`. Paths are relative to that address. Left out,
    * the app has no settings and no gear.
+   *
+   * "USERS & ROLES" ONLY FOR AN APP WITH ITS OWN, behind its own permissions:
+   * DMS and SMS (the owner, 2026-12-24). Nine other apps listed it and showed --
+   * and changed -- DMS's. An app gets it with its permissions
+   * (`shared/app-settings/settingsApp.ts`).
    */
   settings?: NavGroup[];
 }
@@ -358,16 +363,6 @@ export const APP_CATALOG: AppDefinition[] = [
     kind: "product",
     // Built after DMS ships. An empty sidebar is honest; invented links are not.
     nav: [],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
-      },
-    ],
   },
   {
     key: "ecommerce",
@@ -404,16 +399,6 @@ export const APP_CATALOG: AppDefinition[] = [
         single: true,
         items: [
           { label: "Customer Portal", path: "portal", icon: "users", module: null },
-        ],
-      },
-    ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
         ],
       },
     ],
@@ -469,16 +454,6 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "building",
         items: [
           { label: "Bank Accounts", path: "banking/accounts", icon: "card", module: null, search: "bank accounts" },
-        ],
-      },
-    ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
         ],
       },
     ],
@@ -539,14 +514,6 @@ export const APP_CATALOG: AppDefinition[] = [
     ],
     settings: [
       {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
-      },
-      {
         // Inventory's own settings (2026-12-22).
         label: "Stock",
         icon: "database",
@@ -584,16 +551,6 @@ export const APP_CATALOG: AppDefinition[] = [
           { label: "Purchase Indents", path: "buying/indents", icon: "clipboard-check", module: null, search: "indents" },
           { label: "Purchase Orders", path: "buying/orders", icon: "file-text", module: null, search: "purchase orders" },
           { label: "Vendor Credits", path: "buying/vendor-credits", icon: "file-text", module: null, search: "vendor credits" },
-        ],
-      },
-    ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
         ],
       },
     ],
@@ -677,16 +634,6 @@ export const APP_CATALOG: AppDefinition[] = [
         items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
       },
     ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
-      },
-    ],
   },
   {
     key: "administration",
@@ -702,16 +649,6 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "gauge",
         single: true,
         items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
-      },
-    ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
       },
     ],
   },
@@ -731,16 +668,6 @@ export const APP_CATALOG: AppDefinition[] = [
         items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
       },
     ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
-      },
-    ],
   },
   {
     key: "rnd",
@@ -756,16 +683,6 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "gauge",
         single: true,
         items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
-      },
-    ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
       },
     ],
   },

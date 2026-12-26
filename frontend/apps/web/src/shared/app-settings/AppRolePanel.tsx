@@ -1,18 +1,18 @@
 /**
- * One DMS role, opened beside the Roles list -- the Admin panel's role panel,
- * for DMS (2026-11-28): the shared side-panel format, a header with the
+ * One role of an app, opened beside its Roles list -- the Admin panel's role
+ * panel (2026-11-28): the shared side-panel format, a header with the
  * role's initials, name, description and ⋮, then two tabs.
  *
- *   Permissions  what the role holds, page by page, on DMS's tree (the chips
+ *   Permissions  what the role holds, page by page, on the app's tree (the chips
  *                shared with the Admin panel, `RolePermissionsList`).
- *   Users        who holds it in this organisation, from DMS settings -> Users.
+ *   Users        who holds it in this organisation, from the app's Users page.
  *
  * THE ⋮ IS A CUSTOM ROLE'S ONLY: Edit Role (its page, filled in,
- * `dms.role.update`) and Delete Role (`dms.role.delete`; the server refuses
+ * `role.update`) and Delete Role (`role.delete`; the server refuses
  * while anybody holds it, and says so). Built-in roles cannot be changed --
  * nor the organisation's shared roles from a territory (R2), nor a role that is
  * not below your own (2026-12-23) -- `editable` says all three. Move up / Move
- * down change its place in the order (`dms.role.update`).
+ * down change its place in the order (`role.update`).
  */
 
 import { asProblem } from "@xpredict/api-client";
@@ -26,28 +26,26 @@ import {
 import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
-import { useSettingsAccess } from "./settingsAccess";
-import { useShellContext } from "../../../shell/context";
-import { roleInitials, type DmsRole } from "./roles";
-import { useDeleteDmsRole, useDmsRoleBuilder } from "./useDmsRoles";
-import { useDmsUsers } from "./useDmsUsers";
+import { PAGES_NOT_YET, roleInitials, type AppRole } from "./roles";
+import { useSettingsApp } from "./settingsApp";
+import { useDeleteAppRole, useAppRoleBuilder } from "./useAppRoles";
+import { useAppUsers } from "./useAppUsers";
 
 /** The Roles list moves the role, and shows why when it could not. */
-export type MoveDmsRole = (role: DmsRole, direction: "up" | "down") => void;
+export type MoveAppRole = (role: AppRole, direction: "up" | "down") => void;
 
 /** A custom role's ⋮, on its row or in its panel: Edit, Move up, Move down, Delete. */
-export function DmsRoleActions({ role, onMove }: { role: DmsRole; onMove: MoveDmsRole }) {
-  const access = useSettingsAccess();
-  const { membership, app } = useShellContext();
+export function AppRoleActions({ role, onMove }: { role: AppRole; onMove: MoveAppRole }) {
+  const app = useSettingsApp();
   const navigate = useNavigate();
   const location = useLocation();
-  const rolesPath = `/${membership.org_slug}/${app?.key ?? "dms"}/settings/roles`;
-  const remove = useDeleteDmsRole();
+  const rolesPath = `${app.path}/roles`;
+  const remove = useDeleteAppRole();
   const [confirming, setConfirming] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
 
   if (role.built_in || !role.editable) return null;
-  const canUpdate = access.can("dms.role.update");
+  const canUpdate = app.can("role.update");
 
   return (
     <>
@@ -72,7 +70,7 @@ export function DmsRoleActions({ role, onMove }: { role: DmsRole; onMove: MoveDm
           {
             label: "Delete Role",
             danger: true,
-            disabled: !access.can("dms.role.delete"),
+            disabled: !app.can("role.delete"),
             onSelect: () => setConfirming(true),
           },
         ]}
@@ -114,7 +112,7 @@ export function DmsRoleActions({ role, onMove }: { role: DmsRole; onMove: MoveDm
  * whether the organisation shares it -- and, seen from a territory, that a
  * shared role can be given but not changed.
  */
-function RoleOwnership({ role }: { role: DmsRole }) {
+function RoleOwnership({ role }: { role: AppRole }) {
   if (role.built_in || !role.territory_name) return null;
   let words = `Belongs to ${role.territory_name}`;
   if (role.shared) {
@@ -127,13 +125,13 @@ function RoleOwnership({ role }: { role: DmsRole }) {
 
 type Tab = "permissions" | "users";
 
-interface DmsRolePanelProps {
-  role: DmsRole;
+interface AppRolePanelProps {
+  role: AppRole;
   onClose: () => void;
-  onMove: MoveDmsRole;
+  onMove: MoveAppRole;
 }
 
-export function DmsRolePanel({ role, onClose, onMove }: DmsRolePanelProps) {
+export function AppRolePanel({ role, onClose, onMove }: AppRolePanelProps) {
   const [tab, setTab] = useState<Tab>("permissions");
 
   return (
@@ -150,7 +148,7 @@ export function DmsRolePanel({ role, onClose, onMove }: DmsRolePanelProps) {
             {role.summary && <p className={panel.description}>{role.summary}</p>}
             <RoleOwnership role={role} />
           </div>
-          <DmsRoleActions role={role} onMove={onMove} />
+          <AppRoleActions role={role} onMove={onMove} />
         </>
       }
     >
@@ -165,9 +163,9 @@ export function DmsRolePanel({ role, onClose, onMove }: DmsRolePanelProps) {
             key={id}
             type="button"
             role="tab"
-            id={`dms-role-tab-${id}`}
+            id={`app-role-tab-${id}`}
             aria-selected={tab === id}
-            aria-controls={`dms-role-panel-${id}`}
+            aria-controls={`app-role-panel-${id}`}
             className={panel.tab}
             onClick={() => setTab(id)}
           >
@@ -178,8 +176,8 @@ export function DmsRolePanel({ role, onClose, onMove }: DmsRolePanelProps) {
 
       <div
         role="tabpanel"
-        id={`dms-role-panel-${tab}`}
-        aria-labelledby={`dms-role-tab-${tab}`}
+        id={`app-role-panel-${tab}`}
+        aria-labelledby={`app-role-tab-${tab}`}
         className={panel.panel}
       >
         {tab === "permissions" ? <Permissions role={role} /> : <Holders role={role} />}
@@ -188,12 +186,14 @@ export function DmsRolePanel({ role, onClose, onMove }: DmsRolePanelProps) {
   );
 }
 
-/** What the role holds on DMS's tree. The Owner's row is a rule, not a list. */
-function Permissions({ role }: { role: DmsRole }) {
-  const { data: builder, isPending, isError } = useDmsRoleBuilder();
+/** What the role holds on the app's tree. The Owner's row is a rule, not a list. */
+function Permissions({ role }: { role: AppRole }) {
+  const app = useSettingsApp();
+  const { data: builder, isPending, isError } = useAppRoleBuilder();
+  const notYet = PAGES_NOT_YET[app.key];
 
   if (role.code === "owner") {
-    return <p className={panel.note}>The owner holds every DMS permission by rule.</p>;
+    return <p className={panel.note}>The owner holds every {app.name} permission by rule.</p>;
   }
   if (isPending) return <p className={panel.note}>Loading…</p>;
   if (isError) return <p className={panel.note}>Could not load this role&rsquo;s permissions.</p>;
@@ -202,18 +202,14 @@ function Permissions({ role }: { role: DmsRole }) {
   return (
     <>
       <RolePermissionsList roleName={role.name} modules={builder.modules} held={held} />
-      {/* The held modules are not on DMS's tree yet, so a role shows none of them. */}
-      <p className={panel.note}>
-        Site Services, Installation &amp; Tech Support, E-Commerce and Tools join the role
-        builder once they are rebuilt.
-      </p>
+      {notYet && <p className={panel.note}>{notYet}</p>}
     </>
   );
 }
 
-/** Who holds it: DMS settings -> Users, matched on each person's DMS role. */
-function Holders({ role }: { role: DmsRole }) {
-  const { data: users, isPending, isError } = useDmsUsers();
+/** Who holds it: the app's Users page, matched on each person's role. */
+function Holders({ role }: { role: AppRole }) {
+  const { data: users, isPending, isError } = useAppUsers();
 
   if (isPending) return <p className={panel.note}>Loading…</p>;
   if (isError) return <p className={panel.note}>Could not load who holds this role.</p>;

@@ -1,4 +1,4 @@
-"""Shapes for DMS settings. Field-level only; no rules live here."""
+"""Shapes for an app's own Users & Roles pages. Field-level only; no rules live here."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ class PlaceSerializer(serializers.Serializer):
 
 class AppUserSerializer(serializers.Serializer):
     """
-    One row of DMS settings -> Users. Mirrors `AppUser` in
-    `frontend/apps/web/src/products/dms/app-settings/api.ts`.
+    One row of an app's settings -> Users. Mirrors `AppUser` in
+    `frontend/apps/web/src/shared/app-settings/api.ts`.
     """
 
     id = serializers.UUIDField(read_only=True)
@@ -29,7 +29,7 @@ class AppUserSerializer(serializers.Serializer):
     email = serializers.EmailField(read_only=True)
     is_owner = serializers.BooleanField(read_only=True)
     role = AppRoleSerializer(read_only=True, allow_null=True)
-    # Their DMS position (step 5): "Owner" for the owner, by rule.
+    # Their position in this app (step 5): "Owner" for the owner, by rule.
     position = PlaceSerializer(read_only=True, allow_null=True)
     territories = serializers.ListField(child=serializers.CharField(), read_only=True)
     # The same places with their ids, for Edit's Territory field (2026-11-24).
@@ -44,10 +44,10 @@ class AppUserSerializer(serializers.Serializer):
     is_you = serializers.BooleanField(read_only=True)
 
 
-class DmsInviteSerializer(serializers.Serializer):
+class AppInviteSerializer(serializers.Serializer):
     """
-    Add User in DMS settings (the owner, 2026-11-24): a person and their DMS
-    role. DMS itself is implied -- they are invited FROM DMS, so they get DMS.
+    Add User in an app's settings (the owner, 2026-11-24): a person and their
+    role in the app. The app itself is implied -- they are invited FROM it.
 
     REFUSED, NOT IGNORED, like the Admin panel's Add User: a request naming
     `app`, `unit_id` or `territories` must not believe it set them.
@@ -57,7 +57,7 @@ class DmsInviteSerializer(serializers.Serializer):
     last_name = serializers.CharField(max_length=150, allow_blank=True)
     email = serializers.EmailField()
     role = serializers.CharField(max_length=80)
-    # Their DMS position (step 5, 2026-11-27): required -- the services' rule.
+    # Their position in the app (step 5, 2026-11-27): required -- the services' rule.
     position = serializers.UUIDField(required=False, allow_null=True, default=None)
     # Where they will work (TC1, 2026-12-16): required of anybody narrower than
     # the organisation -- the services' rule.
@@ -92,10 +92,10 @@ class InvitableRoleSerializer(serializers.Serializer):
     below_yours = serializers.BooleanField(read_only=True)
 
 
-class DmsEditSerializer(serializers.Serializer):
+class AppUserEditSerializer(serializers.Serializer):
     """
-    Edit in DMS settings (the owner, 2026-11-24): basic information AND their
-    DMS role -- the Admin panel's Edit plus the app tile's role change.
+    Edit in an app's settings (the owner, 2026-11-24): basic information AND
+    their role in it -- the Admin panel's Edit plus the app tile's role change.
 
     REFUSED, NOT IGNORED: a request naming `app`, `status` or `territories`
     must not believe it set them. NO TERRITORY (the owner, 2026-12-15): where
@@ -106,7 +106,7 @@ class DmsEditSerializer(serializers.Serializer):
     last_name = serializers.CharField(max_length=150, allow_blank=True)
     email = serializers.EmailField()
     role = serializers.CharField(max_length=80)
-    # Their DMS position (step 5): changing it is this Edit (the owner, 2026-11-27).
+    # Their position in the app (step 5): changing it is this Edit (the owner, 2026-11-27).
     position = serializers.UUIDField(required=False, allow_null=True, default=None)
     # WHAT THEY CAN SEE (T4): exactly these territories, under their place.
     # Left out, their ticks stay as they are.

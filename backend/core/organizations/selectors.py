@@ -324,7 +324,9 @@ def reach(membership: Membership) -> frozenset[uuid.UUID] | None:
     return frozenset(territory.id for territory in placed)
 
 
-def administers_within(membership: Membership) -> frozenset[uuid.UUID] | None:
+def administers_within(
+    membership: Membership, app: str | None = None
+) -> frozenset[uuid.UUID] | None:
     """
     The territories whose people this person may administer. `None` means
     everywhere, exactly as `reach()`.
@@ -342,6 +344,9 @@ def administers_within(membership: Membership) -> frozenset[uuid.UUID] | None:
     that app's role (DMS settings -> Users, `dms.user.*`): at the organisation
     -> everybody; below it -> their territory + what is ticked for them,
     exactly (the owner, 2026-12-16, Q140 item 6; was "and everything below").
+    IN `app`, THAT APP'S TICKS ONLY (2026-12-24, when SMS got a Users page of its
+    own): ticks are per app, so a branch ticked for somebody in DMS does not
+    let them manage its people in SMS. Without `app`, every app's.
 
     One query. Callers checking many people -- the users list -- ask this
     ONCE and compare each person against it, never once per person.
@@ -366,7 +371,7 @@ def administers_within(membership: Membership) -> frozenset[uuid.UUID] | None:
         | {
             view.territory_id
             for grant in membership.grants.all()
-            if grant.status == GrantStatus.ACTIVE
+            if grant.status == GrantStatus.ACTIVE and app in (None, grant.app_id)
             for view in grant.view_territories.all()
         }
     )
@@ -1206,7 +1211,9 @@ def permissions_for(membership: Membership) -> frozenset[str]:
     return frozenset(code for app in data.apps if app.accessible for code in app.permissions)
 
 
-def can_manage(membership: Membership, target_unit_id: uuid.UUID | None) -> bool:
+def can_manage(
+    membership: Membership, target_unit_id: uuid.UUID | None, app: str | None = None
+) -> bool:
     """
     May this person administer somebody attached to `target_unit_id`?
 
@@ -1235,7 +1242,7 @@ def can_manage(membership: Membership, target_unit_id: uuid.UUID | None) -> bool
     # (piece 3 step 2). The TARGET here is a single dealership id -- from a
     # form, or an invitation's `unit` -- and a member is judged by
     # `can_manage_person()` instead.
-    scope = administers_within(membership)
+    scope = administers_within(membership, app)
     if scope is None:
         return True
     return target_unit_id is not None and target_unit_id in scope
@@ -1249,7 +1256,9 @@ def _person_inside(scope: frozenset[uuid.UUID] | None, person: Membership) -> bo
     return target is not None and bool(target) and target <= scope
 
 
-def can_manage_person(actor: Membership, person: Membership | Invitation) -> bool:
+def can_manage_person(
+    actor: Membership, person: Membership | Invitation, app: str | None = None
+) -> bool:
     """
     May `actor` administer this person? BOTH SIDES FROM THE GRANTS (C72 step
     2d) for a member: the person must sit somewhere, and everywhere they sit
@@ -1270,11 +1279,13 @@ def can_manage_person(actor: Membership, person: Membership | Invitation) -> boo
 
     AN INVITATION SITS NOWHERE (C83: no `unit` any more) -- like a member with
     no grants, only organisation-wide admins reach it.
+
+    `app`: from that app's own Users page, its reach (`administers_within()`).
     """
     if isinstance(person, Invitation):
         # Where they were invited to work (TC1); nowhere = organisation-wide only.
-        return can_manage(actor, person.territory_id)
-    return _person_inside(administers_within(actor), person)
+        return can_manage(actor, person.territory_id, app)
+    return _person_inside(administers_within(actor, app), person)
 
 
 def territories_seen_by(membership: Membership) -> frozenset[uuid.UUID] | None:
@@ -2408,8 +2419,8 @@ class PlaceData:
 @dataclass(frozen=True)
 class AppUserData:
     """
-    One row of an app's own Users list (DMS settings -> Users & Roles -> Users).
-    Mirrors `AppUser` in `products/dms/app-settings/api.ts`.
+    One row of an app's own Users list (its settings -> Users & Roles -> Users).
+    Mirrors `AppUser` in `shared/app-settings/api.ts`.
     """
 
     id: uuid.UUID
@@ -2532,7 +2543,7 @@ def app_users(
         invitation__organization=organization,
         invitation__accepted_at__isnull=True,
     ).select_related("invitation__territory__organization", "role", "position")
-    scope = administers_within(viewer) if viewer is not None else None
+    scope = administers_within(viewer, app_code) if viewer is not None else None
     if scope is not None:
         inside = {
             m.pk
@@ -2659,7 +2670,7 @@ def invite_territories(
     tree order. The organisation-wide may leave it out; anybody narrower must
     choose one -- the services' rule, said here so the form can say it too.
     """
-    scope = administers_within(viewer)
+    scope = administers_within(viewer, app_code)
     places = territories_running(organization, app_code).order_by("path")
     if scope is not None:
         places = places.filter(pk__in=scope)

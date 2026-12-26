@@ -1,6 +1,14 @@
 """
-DMS settings endpoints. Permission -> deserialise -> call the service or
-selector -> serialise; nothing else (CLAUDE.md, "Where code goes").
+AN APP'S OWN SETTINGS -> USERS & ROLES, one set of pages for every app that has
+them: DMS (2026-11-23) and SMS (the owner, 2026-12-24). They were DMS's views;
+SMS showed -- and changed -- DMS's people and roles through them.
+
+Each is mounted once per app by `app_settings_urls(app)`, which writes in the
+app and ITS OWN permissions (`AppSettingsView.for_app()`), so the two apps run
+the same rules and cannot drift apart.
+
+Permission -> deserialise -> call the service or selector -> serialise; nothing
+else (CLAUDE.md, "Where code goes").
 """
 
 from __future__ import annotations
@@ -8,6 +16,7 @@ from __future__ import annotations
 import uuid
 from typing import ClassVar
 
+from django.core.exceptions import ImproperlyConfigured
 from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -44,54 +53,95 @@ from core.organizations.services import (
     update_app_role,
     update_app_user,
 )
-from core.permissions.models import AppCode
 from shared.exceptions import not_found
 
-from .serializers import (
+from .app_settings_serializers import (
+    AppInviteSerializer,
+    AppUserEditSerializer,
     AppUserSerializer,
-    DmsEditSerializer,
-    DmsInviteSerializer,
     InvitableRoleSerializer,
 )
 
 
-class DmsUsersView(OrgScopedAPIView):
+class AppSettingsView(OrgScopedAPIView):
     """
-    `GET .../dms/settings/users/` -- DMS settings -> Users & Roles -> Users:
-    everybody who holds DMS, the owner first and always, with each person's
-    DMS role, places and status (active, inactive or pending).
+    One page of an app's settings. A page says what it needs WITHOUT the app's
+    word ("user.view"), and `for_app("sms")` makes the class that is mounted:
+    `app = "sms"`, `required_permissions = ["sms.user.view"]`, ... -- real
+    declarations on a real class, so everything that reads them (the guard in
+    `OrgScopedAPIView`, the sweeps over every route) sees each app's own.
 
-    `POST` -- Add User: a person and their DMS role (`invite_to_app()`);
-    they get DMS because they are invited from it. Answers 201 with the new
+    MOUNTED WITHOUT `for_app()` IT ANSWERS 500, never everybody: the inherited
+    `required_permissions` is still None.
+
+    `OrgScopedAPIView`, NOT `TenantAPIView`: people, roles and positions are
+    control-plane rows, so nothing here touches the organisation's own database.
+    """
+
+    app: ClassVar[str]
+
+    # `required_permissions`, `required_any_permission` and `method_permissions`,
+    # each code without its app.
+    needs: ClassVar[list[str] | None] = None
+    needs_any: ClassVar[list[str]] = []
+    needs_to: ClassVar[dict[str, list[str]]] = {}
+
+    @classmethod
+    def for_app(cls, app: str) -> type[AppSettingsView]:
+        if cls.needs is None:
+            raise ImproperlyConfigured(f"{cls.__name__} must say what it `needs`.")
+
+        def codes(leaves: list[str]) -> list[str]:
+            return [f"{app}.{leaf}" for leaf in leaves]
+
+        return type(
+            f"{cls.__name__}For{app.capitalize()}",
+            (cls,),
+            {
+                "__doc__": cls.__doc__,
+                "__module__": cls.__module__,
+                "app": app,
+                "required_permissions": codes(cls.needs),
+                "required_any_permission": codes(cls.needs_any),
+                "method_permissions": {
+                    method: codes(leaves) for method, leaves in cls.needs_to.items()
+                },
+            },
+        )
+
+
+class AppUsersView(AppSettingsView):
+    """
+    `GET .../<app>/settings/users/` -- Users & Roles -> Users: everybody who
+    holds the app, the owner first and always, with each person's role in it,
+    places and status (active, inactive or pending).
+
+    `POST` -- Add User: a person and their role (`invite_to_app()`); they get
+    the app because they are invited from it. Answers 201 with the new
     row, as the list draws it.
 
-    `OrgScopedAPIView`, NOT `TenantAPIView`: the people are control-plane rows,
-    so nothing here touches the organisation's own database.
-
-    `dms.user.view` AND `dms.user.create` ARE HELD BY NO ROLE (`permissions/0021`,
-    `0022`): the owner has them by rule, so the owner alone reaches this until
-    the app-admin role is designed (Q63) -- the same answer the gear and the
-    route give in the browser. A VIEW THAT READS AND WRITES NAMES ITS WRITE
+    Held by the app's Owner and Admin roles, and by whatever roles the
+    organisation builds with them. A VIEW THAT READS AND WRITES NAMES ITS WRITE
     (C81).
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.user.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {
-        "POST": ["dms.user.create"],
+    needs: ClassVar[list[str] | None] = ["user.view"]
+    needs_to: ClassVar[dict[str, list[str]]] = {
+        "POST": ["user.create"],
     }
 
     def get(self, request: Request, org_slug: str) -> Response:
-        people = app_users(self.organization, AppCode.DMS, self.membership)
+        people = app_users(self.organization, self.app, self.membership)
         return Response(AppUserSerializer(people, many=True).data)
 
     def post(self, request: Request, org_slug: str) -> Response:
-        payload = DmsInviteSerializer(data=request.data)
+        payload = AppInviteSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
         invitation = invite_to_app(
             actor=self.membership,
             organization=self.organization,
-            app=AppCode.DMS,
+            app=self.app,
             **payload.validated_data,
         )
 
@@ -99,67 +149,67 @@ class DmsUsersView(OrgScopedAPIView):
         # disagree about the shape -- as the Admin panel's Add User does.
         row = next(
             p
-            for p in app_users(self.organization, AppCode.DMS, self.membership)
+            for p in app_users(self.organization, self.app, self.membership)
             if p.id == invitation.pk
         )
         return Response(AppUserSerializer(row).data, status=status.HTTP_201_CREATED)
 
 
-class DmsUserInviteLinkView(OrgScopedAPIView):
+class AppUserInviteLinkView(AppSettingsView):
     """
-    `GET .../dms/settings/users/<id>/invite-link/` -- a pending person's link,
-    shown again after Add User (C56), for whoever may add DMS users: the DMS
-    side's own door (2026-12-16). The Admin panel's needs `admin.user.create`,
+    `GET .../<app>/settings/users/<id>/invite-link/` -- a pending person's link,
+    shown again after Add User (C56), for whoever may add the app's users: the
+    app's own door (2026-12-16). The Admin panel's needs `admin.user.create`,
     which only the whole organisation may hold, so a territory admin adding
     people from DMS was refused their own invitee's link. Their reach, as
-    everywhere (404 outside); only invitations into DMS.
+    everywhere (404 outside); only invitations into this app.
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.user.view", "dms.user.create"]
+    needs: ClassVar[list[str] | None] = ["user.view", "user.create"]
 
     def get(self, request: Request, org_slug: str, user_id: str) -> Response:
         invitation = invitation_for_link(
             actor=self.membership,
             organization=self.organization,
             person_id=user_id,
-            app=AppCode.DMS,
+            app=self.app,
         )
         return Response(
             {"link": invitation_link(invitation), "expires_at": invitation.expires_at}
         )
 
 
-class DmsUserResendInvitationView(OrgScopedAPIView):
+class AppUserResendInvitationView(AppSettingsView):
     """
-    `POST .../dms/settings/users/<id>/resend-invitation/` -- a new link for a
-    pending person, killing the old one (C56), from DMS's own door
-    (2026-12-16): whoever may add DMS users, within their reach, invitations
-    into DMS only. 204.
+    `POST .../<app>/settings/users/<id>/resend-invitation/` -- a new link for a
+    pending person, killing the old one (C56), from the app's own door
+    (2026-12-16): whoever may add its users, within their reach, invitations
+    into this app only. 204.
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.user.view", "dms.user.create"]
+    needs: ClassVar[list[str] | None] = ["user.view", "user.create"]
 
     def post(self, request: Request, org_slug: str, user_id: str) -> Response:
         resend_invitation(
             actor=self.membership,
             organization=self.organization,
             person_id=user_id,
-            app=AppCode.DMS,
+            app=self.app,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class DmsInviteTerritoriesView(OrgScopedAPIView):
+class AppInviteTerritoriesView(AppSettingsView):
     """
-    `GET .../dms/settings/invite-territories/` -- where Add User may place
-    somebody (TC1): territories running DMS inside the inviter's reach, and
+    `GET .../<app>/settings/invite-territories/` -- where Add User may place
+    somebody (TC1): territories running the app inside the inviter's reach, and
     whether they must choose one. Whoever may invite may read them.
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.user.create"]
+    needs: ClassVar[list[str] | None] = ["user.create"]
 
     def get(self, request: Request, org_slug: str) -> Response:
-        data = invite_territories(self.organization, self.membership, AppCode.DMS)
+        data = invite_territories(self.organization, self.membership, self.app)
         return Response(
             {
                 "required": data.required,
@@ -171,24 +221,24 @@ class DmsInviteTerritoriesView(OrgScopedAPIView):
         )
 
 
-class DmsInviteRolesView(OrgScopedAPIView):
+class AppInviteRolesView(AppSettingsView):
     """
-    `GET .../dms/settings/invite-roles/` -- the roles Add User may give:
-    DMS's roles the inviter may see (`invitable_roles()`, R2). With
+    `GET .../<app>/settings/invite-roles/` -- the roles Add User may give:
+    the app's roles the inviter may see (`invitable_roles()`, R2). With
     `?territory=<id>` only those somebody working there may hold;
     `?territory=none`, somebody placed nowhere. Whoever may invite may read
     them.
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.user.create"]
+    needs: ClassVar[list[str] | None] = ["user.create"]
 
     def get(self, request: Request, org_slug: str) -> Response:
         asked = request.query_params.get("territory")
         if asked is None:
-            roles = invitable_roles(self.organization, AppCode.DMS, self.membership)
+            roles = invitable_roles(self.organization, self.app, self.membership)
         else:
             roles = invitable_roles(
-                self.organization, AppCode.DMS, self.membership, _territory_param(asked)
+                self.organization, self.app, self.membership, _territory_param(asked)
             )
         return Response(InvitableRoleSerializer(roles, many=True).data)
 
@@ -203,37 +253,37 @@ def _territory_param(asked: str) -> uuid.UUID | None:
         raise not_found("Territory") from None
 
 
-def _row(organization, person_id, viewer) -> dict:
+def _row(view: AppSettingsView, person_id) -> dict:
     """The person as the list draws them, after a change -- so the two cannot disagree."""
     person = next(
         p
-        for p in app_users(organization, AppCode.DMS, viewer)
+        for p in app_users(view.organization, view.app, view.membership)
         if str(p.id) == str(person_id)
     )
     return AppUserSerializer(person).data
 
 
-class DmsUserDetailView(OrgScopedAPIView):
+class AppUserDetailView(AppSettingsView):
     """
-    One person on DMS settings -> Users (the owner, 2026-11-24). ALL ON THEIR
-    DMS, not their account (the owner's choice):
+    One person on an app's Users page (the owner, 2026-11-24). ALL ON THEIR
+    ACCESS TO THIS APP, not their account or another app (the owner's choice):
 
-    - `PUT` -- Edit: first name, last name, email and DMS role
+    - `PUT` -- Edit: first name, last name, email and their role in the app
       (`update_app_user()`). Answers with their row.
-    - `DELETE` -- Delete: take DMS away (`remove_from_app()`); they stay in the
+    - `DELETE` -- Delete: take the app away (`remove_from_app()`); they stay in the
       organisation. A pending person left with no app is cancelled. 204.
 
-    The page's view, then each act (C81). All held by no role: the owner alone.
+    The page's view, then each act (C81).
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.user.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PUT": ["dms.user.update"],
-        "DELETE": ["dms.user.delete"],
+    needs: ClassVar[list[str] | None] = ["user.view"]
+    needs_to: ClassVar[dict[str, list[str]]] = {
+        "PUT": ["user.update"],
+        "DELETE": ["user.delete"],
     }
 
     def put(self, request: Request, org_slug: str, user_id: str) -> Response:
-        payload = DmsEditSerializer(data=request.data)
+        payload = AppUserEditSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
 
         data = dict(payload.validated_data)
@@ -241,32 +291,32 @@ class DmsUserDetailView(OrgScopedAPIView):
         update_app_user(
             actor=self.membership,
             organization=self.organization,
-            app=AppCode.DMS,
+            app=self.app,
             person_id=user_id,
             can_see=can_see,
             **data,
         )
-        return Response(_row(self.organization, user_id, self.membership))
+        return Response(_row(self, user_id))
 
     def delete(self, request: Request, org_slug: str, user_id: str) -> Response:
         remove_from_app(
             actor=self.membership,
             organization=self.organization,
             person_id=user_id,
-            app=AppCode.DMS,
+            app=self.app,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class DmsUserStatusView(OrgScopedAPIView):
+class AppUserStatusView(AppSettingsView):
     """
-    Deactivate or Activate somebody's DMS: `POST .../users/<id>/deactivate/` or
+    Deactivate or Activate the app for somebody: `POST .../users/<id>/deactivate/` or
     `.../activate/` -- the app tile's Disable / Enable (`set_app_status()`).
     Their role and territory are kept, so Activate gives everything back; their
     account and other apps are untouched. One URL per act, as the Admin panel's.
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.user.view", "dms.user.deactivate"]
+    needs: ClassVar[list[str] | None] = ["user.view", "user.deactivate"]
 
     # The whole vocabulary; anything else is a URL that does not exist.
     _STATUSES: ClassVar[dict[str, str]] = {
@@ -282,74 +332,74 @@ class DmsUserStatusView(OrgScopedAPIView):
             actor=self.membership,
             organization=self.organization,
             person_id=user_id,
-            app=AppCode.DMS,
+            app=self.app,
             status=self._STATUSES[action],
             inside_app=True,
         )
-        return Response(_row(self.organization, user_id, self.membership))
+        return Response(_row(self, user_id))
 
 
-class DmsUserRolesView(OrgScopedAPIView):
+class AppUserRolesView(AppSettingsView):
     """
-    `GET .../users/<id>/roles/` -- the roles Edit may give THIS person: DMS's
+    `GET .../users/<id>/roles/` -- the roles Edit may give THIS person: the app's
     roles at the level they are placed (`roles_for_app_person()`), so the
     picker offers exactly what the save accepts.
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.user.view", "dms.user.update"]
+    needs: ClassVar[list[str] | None] = ["user.view", "user.update"]
 
     def get(self, request: Request, org_slug: str, user_id: str) -> Response:
-        roles = roles_for_app_person(self.organization, AppCode.DMS, user_id, self.membership)
+        roles = roles_for_app_person(self.organization, self.app, user_id, self.membership)
         return Response(InvitableRoleSerializer(roles, many=True).data)
 
 
-class DmsPositionChoicesView(OrgScopedAPIView):
+class AppPositionChoicesView(AppSettingsView):
     """
-    `GET .../dms/settings/position-choices/` -- the positions DMS settings ->
-    Users' Add User and Edit may give (step 5, 2026-11-27): the organisation's
+    `GET .../<app>/settings/position-choices/` -- the positions the Users
+    page's Add User and Edit may give (step 5, 2026-11-27): the organisation's
     one chart (2026-12-17) without the Owner position. Whoever may add or edit
-    DMS's users may read them; the chart itself is the Admin panel's.
+    the app's users may read them; the chart itself is the Admin panel's.
     """
 
-    required_permissions: ClassVar[list[str]] = []
-    required_any_permission: ClassVar[list[str]] = ["dms.user.create", "dms.user.update"]
+    needs: ClassVar[list[str] | None] = []
+    needs_any: ClassVar[list[str]] = ["user.create", "user.update"]
 
     def get(self, request: Request, org_slug: str) -> Response:
         return Response(
             PositionChoiceSerializer(
-                position_choices(self.organization, AppCode.DMS), many=True
+                position_choices(self.organization, self.app), many=True
             ).data
         )
 
 
 # ---------------------------------------------------------------------------
-# DMS SETTINGS -> USERS & ROLES -> ROLES (2026-11-28, "like the Admin panel"):
-# DMS's roles -- the Owner, the built-in ones, the organisation's own -- and
-# the role builder, on DMS's section tree (`permissions/0029`). The same
-# services as the Admin panel's Roles tab, with `app=AppCode.DMS`.
-# `dms.role.*`: held by no role, the owner alone, like the rest of the gear.
+# USERS & ROLES -> ROLES (2026-11-28, "like the Admin panel"): the app's roles
+# -- its Owner, the built-in ones, the organisation's own -- and the role
+# builder, on the app's own section tree. The same services as the Admin
+# panel's Roles tab, with this app's code.
 # ---------------------------------------------------------------------------
 
 
-def _role_row(organization, code: str, viewer):
-    return next(row for row in app_roles(organization, AppCode.DMS, viewer) if row.code == code)
+def _role_row(view: AppSettingsView, code: str):
+    rows = app_roles(view.organization, view.app, view.membership)
+    return next(row for row in rows if row.code == code)
 
 
-class DmsRolesView(OrgScopedAPIView):
+class AppRolesView(AppSettingsView):
     """
     The Roles list -- the roles the viewer may see (R2); POST is New Role:
     `{"name", "description", "permissions", "territory"?, "shared"?}` (the
     territory is the owner's to choose; anybody else's role goes to their own).
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.role.view"]
+    needs: ClassVar[list[str] | None] = ["role.view"]
     # A VIEW THAT READS AND WRITES NAMES EVERY WRITE (C81).
-    method_permissions: ClassVar[dict[str, list[str]]] = {"POST": ["dms.role.create"]}
+    needs_to: ClassVar[dict[str, list[str]]] = {"POST": ["role.create"]}
 
     def get(self, request: Request, org_slug: str) -> Response:
         return Response(
             PanelRoleSerializer(
-                app_roles(self.organization, AppCode.DMS, self.membership), many=True
+                app_roles(self.organization, self.app, self.membership), many=True
             ).data
         )
 
@@ -359,26 +409,26 @@ class DmsRolesView(OrgScopedAPIView):
         role = create_app_role(
             actor=self.membership,
             organization=self.organization,
-            app=AppCode.DMS,
+            app=self.app,
             **payload.validated_data,
         )
         return Response(
-            PanelRoleSerializer(_role_row(self.organization, role.code, self.membership)).data,
+            PanelRoleSerializer(_role_row(self, role.code)).data,
             status=status.HTTP_201_CREATED,
         )
 
 
-class DmsRoleDetailView(OrgScopedAPIView):
+class AppRoleDetailView(AppSettingsView):
     """
-    One of this organisation's own DMS roles: PUT is Edit Role, DELETE is
+    One of this organisation's own roles for the app: PUT is Edit Role, DELETE is
     Delete Role (refused while anybody holds it). WRITE-ONLY, so the list's
     view sits beside each act (C81). A built-in role or the Owner: 409.
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.role.view"]
-    method_permissions: ClassVar[dict[str, list[str]]] = {
-        "PUT": ["dms.role.update"],
-        "DELETE": ["dms.role.delete"],
+    needs: ClassVar[list[str] | None] = ["role.view"]
+    needs_to: ClassVar[dict[str, list[str]]] = {
+        "PUT": ["role.update"],
+        "DELETE": ["role.delete"],
     }
 
     def put(self, request: Request, org_slug: str, role_code: str) -> Response:
@@ -387,32 +437,32 @@ class DmsRoleDetailView(OrgScopedAPIView):
         role = update_app_role(
             actor=self.membership,
             organization=self.organization,
-            app=AppCode.DMS,
+            app=self.app,
             code=role_code,
             **payload.validated_data,
         )
         return Response(
-            PanelRoleSerializer(_role_row(self.organization, role.code, self.membership)).data
+            PanelRoleSerializer(_role_row(self, role.code)).data
         )
 
     def delete(self, request: Request, org_slug: str, role_code: str) -> Response:
         delete_app_role(
             organization=self.organization,
-            app=AppCode.DMS,
+            app=self.app,
             code=role_code,
             actor=self.membership,
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class DmsRoleMoveView(OrgScopedAPIView):
+class AppRoleMoveView(AppSettingsView):
     """
     Move up / Move down in the order (the owner, 2026-12-23): `POST
-    {"direction": "up" | "down"}`. Changing a role is `dms.role.update`, with
+    {"direction": "up" | "down"}`. Changing a role is `role.update`, with
     the list's view beside it (C81). Answers with the whole list, renumbered.
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.role.view", "dms.role.update"]
+    needs: ClassVar[list[str] | None] = ["role.view", "role.update"]
 
     def post(self, request: Request, org_slug: str, role_code: str) -> Response:
         payload = MoveRoleSerializer(data=request.data)
@@ -420,27 +470,27 @@ class DmsRoleMoveView(OrgScopedAPIView):
         move_app_role(
             actor=self.membership,
             organization=self.organization,
-            app=AppCode.DMS,
+            app=self.app,
             code=role_code,
             up=payload.validated_data["direction"] == "up",
         )
-        rows = app_roles(self.organization, AppCode.DMS, self.membership)
+        rows = app_roles(self.organization, self.app, self.membership)
         return Response(PanelRoleSerializer(rows, many=True).data)
 
 
-class DmsRoleBuilderView(OrgScopedAPIView):
+class AppRoleBuilderView(AppSettingsView):
     """
-    What DMS's New Role grid draws: DMS's section tree with each page's actions
-    (the held modules are not on it), and the roles "Copy permissions from"
-    offers -- the built-in DMS roles and this organisation's own.
+    What New Role's grid draws: the app's section tree with each page's actions
+    (DMS's held modules are not on it), and the roles "Copy permissions from"
+    offers -- the app's built-in roles and this organisation's own.
     """
 
-    required_permissions: ClassVar[list[str]] = ["dms.role.view"]
-    required_any_permission: ClassVar[list[str]] = ["dms.role.create", "dms.role.update"]
+    needs: ClassVar[list[str] | None] = ["role.view"]
+    needs_any: ClassVar[list[str]] = ["role.create", "role.update"]
 
     def get(self, request: Request, org_slug: str) -> Response:
         return Response(
             RoleBuilderSerializer(
-                role_builder(self.organization, AppCode.DMS, viewer=self.membership)
+                role_builder(self.organization, self.app, viewer=self.membership)
             ).data
         )

@@ -6,12 +6,9 @@
  */
 
 import { ModuleRoutes, type ModuleRoute } from "../../shell/routing";
-import ProductSettingsRoutes from "../dms/app-settings/ProductSettingsRoutes";
 
 // Deliberately empty. Invented module names would be read as decisions.
-const routes: ModuleRoute[] = [
-  { path: "settings/*", module: null, element: <ProductSettingsRoutes /> },
-];
+const routes: ModuleRoute[] = [];
 
 export default function CrmRoutes() {
   return <ModuleRoutes routes={routes} />;

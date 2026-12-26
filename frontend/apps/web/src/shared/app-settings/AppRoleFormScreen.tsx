@@ -1,10 +1,10 @@
 /**
- * DMS settings -> Roles -> NEW ROLE and EDIT ROLE, on their own page (the big
+ * An app's Roles -> NEW ROLE and EDIT ROLE, on their own page (the big
  * form format, `formPageStyles`), as the Admin panel's (2026-11-28):
  *
  *   Role       Role name*, Copy permissions from (New Role only: a built-in
- *              DMS role or one of the organisation's own), Description.
- *   Permissions  the role builder's grid on DMS's section tree, shared with
+ *              role or one of the organisation's own), Description.
+ *   Permissions  the role builder's grid on the app's section tree, shared with
  *              the Admin panel (`RolePermissionGrid`): ticking anything ticks
  *              View; unticking View clears the row; Full ticks the row.
  *
@@ -13,7 +13,7 @@
  *
  * R2 (2026-12-18): A ROLE BELONGS TO A TERRITORY.
  *   Territory  the OWNER's New Role only: where it belongs, the organisation by
- *              default (any territory running DMS). Anybody else's goes to their
+ *              default (any territory running the app). Anybody else's goes to their
  *              own territory, so they are not asked. Fixed once made: Edit shows
  *              it, read-only.
  *   Shared     only on an organisation role: every territory may then give it
@@ -33,17 +33,17 @@ import { ArrowLeftIcon } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { useSettingsAccess } from "./settingsAccess";
-import { useShellContext } from "../../../shell/context";
-import styles from "./DmsRoleFormScreen.module.css";
-import type { DmsRoleBuilder, DmsRoleInput } from "./roles";
+import { useShellContext } from "../../shell/context";
+import styles from "./AppRoleFormScreen.module.css";
+import { EXAMPLE_ROLE, PAGES_NOT_YET, type AppRoleBuilder, type AppRoleInput } from "./roles";
+import { useSettingsApp } from "./settingsApp";
 import {
-  useCreateDmsRole,
-  useDmsRoleBuilder,
-  useDmsRoles,
-  useUpdateDmsRole,
-} from "./useDmsRoles";
-import { useDmsInviteTerritories } from "./useDmsUsers";
+  useCreateAppRole,
+  useAppRoleBuilder,
+  useAppRoles,
+  useUpdateAppRole,
+} from "./useAppRoles";
+import { useAppInviteTerritories } from "./useAppUsers";
 
 interface EditedRole {
   code: string;
@@ -55,18 +55,18 @@ interface EditedRole {
   shared: boolean;
 }
 
-export function DmsRoleFormScreen({ mode }: { mode: "new" | "edit" }) {
-  const { membership, app } = useShellContext();
+export function AppRoleFormScreen({ mode }: { mode: "new" | "edit" }) {
+  const app = useSettingsApp();
   const { roleCode = "" } = useParams<{ roleCode: string }>();
-  const roles = useDmsRoles();
-  const builder = useDmsRoleBuilder();
-  const rolesPath = `/${membership.org_slug}/${app?.key ?? "dms"}/settings/roles`;
+  const roles = useAppRoles();
+  const builder = useAppRoleBuilder();
+  const rolesPath = `${app.path}/roles`;
   const editing = mode === "edit";
   const backPath = editing ? `${rolesPath}/${roleCode}` : rolesPath;
 
   let body;
   if (roles.isPending || builder.isPending) {
-    body = <p className={listStyles.missing}>Loading DMS&rsquo;s pages…</p>;
+    body = <p className={listStyles.missing}>Loading {app.name}&rsquo;s pages…</p>;
   } else if (roles.isError || builder.isError) {
     const failure = asProblem(roles.error ?? builder.error);
     body = (
@@ -129,18 +129,19 @@ export function DmsRoleFormScreen({ mode }: { mode: "new" | "edit" }) {
 }
 
 interface RoleFormProps {
-  builder: DmsRoleBuilder;
+  builder: AppRoleBuilder;
   backPath: string;
   editing?: EditedRole;
 }
 
 function RoleForm({ builder, backPath, editing }: RoleFormProps) {
-  const access = useSettingsAccess();
+  const app = useSettingsApp();
+  const notYet = PAGES_NOT_YET[app.key];
   const { membership } = useShellContext();
   const isOwner = membership.role === "owner";
-  // DMS's territories (the root is the one of kind "organisation"): the owner's
+  // The app's territories (the root is the one of kind "organisation"): the owner's
   // Territory choices, and how anybody tells whether a role is the organisation's.
-  const places = useDmsInviteTerritories();
+  const places = useAppInviteTerritories();
   const rootId = places.data?.territories.find((t) => t.kind === "organisation")?.id ?? null;
   const [territory, setTerritory] = useState("");
   const [shared, setShared] = useState(editing?.shared ?? false);
@@ -150,10 +151,10 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
       ? territory === "" || territory === rootId
       : rootId !== null && membership.territory?.id === rootId;
   const navigate = useNavigate();
-  const create = useCreateDmsRole();
-  const update = useUpdateDmsRole();
+  const create = useCreateAppRole();
+  const update = useUpdateAppRole();
   const saving = create.isPending || update.isPending;
-  const allowed = access.can(editing ? "dms.role.update" : "dms.role.create");
+  const allowed = app.can(editing ? "role.update" : "role.create");
 
   const [name, setName] = useState(editing?.name ?? "");
   const [description, setDescription] = useState(editing?.summary ?? "");
@@ -175,7 +176,7 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
       setProblem("Tick at least one permission.");
       return;
     }
-    const body: DmsRoleInput = {
+    const body: AppRoleInput = {
       name: name.trim(),
       description: description.trim(),
       permissions: [...held],
@@ -199,7 +200,7 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
 
   return (
     <>
-      <form id="dms-role-form" className={page.body} onSubmit={handleSubmit} noValidate>
+      <form id="app-role-form" className={page.body} onSubmit={handleSubmit} noValidate>
         {!allowed && (
           <p className={page.notice}>
             You can view roles but not {editing ? "edit" : "build"} them.
@@ -211,41 +212,41 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
           </p>
         )}
 
-        <section className={page.card} aria-labelledby="dms-role-card">
-          <h2 id="dms-role-card" className={page.cardTitle}>
+        <section className={page.card} aria-labelledby="app-role-card">
+          <h2 id="app-role-card" className={page.cardTitle}>
             Role
           </h2>
           <div className={page.pair}>
             <div className={page.field}>
-              <label className={page.label} htmlFor="dms-role-name">
+              <label className={page.label} htmlFor="app-role-name">
                 Role name<span className={page.required}>*</span>
               </label>
               <input
-                id="dms-role-name"
+                id="app-role-name"
                 className={page.input}
                 maxLength={100}
                 value={name}
-                placeholder="e.g. Field Sales"
+                placeholder={`e.g. ${EXAMPLE_ROLE[app.key]}`}
                 aria-invalid={nameError ? true : undefined}
-                aria-describedby={nameError ? "dms-role-name-error" : undefined}
+                aria-describedby={nameError ? "app-role-name-error" : undefined}
                 onChange={(event) => {
                   setName(event.target.value);
                   setNameError(null);
                 }}
               />
               {nameError && (
-                <p id="dms-role-name-error" className={page.fieldError}>
+                <p id="app-role-name-error" className={page.fieldError}>
                   {nameError}
                 </p>
               )}
             </div>
             {!editing && (
               <div className={page.field}>
-                <label className={page.label} htmlFor="dms-role-copy">
+                <label className={page.label} htmlFor="app-role-copy">
                   Copy permissions from
                 </label>
                 <select
-                  id="dms-role-copy"
+                  id="app-role-copy"
                   className={page.select}
                   defaultValue=""
                   onChange={(event) => {
@@ -264,11 +265,11 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
             )}
             {isOwner && !editing && (
               <div className={page.field}>
-                <label className={page.label} htmlFor="dms-role-territory">
+                <label className={page.label} htmlFor="app-role-territory">
                   Territory
                 </label>
                 <select
-                  id="dms-role-territory"
+                  id="app-role-territory"
                   className={page.select}
                   value={territory}
                   disabled={places.isPending || places.isError}
@@ -319,11 +320,11 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
               </div>
             )}
             <div className={`${page.field} ${page.fieldWide}`}>
-              <label className={page.label} htmlFor="dms-role-description">
+              <label className={page.label} htmlFor="app-role-description">
                 Description
               </label>
               <textarea
-                id="dms-role-description"
+                id="app-role-description"
                 className={page.textarea}
                 rows={3}
                 maxLength={500}
@@ -335,9 +336,9 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
           </div>
         </section>
 
-        <section className={page.card} aria-labelledby="dms-role-permissions">
+        <section className={page.card} aria-labelledby="app-role-permissions">
           <div className={page.cardHeader}>
-            <h2 id="dms-role-permissions" className={page.cardTitle}>
+            <h2 id="app-role-permissions" className={page.cardTitle}>
               Permissions
             </h2>
             <p className={page.hint} aria-live="polite">
@@ -346,9 +347,8 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
           </div>
           <RolePermissionGrid modules={builder.modules} held={held} onChange={setHeld} />
           <p className={page.notice}>
-            Ticking any action ticks View too: you cannot act on a page you cannot see. Site
-            Services, Installation &amp; Tech Support, E-Commerce and Tools join here once they
-            are rebuilt.
+            Ticking any action ticks View too: you cannot act on a page you cannot see.
+            {notYet && ` ${notYet}`}
           </p>
         </section>
       </form>
@@ -356,7 +356,7 @@ function RoleForm({ builder, backPath, editing }: RoleFormProps) {
       <footer className={page.footer}>
         <button
           type="submit"
-          form="dms-role-form"
+          form="app-role-form"
           className={page.btnPrimary}
           disabled={saving || !allowed}
         >

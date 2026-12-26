@@ -568,7 +568,9 @@ class OwnerRoleNotGivenError(ConflictError):
     """
 
     code = "owner_role_not_given"
-    message = "That role is the owner's alone. Give DMS Admin or one of your own roles instead."
+    message = (
+        "That role is the owner's alone. Give the app's Admin role or one of your own instead."
+    )
 
 
 class AdministrationNotGrantableError(ConflictError):

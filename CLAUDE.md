@@ -127,6 +127,8 @@ where they disagree with this block, this block is right.
   address, so no view declares it. Built on `feat/app-access-gate`, which is cut from Nishanth's branch.
 - **PERMISSIONS EXIST FOR THE ADMIN PANEL, DMS AND SMS** (`sms.*`, 2026-12-24; CRM has a single code). `SmsAPIView` supplies no default: every SMS
   view names its codes. SMS's records follow the person's OWN SMS place, ticks and position; its customers go by territory alone (`by_territory_only`).
+  SMS and DMS each have their own Users and Roles pages, one set of code (`core/organizations/api/app_settings_*.py`, `src/shared/app-settings`);
+  no other app lists them until it has `<app>.user.*` / `<app>.role.*`.
   An app needs BOTH `App.unit_aware` and `_APPS_WITH_A_PEOPLE_TEST` for that: either alone shows everybody everything.
   In every other app anybody who holds the app may do everything in it, until each gets its own codes. Each of those apps
   has ONE base view (`HrBaseView`, `InventoryBaseView`, `ProcurementBaseView`, `EcommerceBaseView`, `AccountsBaseView`, ...) and

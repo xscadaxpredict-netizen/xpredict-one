@@ -1,6 +1,5 @@
 import { ModuleRoutes, type ModuleRoute } from "../../shell/routing";
 import { ModulePlaceholderScreen } from "../../shell/screens/ModulePlaceholderScreen";
-import ProductSettingsRoutes from "../dms/app-settings/ProductSettingsRoutes";
 import { ProcurementDashboardScreen } from "./screens/ProcurementDashboardScreen";
 import { PurchaseOrderFormScreen } from "./screens/PurchaseOrderFormScreen";
 import { PurchaseOrdersScreen } from "./screens/PurchaseOrdersScreen";
@@ -47,7 +46,6 @@ const routes: ModuleRoute[] = [
       />
     ),
   },
-  { path: "settings/*", module: null, element: <ProductSettingsRoutes /> },
 ];
 
 export default function ProcurementRoutes() {

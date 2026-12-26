@@ -1,11 +1,11 @@
 /**
- * Add User, on DMS settings -> Users (the owner, 2026-11-24; called "Add",
+ * Add User, on an app's Users page (the owner, 2026-11-24; called "Add",
  * not "Invite", at the owner's word, as the Admin panel's): a person --
- * first name, last name, email -- and their DMS ROLE. Nothing about the app:
- * they are invited FROM DMS, so they get DMS ("since the user is getting
+ * first name, last name, email -- and their ROLE. Nothing about the app: they
+ * are invited FROM it, so they get it ("since the user is getting
  * created in the app they will get the app in which they are created").
  *
- * THE DMS ROLES THAT FIT WHERE THEY WILL WORK (R2, 2026-12-18): built-in roles,
+ * THE ROLES THAT FIT WHERE THEY WILL WORK (R2, 2026-12-18): built-in roles,
  * the organisation's shared ones, and the chosen territory's own; with no
  * territory chosen, a built-in or a shared role only. Changing the territory
  * clears a role that no longer fits -- the picker offers what the save will take.
@@ -29,26 +29,27 @@ import {
 } from "@xpredict/api-client";
 import { InfoHint, InviteLinkPanel } from "@xpredict/ui";
 
-import { Button } from "../../../shell/components/Button";
-import { FormBanner } from "../../../shell/components/FormBanner";
-import { TextField } from "../../../shell/components/TextField";
-import dialogStyles from "../../../shell/admin/components/InviteUserDialog.module.css";
-import pickerStyles from "../../../shell/admin/components/RolePicker.module.css";
+import { Button } from "../../shell/components/Button";
+import { FormBanner } from "../../shell/components/FormBanner";
+import { TextField } from "../../shell/components/TextField";
+import dialogStyles from "../../shell/admin/components/InviteUserDialog.module.css";
+import pickerStyles from "../../shell/admin/components/RolePicker.module.css";
 import { listPageStyles as listStyles } from "@xpredict/ui";
 import { PositionSelect } from "./PositionSelect";
+import { useSettingsApp } from "./settingsApp";
 import {
-  useDmsInviteLink,
-  useDmsInviteRoles,
-  useDmsInviteTerritories,
-  useInviteDmsUser,
-} from "./useDmsUsers";
+  useAppInviteLink,
+  useAppInviteRoles,
+  useAppInviteTerritories,
+  useInviteAppUser,
+} from "./useAppUsers";
 
 const inviteSchema = z.object({
   first_name: z.string().min(1, "Enter a first name."),
   last_name: z.string().min(1, "Enter a last name."),
   email: z.string().min(1, "Enter an email address.").email("Enter a valid email address."),
   role: z.string().min(1, "Choose a role."),
-  // Required wherever DMS is given (position chart step 5, 2026-11-27).
+  // Required wherever an app is given (position chart step 5, 2026-11-27).
   position: z.string().min(1, "Choose a position."),
   // Where they will work (TC1): required of an inviter narrower than the
   // organisation -- checked below against what the server says.
@@ -57,11 +58,11 @@ const inviteSchema = z.object({
 
 type InviteFields = z.infer<typeof inviteSchema>;
 
-interface AddDmsUserDialogProps {
+interface AddAppUserDialogProps {
   orgName: string;
 }
 
-export function AddDmsUserDialog({ orgName }: AddDmsUserDialogProps) {
+export function AddAppUserDialog({ orgName }: AddAppUserDialogProps) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -90,16 +91,17 @@ interface InviteFormProps {
 }
 
 function InviteForm({ orgName, onDone }: InviteFormProps) {
+  const app = useSettingsApp().name;
   const [formError, setFormError] = useState<{ message: string; traceId?: string } | null>(
     null,
   );
   const [invited, setInvited] = useState<{ id: string; email: string } | null>(null);
 
-  const { data: roles, isPending: rolesLoading, isError: rolesFailed } = useDmsInviteRoles();
-  const { mutateAsync: invite, isPending } = useInviteDmsUser();
-  // The link from DMS's own door: whoever may add DMS users may read it.
-  const { mutateAsync: loadLink } = useDmsInviteLink();
-  const places = useDmsInviteTerritories();
+  const { data: roles, isPending: rolesLoading, isError: rolesFailed } = useAppInviteRoles();
+  const { mutateAsync: invite, isPending } = useInviteAppUser();
+  // The link from the app's own door: whoever may add its users may read it.
+  const { mutateAsync: loadLink } = useAppInviteLink();
+  const places = useAppInviteTerritories();
   const mustPlace = places.data?.required ?? false;
 
   const {
@@ -189,8 +191,8 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
       <div className={dialogStyles.header}>
         <div className={dialogStyles.titleRow}>
           <Dialog.Title className={dialogStyles.title}>Add user</Dialog.Title>
-          <InfoHint label="About adding somebody to DMS">
-            They join {orgName} with DMS and the role you choose, and set their own password.
+          <InfoHint label={`About adding somebody to ${app}`}>
+            They join {orgName} with {app} and the role you choose, and set their own password.
             Nothing is emailed: you get a link to send them, and they show as Pending until
             they join.
           </InfoHint>
@@ -224,15 +226,15 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
           />
 
           <div className={pickerStyles.field}>
-            <label className={pickerStyles.label} htmlFor="dms-invite-role">
-              Role in DMS
+            <label className={pickerStyles.label} htmlFor="app-invite-role">
+              Role in {app}
             </label>
             <select
-              id="dms-invite-role"
+              id="app-invite-role"
               className={pickerStyles.select}
               disabled={rolesLoading || rolesFailed}
               aria-invalid={errors.role ? true : undefined}
-              aria-describedby={errors.role ? "dms-invite-role-error" : undefined}
+              aria-describedby={errors.role ? "app-invite-role-error" : undefined}
               {...register("role")}
             >
               <option value="">
@@ -249,7 +251,7 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
               ))}
             </select>
             {errors.role && (
-              <p id="dms-invite-role-error" className={pickerStyles.note} role="alert">
+              <p id="app-invite-role-error" className={pickerStyles.note} role="alert">
                 {errors.role.message}
               </p>
             )}
@@ -268,24 +270,24 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
           </div>
 
           <PositionSelect
-            id="dms-invite-position"
+            id="app-invite-position"
             registration={register("position")}
             error={errors.position?.message}
           />
 
-          {/* WHERE THEY WILL WORK (TC1): only territories running DMS inside
+          {/* WHERE THEY WILL WORK (TC1): only territories running the app inside
               your reach; somebody narrower than the organisation must choose,
               so nobody they add vanishes from their sight. */}
           <div className={pickerStyles.field}>
-            <label className={pickerStyles.label} htmlFor="dms-invite-territory">
+            <label className={pickerStyles.label} htmlFor="app-invite-territory">
               Territory
             </label>
             <select
-              id="dms-invite-territory"
+              id="app-invite-territory"
               className={pickerStyles.select}
               disabled={places.isPending || places.isError}
               aria-invalid={errors.territory ? true : undefined}
-              aria-describedby={errors.territory ? "dms-invite-territory-error" : undefined}
+              aria-describedby={errors.territory ? "app-invite-territory-error" : undefined}
               {...register("territory")}
             >
               <option value="">
@@ -304,7 +306,7 @@ function InviteForm({ orgName, onDone }: InviteFormProps) {
               ))}
             </select>
             {errors.territory && (
-              <p id="dms-invite-territory-error" className={pickerStyles.note} role="alert">
+              <p id="app-invite-territory-error" className={pickerStyles.note} role="alert">
                 {errors.territory.message}
               </p>
             )}

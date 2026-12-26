@@ -1,6 +1,6 @@
 /**
- * DMS settings -> Users & Roles -> Roles (2026-11-28, "like the Admin panel"):
- * `/api/v1/orgs/<slug>/dms/settings/roles/` and `.../role-builder/`.
+ * An app's own Roles page (2026-11-28, "like the Admin panel"; SMS's since
+ * 2026-12-24): `/api/v1/orgs/<slug>/<app>/settings/roles/` and `.../role-builder/`.
  *
  * Mirrors the Admin panel's `PanelRole` / `RoleBuilder` shapes -- the backend
  * answers both with the same serializers -- written out here because a
@@ -10,8 +10,11 @@
 import { request } from "@xpredict/api-client";
 import type { RoleGridModule } from "@xpredict/ui";
 
-/** One row of DMS's Roles list. */
-export interface DmsRole {
+import { settingsUrl } from "./api";
+import type { SettingsAppKey } from "./settingsApp";
+
+/** One row of the Roles list. */
+export interface AppRole {
   /** "owner" for the owner (a rule, not a role row), else the role's code. */
   code: string;
   name: string;
@@ -45,20 +48,20 @@ export interface DmsRole {
 }
 
 /** A role "Copy permissions from" offers, and every role's held codes. */
-export interface DmsRoleTemplate {
+export interface AppRoleTemplate {
   code: string;
   name: string;
   permissions: string[];
 }
 
-/** What New Role's grid draws: DMS's section tree (no held modules). */
-export interface DmsRoleBuilder {
+/** What New Role's grid draws: the app's section tree (no held modules). */
+export interface AppRoleBuilder {
   modules: RoleGridModule[];
-  templates: DmsRoleTemplate[];
+  templates: AppRoleTemplate[];
 }
 
 /** New Role's and Edit Role's form. */
-export interface DmsRoleInput {
+export interface AppRoleInput {
   name: string;
   description: string;
   permissions: string[];
@@ -71,46 +74,45 @@ export interface DmsRoleInput {
   territory?: string | null;
 }
 
-const BASE = (orgSlug: string) => `/api/v1/orgs/${orgSlug}/dms/settings`;
-
-export function fetchDmsRoles(orgSlug: string): Promise<DmsRole[]> {
-  return request<DmsRole[]>(`${BASE(orgSlug)}/roles/`);
+export function fetchAppRoles(orgSlug: string, app: SettingsAppKey): Promise<AppRole[]> {
+  return request<AppRole[]>(`${settingsUrl(orgSlug, app)}/roles/`);
 }
 
-export function fetchDmsRoleBuilder(orgSlug: string): Promise<DmsRoleBuilder> {
-  return request<DmsRoleBuilder>(`${BASE(orgSlug)}/role-builder/`);
+export function fetchAppRoleBuilder(orgSlug: string, app: SettingsAppKey): Promise<AppRoleBuilder> {
+  return request<AppRoleBuilder>(`${settingsUrl(orgSlug, app)}/role-builder/`);
 }
 
-export function createDmsRole(orgSlug: string, body: DmsRoleInput): Promise<DmsRole> {
-  return request<DmsRole>(`${BASE(orgSlug)}/roles/`, {
+export function createAppRole(orgSlug: string, app: SettingsAppKey, body: AppRoleInput): Promise<AppRole> {
+  return request<AppRole>(`${settingsUrl(orgSlug, app)}/roles/`, {
     method: "POST",
     body: JSON.stringify(body),
   });
 }
 
 /** Edit Role: the list REPLACES the role's permissions; the code never changes. */
-export function updateDmsRole(orgSlug: string, code: string, body: DmsRoleInput): Promise<DmsRole> {
-  return request<DmsRole>(`${BASE(orgSlug)}/roles/${code}/`, {
+export function updateAppRole(orgSlug: string, app: SettingsAppKey, code: string, body: AppRoleInput): Promise<AppRole> {
+  return request<AppRole>(`${settingsUrl(orgSlug, app)}/roles/${code}/`, {
     method: "PUT",
     body: JSON.stringify(body),
   });
 }
 
 /** Move up / Move down among the roles you see; never past your own (403). */
-export function moveDmsRole(
+export function moveAppRole(
   orgSlug: string,
+  app: SettingsAppKey,
   code: string,
   direction: "up" | "down",
-): Promise<DmsRole[]> {
-  return request<DmsRole[]>(`${BASE(orgSlug)}/roles/${code}/move/`, {
+): Promise<AppRole[]> {
+  return request<AppRole[]>(`${settingsUrl(orgSlug, app)}/roles/${code}/move/`, {
     method: "POST",
     body: JSON.stringify({ direction }),
   });
 }
 
 /** Refused with 409 `role_in_use` while anybody holds it. */
-export async function deleteDmsRole(orgSlug: string, code: string): Promise<void> {
-  await request<void>(`${BASE(orgSlug)}/roles/${code}/`, { method: "DELETE" });
+export async function deleteAppRole(orgSlug: string, app: SettingsAppKey, code: string): Promise<void> {
+  await request<void>(`${settingsUrl(orgSlug, app)}/roles/${code}/`, { method: "DELETE" });
 }
 
 /** "Field Sales" -> "FS": the first letter of each of the first two words. */
@@ -123,3 +125,17 @@ export function roleInitials(name: string): string {
     .join("")
     .toUpperCase();
 }
+
+/** New Role's example name: one the app would really have. */
+export const EXAMPLE_ROLE: Record<SettingsAppKey, string> = {
+  dms: "Field Sales",
+  sms: "Technician",
+};
+
+/**
+ * Pages of the app that a role cannot be given yet, in words -- DMS's modules
+ * that are not on its section tree. SMS's are all on its tree.
+ */
+export const PAGES_NOT_YET: Partial<Record<SettingsAppKey, string>> = {
+  dms: "Tech Support and Tools join the role builder once they are rebuilt.",
+};

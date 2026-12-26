@@ -1,13 +1,14 @@
 /**
- * DMS settings -> Users & Roles -> ROLES (2026-11-28, "like the Admin panel"):
- * DMS's roles in the shared list format, a role opening beside the list.
+ * AN APP'S OWN Users & Roles -> ROLES (2026-11-28, "like the Admin panel"; SMS's
+ * since 2026-12-24): its roles in the shared list format, a role opening beside
+ * the list.
  *
- *   Filter     All roles, Built-in roles (the Owner and Xpredict's eight,
+ *   Filter     All roles, Built-in roles (the app's Owner and Admin,
  *              read-only), Custom roles (this organisation's own).
- *   New Role   its own page (`roles/new`), for `dms.role.create`.
+ *   New Role   its own page (`roles/new`), for `role.create`.
  *   Order      HIGHEST FIRST (the owner, 2026-12-23), as the Admin panel's:
  *              somebody gives and changes only roles below their own. A new
- *              role starts last; the ⋮ moves it (`dms.role.update`).
+ *              role starts last; the ⋮ moves it (`role.update`).
  *   Table      Order, Role Name (summary under it), Users (this organisation's
  *              people holding it, pending included), Modified By ("—" for a
  *              built-in), and a ⋮ on a custom role: Edit Role, Move up,
@@ -32,12 +33,12 @@ import {
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { useSettingsAccess } from "./settingsAccess";
-import { useShellContext } from "../../../shell/context";
-import { usePageSearch } from "../../../stores/pageSearchStore";
-import { DmsRoleActions, DmsRolePanel, type MoveDmsRole } from "./DmsRolePanel";
-import { roleInitials, type DmsRole } from "./roles";
-import { useDmsRoles, useMoveDmsRole } from "./useDmsRoles";
+import { useShellContext } from "../../shell/context";
+import { usePageSearch } from "../../stores/pageSearchStore";
+import { AppRoleActions, AppRolePanel, type MoveAppRole } from "./AppRolePanel";
+import { roleInitials, type AppRole } from "./roles";
+import { useSettingsApp } from "./settingsApp";
+import { useAppRoles, useMoveAppRole } from "./useAppRoles";
 
 type RoleFilter = "all" | "built_in" | "custom";
 
@@ -53,18 +54,18 @@ const FILTER_WORD: Record<RoleFilter, string> = {
   custom: "custom ",
 };
 
-export function DmsRolesScreen() {
-  const access = useSettingsAccess();
-  const { membership, app } = useShellContext();
+export function AppRolesScreen() {
+  const app = useSettingsApp();
+  const { membership } = useShellContext();
   const navigate = useNavigate();
   const { roleCode } = useParams<{ roleCode: string }>();
-  const basePath = `/${membership.org_slug}/${app?.key ?? "dms"}/settings/roles`;
-  const { data: roles, isPending, isError, error, refetch } = useDmsRoles();
+  const basePath = `${app.path}/roles`;
+  const { data: roles, isPending, isError, error, refetch } = useAppRoles();
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<RoleFilter>("all");
-  const canCreate = access.can("dms.role.create");
-  const { mutate: move, error: moveError } = useMoveDmsRole();
-  const onMove: MoveDmsRole = (role, direction) =>
+  const canCreate = app.can("role.create");
+  const { mutate: move, error: moveError } = useMoveAppRole();
+  const onMove: MoveAppRole = (role, direction) =>
     // Refused means the order here is out of date: read it again.
     move({ code: role.code, direction }, { onError: () => void refetch() });
   // The owner sees every territory's roles, so says whose each is (R2).
@@ -83,7 +84,7 @@ export function DmsRolesScreen() {
       </div>
 
       <div className={listStyles.toolbar}>
-        <ListFilter id="dms-roles-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        <ListFilter id="app-roles-filter" value={filter} options={FILTERS} onChange={setFilter} />
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 role" : `${String(shown.length)} roles`}
@@ -192,7 +193,7 @@ export function DmsRolesScreen() {
         {selected && (
           <div className={listStyles.panelSlot}>
             {/* `key`: a new panel per role, so one role's tab does not carry over. */}
-            <DmsRolePanel
+            <AppRolePanel
               key={selected.code}
               role={selected}
               onClose={() => void navigate(basePath)}
@@ -206,12 +207,12 @@ export function DmsRolesScreen() {
 }
 
 interface RoleRowProps {
-  role: DmsRole;
+  role: AppRole;
   href: string;
   showTerritory: boolean;
   isOpen: boolean;
   onOpen: () => void;
-  onMove: MoveDmsRole;
+  onMove: MoveAppRole;
 }
 
 /** One role: the whole row opens it; the name is a real link for the keyboard. */
@@ -249,7 +250,7 @@ function RoleRow({ role, href, showTerritory, isOpen, onOpen, onMove }: RoleRowP
       <td>{role.modified_by ?? <span className={listStyles.none}>—</span>}</td>
       {/* Stops clicks from the ⋮ menu (a portal) reaching the row. */}
       <td className={listStyles.actions} onClick={(event) => event.stopPropagation()}>
-        <DmsRoleActions role={role} onMove={onMove} />
+        <AppRoleActions role={role} onMove={onMove} />
       </td>
     </tr>
   );

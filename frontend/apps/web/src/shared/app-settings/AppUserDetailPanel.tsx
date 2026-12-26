@@ -1,10 +1,10 @@
 /**
- * A person on DMS settings -> Users, opened beside the list (the owner,
+ * A person on an app's Users page, opened beside the list (the owner,
  * 2026-11-24): the Admin panel's person panel, with ONE tab, Basic Info.
  *
  * The same shape as every side panel (`RecordPanel.module.css`): header with
- * the badge, name, email and the row's own ⋮ (`DmsUserActions`), the tab row,
- * then the facts, which are DMS's: status, role in DMS and territory, then
+ * the badge, name, email and the row's own ⋮ (`AppUserActions`), the tab row,
+ * then the facts, which are the app's: status, role in it and territory, then
  * first name, last name and email.
  */
 
@@ -21,25 +21,25 @@ import {
 } from "lucide-react";
 
 import { recordPanelStyles as panel } from "@xpredict/ui";
-import styles from "../../../shell/admin/components/UserDetailPanel.module.css";
-import { useAccess } from "../../../shell/access";
+import styles from "../../shell/admin/components/UserDetailPanel.module.css";
 import type { AppUser } from "./api";
-import { useDmsInviteLink, useResendDmsInvitation } from "./useDmsUsers";
-import { DmsUserActions, displayName } from "./DmsUserActions";
+import { useSettingsApp } from "./settingsApp";
+import { useAppInviteLink, useResendAppInvitation } from "./useAppUsers";
+import { AppUserActions, displayName } from "./AppUserActions";
 
-interface DmsUserDetailPanelProps {
+interface AppUserDetailPanelProps {
   user: AppUser;
   onClose: () => void;
 }
 
-/** The Admin panel's status words and colours, for DMS's three states. */
+/** The Admin panel's status words and colours, for an app's three states. */
 const STATUS: Record<AppUser["status"], { label: string; look: string }> = {
   active: { label: "Active", look: "active" },
   pending: { label: "Invitation sent", look: "invited" },
   inactive: { label: "Inactive", look: "disabled" },
 };
 
-export function DmsUserDetailPanel({ user, onClose }: DmsUserDetailPanelProps) {
+export function AppUserDetailPanel({ user, onClose }: AppUserDetailPanelProps) {
   const [statusError, setStatusError] = useState<string | null>(null);
   const name = displayName(user);
 
@@ -56,18 +56,18 @@ export function DmsUserDetailPanel({ user, onClose }: DmsUserDetailPanelProps) {
             <h2 className={panel.name}>{name}</h2>
             <p className={panel.description}>{user.email}</p>
           </div>
-          <DmsUserActions user={user} onRemoved={onClose} onStatusError={setStatusError} />
+          <AppUserActions user={user} onRemoved={onClose} onStatusError={setStatusError} />
         </>
       }
     >
-      {/* ONE TAB, Basic Info (the owner's choice); more arrive as DMS needs them. */}
+      {/* ONE TAB, Basic Info (the owner's choice); more arrive as the apps need them. */}
       <div className={panel.tabs} role="tablist" aria-label={`${name} details`}>
         <button
           type="button"
           role="tab"
-          id="dms-user-tab-info"
+          id="app-user-tab-info"
           aria-selected="true"
-          aria-controls="dms-user-panel-info"
+          aria-controls="app-user-panel-info"
           className={panel.tab}
         >
           Basic Info
@@ -76,8 +76,8 @@ export function DmsUserDetailPanel({ user, onClose }: DmsUserDetailPanelProps) {
 
       <div
         role="tabpanel"
-        id="dms-user-panel-info"
-        aria-labelledby="dms-user-tab-info"
+        id="app-user-panel-info"
+        aria-labelledby="app-user-tab-info"
         className={panel.panel}
       >
         <div className={panel.scroll}>
@@ -95,16 +95,16 @@ export function DmsUserDetailPanel({ user, onClose }: DmsUserDetailPanelProps) {
 }
 
 /**
- * A pending person's Show link and Resend (the owner, 2026-12-16), from DMS's
- * own doors: whoever may add DMS users may hand out their link, within their
+ * A pending person's Show link and Resend (the owner, 2026-12-16), from the app's
+ * own doors: whoever may add its users may hand out their link, within their
  * reach -- the Admin panel's need `admin.user.create`, which a territory admin
  * never holds.
  */
 function PendingInvitation({ user }: { user: AppUser }) {
   // Whoever holds the link joins as them: not for a role not below yours (2026-12-23).
-  const may = useAccess().can("dms.user.create") && user.below_yours;
-  const { mutateAsync: loadLink } = useDmsInviteLink();
-  const { mutate: resend, isPending, isSuccess } = useResendDmsInvitation();
+  const may = useSettingsApp().can("user.create") && user.below_yours;
+  const { mutateAsync: loadLink } = useAppInviteLink();
+  const { mutate: resend, isPending, isSuccess } = useResendAppInvitation();
 
   return (
     <InvitationActions
@@ -122,6 +122,7 @@ function PendingInvitation({ user }: { user: AppUser }) {
 }
 
 function BasicInfo({ user }: { user: AppUser }) {
+  const app = useSettingsApp();
   const [open, setOpen] = useState(true);
   const status = STATUS[user.status];
 
@@ -132,7 +133,7 @@ function BasicInfo({ user }: { user: AppUser }) {
           type="button"
           className={styles.sectionToggle}
           aria-expanded={open}
-          aria-controls="dms-user-basic-info"
+          aria-controls="app-user-basic-info"
           onClick={() => setOpen((shown) => !shown)}
         >
           <ChevronDownIcon size={16} aria-hidden="true" className={styles.chevron} />
@@ -141,19 +142,19 @@ function BasicInfo({ user }: { user: AppUser }) {
       </h3>
 
       {open && (
-        <dl id="dms-user-basic-info" className={styles.facts}>
+        <dl id="app-user-basic-info" className={styles.facts}>
           <Fact icon={<CircleCheckIcon size={18} />} label="Status">
             <span className={styles.status} data-status={status.look}>
               {status.label}
             </span>
             {user.status === "inactive" && user.access_status === "active" && (
-              // DMS is on, but their whole account is off -- the Admin panel's
-              // Deactivate, which DMS's Activate cannot undo.
+              // The app is on, but their whole account is off -- the Admin panel's
+              // Deactivate, which this page's Activate cannot undo.
               <span className={styles.note}>Their account is deactivated in the Admin panel.</span>
             )}
           </Fact>
 
-          <Fact icon={<ShieldIcon size={18} />} label="Role in DMS">
+          <Fact icon={<ShieldIcon size={18} />} label={`Role in ${app.name}`}>
             <span className={styles.role}>{user.is_owner ? "Owner" : (user.role?.name ?? "—")}</span>
           </Fact>
 

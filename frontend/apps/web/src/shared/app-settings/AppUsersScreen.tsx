@@ -1,21 +1,21 @@
 /**
- * DMS settings -> Users & Roles -> Users (the owner, 2026-11-23): everybody who
- * holds DMS, in the SAME FORMAT as the Admin panel's Users list
+ * AN APP'S OWN Users & Roles -> Users (the owner, 2026-11-23; SMS's since
+ * 2026-12-24): everybody who holds the app, in the SAME FORMAT as the Admin panel's Users list
  * (`ListPage.module.css`, `ListFilter`) -- title, toolbar with the filter on
  * the left and the main button on the right, then the list and the open person
  * side by side. The TOPBAR's box searches it ("Search users", by name or email).
  *
- * THE CONTENT IS DMS'S: User details, Role (in DMS), Territory, Status -- from
- * the owner's Zoho screenshot, plus where DMS places each person.
+ * THE CONTENT IS THE APP'S: User details, Role (in it), Territory, Status -- from
+ * the owner's Zoho screenshot, plus where each person works.
  *
  * THE OWNER FIRST, AND ALWAYS: every app has the owner by default. Their role
  * reads "Owner" and their territory "All" -- they hold every app, everywhere,
  * by rule (C72), whatever grant they may also carry.
  *
- * ADD USER (2026-11-24): a person and their DMS role (`AddDmsUserDialog`).
+ * ADD USER (2026-11-24): a person and their role (`AddAppUserDialog`).
  * EACH ROW'S ⋮ (2026-11-24): Edit, Deactivate / Activate, Delete -- all on the
- * person's DMS (`DmsUserActions`). CLICKING A PERSON opens them beside the
- * list with one tab, Basic Info (`DmsUserDetailPanel`), at `users/<id>`.
+ * person's access to this app (`AppUserActions`). CLICKING A PERSON opens them beside the
+ * list with one tab, Basic Info (`AppUserDetailPanel`), at `users/<id>`.
  */
 
 import { useState } from "react";
@@ -23,17 +23,17 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { asProblem } from "@xpredict/api-client";
 import { ErrorState, InfoHint, TableSkeleton } from "@xpredict/ui";
 
-import { useSettingsAccess } from "./settingsAccess";
-import { useShellContext } from "../../../shell/context";
+import { useShellContext } from "../../shell/context";
 import { ListFilter } from "@xpredict/ui";
 import { listPageStyles as listStyles } from "@xpredict/ui";
-import { usePageSearch } from "../../../stores/pageSearchStore";
+import { usePageSearch } from "../../stores/pageSearchStore";
 import type { AppUser, AppUserStatus } from "./api";
-import { AddDmsUserDialog } from "./AddDmsUserDialog";
-import { DmsUserActions, displayName } from "./DmsUserActions";
-import { DmsUserDetailPanel, initials } from "./DmsUserDetailPanel";
-import { useDmsUsers } from "./useDmsUsers";
-import styles from "./DmsUsersScreen.module.css";
+import { AddAppUserDialog } from "./AddAppUserDialog";
+import { AppUserActions, displayName } from "./AppUserActions";
+import { AppUserDetailPanel, initials } from "./AppUserDetailPanel";
+import { useSettingsApp } from "./settingsApp";
+import { useAppUsers } from "./useAppUsers";
+import styles from "./AppUsersScreen.module.css";
 
 type Filter = "all" | AppUserStatus;
 
@@ -57,18 +57,18 @@ const STATUS_LABEL: Record<AppUserStatus, string> = {
   pending: "Pending",
 };
 
-export function DmsUsersScreen() {
-  const { membership, app } = useShellContext();
-  const { data: users, isPending, isError, error, refetch } = useDmsUsers();
+export function AppUsersScreen() {
+  const { membership } = useShellContext();
+  const app = useSettingsApp();
+  const { data: users, isPending, isError, error, refetch } = useAppUsers();
   const query = usePageSearch((state) => state.query);
   const [filter, setFilter] = useState<Filter>("all");
   const [statusError, setStatusError] = useState<string | null>(null);
-  // Add User is `dms.user.create` -- the owner's, for now (C78 amended).
-  const canAdd = useSettingsAccess().can("dms.user.create");
+  const canAdd = app.can("user.create");
 
   const { userId } = useParams<{ userId: string }>();
   const navigate = useNavigate();
-  const basePath = `/${membership.org_slug}/${app?.key ?? "dms"}/settings/users`;
+  const basePath = `${app.path}/users`;
 
   /*
    * `shown` is the LIST's view (filter, search); `selected` is what the URL says
@@ -84,14 +84,14 @@ export function DmsUsersScreen() {
     <div className={listStyles.page}>
       <div className={listStyles.heading}>
         <h1 className={listStyles.title}>Users</h1>
-        <InfoHint label="About DMS users">
-          Everyone who holds DMS in {membership.org_name}, with their DMS role and where they
-          work. The owner holds every app by default.
+        <InfoHint label={`About ${app.name} users`}>
+          Everyone who holds {app.name} in {membership.org_name}, with their role in it and where
+          they work. The owner holds every app by default.
         </InfoHint>
       </div>
 
       <div className={listStyles.toolbar}>
-        <ListFilter id="dms-users-filter" value={filter} options={FILTERS} onChange={setFilter} />
+        <ListFilter id="app-users-filter" value={filter} options={FILTERS} onChange={setFilter} />
         {shown && (
           <span className={listStyles.count} aria-live="polite">
             {shown.length === 1 ? "1 user" : `${String(shown.length)} users`}
@@ -99,13 +99,13 @@ export function DmsUsersScreen() {
         )}
         <span className={listStyles.spacer} />
         {canAdd ? (
-          <AddDmsUserDialog orgName={membership.org_name} />
+          <AddAppUserDialog orgName={membership.org_name} />
         ) : (
           <button
             type="button"
             className={listStyles.primaryButton}
             aria-disabled="true"
-            title="You do not have permission to add people to DMS"
+            title={`You do not have permission to add people to ${app.name}`}
           >
             <PlusIcon />
             Add User
@@ -138,7 +138,7 @@ export function DmsUsersScreen() {
             <div className={listStyles.tableWrap}>
               <table className={listStyles.table}>
                 <caption className={listStyles.visuallyHidden}>
-                  Everyone who holds DMS, the owner first. Select a person to see their details.
+                  Everyone who holds {app.name}, the owner first. Select a person to see their details.
                 </caption>
                 <thead>
                   <tr>
@@ -181,10 +181,10 @@ export function DmsUsersScreen() {
           )}
 
           {/* An address naming somebody not in the list: a stale link, or a
-              person removed from DMS since. Said, not silently dropped. */}
+              person removed from the app since. Said, not silently dropped. */}
           {userId && users && !selected && (
             <p className={listStyles.missing} role="status">
-              That person no longer holds DMS.{" "}
+              That person no longer holds {app.name}.{" "}
               <Link to={basePath} className={listStyles.linkButton}>
                 Back to all users
               </Link>
@@ -195,7 +195,7 @@ export function DmsUsersScreen() {
         {selected && (
           <div className={listStyles.panelSlot}>
             {/* A NEW panel per person, so one person's error never shows on the next. */}
-            <DmsUserDetailPanel
+            <AppUserDetailPanel
               key={selected.id}
               user={selected}
               onClose={() => void navigate(basePath)}
@@ -258,7 +258,7 @@ function UserRow({ user, basePath, isOpen, onSelect, onRemoved, onStatusError }:
       {/* Stops clicks from the ⋮ and its dialogs (portals, which React still
           bubbles) reaching the row and opening it. */}
       <td className={listStyles.actions} onClick={(event) => event.stopPropagation()}>
-        <DmsUserActions user={user} onRemoved={onRemoved} onStatusError={onStatusError} />
+        <AppUserActions user={user} onRemoved={onRemoved} onStatusError={onStatusError} />
       </td>
     </tr>
   );

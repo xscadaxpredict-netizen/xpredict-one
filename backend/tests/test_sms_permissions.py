@@ -204,7 +204,8 @@ class TestEveryAddressAsks:
 
     def test_the_walk_finds_them(self):
         assert get_resolver()
-        assert len(self.views()) == 49
+        # SMS's own 49, and the 13 of its Users & Roles (`app_settings_urls("sms")`).
+        assert len(self.views()) == 62
 
     def test_each_names_a_permission_to_look(self):
         for view in self.views():

@@ -1,10 +1,7 @@
 """
-DMS SETTINGS (C78 amended, C82): the pages behind the gear in the topbar,
-`/api/v1/orgs/<slug>/dms/settings/`.
+DMS SETTINGS -> Users & Roles: only its TESTS live here. The pages are the
+core's since 2026-12-24 (`core/organizations/api/app_settings_views.py`), one
+set for DMS and SMS, each mounted at its own `/<app>/settings/`.
 
-NOT A DJANGO APP, deliberately: it owns no models and no tables. What it shows
--- who holds DMS, their roles and places -- is the control plane's, so it reads
-`core` selectors and stores nothing of its own. If it ever gains a model it
-becomes an app like its siblings (label `dms_app_settings`, added to
-`TENANT_APPS`), and that is a decision, not a tidy-up.
+NOT A DJANGO APP: it owns no models and no tables.
 """

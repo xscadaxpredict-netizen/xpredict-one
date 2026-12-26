@@ -12,18 +12,18 @@ import { ApiError } from "@xpredict/api-client";
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import {
-  createDmsRole,
-  deleteDmsRole,
-  fetchDmsRoleBuilder,
-  fetchDmsRoles,
-  moveDmsRole,
-  updateDmsRole,
-  type DmsRole,
-  type DmsRoleBuilder,
-} from "../../products/dms/app-settings/roles";
-import type * as rolesApi from "../../products/dms/app-settings/roles";
-import { fetchDmsUsers, fetchInviteTerritories } from "../../products/dms/app-settings/api";
-import type * as settingsApi from "../../products/dms/app-settings/api";
+  createAppRole,
+  deleteAppRole,
+  fetchAppRoleBuilder,
+  fetchAppRoles,
+  moveAppRole,
+  updateAppRole,
+  type AppRole,
+  type AppRoleBuilder,
+} from "../../shared/app-settings/roles";
+import type * as rolesApi from "../../shared/app-settings/roles";
+import { fetchAppUsers, fetchInviteTerritories } from "../../shared/app-settings/api";
+import type * as settingsApi from "../../shared/app-settings/api";
 import DmsSettingsRoutes from "../../products/dms/app-settings/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
@@ -35,19 +35,19 @@ vi.mock("../api/auth", async (importOriginal) => ({
   logout: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("../../products/dms/app-settings/roles", async (importOriginal) => ({
+vi.mock("../../shared/app-settings/roles", async (importOriginal) => ({
   ...(await importOriginal<typeof rolesApi>()),
-  fetchDmsRoles: vi.fn(),
-  fetchDmsRoleBuilder: vi.fn(),
-  createDmsRole: vi.fn(),
-  updateDmsRole: vi.fn(),
-  deleteDmsRole: vi.fn(),
-  moveDmsRole: vi.fn(),
+  fetchAppRoles: vi.fn(),
+  fetchAppRoleBuilder: vi.fn(),
+  createAppRole: vi.fn(),
+  updateAppRole: vi.fn(),
+  deleteAppRole: vi.fn(),
+  moveAppRole: vi.fn(),
 }));
 
-vi.mock("../../products/dms/app-settings/api", async (importOriginal) => ({
+vi.mock("../../shared/app-settings/api", async (importOriginal) => ({
   ...(await importOriginal<typeof settingsApi>()),
-  fetchDmsUsers: vi.fn(),
+  fetchAppUsers: vi.fn(),
   fetchInviteTerritories: vi.fn(),
 }));
 
@@ -61,7 +61,7 @@ vi.mock("../hooks/useNotifications", () => ({
   }),
 }));
 
-function role(overrides: Partial<DmsRole>): DmsRole {
+function role(overrides: Partial<AppRole>): AppRole {
   return {
     code: "x",
     name: "",
@@ -91,7 +91,7 @@ const FIELD_SALES = role({
   modified_by: "Gajanan H",
 });
 
-const ROLES: DmsRole[] = [
+const ROLES: AppRole[] = [
   role({ code: "owner", order: null, grantable: false, below_yours: false, name: "Owner", summary: "Every permission, by rule.", users: 1 }),
   role({ code: "dms.manager", name: "Manager", summary: "Everything at this dealer", users: 2 }),
   FIELD_SALES,
@@ -101,7 +101,7 @@ function action(row: string, code: string, name: string, kind: "basic" | "specia
   return { code, name, kind, permission: `dms.${row}.${code}` };
 }
 
-const BUILDER: DmsRoleBuilder = {
+const BUILDER: AppRoleBuilder = {
   modules: [
     {
       code: "sales",
@@ -145,9 +145,9 @@ beforeEach(() => {
   window.localStorage.clear();
   useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
   vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerMembership()] }));
-  vi.mocked(fetchDmsRoles).mockResolvedValue(ROLES);
-  vi.mocked(fetchDmsRoleBuilder).mockResolvedValue(BUILDER);
-  vi.mocked(fetchDmsUsers).mockResolvedValue([]);
+  vi.mocked(fetchAppRoles).mockResolvedValue(ROLES);
+  vi.mocked(fetchAppRoleBuilder).mockResolvedValue(BUILDER);
+  vi.mocked(fetchAppUsers).mockResolvedValue([]);
   // DMS's territories: the root (kind "organisation") and one dealer (R2).
   vi.mocked(fetchInviteTerritories).mockResolvedValue({
     required: false,
@@ -214,7 +214,7 @@ describe("a role's panel", () => {
   });
 
   it("refuses Delete while somebody holds it, and says why", async () => {
-    vi.mocked(deleteDmsRole).mockRejectedValue(
+    vi.mocked(deleteAppRole).mockRejectedValue(
       new ApiError({
         type: "about:blank",
         title: "Conflict",
@@ -239,7 +239,7 @@ describe("a role's panel", () => {
 
 describe("New Role and Edit Role", () => {
   it("ticks View with any action and saves the role", async () => {
-    vi.mocked(createDmsRole).mockResolvedValue(FIELD_SALES);
+    vi.mocked(createAppRole).mockResolvedValue(FIELD_SALES);
     const { router } = renderRoute({ path: `${PAGE}/new`, children: screens });
     await screen.findByLabelText(/Role name/);
 
@@ -249,7 +249,7 @@ describe("New Role and Edit Role", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(createDmsRole).toHaveBeenCalledWith("acme-motors", {
+      expect(createAppRole).toHaveBeenCalledWith("acme-motors", "dms", {
         name: "Field Sales 2",
         description: "",
         permissions: ["dms.enquiry.create", "dms.enquiry.view"],
@@ -273,7 +273,7 @@ describe("New Role and Edit Role", () => {
   });
 
   it("opens Edit Role filled in, and saves over the role", async () => {
-    vi.mocked(updateDmsRole).mockResolvedValue(FIELD_SALES);
+    vi.mocked(updateAppRole).mockResolvedValue(FIELD_SALES);
     renderRoute({ path: `${PAGE}/dms.custom_abc/edit`, children: screens });
 
     expect(await screen.findByLabelText(/Role name/)).toHaveValue("Field Sales");
@@ -282,7 +282,7 @@ describe("New Role and Edit Role", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(updateDmsRole).toHaveBeenCalledWith("acme-motors", "dms.custom_abc", {
+      expect(updateAppRole).toHaveBeenCalledWith("acme-motors", "dms", "dms.custom_abc", {
         name: "Field Sales",
         description: "Enquiries and quotes",
         permissions: ["dms.enquiry.view"],
@@ -303,7 +303,7 @@ describe("New Role and Edit Role", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Enter a role name.")).toBeInTheDocument();
-    expect(createDmsRole).not.toHaveBeenCalled();
+    expect(createAppRole).not.toHaveBeenCalled();
   });
 });
 
@@ -325,7 +325,7 @@ describe("roles belong to a territory (R2)", () => {
   });
 
   it("shows the owner whose each role is, and which are shared", async () => {
-    vi.mocked(fetchDmsRoles).mockResolvedValue([...ROLES, ORG_SHARED, NORTH_ROLE]);
+    vi.mocked(fetchAppRoles).mockResolvedValue([...ROLES, ORG_SHARED, NORTH_ROLE]);
     renderRoute({ path: PAGE, children: screens });
 
     const table = await screen.findByRole("table");
@@ -338,7 +338,7 @@ describe("roles belong to a territory (R2)", () => {
   });
 
   it("gives a shared role seen from a territory no ⋮, and says it can be given, not changed", async () => {
-    vi.mocked(fetchDmsRoles).mockResolvedValue([...ROLES, { ...ORG_SHARED, editable: false }]);
+    vi.mocked(fetchAppRoles).mockResolvedValue([...ROLES, { ...ORG_SHARED, editable: false }]);
     renderRoute({ path: `${PAGE}/dms.custom_shared`, children: screens });
 
     const panel = await screen.findByRole("complementary", { name: "Desk" }).catch(() =>
@@ -349,7 +349,7 @@ describe("roles belong to a territory (R2)", () => {
   });
 
   it("lets the owner build a role for a territory -- never shared there", async () => {
-    vi.mocked(createDmsRole).mockResolvedValue(NORTH_ROLE);
+    vi.mocked(createAppRole).mockResolvedValue(NORTH_ROLE);
     renderRoute({ path: `${PAGE}/new`, children: screens });
     await screen.findByRole("option", { name: "North (Dealer)" });
 
@@ -363,7 +363,7 @@ describe("roles belong to a territory (R2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(createDmsRole).toHaveBeenCalledWith("acme-motors", {
+      expect(createAppRole).toHaveBeenCalledWith("acme-motors", "dms", {
         name: "North Lead",
         description: "",
         permissions: ["dms.enquiry.view"],
@@ -373,7 +373,7 @@ describe("roles belong to a territory (R2)", () => {
   });
 
   it("shares an organisation role with every territory when ticked", async () => {
-    vi.mocked(createDmsRole).mockResolvedValue(ORG_SHARED);
+    vi.mocked(createAppRole).mockResolvedValue(ORG_SHARED);
     renderRoute({ path: `${PAGE}/new`, children: screens });
     await screen.findByRole("option", { name: "North (Dealer)" });
 
@@ -383,7 +383,7 @@ describe("roles belong to a territory (R2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(createDmsRole).toHaveBeenCalledWith("acme-motors", {
+      expect(createAppRole).toHaveBeenCalledWith("acme-motors", "dms", {
         name: "Desk",
         description: "",
         permissions: ["dms.enquiry.view"],
@@ -393,15 +393,15 @@ describe("roles belong to a territory (R2)", () => {
   });
 
   it("shows a role's territory read only on Edit, and sends no territory", async () => {
-    vi.mocked(fetchDmsRoles).mockResolvedValue([...ROLES, NORTH_ROLE]);
-    vi.mocked(fetchDmsRoleBuilder).mockResolvedValue({
+    vi.mocked(fetchAppRoles).mockResolvedValue([...ROLES, NORTH_ROLE]);
+    vi.mocked(fetchAppRoleBuilder).mockResolvedValue({
       ...BUILDER,
       templates: [
         ...BUILDER.templates,
         { code: "dms.custom_north", name: "North Lead", permissions: ["dms.enquiry.view"] },
       ],
     });
-    vi.mocked(updateDmsRole).mockResolvedValue(NORTH_ROLE);
+    vi.mocked(updateAppRole).mockResolvedValue(NORTH_ROLE);
     renderRoute({ path: `${PAGE}/dms.custom_north/edit`, children: screens });
     await screen.findByDisplayValue("North Lead");
 
@@ -413,7 +413,7 @@ describe("roles belong to a territory (R2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
-      expect(updateDmsRole).toHaveBeenCalledWith("acme-motors", "dms.custom_north", {
+      expect(updateAppRole).toHaveBeenCalledWith("acme-motors", "dms", "dms.custom_north", {
         name: "North Lead",
         description: "",
         permissions: ["dms.enquiry.view"],
@@ -428,7 +428,7 @@ describe("the order (the owner, 2026-12-23)", () => {
   const admin = { ...ROLES[1]!, order: 1 };
 
   it("numbers the roles, highest first, and says what the order means", async () => {
-    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, admin, FIELD_SALES, DESK]);
+    vi.mocked(fetchAppRoles).mockResolvedValue([owner, admin, FIELD_SALES, DESK]);
     renderRoute({ path: PAGE, children: screens });
     await screen.findByRole("table");
 
@@ -443,8 +443,8 @@ describe("the order (the owner, 2026-12-23)", () => {
   });
 
   it("Move up sends the role up, and the list is read again", async () => {
-    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, admin, FIELD_SALES, DESK]);
-    vi.mocked(moveDmsRole).mockResolvedValue([]);
+    vi.mocked(fetchAppRoles).mockResolvedValue([owner, admin, FIELD_SALES, DESK]);
+    vi.mocked(moveAppRole).mockResolvedValue([]);
     renderRoute({ path: PAGE, children: screens });
     await screen.findByRole("table");
     await menuOf("Desk");
@@ -454,11 +454,11 @@ describe("the order (the owner, 2026-12-23)", () => {
       "true",
     );
 
-    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, admin, DESK, FIELD_SALES]);
+    vi.mocked(fetchAppRoles).mockResolvedValue([owner, admin, DESK, FIELD_SALES]);
     fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }));
 
     await waitFor(() =>
-      expect(moveDmsRole).toHaveBeenCalledWith("acme-motors", "dms.custom_desk", "up"),
+      expect(moveAppRole).toHaveBeenCalledWith("acme-motors", "dms", "dms.custom_desk", "up"),
     );
     await waitFor(() =>
       expect(
@@ -468,8 +468,8 @@ describe("the order (the owner, 2026-12-23)", () => {
   });
 
   it("says why when a role could not be moved", async () => {
-    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, admin, FIELD_SALES, DESK]);
-    vi.mocked(moveDmsRole).mockRejectedValue(
+    vi.mocked(fetchAppRoles).mockResolvedValue([owner, admin, FIELD_SALES, DESK]);
+    vi.mocked(moveAppRole).mockRejectedValue(
       new ApiError({
         type: "about:blank",
         title: "Forbidden",
@@ -489,7 +489,7 @@ describe("the order (the owner, 2026-12-23)", () => {
   });
 
   it("will not edit a role that is not yours to change, even by its address", async () => {
-    vi.mocked(fetchDmsRoles).mockResolvedValue([owner, { ...FIELD_SALES, editable: false }]);
+    vi.mocked(fetchAppRoles).mockResolvedValue([owner, { ...FIELD_SALES, editable: false }]);
     renderRoute({ path: `${PAGE}/dms.custom_abc/edit`, children: screens });
 
     expect(await screen.findByText("This role is not yours to change.")).toBeInTheDocument();

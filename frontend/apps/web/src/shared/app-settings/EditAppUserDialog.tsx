@@ -1,8 +1,8 @@
 /**
- * Edit, on DMS settings -> Users (the owner, 2026-11-24): the Admin panel's
- * Edit -- first name, last name, email -- PLUS their role in DMS.
+ * Edit, on an app's Users page (the owner, 2026-11-24): the Admin panel's
+ * Edit -- first name, last name, email -- PLUS their role in the app.
  *
- * EVERY DMS ROLE IS OFFERED (`users/<id>/roles/`; the owner, 2026-11-24: only
+ * EVERY ROLE OF THE APP IS OFFERED (`users/<id>/roles/`; the owner, 2026-11-24: only
  * app roles -- a role says WHAT, the territory WHERE).
  *
  * ONLY A ROLE BELOW YOUR OWN (the owner, 2026-12-23): the others are greyed,
@@ -29,33 +29,34 @@ import { asProblem, buildTree, sightRows, useTerritories, whyNotGiven } from "@x
 
 import { TerritoryTickList } from "@xpredict/ui";
 
-import { Button } from "../../../shell/components/Button";
-import { FormBanner } from "../../../shell/components/FormBanner";
-import { TextField } from "../../../shell/components/TextField";
-import styles from "../../../shell/admin/components/EditUserDialog.module.css";
-import pickerStyles from "../../../shell/admin/components/RolePicker.module.css";
+import { Button } from "../../shell/components/Button";
+import { FormBanner } from "../../shell/components/FormBanner";
+import { TextField } from "../../shell/components/TextField";
+import styles from "../../shell/admin/components/EditUserDialog.module.css";
+import pickerStyles from "../../shell/admin/components/RolePicker.module.css";
 import type { AppUser } from "./api";
 import { PositionSelect } from "./PositionSelect";
-import { useDmsPersonRoles, useUpdateDmsUser } from "./useDmsUsers";
+import { useSettingsApp } from "./settingsApp";
+import { useAppPersonRoles, useUpdateAppUser } from "./useAppUsers";
 
 const editSchema = z.object({
   first_name: z.string().trim().min(1, "Enter a first name."),
   last_name: z.string().trim().min(1, "Enter a last name."),
   email: z.string().trim().min(1, "Enter an email address.").email("Enter a valid email address."),
   role: z.string().min(1, "Choose a role."),
-  // Their DMS position: required, and changed here (the owner, 2026-11-27).
+  // Their position in the app: required, and changed here (the owner, 2026-11-27).
   position: z.string().min(1, "Choose a position."),
 });
 
 type EditFields = z.infer<typeof editSchema>;
 
-interface EditDmsUserDialogProps {
+interface EditAppUserDialogProps {
   user: AppUser;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-export function EditDmsUserDialog({ user, open, onOpenChange }: EditDmsUserDialogProps) {
+export function EditAppUserDialog({ user, open, onOpenChange }: EditAppUserDialogProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -74,10 +75,11 @@ export function EditDmsUserDialog({ user, open, onOpenChange }: EditDmsUserDialo
 }
 
 function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
+  const app = useSettingsApp();
   const isPending = user.status === "pending";
   const [formError, setFormError] = useState<{ message: string; traceId?: string } | null>(null);
-  const { data: roles, isPending: rolesLoading, isError: rolesFailed } = useDmsPersonRoles(user.id);
-  const { mutateAsync: update, isPending: saving } = useUpdateDmsUser();
+  const { data: roles, isPending: rolesLoading, isError: rolesFailed } = useAppPersonRoles(user.id);
+  const { mutateAsync: update, isPending: saving } = useUpdateAppUser();
   const { data: territories } = useTerritories();
   const places = user.places;
   // "Can see records of" (T4b): the ticks under their place.
@@ -85,7 +87,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
   const tree = buildTree(territories ?? []);
   const sight = sightRows(
     tree,
-    { code: "dms", name: "DMS" },
+    { code: app.key, name: app.name },
     places.map((place) => place.id),
   );
 
@@ -147,7 +149,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
         <Dialog.Description className={styles.description}>
           {user.is_you
             ? "Your name. Your role, position and what you can see are changed by somebody above you."
-            : "Their basic information, their role and position in DMS, and what they can see."}
+            : `Their basic information, their role and position in ${app.name}, and what they can see.`}
         </Dialog.Description>
       </div>
 
@@ -176,11 +178,11 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
             type="email"
             required
             readOnly={!isPending}
-            aria-describedby="dms-email-note"
+            aria-describedby="app-email-note"
             error={errors.email?.message}
             {...register("email")}
           />
-          <p id="dms-email-note" className={styles.hint}>
+          <p id="app-email-note" className={styles.hint}>
             {isPending
               ? "They have not joined yet, so this can still be corrected."
               : "This is how they sign in, so it cannot be changed here."}
@@ -188,14 +190,14 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
 
           {user.is_you ? (
             <>
-              <TextField label="Role in DMS" readOnly value={user.role?.name ?? "—"} />
+              <TextField label={`Role in ${app.name}`} readOnly value={user.role?.name ?? "—"} />
               <TextField label="Position" readOnly value={user.position?.name ?? "—"} />
             </>
           ) : (
             <>
               <div className={pickerStyles.field}>
-                <label className={pickerStyles.label} htmlFor="dms-edit-role">
-                  Role in DMS
+                <label className={pickerStyles.label} htmlFor="app-edit-role">
+                  Role in {app.name}
                 </label>
                 {/*
                   THE FORM'S SELECT EXISTS ONLY ONCE THE ROLES DO. Swapping its
@@ -206,10 +208,10 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
                 */}
                 {roles ? (
                   <select
-                    id="dms-edit-role"
+                    id="app-edit-role"
                     className={pickerStyles.select}
                     aria-invalid={errors.role ? true : undefined}
-                    aria-describedby={errors.role ? "dms-edit-role-error" : undefined}
+                    aria-describedby={errors.role ? "app-edit-role-error" : undefined}
                     {...register("role")}
                   >
                     {!roles.some((role) => role.code === user.role?.code) && (
@@ -226,12 +228,12 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
                     })}
                   </select>
                 ) : (
-                  <select id="dms-edit-role" className={pickerStyles.select} disabled>
+                  <select id="app-edit-role" className={pickerStyles.select} disabled>
                     <option>{rolesFailed ? "Could not load roles" : "Loading roles…"}</option>
                   </select>
                 )}
                 {errors.role && (
-                  <p id="dms-edit-role-error" className={pickerStyles.note} role="alert">
+                  <p id="app-edit-role-error" className={pickerStyles.note} role="alert">
                     {errors.role.message}
                   </p>
                 )}
@@ -239,7 +241,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
               </div>
 
               <PositionSelect
-                id="dms-edit-position"
+                id="app-edit-position"
                 registration={register("position")}
                 error={errors.position?.message}
                 current={user.position?.id}
@@ -250,7 +252,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
           <TextField
             label="Territory"
             readOnly
-            aria-describedby="dms-territory-note"
+            aria-describedby="app-territory-note"
             value={
               isPending
                 ? "Placed once they have joined"
@@ -259,7 +261,7 @@ function EditForm({ user, onDone }: { user: AppUser; onDone: () => void }) {
                   : "Not placed yet"
             }
           />
-          <p id="dms-territory-note" className={styles.hint}>
+          <p id="app-territory-note" className={styles.hint}>
             Changed in the Admin panel: Territory Management → the territory's People tab.
           </p>
 

@@ -1,6 +1,6 @@
 /**
- * The POSITION select of DMS settings -> Users' Add User and Edit (position
- * chart step 5, 2026-11-27): REQUIRED, beside the role. DMS's chart without
+ * The POSITION select of an app's Add User and Edit (position chart step 5,
+ * 2026-11-27): REQUIRED, beside the role. The organisation's chart without
  * the Owner position (`position-choices/`).
  *
  * MOUNTED ONLY WITH ITS OPTIONS, like Edit's role select: swapping options in
@@ -11,7 +11,8 @@
 import type { UseFormRegisterReturn } from "react-hook-form";
 
 import pickerStyles from "./PositionSelect.module.css";
-import { useDmsPositionChoices } from "./useDmsUsers";
+import { useSettingsApp } from "./settingsApp";
+import { useAppPositionChoices } from "./useAppUsers";
 
 interface PositionSelectProps {
   id: string;
@@ -22,13 +23,14 @@ interface PositionSelectProps {
 }
 
 export function PositionSelect({ id, registration, error, current }: PositionSelectProps) {
-  const { data: positions, isError } = useDmsPositionChoices();
+  const app = useSettingsApp();
+  const { data: positions, isError } = useAppPositionChoices();
   const errorId = `${id}-error`;
 
   return (
     <div className={pickerStyles.field}>
       <label className={pickerStyles.label} htmlFor={id}>
-        Position in DMS
+        Position in {app.name}
       </label>
       {positions && positions.length > 0 ? (
         <select

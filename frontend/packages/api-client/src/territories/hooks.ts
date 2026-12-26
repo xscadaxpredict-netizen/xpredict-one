@@ -26,16 +26,20 @@ export const territoryKeys = {
     ["territories", territoryId, "people", app] as const,
   candidates: (territoryId: string) => ["territories", territoryId, "candidates"] as const,
   deletePreview: (territoryId: string) => ["territories", territoryId, "delete-preview"] as const,
-  /** DMS settings -> Users' own list: its Territory column follows every place change. */
-  dmsUsers: () => ["dms", "settings", "users"] as const,
+  /** An app's own Users page: its Territory column follows every place change. */
+  appUsers: (app: "dms" | "sms") => [app, "settings", "users"] as const,
 };
 
 /*
- * A change here is also seen on DMS settings -> Users (each person's
- * territory names), so that list refreshes with the tree. Every People tab and
+ * A change here is also seen on each app's own Users page (DMS's, SMS's: each
+ * person's territory names), so those lists refresh with the tree. Every People tab and
  * candidates list sits under the tree's key, so they refresh too.
  */
-const TERRITORIES_CHANGED = [territoryKeys.all(), territoryKeys.dmsUsers()];
+const TERRITORIES_CHANGED = [
+  territoryKeys.all(),
+  territoryKeys.appUsers("dms"),
+  territoryKeys.appUsers("sms"),
+];
 
 /** Who Assign users may seat here and give apps to (2026-12-22). */
 export function useTerritoryCandidates(territoryId: string) {

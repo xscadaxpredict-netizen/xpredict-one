@@ -30,8 +30,8 @@ vi.mock("../api/auth", async (importOriginal) => ({
 
 // Users is a real page now; its request is answered here so these tests stay
 // about the gear, the sidebar and the guard.
-vi.mock("../../products/dms/app-settings/api", () => ({
-  fetchDmsUsers: vi.fn().mockResolvedValue([]),
+vi.mock("../../shared/app-settings/api", () => ({
+  fetchAppUsers: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({

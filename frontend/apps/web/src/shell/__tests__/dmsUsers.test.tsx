@@ -10,18 +10,18 @@ import { ApiError } from "@xpredict/api-client";
 import { fetchMe } from "../api/auth";
 import type * as authApi from "../api/auth";
 import {
-  fetchDmsUsers,
-  fetchDmsInviteLink,
+  fetchAppUsers,
+  fetchAppInviteLink,
   fetchInviteRoles,
   fetchInviteTerritories,
   fetchPersonRoles,
-  inviteDmsUser,
-  resendDmsInvitation,
-  removeDmsUser,
-  setDmsUserStatus,
-  updateDmsUser,
+  inviteAppUser,
+  resendAppInvitation,
+  removeAppUser,
+  setAppUserStatus,
+  updateAppUser,
   type AppUser,
-} from "../../products/dms/app-settings/api";
+} from "../../shared/app-settings/api";
 import DmsSettingsRoutes from "../../products/dms/app-settings/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
@@ -35,13 +35,13 @@ vi.mock("../api/auth", async (importOriginal) => ({
   logout: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock("../../products/dms/app-settings/api", () => ({
-  fetchDmsUsers: vi.fn(),
+vi.mock("../../shared/app-settings/api", () => ({
+  fetchAppUsers: vi.fn(),
   fetchInviteRoles: vi.fn(),
   // A pending person's Resend, from DMS's own door (2026-12-16).
-  resendDmsInvitation: vi.fn().mockResolvedValue(undefined),
+  resendAppInvitation: vi.fn().mockResolvedValue(undefined),
   // The link the dialog ends on, from DMS's own door (2026-12-16).
-  fetchDmsInviteLink: vi.fn().mockResolvedValue({
+  fetchAppInviteLink: vi.fn().mockResolvedValue({
     link: "http://localhost:5173/invite/token-for-priya",
     expires_at: "2026-12-01T00:00:00Z",
   }),
@@ -55,11 +55,11 @@ vi.mock("../../products/dms/app-settings/api", () => ({
       ],
     }),
   ),
-  inviteDmsUser: vi.fn(),
+  inviteAppUser: vi.fn(),
   fetchPersonRoles: vi.fn(),
-  updateDmsUser: vi.fn(),
-  setDmsUserStatus: vi.fn(),
-  removeDmsUser: vi.fn(),
+  updateAppUser: vi.fn(),
+  setAppUserStatus: vi.fn(),
+  removeAppUser: vi.fn(),
   // The positions Add User / Edit offer (position chart step 5, 2026-11-27).
   fetchPositionChoices: vi.fn(() =>
     Promise.resolve([
@@ -126,13 +126,13 @@ vi.mock("../hooks/useNotifications", () => ({
 }));
 
 const mockFetchMe = vi.mocked(fetchMe);
-const mockFetchDmsUsers = vi.mocked(fetchDmsUsers);
+const mockFetchAppUsers = vi.mocked(fetchAppUsers);
 const mockFetchInviteRoles = vi.mocked(fetchInviteRoles);
-const mockInviteDmsUser = vi.mocked(inviteDmsUser);
+const mockInviteAppUser = vi.mocked(inviteAppUser);
 const mockFetchPersonRoles = vi.mocked(fetchPersonRoles);
-const mockUpdateDmsUser = vi.mocked(updateDmsUser);
-const mockSetDmsUserStatus = vi.mocked(setDmsUserStatus);
-const mockRemoveDmsUser = vi.mocked(removeDmsUser);
+const mockUpdateAppUser = vi.mocked(updateAppUser);
+const mockSetAppUserStatus = vi.mocked(setAppUserStatus);
+const mockRemoveAppUser = vi.mocked(removeAppUser);
 
 /**
  * The owner as `/me` really sends them: every DMS permission by rule (C72),
@@ -252,13 +252,13 @@ function cellsOf(row: HTMLElement) {
 
 beforeEach(() => {
   mockFetchMe.mockReset();
-  mockFetchDmsUsers.mockReset();
+  mockFetchAppUsers.mockReset();
   mockFetchInviteRoles.mockReset();
-  mockInviteDmsUser.mockReset();
+  mockInviteAppUser.mockReset();
   mockFetchPersonRoles.mockReset();
-  mockUpdateDmsUser.mockReset();
-  mockSetDmsUserStatus.mockReset();
-  mockRemoveDmsUser.mockReset();
+  mockUpdateAppUser.mockReset();
+  mockSetAppUserStatus.mockReset();
+  mockRemoveAppUser.mockReset();
   mockFetchInviteRoles.mockResolvedValue(ROLES);
   window.localStorage.clear();
   useUiStore.setState({ openSettingsModule: {}, isSidebarCollapsed: false });
@@ -267,7 +267,7 @@ beforeEach(() => {
 
 describe("DMS users", () => {
   it("lists everybody who holds DMS, the owner first as Owner, everywhere", async () => {
-    mockFetchDmsUsers.mockResolvedValue(PEOPLE);
+    mockFetchAppUsers.mockResolvedValue(PEOPLE);
 
     renderRoute({ path: PAGE, children: screens });
 
@@ -284,7 +284,7 @@ describe("DMS users", () => {
   });
 
   it("filters by status", async () => {
-    mockFetchDmsUsers.mockResolvedValue(PEOPLE);
+    mockFetchAppUsers.mockResolvedValue(PEOPLE);
 
     renderRoute({ path: PAGE, children: screens });
     await screen.findByText("Asha Rao");
@@ -305,7 +305,7 @@ describe("DMS users", () => {
   });
 
   it("is searched from the topbar, by name or email", async () => {
-    mockFetchDmsUsers.mockResolvedValue(PEOPLE);
+    mockFetchAppUsers.mockResolvedValue(PEOPLE);
 
     renderRoute({ path: PAGE, children: screens });
     await screen.findByText("Asha Rao");
@@ -321,7 +321,7 @@ describe("DMS users", () => {
 
 
   it("says so, with a retry, when the list cannot load", async () => {
-    mockFetchDmsUsers.mockRejectedValue(new Error("boom"));
+    mockFetchAppUsers.mockRejectedValue(new Error("boom"));
 
     renderRoute({ path: PAGE, children: screens });
 
@@ -332,7 +332,7 @@ describe("DMS users", () => {
 
 describe("Add User", () => {
   async function openDialog() {
-    mockFetchDmsUsers.mockResolvedValue(PEOPLE);
+    mockFetchAppUsers.mockResolvedValue(PEOPLE);
     renderRoute({ path: PAGE, children: screens });
     await screen.findByText("Asha Rao");
     fireEvent.click(screen.getByRole("button", { name: /Add User/ }));
@@ -340,7 +340,7 @@ describe("Add User", () => {
   }
 
   it("places them at the territory chosen (TC1)", async () => {
-    mockInviteDmsUser.mockResolvedValue({
+    mockInviteAppUser.mockResolvedValue({
       ...PEOPLE[1]!,
       id: "inv-priya",
       email: "priya@acme.test",
@@ -355,8 +355,9 @@ describe("Add User", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
 
     await waitFor(() =>
-      expect(mockInviteDmsUser).toHaveBeenCalledWith(
+      expect(mockInviteAppUser).toHaveBeenCalledWith(
         "acme-motors",
+        "dms",
         expect.objectContaining({ territory: "t-south" }),
       ),
     );
@@ -376,7 +377,7 @@ describe("Add User", () => {
     expect(
       await within(dialog).findByText("Choose the territory where they will work."),
     ).toBeInTheDocument();
-    expect(mockInviteDmsUser).not.toHaveBeenCalled();
+    expect(mockInviteAppUser).not.toHaveBeenCalled();
   });
 
   function fill(dialog: HTMLElement, role = "dms.fleet_viewer", position = "p-mgr") {
@@ -438,7 +439,7 @@ describe("Add User", () => {
     // The South role is CLEARED, not just hidden: saving now asks for a role.
     fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
     expect(await within(dialog).findByText("Choose a role.")).toBeInTheDocument();
-    expect(mockInviteDmsUser).not.toHaveBeenCalled();
+    expect(mockInviteAppUser).not.toHaveBeenCalled();
   });
 
   it("greys the roles you may not give, saying why (2026-12-23)", async () => {
@@ -457,7 +458,7 @@ describe("Add User", () => {
   });
 
   it("sends the person and the role, never the app, then shows the link", async () => {
-    mockInviteDmsUser.mockResolvedValue({
+    mockInviteAppUser.mockResolvedValue({
       id: "inv-priya",
       first_name: "Priya",
       last_name: "M",
@@ -481,7 +482,7 @@ describe("Add User", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
 
     expect(await screen.findByRole("heading", { name: "User added" })).toBeInTheDocument();
-    expect(mockInviteDmsUser).toHaveBeenCalledWith("acme-motors", {
+    expect(mockInviteAppUser).toHaveBeenCalledWith("acme-motors", "dms", {
       first_name: "Priya",
       last_name: "M",
       email: "priya@acme.test",
@@ -496,7 +497,7 @@ describe("Add User", () => {
       );
     });
     // From DMS's own door, never the Admin panel's (2026-12-16).
-    expect(vi.mocked(fetchDmsInviteLink)).toHaveBeenCalledWith("acme-motors", expect.any(String));
+    expect(vi.mocked(fetchAppInviteLink)).toHaveBeenCalledWith("acme-motors", "dms", expect.any(String));
   });
 
   it("asks for a position before sending anything", async () => {
@@ -507,7 +508,7 @@ describe("Add User", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
 
     expect(await within(dialog).findByText("Choose a position.")).toBeInTheDocument();
-    expect(mockInviteDmsUser).not.toHaveBeenCalled();
+    expect(mockInviteAppUser).not.toHaveBeenCalled();
   });
 
   it("asks for a role before sending anything", async () => {
@@ -518,11 +519,11 @@ describe("Add User", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add user" }));
 
     expect(await within(dialog).findByText("Choose a role.")).toBeInTheDocument();
-    expect(mockInviteDmsUser).not.toHaveBeenCalled();
+    expect(mockInviteAppUser).not.toHaveBeenCalled();
   });
 
   it("says what the server refused, and keeps the form", async () => {
-    mockInviteDmsUser.mockRejectedValue(
+    mockInviteAppUser.mockRejectedValue(
       new ApiError({
         type: "about:blank",
         title: "Conflict",
@@ -555,7 +556,7 @@ describe("Add User", () => {
         ],
       }),
     );
-    mockFetchDmsUsers.mockResolvedValue(PEOPLE);
+    mockFetchAppUsers.mockResolvedValue(PEOPLE);
 
     renderRoute({ path: PAGE, children: screens });
     await screen.findByText("Asha Rao");
@@ -589,7 +590,7 @@ function item(menu: HTMLElement, label: string) {
 }
 
 async function showList() {
-  mockFetchDmsUsers.mockResolvedValue(PEOPLE);
+  mockFetchAppUsers.mockResolvedValue(PEOPLE);
   const rendered = renderRoute({ path: PAGE, children: screens });
   await screen.findByText("Asha Rao");
   return rendered;
@@ -636,7 +637,7 @@ describe("a row's ⋮", () => {
   });
 
   it("greys out everybody whose role is not below yours, and says why (2026-12-23)", async () => {
-    mockFetchDmsUsers.mockResolvedValue([PEOPLE[0]!, { ...PEOPLE[1]!, below_yours: false }]);
+    mockFetchAppUsers.mockResolvedValue([PEOPLE[0]!, { ...PEOPLE[1]!, below_yours: false }]);
     renderRoute({ path: PAGE, children: screens });
     await screen.findByText("Asha Rao");
 
@@ -650,9 +651,9 @@ describe("a row's ⋮", () => {
 
   it("leaves you only Edit on your own row, for your name (2026-12-23)", async () => {
     const you = { ...PEOPLE[1]!, below_yours: false, is_you: true };
-    mockFetchDmsUsers.mockResolvedValue([PEOPLE[0]!, you]);
+    mockFetchAppUsers.mockResolvedValue([PEOPLE[0]!, you]);
     mockFetchPersonRoles.mockResolvedValue(ROLES);
-    mockUpdateDmsUser.mockResolvedValue(you);
+    mockUpdateAppUser.mockResolvedValue(you);
     renderRoute({ path: PAGE, children: screens });
     await screen.findByText("Asha Rao");
 
@@ -675,7 +676,7 @@ describe("a row's ⋮", () => {
 
     // The rest goes back exactly as it is; what they see is not sent at all.
     await waitFor(() =>
-      expect(mockUpdateDmsUser).toHaveBeenCalledWith("acme-motors", "nish", {
+      expect(mockUpdateAppUser).toHaveBeenCalledWith("acme-motors", "dms", "nish", {
         first_name: "Nish",
         last_name: "K",
         email: "nish@acme.test",
@@ -706,7 +707,7 @@ describe("a row's ⋮", () => {
   });
 
   it("Deactivate switches their DMS off", async () => {
-    mockSetDmsUserStatus.mockResolvedValue({
+    mockSetAppUserStatus.mockResolvedValue({
       ...PEOPLE[1]!,
       status: "inactive",
       access_status: "disabled",
@@ -716,12 +717,12 @@ describe("a row's ⋮", () => {
     fireEvent.click(item(await openMenu("Nishanth K"), "Deactivate"));
 
     await waitFor(() =>
-      expect(mockSetDmsUserStatus).toHaveBeenCalledWith("acme-motors", "nish", "deactivate"),
+      expect(mockSetAppUserStatus).toHaveBeenCalledWith("acme-motors", "dms", "nish", "deactivate"),
     );
   });
 
   it("says so when the server refuses a Deactivate", async () => {
-    mockSetDmsUserStatus.mockRejectedValue(
+    mockSetAppUserStatus.mockRejectedValue(
       new ApiError({
         type: "about:blank",
         title: "Conflict",
@@ -739,17 +740,17 @@ describe("a row's ⋮", () => {
   });
 
   it("Delete asks first, then takes DMS away", async () => {
-    mockRemoveDmsUser.mockResolvedValue(undefined);
+    mockRemoveAppUser.mockResolvedValue(undefined);
     await showList();
 
     fireEvent.click(item(await openMenu("Nishanth K"), "Delete"));
     const dialog = await screen.findByRole("dialog", { name: "Remove Nishanth K from DMS?" });
     expect(within(dialog).getByText(/They stay in the organisation/)).toBeInTheDocument();
-    expect(mockRemoveDmsUser).not.toHaveBeenCalled();
+    expect(mockRemoveAppUser).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove from DMS" }));
 
-    await waitFor(() => expect(mockRemoveDmsUser).toHaveBeenCalledWith("acme-motors", "nish"));
+    await waitFor(() => expect(mockRemoveAppUser).toHaveBeenCalledWith("acme-motors", "dms", "nish"));
   });
 });
 
@@ -773,7 +774,7 @@ describe("Edit", () => {
     expect(within(dialog).getByLabelText(/Email/)).toHaveAttribute("readonly");
     await within(dialog).findByRole("option", { name: "Manager" });
     expect(within(dialog).getByLabelText("Role in DMS")).toHaveValue("dms.sales_representative");
-    expect(mockFetchPersonRoles).toHaveBeenCalledWith("acme-motors", "nish");
+    expect(mockFetchPersonRoles).toHaveBeenCalledWith("acme-motors", "dms", "nish");
   });
 
   it("sends their details and the new role", async () => {
@@ -781,7 +782,7 @@ describe("Edit", () => {
       { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
       ...DEALER_ROLES,
     ]);
-    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
+    mockUpdateAppUser.mockResolvedValue(PEOPLE[1]!);
     const dialog = await openEdit();
     await within(dialog).findByRole("option", { name: "Manager" });
 
@@ -792,7 +793,7 @@ describe("Edit", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
-      expect(mockUpdateDmsUser).toHaveBeenCalledWith("acme-motors", "nish", {
+      expect(mockUpdateAppUser).toHaveBeenCalledWith("acme-motors", "dms", "nish", {
         first_name: "Nishanth",
         last_name: "Kumar",
         email: "nish@acme.test",
@@ -826,7 +827,7 @@ describe("Edit", () => {
     mockFetchPersonRoles.mockResolvedValue([
       { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
     ]);
-    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
+    mockUpdateAppUser.mockResolvedValue(PEOPLE[1]!);
     const dialog = await openEdit();
     const list = await within(dialog).findByRole("list", { name: "Can see records of" });
 
@@ -846,21 +847,22 @@ describe("Edit", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
-      expect(mockUpdateDmsUser).toHaveBeenCalledWith(
+      expect(mockUpdateAppUser).toHaveBeenCalledWith(
         "acme-motors",
+        "dms",
         "nish",
         expect.objectContaining({ can_see: ["t-adyar"] }),
       ),
     );
-    expect(mockUpdateDmsUser.mock.calls[0]![2]).not.toHaveProperty("territories");
+    expect(mockUpdateAppUser.mock.calls[0]![3]).not.toHaveProperty("territories");
   });
 
   it("lets go of a tick from before the rule when saving (beside their territory)", async () => {
     mockFetchPersonRoles.mockResolvedValue([
       { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
     ]);
-    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
-    mockFetchDmsUsers.mockResolvedValue(
+    mockUpdateAppUser.mockResolvedValue(PEOPLE[1]!);
+    mockFetchAppUsers.mockResolvedValue(
       PEOPLE.map((person) =>
         person.id === "nish"
           ? {
@@ -883,8 +885,9 @@ describe("Edit", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
-      expect(mockUpdateDmsUser).toHaveBeenCalledWith(
+      expect(mockUpdateAppUser).toHaveBeenCalledWith(
         "acme-motors",
+        "dms",
         "nish",
         expect.objectContaining({ can_see: ["t-adyar"] }),
       ),
@@ -893,7 +896,7 @@ describe("Edit", () => {
 
   it("says somebody pending is placed once they join, and sends no places", async () => {
     mockFetchPersonRoles.mockResolvedValue(ROLES);
-    mockUpdateDmsUser.mockResolvedValue(PEOPLE[3]!);
+    mockUpdateAppUser.mockResolvedValue(PEOPLE[3]!);
     const dialog = await openEdit("Priya M");
     await within(dialog).findByRole("option", { name: "Fleet viewer" });
 
@@ -903,15 +906,15 @@ describe("Edit", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
-    await waitFor(() => expect(mockUpdateDmsUser).toHaveBeenCalled());
-    expect(mockUpdateDmsUser.mock.calls[0]![2]).not.toHaveProperty("territories");
+    await waitFor(() => expect(mockUpdateAppUser).toHaveBeenCalled());
+    expect(mockUpdateAppUser.mock.calls[0]![3]).not.toHaveProperty("territories");
   });
 
   it("changes their position (the owner, 2026-11-27: in Edit)", async () => {
     mockFetchPersonRoles.mockResolvedValue([
       { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
     ]);
-    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
+    mockUpdateAppUser.mockResolvedValue(PEOPLE[1]!);
     const dialog = await openEdit();
     const position = await within(dialog).findByLabelText("Position in DMS");
     expect(position).toHaveValue("p-exec");
@@ -920,8 +923,9 @@ describe("Edit", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
-      expect(mockUpdateDmsUser).toHaveBeenCalledWith(
+      expect(mockUpdateAppUser).toHaveBeenCalledWith(
         "acme-motors",
+        "dms",
         "nish",
         expect.objectContaining({ position: "p-mgr" }),
       ),
@@ -933,7 +937,7 @@ describe("Edit", () => {
       ...DEALER_ROLES,
       { code: "dms.sales_representative", name: "Sales representative", summary: "Sells.", ...BUILT_IN },
     ]);
-    mockUpdateDmsUser.mockResolvedValue(PEOPLE[1]!);
+    mockUpdateAppUser.mockResolvedValue(PEOPLE[1]!);
     const dialog = await openEdit();
     await within(dialog).findByRole("option", { name: "Manager" });
 
@@ -941,8 +945,9 @@ describe("Edit", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
-      expect(mockUpdateDmsUser).toHaveBeenCalledWith(
+      expect(mockUpdateAppUser).toHaveBeenCalledWith(
         "acme-motors",
+        "dms",
         "nish",
         expect.objectContaining({ role: "dms.sales_representative" }),
       ),
@@ -980,16 +985,16 @@ describe("a pending person's link (2026-12-16)", () => {
     expect(await within(panel).findByLabelText("Invitation link")).toHaveValue(
       "http://localhost:5173/invite/token-for-priya",
     );
-    expect(vi.mocked(fetchDmsInviteLink)).toHaveBeenCalledWith("acme-motors", "inv");
+    expect(vi.mocked(fetchAppInviteLink)).toHaveBeenCalledWith("acme-motors", "dms", "inv");
 
     fireEvent.click(within(panel).getByRole("button", { name: "Resend" }));
     await waitFor(() =>
-      expect(vi.mocked(resendDmsInvitation)).toHaveBeenCalledWith("acme-motors", "inv"),
+      expect(vi.mocked(resendAppInvitation)).toHaveBeenCalledWith("acme-motors", "dms", "inv"),
     );
   });
 
   it("is greyed for somebody whose role is not below yours: the link joins as them", async () => {
-    mockFetchDmsUsers.mockResolvedValue([PEOPLE[0]!, { ...PEOPLE[3]!, below_yours: false }]);
+    mockFetchAppUsers.mockResolvedValue([PEOPLE[0]!, { ...PEOPLE[3]!, below_yours: false }]);
     renderRoute({ path: `${PAGE}/inv`, children: screens });
     const panel = await screen.findByRole("complementary", { name: "Priya M" });
 
@@ -1028,7 +1033,7 @@ describe("the person's panel", () => {
   });
 
   it("shows the owner as Owner, everywhere", async () => {
-    mockFetchDmsUsers.mockResolvedValue(PEOPLE);
+    mockFetchAppUsers.mockResolvedValue(PEOPLE);
     renderRoute({ path: `${PAGE}/owner`, children: screens });
 
     const panel = await screen.findByRole("complementary", { name: "Asha Rao" });
@@ -1038,7 +1043,7 @@ describe("the person's panel", () => {
   });
 
   it("says so when the address names somebody who no longer holds DMS", async () => {
-    mockFetchDmsUsers.mockResolvedValue(PEOPLE);
+    mockFetchAppUsers.mockResolvedValue(PEOPLE);
     renderRoute({ path: `${PAGE}/gone`, children: screens });
 
     expect(await screen.findByText(/no longer holds DMS/)).toBeInTheDocument();
