@@ -6,7 +6,7 @@
  * cache key by the hook, so a key without it is not something you can write.
  */
 
-import { useOrgMutation, useOrgQuery } from "@xpredict/api-client";
+import { asShown, useOrgMutation, useOrgQuery } from "@xpredict/api-client";
 
 import {
   createPanelRole,
@@ -57,17 +57,38 @@ export function useRoles({ enabled = true }: UseRolesOptions = {}) {
 export function usePanelRoles({ enabled = true }: UseRolesOptions = {}) {
   return useOrgQuery({
     key: roleKeys.panel(),
-    queryFn: (orgSlug) => fetchPanelRoles(orgSlug),
+    // A built-in role's summary is ours, so it takes the screens' words
+    // (`asShown`); one the organisation wrote stays as it wrote it.
+    queryFn: async (orgSlug) =>
+      (await fetchPanelRoles(orgSlug)).map((role) =>
+        role.built_in ? { ...role, summary: asShown(role.summary) } : role,
+      ),
     // False for somebody without `admin.role.view`: a request bound to 403.
     enabled,
   });
 }
 
-/** New Role's grid: the section tree and the roles to copy from. */
+/**
+ * New Role's grid: the section tree and the roles to copy from. Its names are
+ * the server's, shown as the screens name them (`asShown`).
+ */
 export function useRoleBuilder() {
   return useOrgQuery({
     key: roleKeys.builder(),
-    queryFn: (orgSlug) => fetchRoleBuilder(orgSlug),
+    queryFn: async (orgSlug) => {
+      const builder = await fetchRoleBuilder(orgSlug);
+      return {
+        ...builder,
+        modules: builder.modules.map((module) => ({
+          ...module,
+          rows: module.rows.map((row) => ({
+            ...row,
+            name: asShown(row.name),
+            actions: row.actions.map((action) => ({ ...action, name: asShown(action.name) })),
+          })),
+        })),
+      };
+    },
   });
 }
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from products.shared.api.serializers import CustomerRecordSerializer
 from products.shared.dates import quote_today
 from products.shared.models import AmcPlanType, Contact
 from products.shared.owners import owner_of
@@ -38,6 +39,24 @@ class UnitPersonSerializer(serializers.Serializer):
     email = serializers.CharField()
 
 
+class SmsCustomerSerializer(CustomerRecordSerializer):
+    """
+    A customer in SMS: its details, address and contacts. NOT how many enquiries
+    or sales orders point at it (the owner, 2026-12-26) -- those are DMS's, and
+    counted here they would be counted by the person's SMS access, not their DMS one.
+    """
+
+    enquiry_count = None
+    order_count = None
+
+    class Meta(CustomerRecordSerializer.Meta):
+        fields = [
+            name
+            for name in CustomerRecordSerializer.Meta.fields
+            if name not in ("enquiry_count", "order_count")
+        ]
+
+
 class AssetWriteSerializer(serializers.Serializer):
     """
     New Asset / Edit asset. Shape and length only: "the item is a goods item",
@@ -70,6 +89,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
     An asset on Services -> Assets: the machine, which item it is, whose it
     is, where it stands. `in_warranty` is worked out on every read against
     India's today (true / false; null when no expiry is recorded), never stored.
+    `only_by_visit`: seen for a visit alone, so it is read and never changed.
     """
 
     owner = serializers.SerializerMethodField()
@@ -80,6 +100,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
     address = serializers.SerializerMethodField()
     in_warranty = serializers.SerializerMethodField()
     amc = serializers.SerializerMethodField()
+    only_by_visit = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Asset
@@ -96,6 +117,7 @@ class AssetRecordSerializer(serializers.ModelSerializer):
             "warranty_expires_on",
             "in_warranty",
             "amc",
+            "only_by_visit",
             "status",
             "notes",
             "territory_id",
@@ -556,7 +578,9 @@ def _visible_work_orders(serializer, work_order_ids) -> set[str]:
     cache = serializer.root.__dict__.setdefault("_visible_work_orders", {})
     wanted = {str(wid) for wid in work_order_ids if wid and str(wid) not in cache}
     if wanted:
-        rows = WorkOrder.objects.filter(id__in=wanted).values_list("id", flat=True)
+        from products.sms.site_services.selectors import work_orders_in_sight
+
+        rows = work_orders_in_sight().filter(id__in=wanted).values_list("id", flat=True)
         seen = {str(pk) for pk in rows}
         for wid in wanted:
             cache[wid] = wid in seen
@@ -893,9 +917,14 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
     request, its services & parts with their amounts, and its history.
     `is_overdue` is worked out on every read (an open one past its due date,
     on India's date).
+
+    SEEN FOR A VISIT ALONE (`only_by_visit`, the owner 2026-12-26): it is read
+    and never changed, and EVERY PRICE IN IT IS NULL -- left out here, not only
+    on the screen.
     """
 
     owner = serializers.SerializerMethodField()
+    only_by_visit = serializers.BooleanField(read_only=True)
     request = serializers.SerializerMethodField()
     customer = serializers.SerializerMethodField()
     contact = serializers.SerializerMethodField()
@@ -928,6 +957,7 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
             "preferred_time",
             "items",
             "amount",
+            "only_by_visit",
             "status",
             "is_overdue",
             "completed_at",
@@ -944,7 +974,13 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
 
     def get_request(self, obj: WorkOrder) -> dict | None:
         req = obj.request
-        return {"id": str(req.id), "request_no": req.request_no} if req else None
+        if req is None:
+            return None
+        return {
+            "id": str(req.id),
+            "request_no": req.request_no,
+            "in_sight": obj.request_in_sight,
+        }
 
     def get_customer(self, obj: WorkOrder) -> dict:
         return {"id": str(obj.customer.id), "name": obj.customer.name}
@@ -968,6 +1004,9 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
         return {part: getattr(obj, part) for part in ASSET_ADDRESS_PARTS}
 
     def get_items(self, obj: WorkOrder) -> list[dict]:
+        def price(value) -> float | None:
+            return None if obj.only_by_visit else float(value)
+
         return [
             {
                 "id": str(line.id),
@@ -976,17 +1015,19 @@ class WorkOrderRecordSerializer(serializers.ModelSerializer):
                 "description": line.description,
                 "hsn": line.hsn_code,
                 "unit": line.unit,
-                "base_price": float(line.locked_base_price),
-                "margin": float(line.locked_margin),
-                "gst_rate": float(line.locked_gst_rate),
+                "base_price": price(line.locked_base_price),
+                "margin": price(line.locked_margin),
+                "gst_rate": price(line.locked_gst_rate),
                 "quantity": line.quantity,
                 "line_type": line.line_type,
-                "total_amount": float(line.total_amount),
+                "total_amount": price(line.total_amount),
             }
             for line in obj.items.all()
         ]
 
-    def get_amount(self, obj: WorkOrder) -> float:
+    def get_amount(self, obj: WorkOrder) -> float | None:
+        if obj.only_by_visit:
+            return None
         return float(sum((line.total_amount for line in obj.items.all()), 0))
 
     def get_is_overdue(self, obj: WorkOrder) -> bool:
@@ -1116,6 +1157,7 @@ class AppointmentRecordSerializer(serializers.Serializer):
             "wo_no": work_order.wo_no,
             "summary": work_order.summary,
             "status": work_order.status,
+            "in_sight": obj.work_order_in_sight,
         }
 
     def get_customer(self, obj: ServiceAppointment) -> dict:
@@ -1261,6 +1303,22 @@ class PublicSignSerializer(serializers.Serializer):
     signature = SignatureField()
 
 
+class ReportItemChoiceSerializer(serializers.Serializer):
+    """
+    An item a report line may be. NO PRICES (the owner, 2026-12-26): a report
+    shows none, and it is technicians who write them.
+    """
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    item_code = serializers.SerializerMethodField()
+    item_type = serializers.CharField()
+    unit = serializers.CharField()
+
+    def get_item_code(self, obj) -> str:
+        return obj.item_code or ""
+
+
 def _report_line(line) -> dict:
     return {
         "id": str(line.id),
@@ -1349,7 +1407,13 @@ class AppointmentReportRecordSerializer(serializers.ModelSerializer):
 
     def get_work_order(self, obj) -> dict:
         wo = obj.appointment.work_order
-        return {"id": str(wo.id), "wo_no": wo.wo_no, "summary": wo.summary, "status": wo.status}
+        return {
+            "id": str(wo.id),
+            "wo_no": wo.wo_no,
+            "summary": wo.summary,
+            "status": wo.status,
+            "in_sight": obj.work_order_in_sight,
+        }
 
     def get_customer(self, obj) -> dict:
         customer = obj.appointment.work_order.customer

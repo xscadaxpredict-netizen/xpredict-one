@@ -148,5 +148,5 @@ export function locationsUnder(node: LocationNode): Set<string> {
 
 /** "1 territory" / "3 territories". */
 export function territoriesWord(count: number): string {
-  return count === 1 ? "1 territory" : `${String(count)} territories`;
+  return count === 1 ? "1 business" : `${String(count)} businesses`;
 }

@@ -71,8 +71,8 @@ export function CanSeeDialog({ app, person, tree, open, onOpenChange }: CanSeeDi
           </Dialog.Title>
           <Dialog.Description className={confirm.description}>
             {managing
-              ? "Their own territory, and the territories under it ticked here. A tick gives that territory's people only — not what is under it, and not territories added later."
-              : `The ${app.name} records of territories under where they work. A tick gives that territory only — not what is under it, and not territories added later.`}
+              ? "Their own business, and the businesses under it ticked here. A tick gives that business's people only — not what is under it, and not businesses added later."
+              : `The ${app.name} records of businesses under where they work. A tick gives that business only — not what is under it, and not businesses added later.`}
           </Dialog.Description>
 
           <TerritoryTickList

@@ -29,11 +29,17 @@ import { createCustomer } from "../../products/dms/sales/api/customers";
 import type * as customersApi from "../../products/dms/sales/api/customers";
 import type * as appointmentsApi from "../../products/sms/services/appointments/api/appointments";
 import {
+  fetchAppointments,
   fetchAppointmentServices,
   type Appointment,
 } from "../../products/sms/services/appointments/api/appointments";
 import { renderRoute } from "./harness";
-import { me, smsOwnerMembership as ownerMembership } from "./factories";
+import {
+  me,
+  SMS_PERMISSIONS,
+  smsAccessWith,
+  smsOwnerMembership as ownerMembership,
+} from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -48,7 +54,7 @@ function wo(overrides: Partial<WorkOrder>): WorkOrder {
   return {
     id: "w1",
     wo_no: "WO/HO/26-27/0001",
-    request: { id: "r1", request_no: "REQ/HO/26-27/0001" },
+    request: { id: "r1", request_no: "REQ/HO/26-27/0001", in_sight: true },
     summary: "RO not producing water",
     description: "Replace the membrane",
     work_type: "BREAKDOWN",
@@ -78,6 +84,7 @@ function wo(overrides: Partial<WorkOrder>): WorkOrder {
       },
     ],
     amount: 1062,
+    only_by_visit: false,
     status: "NEW",
     is_overdue: true,
     completed_at: null,
@@ -194,7 +201,7 @@ function sa(overrides: Partial<Appointment>): Appointment {
   return {
     id: "s1",
     sa_no: "SA/HO/26-27/0001",
-    work_order: { id: "w1", wo_no: "WO/HO/26-27/0001", summary: "RO", status: "IN_PROGRESS" },
+    work_order: { id: "w1", wo_no: "WO/HO/26-27/0001", summary: "RO", status: "IN_PROGRESS", in_sight: true },
     customer: { id: "c1", name: "Narang Plastics" },
     assets: [],
     address: NO_ADDRESS,
@@ -231,7 +238,7 @@ vi.mock(
         sa({
           id: "s9",
           sa_no: "SA/HO/26-27/0009",
-          work_order: { id: "w2", wo_no: "WO/HO/26-27/0002", summary: "Q", status: "IN_PROGRESS" },
+          work_order: { id: "w2", wo_no: "WO/HO/26-27/0002", summary: "Q", status: "IN_PROGRESS", in_sight: true },
         }),
       ]),
     ),
@@ -405,6 +412,27 @@ describe("the panel's Appointments tab (2026-12-04)", () => {
     const params = new URLSearchParams(router.state.location.search);
     expect(params.get("work_order")).toBe("w1");
     expect(params.get("back")).toBe(`${BASE}/w1`);
+  });
+
+  it("is not there for somebody who may not see appointments", async () => {
+    const owner = ownerMembership();
+    const kept = SMS_PERMISSIONS.filter((code) => !code.startsWith("sms.service_appointment."));
+    vi.mocked(fetchMe).mockResolvedValue(
+      me({
+        memberships: [
+          {
+            ...owner,
+            apps: owner.apps.map((app) => (app.key === "sms" ? smsAccessWith(...kept) : app)),
+          },
+        ],
+      }),
+    );
+    renderRoute({ path: `${BASE}/w1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "WO/HO/26-27/0001" });
+    expect(within(panel).getByRole("tab", { name: /History/ })).toBeInTheDocument();
+    expect(within(panel).queryByRole("tab", { name: /Appointments/ })).not.toBeInTheDocument();
+    expect(fetchAppointments).not.toHaveBeenCalled();
   });
 
   it("is greyed with the reason when every service is booked", async () => {

@@ -9,8 +9,9 @@ from __future__ import annotations
 import pytest
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, also_give
 from core.accounts.models import User
+from core.organizations.models import Membership
 from products.accounts.tests.test_bills import everywhere, org, person, pune  # noqa: F401
 from products.inventory.tests.test_receives import order
 from products.inventory.tests.test_sales_stock import sell, tracked
@@ -61,6 +62,7 @@ def test_a_new_item_is_added_from_the_order_form_and_can_be_picked(org, owner):
 
 def test_a_new_item_of_a_dealers_person_is_their_territorys(org, pune):
     client = person(org, pune)
+    also_give(Membership.objects.get(user_id=client.user_id), "procurement")
 
     made = client.post(
         f"/api/v1/orgs/{org.slug}/procurement/items/",

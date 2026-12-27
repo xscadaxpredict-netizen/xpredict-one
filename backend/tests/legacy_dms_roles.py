@@ -287,16 +287,10 @@ LEGACY_DMS_ROLES: dict[str, tuple[str, str, int, str, list[str]]] = {
     ),
 }
 
-#: THE OLD SITE SERVICES GATES MOVED (`site_services/api/views.py`, 2026-12-17):
-#: a frozen role that held a retired code is given its replacement, so the tests
-#: of those endpoints still ask the same question of the same people.
+#: A frozen role that held a retired code is given its replacement, so the tests
+#: of those endpoints still ask the same question of the same people. (The old
+#: Site Services' went to SMS with it, `permissions/0056`: a DMS role holds none.)
 RETARGETED: dict[str, list[str]] = {
-    "dms.appointment.view": ["dms.service_appointment.view"],
-    "dms.appointment.create": ["dms.service_appointment.create"],
-    "dms.appointment.update": ["dms.service_appointment.update"],
-    "dms.appointment.cancel": ["dms.service_appointment.cancel"],
-    "dms.jobcard.view": ["dms.order.view", "dms.service_report.view"],
-    "dms.jobcard.update": ["dms.order.update", "dms.service_report.update"],
-    "dms.jobcard.create": ["dms.service_report.create"],
-    "dms.jobcard.close": ["dms.service_report.update"],
+    "dms.jobcard.view": ["dms.order.view"],
+    "dms.jobcard.update": ["dms.order.update"],
 }

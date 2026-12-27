@@ -100,13 +100,13 @@ export function TerritoryActions({ node, tree, onStatusError }: TerritoryActions
         ]}
         note={
           isOwn
-            ? "Your own territory is changed by somebody above you."
+            ? "Your own business is changed by somebody above you."
             : isRoot
             ? "This is the organisation itself: its name is the organisation's. Only its code, used in numbers filed here, changes here."
             : hasChildren && canDelete
-              ? "To delete it, first move or delete the territories under it (Edit → Parent territory)."
+              ? "To delete it, first move or delete the businesses under it (Edit → Parent business)."
               : !canEdit && !canSetStatus
-                ? "Your role lets you see territories, not change them."
+                ? "Your role lets you see businesses, not change them."
                 : undefined
         }
       />

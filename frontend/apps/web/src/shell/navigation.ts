@@ -19,6 +19,7 @@
  * typeable.
  */
 
+import { TERRITORIES_PAGE } from "@xpredict/api-client";
 import { allows, type Access, type Gate } from "./access";
 import type { AppAccess, AppKey, Membership } from "./api/auth";
 import type { NavIconName } from "./components/NavIcon";
@@ -146,6 +147,11 @@ export interface AppDefinition {
    * page at `/<org>/<app>/settings` whose sidebar is this accordion of modules
    * instead of the app's `nav`. Paths are relative to that address. Left out,
    * the app has no settings and no gear.
+   *
+   * "USERS & ROLES" ONLY FOR AN APP WITH ITS OWN, behind its own permissions:
+   * DMS and SMS (the owner, 2026-12-24). Nine other apps listed it and showed --
+   * and changed -- DMS's. An app gets it with its permissions
+   * (`shared/app-settings/settingsApp.ts`).
    */
   settings?: NavGroup[];
 }
@@ -263,7 +269,7 @@ export const APP_CATALOG: AppDefinition[] = [
             label: "Documents",
             path: "installation/commissioning-documents",
             icon: "file-text",
-            section: "asset",
+            module: null,
             search: "documents",
           },
         ],
@@ -326,7 +332,7 @@ export const APP_CATALOG: AppDefinition[] = [
         items: [
           {
             // A pointer to the Admin panel since T2b (2026-12-14): nothing to search here.
-            label: "Territory Management",
+            label: TERRITORIES_PAGE,
             path: "territories",
             icon: "compass",
             permission: "dms.user.view",
@@ -358,16 +364,6 @@ export const APP_CATALOG: AppDefinition[] = [
     kind: "product",
     // Built after DMS ships. An empty sidebar is honest; invented links are not.
     nav: [],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
-      },
-    ],
   },
   {
     key: "ecommerce",
@@ -404,16 +400,6 @@ export const APP_CATALOG: AppDefinition[] = [
         single: true,
         items: [
           { label: "Customer Portal", path: "portal", icon: "users", module: null },
-        ],
-      },
-    ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
         ],
       },
     ],
@@ -469,16 +455,6 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "building",
         items: [
           { label: "Bank Accounts", path: "banking/accounts", icon: "card", module: null, search: "bank accounts" },
-        ],
-      },
-    ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
         ],
       },
     ],
@@ -539,14 +515,6 @@ export const APP_CATALOG: AppDefinition[] = [
     ],
     settings: [
       {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
-      },
-      {
         // Inventory's own settings (2026-12-22).
         label: "Stock",
         icon: "database",
@@ -588,16 +556,6 @@ export const APP_CATALOG: AppDefinition[] = [
         ],
       },
     ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
-      },
-    ],
   },
   {
     key: "sms",
@@ -606,38 +564,39 @@ export const APP_CATALOG: AppDefinition[] = [
     initials: "SM",
     section: "Operations",
     kind: "product",
+    // ON SMS'S OWN SECTION TREE (`permissions/0056`, 2026-12-24), as DMS is on its.
     nav: [
       {
         label: "Dashboard",
         icon: "gauge",
         single: true,
-        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
+        items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", section: "dashboard" }],
       },
       {
         label: "Items",
         icon: "package",
         items: [
-          { label: "Items", path: "items", icon: "package", module: null, search: "items" },
+          { label: "Items", path: "items", icon: "package", section: "item", search: "items" },
         ],
       },
       {
         label: "Customers",
         icon: "building",
         items: [
-          { label: "Customers", path: "customers", icon: "building", module: null, search: "customers" },
+          { label: "Customers", path: "customers", icon: "building", section: "customer", search: "customers" },
         ],
       },
       {
         label: "Services",
         icon: "wrench",
         items: [
-          { label: "Assets", path: "services/assets", icon: "wrench", module: null, search: "assets" },
-          { label: "Requests", path: "services/requests", icon: "clipboard-check", module: null, search: "requests" },
-          { label: "Work Orders", path: "services/work-orders", icon: "wrench", module: null, search: "work orders" },
-          { label: "Service Appointments", path: "services/appointments", icon: "calendar", module: null, search: "appointments" },
-          { label: "Service Reports", path: "services/service-reports", icon: "file-text", module: null, search: "service reports" },
-          { label: "AMC Plans", path: "services/amc-plans", icon: "file-text", module: null, search: "amc plans" },
-          { label: "Scheduled Maintenance", path: "services/scheduled-maintenance", icon: "calendar", module: null, search: "scheduled maintenance" },
+          { label: "Assets", path: "services/assets", icon: "wrench", section: "asset", search: "assets" },
+          { label: "Requests", path: "services/requests", icon: "clipboard-check", section: "request", search: "requests" },
+          { label: "Work Orders", path: "services/work-orders", icon: "wrench", section: "work_order", search: "work orders" },
+          { label: "Service Appointments", path: "services/appointments", icon: "calendar", section: "service_appointment", search: "appointments" },
+          { label: "Service Reports", path: "services/service-reports", icon: "file-text", section: "service_report", search: "service reports" },
+          { label: "AMC Plans", path: "services/amc-plans", icon: "file-text", section: "amc_plan", search: "amc plans" },
+          { label: "Scheduled Maintenance", path: "services/scheduled-maintenance", icon: "calendar", section: "maintenance_schedule", search: "scheduled maintenance" },
         ],
       },
     ],
@@ -646,8 +605,8 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Users & Roles",
         icon: "users",
         items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
+          { label: "Users", path: "users", icon: "users", section: "user", search: "users" },
+          { label: "Roles", path: "roles", icon: "key", section: "role", search: "roles" },
         ],
       },
       {
@@ -656,7 +615,7 @@ export const APP_CATALOG: AppDefinition[] = [
         label: "Masters",
         icon: "database",
         items: [
-          { label: "AMC Types", path: "amc-types", icon: "shield-check", module: null, search: "AMC types" },
+          { label: "AMC Types", path: "amc-types", icon: "shield-check", section: "amc_type", search: "AMC types" },
         ],
       },
     ],
@@ -677,16 +636,6 @@ export const APP_CATALOG: AppDefinition[] = [
         items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
       },
     ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
-      },
-    ],
   },
   {
     key: "administration",
@@ -702,16 +651,6 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "gauge",
         single: true,
         items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
-      },
-    ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
       },
     ],
   },
@@ -731,16 +670,6 @@ export const APP_CATALOG: AppDefinition[] = [
         items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
       },
     ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
-      },
-    ],
   },
   {
     key: "rnd",
@@ -756,16 +685,6 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "gauge",
         single: true,
         items: [{ label: "Dashboard", path: "dashboard", icon: "gauge", module: null }],
-      },
-    ],
-    settings: [
-      {
-        label: "Users & Roles",
-        icon: "users",
-        items: [
-          { label: "Users", path: "users", icon: "users", module: null, search: "users" },
-          { label: "Roles", path: "roles", icon: "key", module: null, search: "roles" },
-        ],
       },
     ],
   },
@@ -845,11 +764,11 @@ export const APP_CATALOG: AppDefinition[] = [
         icon: "shield-check",
         items: [
           {
-            label: "Territory Management",
+            label: TERRITORIES_PAGE,
             path: "territories",
             icon: "compass",
             section: "territory",
-            search: "territories",
+            search: "businesses",
           },
           // The organisation's one position chart (the owner, 2026-12-17; it
           // was DMS settings' Position and Sharing). Organisation-only.

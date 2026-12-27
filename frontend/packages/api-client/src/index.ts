@@ -18,6 +18,7 @@
 export * from "./body";
 export * from "./csrf";
 export * from "./problem";
+export * from "./shownWords";
 export * from "./request";
 export * from "./roles";
 export * from "./orgQuery";

@@ -6,6 +6,8 @@
  * at any release, so matching on its text breaks silently and in production.
  */
 
+import { asShown } from "./shownWords";
+
 export interface FieldProblem {
   field: string;
   code: string;
@@ -23,14 +25,28 @@ export interface Problem {
   errors?: FieldProblem[];
 }
 
-/** Thrown by the api layer so callers get a typed error rather than a Response. */
+/**
+ * Thrown by the api layer so callers get a typed error rather than a Response.
+ *
+ * ITS SENTENCES ARE IN THE SCREENS' WORDS (`asShown`): the server says
+ * territory, a screen says business. Done here, where every failure passes, so
+ * no screen can show the other word by forgetting. `code` and the field names
+ * are the contract and are never touched.
+ */
 export class ApiError extends Error {
   readonly problem: Problem;
 
   constructor(problem: Problem) {
-    super(problem.detail);
+    const shown: Problem = {
+      ...problem,
+      detail: asShown(problem.detail ?? ""),
+      ...(problem.errors && {
+        errors: problem.errors.map((e) => ({ ...e, detail: asShown(e.detail ?? "") })),
+      }),
+    };
+    super(shown.detail);
     this.name = "ApiError";
-    this.problem = problem;
+    this.problem = shown;
   }
 }
 

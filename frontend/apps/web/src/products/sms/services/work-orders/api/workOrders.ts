@@ -2,13 +2,13 @@
  * SERVICES -> WORK ORDERS (the owner, 2026-12-02): the job itself -- made
  * directly, or by converting a request (and later from an AMC plan).
  *
- *   GET    site-services/work-orders/                   the list, newest first (dms.work_order.view)
- *   POST   site-services/work-orders/                   a work order made directly (dms.work_order.create)
+ *   GET    site-services/work-orders/                   the list, newest first (sms.work_order.view)
+ *   POST   site-services/work-orders/                   a work order made directly (sms.work_order.create)
  *   GET    site-services/work-orders/<id>/              one work order
- *   PATCH  site-services/work-orders/<id>/              Edit (dms.work_order.update), open ones only
- *   DELETE site-services/work-orders/<id>/              Delete (dms.work_order.delete), New only
- *   POST   site-services/work-orders/<id>/status/       move it along: Cancel is dms.work_order.cancel,
- *                                                        every other move dms.work_order.update
+ *   PATCH  site-services/work-orders/<id>/              Edit (sms.work_order.update), open ones only
+ *   DELETE site-services/work-orders/<id>/              Delete (sms.work_order.delete), New only
+ *   POST   site-services/work-orders/<id>/status/       move it along: Cancel is sms.work_order.cancel,
+ *                                                        every other move sms.work_order.update
  *   GET    site-services/work-orders/choices/<kind>/    the form's pickers: asset | customer | contact | item
  *   POST   site-services/requests/<id>/convert/         Convert to work order (request view + work_order.create);
  *                                                        the body is New Work Order's form, filled in from the request
@@ -37,18 +37,27 @@ export interface WorkOrderHistoryEntry {
   reason?: string;
 }
 
-/** A service or part on a work order: the quote's line, with its type and total. */
-export interface WorkOrderLine extends QuotationItem {
+/**
+ * A service or part on a work order: the quote's line, with its type and total.
+ * Its prices are null when the work order is seen `only_by_visit`.
+ */
+export interface WorkOrderLine extends Omit<
+  QuotationItem,
+  "base_price" | "margin" | "gst_rate"
+> {
+  base_price: number | null;
+  margin: number | null;
+  gst_rate: number | null;
   line_type: LineType;
-  total_amount: number;
+  total_amount: number | null;
 }
 
 export interface WorkOrder {
   owner?: { id: string; name: string } | null;
   id: string;
   wo_no: string;
-  /** The request it was made from; null for one made directly. */
-  request: { id: string; request_no: string } | null;
+  /** The request it was made from (`in_sight`: may be opened); null for one made directly. */
+  request: { id: string; request_no: string; in_sight: boolean } | null;
   summary: string;
   description: string;
   work_type: RequestType;
@@ -62,8 +71,13 @@ export interface WorkOrder {
   preferred_date: string | null;
   preferred_time: PreferredTime;
   items: WorkOrderLine[];
-  /** Services and parts, with tax. */
-  amount: number;
+  /** Services and parts, with tax; null when seen `only_by_visit`. */
+  amount: number | null;
+  /**
+   * Seen only because of a visit the person (or somebody below them) goes on
+   * (the owner, 2026-12-26): to read, never to change, and without prices.
+   */
+  only_by_visit: boolean;
   status: WorkOrderStatus;
   is_overdue: boolean;
   completed_at: string | null;

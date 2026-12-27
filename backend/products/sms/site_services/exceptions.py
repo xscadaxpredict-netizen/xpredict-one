@@ -1,4 +1,9 @@
-from shared.exceptions import ConflictError, InvalidInputError, NotFoundError
+from shared.exceptions import (
+    AuthorizationError,
+    ConflictError,
+    InvalidInputError,
+    NotFoundError,
+)
 
 
 class AssetSerialTakenError(ConflictError):
@@ -11,6 +16,19 @@ class AssetSerialTakenError(ConflictError):
 
     def __init__(self, serial_number: str) -> None:
         super().__init__(message=f"Another asset already has the serial number “{serial_number}”.")
+
+
+class SeenOnlyByVisitError(AuthorizationError):
+    """
+    The person sees this work order or asset only because of a visit they (or
+    somebody below them) go on, which is to read, never to change (the owner,
+    2026-12-26). Not "not found": they are looking at it.
+    """
+
+    code = "seen_only_by_visit"
+
+    def __init__(self, what: str) -> None:
+        super().__init__(message=f"You see this {what} because of a visit. You cannot change it.")
 
 
 def not_found(resource: str) -> NotFoundError:

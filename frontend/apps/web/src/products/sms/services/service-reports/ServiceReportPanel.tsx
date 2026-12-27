@@ -17,10 +17,12 @@ import { Link } from "react-router-dom";
 import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
+import { useAccess } from "../../../../shell/access";
 import { formatDate, formatDateTime } from "../../../../shared/format/date";
 import { formatAddress } from "../../../dms/sales/components/salesWords";
 import { OverflowTabs, type TabSpec } from "../../../../shared/components/OverflowTabs";
 import { appointmentsPath } from "../appointments/appointmentWords";
+import { LinkIfSeen } from "../components/LinkIfSeen";
 import { workOrdersPath } from "../work-orders/workOrderWords";
 import type { ServiceReport } from "./api/serviceReports";
 import { PrivateImage } from "./PrivateImage";
@@ -93,6 +95,7 @@ export function ServiceReportPanel({ report: r, menu, onClose }: ServiceReportPa
 
 function DetailsTab({ r }: { r: ServiceReport }) {
   const { membership } = useShellContext();
+  const seesWorkOrders = useAccess().canSee("work_order");
   return (
     <dl className={styles.details}>
       <Fact label="Status">
@@ -108,9 +111,12 @@ function DetailsTab({ r }: { r: ServiceReport }) {
         </Link>
       </Fact>
       <Fact label="Work order">
-        <Link to={`${workOrdersPath(membership.org_slug)}/${r.work_order.id}`}>
+        <LinkIfSeen
+          seen={r.work_order.in_sight && seesWorkOrders}
+          to={`${workOrdersPath(membership.org_slug)}/${r.work_order.id}`}
+        >
           {r.work_order.wo_no}
-        </Link>
+        </LinkIfSeen>
       </Fact>
       <Fact label="Visit">
         {[

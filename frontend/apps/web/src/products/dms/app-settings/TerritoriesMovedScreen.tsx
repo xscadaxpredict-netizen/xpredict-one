@@ -5,6 +5,7 @@
  * Territory Management. This page only says so and links there.
  */
 
+import { TERRITORIES_PAGE } from "@xpredict/api-client";
 import { Link } from "react-router-dom";
 import { EmptyState } from "@xpredict/ui";
 
@@ -14,9 +15,9 @@ export function TerritoriesMovedScreen() {
   const { membership } = useShellContext();
   return (
     <EmptyState
-      title="Territories are managed in the Admin panel"
-      body="The organisation has one territory tree, used by every app. Add, edit, close and delete territories in the Admin panel, under Security & Controls."
-      action={<Link to={`/${membership.org_slug}/admin/territories`}>Open Territory Management</Link>}
+      title="Businesses are managed in the Admin panel"
+      body="The organisation has one business tree, used by every app. Add, edit, close and delete businesses in the Admin panel, under Security & Controls."
+      action={<Link to={`/${membership.org_slug}/admin/territories`}>Open {TERRITORIES_PAGE}</Link>}
     />
   );
 }

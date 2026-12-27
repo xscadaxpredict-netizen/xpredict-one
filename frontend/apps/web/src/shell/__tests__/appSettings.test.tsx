@@ -30,8 +30,8 @@ vi.mock("../api/auth", async (importOriginal) => ({
 
 // Users is a real page now; its request is answered here so these tests stay
 // about the gear, the sidebar and the guard.
-vi.mock("../../products/dms/app-settings/api", () => ({
-  fetchDmsUsers: vi.fn().mockResolvedValue([]),
+vi.mock("../../shared/app-settings/api", () => ({
+  fetchAppUsers: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("../hooks/useNotifications", () => ({
@@ -132,15 +132,12 @@ describe("the gear in the topbar", () => {
     expect(screen.queryByRole("link", { name: /settings/ })).not.toBeInTheDocument();
   });
 
-  it("is in every app (2026-12-15), and not in the Admin panel", async () => {
+  it("is not in an app without settings (step 4, 2026-12-24), nor in the Admin panel", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
 
     const { router } = renderRoute({ path: "/acme-motors/crm", children: screens });
     await screen.findByText("CRM home");
-    expect(screen.getByRole("link", { name: /settings/ })).toHaveAttribute(
-      "href",
-      expect.stringContaining("/acme-motors/crm/settings"),
-    );
+    expect(screen.queryByRole("link", { name: /settings/ })).not.toBeInTheDocument();
 
     await router.navigate("/acme-motors/admin");
     await screen.findByText("Admin panel home");
@@ -224,21 +221,21 @@ describe("DMS settings", () => {
     const sidebar = settingsSidebar();
     fireEvent.click(within(sidebar).getByRole("button", { name: "Security & Controls" }));
     expect(within(sidebar).queryByRole("link", { name: "Position and Sharing" })).toBeNull();
-    expect(within(sidebar).getByRole("link", { name: "Territory Management" })).toHaveAttribute(
+    expect(within(sidebar).getByRole("link", { name: "Business Management" })).toHaveAttribute(
       "href",
       "/acme-motors/dms/settings/territories",
     );
   });
 
-  it("points Territory Management to the Admin panel (T2b)", async () => {
+  it("points Business Management to the Admin panel (T2b)", async () => {
     mockFetchMe.mockResolvedValue(me({ memberships: [ownerMembership()] }));
 
     renderRoute({ path: "/acme-motors/dms/settings/territories", children: screens });
 
     expect(
-      await screen.findByRole("heading", { name: "Territories are managed in the Admin panel" }),
+      await screen.findByRole("heading", { name: "Businesses are managed in the Admin panel" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Territory Management" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open Business Management" })).toHaveAttribute(
       "href",
       "/acme-motors/admin/territories",
     );

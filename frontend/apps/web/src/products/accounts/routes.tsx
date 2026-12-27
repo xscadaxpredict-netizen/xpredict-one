@@ -1,5 +1,4 @@
 import { ModuleRoutes, type ModuleRoute } from "../../shell/routing";
-import ProductSettingsRoutes from "../dms/app-settings/ProductSettingsRoutes";
 import { AccountsDashboardScreen } from "./screens/AccountsDashboardScreen";
 import { BankAccountsScreen } from "./screens/BankAccountsScreen";
 import { BillFormScreen } from "./screens/BillFormScreen";
@@ -95,7 +94,6 @@ const routes: ModuleRoute[] = [
   // Banking: Bank Accounts (mirrored from DMS)
   { path: "banking/accounts", module: null, element: <BankAccountsScreen /> },
   // Chart of Accounts / GST & Tax Reports: hidden until built (the owner, 2026-12-16).
-  { path: "settings/*", module: null, element: <ProductSettingsRoutes /> },
 ];
 
 export default function AccountsRoutes() {

@@ -357,7 +357,7 @@ function AssignPeople({
         {error && <FormBanner>{error}</FormBanner>}
         <p className={styles.hint}>
           Can see records of: {territory.name} is where they will work, so it is always seen. Tick
-          any territory under it whose records they should see — that territory only, not what is
+          any business under it whose records they should see — that business only, not what is
           under it.
         </p>
         {sight.map(({ app: option, rows }) => (
@@ -487,7 +487,7 @@ function PeopleStep({
       </ul>
 
       <p className={styles.hint}>
-        Next, choose the apps they get here. A person works at one territory only: somebody working
+        Next, choose the apps they get here. A person works at one business only: somebody working
         elsewhere is removed there first.
       </p>
     </>

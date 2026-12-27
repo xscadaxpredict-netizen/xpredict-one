@@ -160,7 +160,7 @@ describe("Masters in the list format", () => {
 
     await screen.findByRole("option", { name: "North (Dealer)" });
     expect(screen.queryByRole("option", { name: /South/ })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Territory"), { target: { value: "t-north" } });
+    fireEvent.change(screen.getByLabelText("Business"), { target: { value: "t-north" } });
     fireEvent.submit(screen.getByRole("button", { name: "Save" }).closest("form")!);
 
     await waitFor(() => expect(createBank).toHaveBeenCalled());
@@ -174,10 +174,10 @@ describe("Masters in the list format", () => {
     renderRoute({ path: "/acme-motors/dms/settings/bank-accounts", children: screens });
 
     const table = await screen.findByRole("table");
-    expect(within(table).queryByRole("columnheader", { name: "Territory" })).not.toBeInTheDocument();
+    expect(within(table).queryByRole("columnheader", { name: "Business" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Add Bank Account/ }));
     expect(await screen.findByRole("heading", { name: "Add Bank Account" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Territory")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Business")).not.toBeInTheDocument();
   });
 
   it("greys Add without its own permission", async () => {

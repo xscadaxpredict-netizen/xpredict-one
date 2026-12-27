@@ -106,7 +106,7 @@ export function AdminActions({ admin }: { admin: Admin }) {
           isSelf
             ? "You cannot change your own admin role. Ask another admin."
             : isPeer
-              ? "Only somebody above you can change another admin at your territory."
+              ? "Only somebody above you can change another admin at your business."
               : mayAct && !seesRoles
               ? "Managing admins needs the Roles tab's view too."
               : roles.data && !yours

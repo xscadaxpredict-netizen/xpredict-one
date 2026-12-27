@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from django.db.models import QuerySet
 
-from products.sms.site_services import selectors as service_selectors
+from products.sms.site_services.selectors import assets_for_other_apps
 
 from .feasibility_engine import get_master_template_seed_data
 from .models import (
@@ -21,8 +21,13 @@ def get_active_feasibility_template(water_type: str | None = None) -> dict:
 
 
 def asset_choices() -> QuerySet:
-    """The installed machines the person may see, by name, for the calculators' picker."""
-    return service_selectors.list_assets()
+    """
+    The customers' machines the calculators may be for (2026-12-24): every one in the
+    territories the person sees in DMS, WHOEVER RECORDED IT. SMS's records, read
+    through the function it offers other apps -- not its own list, which keeps to
+    the person's own records and would leave a salesperson almost none.
+    """
+    return assets_for_other_apps()
 
 
 def get_marketing_assets() -> QuerySet[MarketingAsset]:

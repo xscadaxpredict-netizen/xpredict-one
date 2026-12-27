@@ -25,6 +25,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
+  TERRITORIES_PAGE,
   ALLOWED_PARENTS,
   asProblem,
   buildTree,
@@ -82,30 +83,30 @@ export function TerritoryFormScreen({ mode }: TerritoryFormScreenProps) {
             className={styles.back}
             aria-label={
               editing
-                ? `Back to ${node?.territory.name ?? "the territory"}`
-                : "Back to Territory Management"
+                ? `Back to ${node?.territory.name ?? "the business"}`
+                : `Back to ${TERRITORIES_PAGE}`
             }
           >
             <ArrowLeftIcon size={18} aria-hidden="true" />
           </Link>
           <div>
-            <h1 className={page.title}>{editing ? "Edit territory" : "New Territory"}</h1>
+            <h1 className={page.title}>{editing ? "Edit business" : "New Business"}</h1>
             <p className={styles.subtitle}>
               {editing
                 ? node
                   ? whereItIs(node)
                   : " "
-                : "Add a dealer, branch or warehouse to your territory tree."}
+                : "Add a dealer, branch or warehouse to your business tree."}
             </p>
           </div>
         </div>
       </header>
 
-      {isPending && <p className={listStyles.missing}>Loading the territory tree…</p>}
+      {isPending && <p className={listStyles.missing}>Loading the business tree…</p>}
 
       {isError && (
         <ErrorState
-          title="Could not load the territory tree"
+          title="Could not load the business tree"
           code={asProblem(error).code}
           traceId={asProblem(error).trace_id}
           onRetry={() => void refetch()}
@@ -116,7 +117,7 @@ export function TerritoryFormScreen({ mode }: TerritoryFormScreenProps) {
         <p className={listStyles.missing} role="status">
           {node
             ? "This is the organisation itself. It shows the organisation's name and is not edited here."
-            : "That territory is not in the tree."}{" "}
+            : "That business is not in the tree."}{" "}
           <Link to={treePath} className={listStyles.linkButton}>
             Back to the tree
           </Link>
@@ -256,7 +257,7 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
     const gstin = normaliseIdentifier(values.gstin);
     const pan = normaliseIdentifier(values.pan);
 
-    if (!values.name.trim()) found.name = "Enter a name for this territory.";
+    if (!values.name.trim()) found.name = "Enter a name for this business.";
     else if (values.name.trim().length > 200) found.name = "Keep the name under 200 characters.";
     // Required since 2026-11-26: every number filed here carries it (ENQ/DLM/26-27/0001).
     const code = values.code.trim().toUpperCase();
@@ -349,7 +350,7 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
 
           <section aria-labelledby="territory-details-title" className={page.card}>
             <h2 id="territory-details-title" className={styles.cardTitle}>
-              Territory details
+              Business details
             </h2>
             <div className={`${page.pair} ${styles.two}`}>
               <Field id="territory-name" label="Name" required error={errors.name}>
@@ -365,7 +366,7 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
               </Field>
 
               {editing ? (
-                <Field id="territory-kind" label="Kind" hint="A territory's kind does not change.">
+                <Field id="territory-kind" label="Kind" hint="A business's kind does not change.">
                   <span id="territory-kind" className={styles.readOnly}>
                     {KIND_LABEL[editing.territory.kind]}
                   </span>
@@ -389,7 +390,7 @@ function TerritoryForm({ tree, editing, treePath, backPath }: TerritoryFormProps
 
                 <Field
                   id="territory-parent"
-                  label="Parent territory"
+                  label="Parent business"
                   required
                   error={errors.parent_id}
                   hint={

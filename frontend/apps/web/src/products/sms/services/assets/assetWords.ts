@@ -10,6 +10,9 @@ export const ASSET_STATUS_LABEL: Record<AssetStatus, string> = {
   INACTIVE: "Inactive",
 };
 
+/** Why a technician's ⋮ is greyed on the machine of their visit (2026-12-26). */
+export const ASSET_BY_VISIT = "You see this asset because of a visit. You cannot change it.";
+
 /** "Under warranty" / "Warranty ended" / "" (no expiry recorded) -- the server decides. */
 export function warrantyWord(asset: Pick<Asset, "in_warranty">): string {
   if (asset.in_warranty === null) return "";

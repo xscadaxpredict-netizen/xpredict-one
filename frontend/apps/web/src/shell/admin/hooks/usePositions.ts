@@ -25,12 +25,13 @@ export const positionKeys = {
  * Every People tab hangs off `all()`, so one invalidation refreshes them too.
  * The forms' choices are other keys: each app's picker
  * (`["admin", "applications", <app>, "positions"]`, under the applications
- * prefix) and DMS settings' (`["dms", "settings", "position-choices"]`).
+ * prefix) and each app's own Users page's (`[<app>, "settings", "position-choices"]`).
  */
 const POSITIONS_CHANGED = [
   positionKeys.all(),
   ["admin", "applications"],
   ["dms", "settings", "position-choices"],
+  ["sms", "settings", "position-choices"],
 ];
 
 /** The organisation's whole chart, in chart order. */

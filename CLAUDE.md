@@ -71,7 +71,9 @@ DMS is **unit-aware**: an organization's dealerships are **`Territory`** rows of
 warehouses — C72), and dealers manage their own scoped users. CRM and E-commerce have
 no territories yet; their users belong to the organization directly.
 
-**SAY "TERRITORY", NEVER "BUSINESS UNIT"** (the owner, 2026-11-06). The model was
+**SAY "TERRITORY", NEVER "BUSINESS UNIT"** (the owner, 2026-11-06). **ON THE SCREENS a
+territory is called a "BUSINESS"** (the owner, 2026-12-26): only in what a person reads -- code, API, addresses and the server's own
+messages keep territory (`packages/api-client/src/shownWords.ts` rewords those; `shownWords.test.ts` fails on a new one). The model was
 renamed from `BusinessUnit`. **DMS records carry `territory_id`** (C72 piece 3 step 1,
 was `unit_id`), scoped by `TerritoryScopedModel` / `allowed_territories` /
 `resolve_allowed_territories()` / `territory_scope()`. Where "unit" survives —
@@ -114,18 +116,27 @@ services (`_assert_organisation_wide`), not the database constraint it used to b
 **The frontend ships Administration; the backend runs on MySQL and signs people in.**
 Keep this section current — it is the first thing a new developer reads.
 
-**START HERE (2026-12-24): THE LATEST CODE IS `nishanth/app-boundaries-techno-commercial`** (cut from
-`nishanth/apps-ecommerce-accounts-inventory-procurement`). It contains all of `feat/users-role-order` plus the apps beside DMS. Not on `main`, so not deployed. The notes further down are older:
-where they disagree with this block, this block is right.
+**START HERE (2026-12-26): `main` (`a0da92e`) IS LIVE WITH EVERY APP, and `feat/app-access-gate` IS `main` PLUS WHO MAY USE WHAT:** an app refuses
+whoever does not hold it, SMS has its own permissions, place, ticks, Users and Roles. Not on `main` yet, so production has none of that.
+The notes further down are older: where they disagree with this block, this block is right.
 
 - **After pulling:** in `backend`, `pip install -r requirements.lock.txt` (reportlab makes the service report PDFs), then **`manage.py migrate`, then
   `manage.py migrate_all_tenants`** (`--plan` first). Together they rename the old `dms_site_services` tables to `sms_services`
   and DROP the old Site Services tables; `migrate` stops while any Region is left. Back up first.
 - **Twelve apps** (`AppCode`): `admin` (the Admin panel), `dms`, `sms`, `accounts`, `inventory`, `procurement`, `ecommerce`, `crm` (a stub), and four
   EMPTY ones (Dashboard + Settings only): `hr`, `administration` (the office: help desk, reception -- NOT the Admin panel), `mis`, `rnd`.
-- **PERMISSIONS EXIST ONLY FOR DMS AND THE ADMIN PANEL** (CRM has a single code). In every other app anybody who may open the app may do everything in
-  it. That was the owner's decision (2026-12-16) until each app gets its own codes, and this is the next work. Each of those apps
-  has ONE base view (`HrBaseView`, `InventoryBaseView`, `ProcurementBaseView`, `EcommerceBaseView`, `AccountsBaseView`, `SmsAPIView`, ...) and
+- **AN APP'S ADDRESSES REFUSE WHOEVER DOES NOT HOLD THAT APP** (403 `app_not_held`, 2026-12-24): `OrgScopedAPIView` reads the app from the
+  address, so no view declares it.
+- **PERMISSIONS EXIST FOR THE ADMIN PANEL, DMS AND SMS** (`sms.*`, 2026-12-24; CRM has a single code). `SmsAPIView` supplies no default: every SMS
+  view names its codes. SMS's records follow the person's OWN SMS place, ticks and position; its customers go by territory alone (`by_territory_only`),
+  and show their details, address and contacts -- never DMS's enquiries, orders or how many (the owner, 2026-12-26).
+  A VISIT'S TECHNICIAN SEES ITS WORK ORDER AND ASSETS, read only and without prices (2026-12-26): to SHOW them use `work_orders_in_sight()` /
+  `assets_in_sight()` (`site_services/selectors.py`), to CHANGE them `WorkOrder.objects` / `Asset.objects`, never the other way round.
+  SMS and DMS each have their own Users and Roles pages, one set of code (`core/organizations/api/app_settings_*.py`, `src/shared/app-settings`);
+  no other app lists them until it has `<app>.user.*` / `<app>.role.*`.
+  An app needs BOTH `App.unit_aware` and `_APPS_WITH_A_PEOPLE_TEST` for that: either alone shows everybody everything.
+  In every other app anybody who holds the app may do everything in it, until each gets its own codes. Each of those apps
+  has ONE base view (`HrBaseView`, `InventoryBaseView`, `ProcurementBaseView`, `EcommerceBaseView`, `AccountsBaseView`, ...) and
   every view under it declares empty `required_permissions` / `method_permissions`: the new codes (`<app>.<leaf>.<action>`) go into
   those slots, never DMS's. Seed them in a NEW `core/permissions` migration, plus the same edit to `catalogue.py`. On the screens,
   `isOpenAppRoute()` and `useServiceAccess()` (`src/shared/appContext.ts`) are what let the screens in these apps skip every check.
@@ -135,8 +146,8 @@ where they disagree with this block, this block is right.
   Items, bank accounts and AMC types follow the territory rules (R3 / R4) in every app: `products/shared/item_places.py`.
 - **A page links only to its own app and asks only its own app's endpoints**; another app's record is named, not linked. An action that hands
   work to another app uses `pathInApp()` (`src/shared/otherApp.ts`). `appBoundaries.test.tsx` fails on a new crossing.
-- **NOT DONE ON THE SERVER:** nothing checks that a member holds the app whose endpoint they call (only DMS and the Admin panel check), and
-  somebody given only e.g. Procurement sees no records there, because these apps' base views scope by `app_code = AppCode.DMS`.
+- **NOT DONE YET: Accounts, Inventory, Procurement and E-commerce still go by the person's DMS place** (their base views say `app_code = AppCode.DMS`), so
+  somebody given only e.g. Procurement sees no records there. SMS is the pattern to follow.
 - **EVERY TENANT TABLE LIVES WITH THE APP THAT MAKES IT (2026-12-24), and is named after it**: `dms_quotation`, `accounts_invoice`,
   `inventory_package`, `sms_work_order`. What two or more apps make with their own screens -- customers, vendors, items, bank accounts, sales
   orders, purchase orders, AMC types, and the files kept with any record -- is in **`products/shared/`** (`shared_customer`, ...), one file per

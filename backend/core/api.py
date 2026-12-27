@@ -1,4 +1,5 @@
 import uuid
+from typing import ClassVar
 
 from core.organizations.api.base import OrgScopedAPIView
 from core.organizations.models import (
@@ -23,6 +24,7 @@ from core.permissions.models import AppCode
 from shared.base_models import (
     ItemPlace,
     allowed_territories,
+    by_territory_only,
     closed_territories,
     item_place,
     visible_people,
@@ -45,6 +47,10 @@ class TenantAPIView(OrgScopedAPIView):
     """
 
     app_code: str = AppCode.DMS
+
+    # Record types this app shows by territory alone, whoever made them (model
+    # labels) -- see `shared.base_models.by_territory_only`.
+    by_territory_only: ClassVar[frozenset[str]] = frozenset()
 
     # NO `required_permissions` DEFAULT HERE, AND THAT IS THE POINT.
     #
@@ -78,6 +84,7 @@ class TenantAPIView(OrgScopedAPIView):
         # your position on this app's chart -- and your peers' when your
         # position shares. AND-ed with the territory wall by the manager.
         visible_people.set(resolve_visible_people(self.membership, self.app_code))
+        by_territory_only.set(self.by_territory_only)
 
         # A CLOSED TERRITORY'S RECORDS ARE READ-ONLY (C63): its records are
         # read as before and refused on every change (`TerritoryClosedError`,

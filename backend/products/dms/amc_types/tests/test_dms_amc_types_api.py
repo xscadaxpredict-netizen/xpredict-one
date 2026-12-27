@@ -25,7 +25,7 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, also_in_dms
 from core.permissions.models import AppCode, Role
 from products.sms.site_services.tests.test_amc_plans_api import (  # noqa: F401 -- fixtures
     _make,
@@ -52,21 +52,13 @@ def media(settings, tmp_path):
 @pytest.fixture
 def types(world):  # noqa: F811
     """
-    `world` from the AMC plan API tests, its roles widened: the AMC planner
-    also holds every AMC type permission, the AMC viewer only `view`. The AMC
-    keeper holds none.
+    `world` from the AMC plan API tests, whose people hold SMS alone, given DMS
+    too: there the AMC planner holds every AMC type permission, the AMC viewer
+    only `view`, the AMC keeper none.
     """
-    from core.permissions.models import Permission, RolePermission
-
-    def give(role_name, codes):
-        role = Role.objects.get(name=role_name, app_id=AppCode.DMS, organization_id__isnull=False)
-        for code in codes:
-            RolePermission.objects.get_or_create(
-                role=role, permission=Permission.objects.get(code=code)
-            )
-
-    give("AMC planner", TYPE_PERMISSIONS)
-    give("AMC viewer", ["dms.amc_type.view"])
+    also_in_dms("AMC planner", *TYPE_PERMISSIONS)
+    also_in_dms("AMC viewer", "dms.amc_type.view")
+    also_in_dms("AMC keeper")
     # DMS settings -> AMC Types: DMS's OWN views, checking DMS's permissions (2026-12-17).
     base = world["amc"].replace("/sms/amc-plans", "/dms/amc-types")
     return {**world, "types": base}

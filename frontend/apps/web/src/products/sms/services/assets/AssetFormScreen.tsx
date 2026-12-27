@@ -29,7 +29,7 @@ import { asProblem, useOrgQueryClient } from "@xpredict/api-client";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { CustomerFormDialog } from "../../../dms/sales/components/CustomerFormDialog";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
@@ -51,7 +51,7 @@ import {
   useItemChoices,
   useUpdateAsset,
 } from "./hooks/useAssets";
-import { ASSET_STATUS_LABEL } from "./assetWords";
+import { ASSET_BY_VISIT, ASSET_STATUS_LABEL } from "./assetWords";
 import { assetBack, assetsPath } from "./assetFormPath";
 import styles from "./Assets.module.css";
 import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
@@ -121,10 +121,10 @@ export function AssetFormScreen() {
   const existing = assetId ? assets?.find((asset) => asset.id === assetId) : undefined;
 
   if (assetId && isPending) return <p className={listStyles.missing}>Loading the asset…</p>;
-  if (assetId && !existing) {
+  if (assetId && (!existing || existing.only_by_visit)) {
     return (
       <p className={listStyles.missing} role="status">
-        That asset does not exist.{" "}
+        {existing ? ASSET_BY_VISIT : "That asset does not exist."}{" "}
         <Link to={back} className={listStyles.linkButton}>
           Go back
         </Link>
@@ -153,12 +153,12 @@ function AssetForm({
   onSaved: (saved: Asset) => void;
 }) {
   const owner = useOwnerPick("sms", existing?.owner, existing?.territory_id);
-  const access = useServiceAccess();
+  const access = useAccess();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
   // a quote; the saved customer is picked here.
   const [newCustomerName, setNewCustomerName] = useState<string | null>(null);
   const orgQuery = useOrgQueryClient();
-  const allowed = access.can(existing ? "dms.asset.update" : "dms.asset.create");
+  const allowed = access.can(existing ? "sms.asset.update" : "sms.asset.create");
   const [fields, setFields] = useState<Fields>(() => fieldsOf(existing));
   const [errors, setErrors] = useState<Errors>({});
   const bannerRef = useRef<HTMLParagraphElement>(null);
@@ -423,7 +423,7 @@ function AssetForm({
                 noun={{ one: "customer", many: "customers" }}
                 inputId="asset-customer"
                 onAddNew={
-                  access.can("dms.customer.create") ? (name) => setNewCustomerName(name) : undefined
+                  access.can("sms.customer.create") ? (name) => setNewCustomerName(name) : undefined
                 }
               />
             </div>

@@ -218,7 +218,7 @@ describe("the AMC Types list", () => {
   it("keeps the documents of a shared type read only", async () => {
     renderRoute({ path: `${BASE}/t4`, children: screens });
     const panel = await screen.findByRole("complementary", { name: "Shared gold" });
-    expect(within(panel).getByText("AMC quotes, sales orders and plans at every territory")).toBeInTheDocument();
+    expect(within(panel).getByText("AMC quotes, sales orders and plans at every business")).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("tab", { name: "Documents (1)" }));
     expect(within(panel).getByRole("button", { name: "+ Add document" })).toBeDisabled();
     expect(within(panel).getByRole("button", { name: "Remove Terms" })).toBeDisabled();
@@ -273,9 +273,9 @@ describe("New / Edit AMC Type", () => {
     const territory = await screen.findByRole("option", { name: "Acme Motors (Organisation)" });
     expect(territory).toHaveProperty("selected", true);
     expect(fetchAmcTypePlaces).toHaveBeenCalled();
-    const shared = () => screen.queryByRole("checkbox", { name: "Shared with every territory" });
+    const shared = () => screen.queryByRole("checkbox", { name: "Shared with every business" });
     expect(shared()).toBeChecked();
-    fireEvent.change(screen.getByLabelText(/^Territory/), { target: { value: "north" } });
+    fireEvent.change(screen.getByLabelText(/^Business/), { target: { value: "north" } });
     expect(shared()).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Gold" } });
@@ -305,7 +305,7 @@ describe("New / Edit AMC Type", () => {
     renderRoute({ path: `${BASE}/t1/edit`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "Edit Comprehensive" });
     // The territory is shown, never changed -- and never sent.
-    expect(screen.getByLabelText("Territory")).toHaveValue("Acme Motors");
+    expect(screen.getByLabelText("Business")).toHaveValue("Acme Motors");
     expect(fetchAmcTypePlaces).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Clause 2")).toHaveValue("Response within 48 hours.");
     fireEvent.click(screen.getByRole("button", { name: "Remove clause 1" }));
@@ -319,7 +319,7 @@ describe("New / Edit AMC Type", () => {
 
   it("stops sharing an organisation type from its Edit page (R4)", async () => {
     renderRoute({ path: `${BASE}/t1/edit`, children: screens });
-    const shared = await screen.findByRole("checkbox", { name: "Shared with every territory" });
+    const shared = await screen.findByRole("checkbox", { name: "Shared with every business" });
     expect(shared).toBeChecked();
     fireEvent.click(shared);
     fireEvent.click(screen.getByRole("button", { name: "Save AMC Type" }));

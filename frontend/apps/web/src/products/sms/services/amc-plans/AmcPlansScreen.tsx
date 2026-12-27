@@ -23,7 +23,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
@@ -84,11 +84,11 @@ function keeps(plan: AmcPlan, filter: Filter, today: string): boolean {
 
 export function AmcPlansScreen() {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
-  const canCreate = access.can("dms.amc_plan.create");
-  const canUpdate = access.can("dms.amc_plan.update");
-  const canDelete = access.can("dms.amc_plan.delete");
-  const canCancel = access.can("dms.amc_plan.cancel");
+  const access = useAccess();
+  const canCreate = access.can("sms.amc_plan.create");
+  const canUpdate = access.can("sms.amc_plan.update");
+  const canDelete = access.can("sms.amc_plan.delete");
+  const canCancel = access.can("sms.amc_plan.cancel");
 
   const { data: plans, isPending, isError, error, refetch } = useAmcPlans();
   // The TOPBAR's box searches this page ("Search AMC plans", `NavItem.search`).

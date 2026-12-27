@@ -604,7 +604,17 @@ sudo mysql -N -e "SHOW DATABASES LIKE 'xpredict\\_%'" | while read -r db; do sud
 sudo mysql -e "CREATE DATABASE xpredict_control CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci"
 ```
 
-The user and its grant stay: the grant is by name pattern.
+The user and its grant stay: the grant is by name pattern. **Start the app again before the merge**,
+or the deploy's last step fails (`reload` refuses a service that is not running):
+
+```bash
+sudo systemctl start xpredict-gunicorn xpredict-celery
+```
+
+> **The order matters.** On 2026-12-24 the merge came first: the deploy ran on the old data and
+> stopped at `organizations/0031`, half way. Steps 1 and 2 were then done on the half-changed
+> database, and the rest of `deploy.yml` by hand: `migrate` as `xpredict`, the build of the screens
+> as `ubuntu` (it owns `node_modules`, so `sudo -u xpredict npm ci` is refused).
 
 **3. Merge the pull request** and watch the "Production Deployment" run on GitHub.
 

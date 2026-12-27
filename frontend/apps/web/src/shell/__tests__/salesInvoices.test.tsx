@@ -373,7 +373,7 @@ describe("New Invoice -- one form, the quotation's format", () => {
     // The quote's sections and names.
     expect(screen.getByText("From (Our Details)")).toBeInTheDocument();
     expect(screen.getByText("To (Company)")).toBeInTheDocument();
-    expect(screen.queryByText(/Contact Name|Filled in from the territory/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Contact Name|Filled in from the business/)).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Items" })).toBeInTheDocument();
     await screen.findByText("To (Company)");
     const name = document.getElementById("to-name")!;

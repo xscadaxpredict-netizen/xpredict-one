@@ -212,12 +212,13 @@ DEFAULT_SUBSCRIBED_APPS: tuple[str, ...] = tuple(
 # first. C41 names Group operations: they own the place, and downgrading
 # themselves is one edit.
 #
-# AN APP WITH NO ENTRY HERE HAS NO ROLES YET (every app but DMS and CRM, the
-# owner 2026-12-16), so there is no grant to write: the owner opens it by rule,
-# from the subscription alone (C72). Give it an entry with its first roles.
+# AN APP WITH NO ENTRY HERE HAS NO OWNER ROLE YET, so there is no grant to write:
+# the owner opens it by rule, from the subscription alone (C72). Give it an entry
+# with its own permissions, as DMS and SMS (2026-12-24) have.
 OWNER_SEED_ROLE: dict[str, str] = {
     # DMS Owner since 2026-12-17 (Group operations went with the old roles).
     AppCode.DMS: "dms.owner",
+    AppCode.SMS: "sms.owner",
     AppCode.CRM: "crm.member",
 }
 
@@ -1801,7 +1802,8 @@ def _assert_role_offered(
     if territory_id is None:
         detail = (
             f"{role.name} cannot be given to somebody who works at no territory yet. "
-            "Give DMS Admin or a shared role; a territory's own roles once they are placed."
+            f"Give {role.app.name} Admin or a shared role; a territory's own roles once they "
+            "are placed."
         )
     else:
         place = Territory.objects.of(organization).filter(pk=territory_id).first()
@@ -2049,13 +2051,15 @@ def _assert_can_manage(actor: Membership, target_unit_id: uuid.UUID | None) -> N
         raise not_found("User")
 
 
-def _assert_can_manage_person(actor: Membership, person: Membership | Invitation) -> None:
+def _assert_can_manage_person(
+    actor: Membership, person: Membership | Invitation, app: str | None = None
+) -> None:
     """
     For a PERSON who already exists, judged by their grants (C72 step 2d) --
     404 outside the actor's reach. And PEERS (TB1, Q140): a territory admin may
     not act on another admin at their own territory -- 403, from above only.
     """
-    if not can_manage_person(actor, person):
+    if not can_manage_person(actor, person, app):
         raise not_found("User")
     if isinstance(person, Membership) and is_peer_admin(actor, person):
         raise PeerAdminError(person_id=str(person.pk))
@@ -2113,7 +2117,7 @@ def _assert_grants_are_legal(
             # outright, because it is not sold (C44).
             raise AppNotSubscribedError
 
-        if unit_id is not None and app != AppCode.DMS:
+        if unit_id is not None and not role.app.unit_aware:
             # C27. CRM does no unit filtering and has no column to filter on,
             # so a dealer-scoped person holding it sees every dealership's
             # customers.
@@ -2529,11 +2533,14 @@ def invite_to_app(
     the person nowhere: no territory until one is assigned.
     """
     place = None
+    scope = administers_within(actor, app)
     if territory is not None:
         [place] = _territories_of(organization, [territory])
+        if scope is not None and place.pk not in scope:
+            raise not_found("Territory")
         assert_has_location(place)
         _assert_app_runs_at(app, [place])
-    elif administers_within(actor) is not None:
+    elif scope is not None:
         raise InvalidInputError(
             field_errors=[
                 FieldError(
@@ -2673,7 +2680,7 @@ def _person_for_app_action(
 ) -> Membership | Invitation:
     """`admin_panel`: the Admin panel's own ticks (TB1) -- its grant is Assign Admin's."""
     person = find_person(organization, person_id)
-    _assert_can_manage_person(actor, person)
+    _assert_can_manage_person(actor, person, app)
     if isinstance(person, Membership) and person.is_owner:
         raise OwnerHoldsEveryAppError
     if app == AppCode.ADMIN and not admin_panel:
@@ -3349,7 +3356,11 @@ def set_person_status(
 
 @transaction.atomic
 def _pending_invitation(
-    *, actor: Membership, organization: Organization, person_id: uuid.UUID
+    *,
+    actor: Membership,
+    organization: Organization,
+    person_id: uuid.UUID,
+    app: str | None = None,
 ) -> Invitation:
     """
     The outstanding invitation behind a row in the users list, or a refusal.
@@ -3365,7 +3376,7 @@ def _pending_invitation(
     asking one question.
     """
     person = find_person(organization, person_id)
-    _assert_can_manage_person(actor, person)
+    _assert_can_manage_person(actor, person, app)
 
     if not isinstance(person, Invitation):
         raise NotAnInvitationError
@@ -3391,7 +3402,9 @@ def invitation_for_link(
     sent one link to one person, and re-minting on read would invalidate the
     message they sent thirty seconds ago.
     """
-    invitation = _pending_invitation(actor=actor, organization=organization, person_id=person_id)
+    invitation = _pending_invitation(
+        actor=actor, organization=organization, person_id=person_id, app=app
+    )
     if app is not None:
         if not invitation.app_grants.filter(app_id=app).exists():
             raise not_found("User")
@@ -3419,7 +3432,9 @@ def resend_invitation(
     the half this does is the half that has to be right, and a mocked send
     would make the gap invisible.
     """
-    person = _pending_invitation(actor=actor, organization=organization, person_id=person_id)
+    person = _pending_invitation(
+        actor=actor, organization=organization, person_id=person_id, app=app
+    )
     # An app's own Users page resends only invitations into that app (2026-12-16).
     if app is not None:
         if not person.app_grants.filter(app_id=app).exists():
@@ -3663,21 +3678,23 @@ _BUILT_IN_PANEL_ROLE_NAMES = {
 
 
 # THE ROLE BUILDER IS PER APP (2026-11-28: DMS settings -> Roles, "like the
-# Admin panel"): one set of functions and ONE set of rules for every app on the
-# section tree. The Admin panel's names below stay, as the same functions with
-# `app=AppCode.ADMIN`.
+# Admin panel"; SMS's too, 2026-12-24): one set of functions and ONE set of
+# rules for every app on the section tree. The Admin panel's names below stay,
+# as the same functions with `app=AppCode.ADMIN`.
 
 # What an app's custom role may not be named, beyond the app's own roles (read
 # from the table): the built-in rows people see that are not role rows.
 _EXTRA_BUILT_IN_NAMES = {
     AppCode.ADMIN: _BUILT_IN_PANEL_ROLE_NAMES,
     AppCode.DMS: {"owner"},
+    AppCode.SMS: {"owner"},
 }
 _CUSTOM_ROLE_LEVEL = {
     AppCode.ADMIN: RoleLevel.ORG,
-    # A DMS role says WHAT, the territory WHERE: its level decides nothing
+    # A DMS or SMS role says WHAT, the territory WHERE: its level decides nothing
     # (C82 amended, "only app roles"), so a made role is simply unit-level.
     AppCode.DMS: RoleLevel.UNIT,
+    AppCode.SMS: RoleLevel.UNIT,
 }
 
 

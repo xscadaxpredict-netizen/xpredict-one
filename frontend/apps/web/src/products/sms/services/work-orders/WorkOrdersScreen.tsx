@@ -20,7 +20,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
@@ -31,6 +31,7 @@ import { WorkOrderPanel } from "./WorkOrderPanel";
 import { CancelWorkOrderDialog } from "./CancelWorkOrderDialog";
 import { PRIORITY_LABEL } from "../requests/requestWords";
 import {
+  WORK_ORDER_BY_VISIT,
   WORK_ORDER_MOVES,
   WORK_ORDER_STATUS_LABEL,
   isOpenWorkOrder,
@@ -70,11 +71,11 @@ function keeps(req: WorkOrder, filter: Filter): boolean {
 
 export function WorkOrdersScreen() {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
-  const canCreate = access.can("dms.work_order.create");
-  const canUpdate = access.can("dms.work_order.update");
-  const canDelete = access.can("dms.work_order.delete");
-  const canCancel = access.can("dms.work_order.cancel");
+  const access = useAccess();
+  const canCreate = access.can("sms.work_order.create");
+  const canUpdate = access.can("sms.work_order.update");
+  const canDelete = access.can("sms.work_order.delete");
+  const canCancel = access.can("sms.work_order.cancel");
 
   const { data: workOrders, isPending, isError, error, refetch } = useWorkOrders();
   // The TOPBAR's box searches this page ("Search work orders", `NavItem.search`).
@@ -129,30 +130,33 @@ export function WorkOrdersScreen() {
       items={[
         {
           label: "Edit",
-          disabled: !canUpdate || !isOpenWorkOrder(req.status),
+          disabled: req.only_by_visit || !canUpdate || !isOpenWorkOrder(req.status),
           onSelect: () => openForm(req.id),
         },
         ...WORK_ORDER_MOVES[req.status].map((step) => ({
           label: step.label,
           disabled:
-            step.to === "CANCELLED"
+            req.only_by_visit ||
+            (step.to === "CANCELLED"
               ? !canCancel
               : // A New one with services finishes through its appointments.
-                !canUpdate || (req.status === "NEW" && hasServices(req)),
+                !canUpdate || (req.status === "NEW" && hasServices(req))),
           onSelect: () => moveTo(req, step.to),
         })),
         {
           label: "Delete",
-          disabled: !canDelete || req.status !== "NEW",
+          disabled: req.only_by_visit || !canDelete || req.status !== "NEW",
           onSelect: () => setDeleting(req),
         },
       ]}
       note={
-        canUpdate || canCancel || canDelete
-          ? isOpenWorkOrder(req.status)
-            ? undefined
-            : "Reopen or restore it to change it."
-          : "You can view work orders but not change them."
+        !(canUpdate || canCancel || canDelete)
+          ? "You can view work orders but not change them."
+          : req.only_by_visit
+            ? WORK_ORDER_BY_VISIT
+            : isOpenWorkOrder(req.status)
+              ? undefined
+              : "Reopen or restore it to change it."
       }
     />
   );

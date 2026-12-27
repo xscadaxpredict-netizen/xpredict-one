@@ -4,6 +4,8 @@ from django.contrib import admin
 from django.urls import include, path
 
 from core.accounts.api.views import MeView
+from core.organizations.api.app_settings_urls import app_settings_urls
+from core.permissions.models import AppCode
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -58,11 +60,10 @@ urlpatterns = [
     ),
     path("api/v1/orgs/<str:org_slug>/mis/", include("products.mis.api.urls")),
     path("api/v1/orgs/<str:org_slug>/rnd/", include("products.rnd.api.urls")),
-    # DMS settings, behind the gear (C78 amended): control-plane reads only.
-    path(
-        "api/v1/orgs/<str:org_slug>/dms/settings/",
-        include("products.dms.app_settings.api.urls"),
-    ),
+    # An app's own Users & Roles, behind the gear (C78 amended; SMS's since
+    # 2026-12-24): control-plane rows only, one set of views for both.
+    path("api/v1/orgs/<str:org_slug>/dms/settings/", include(app_settings_urls(AppCode.DMS))),
+    path("api/v1/orgs/<str:org_slug>/sms/settings/", include(app_settings_urls(AppCode.SMS))),
     # No schema or docs routes. drf-spectacular was removed on 2026-10-02:
     # it had been in the scaffold since Phase 1 and the owner had never been
     # asked for it. Plain DRF until after the first public release.

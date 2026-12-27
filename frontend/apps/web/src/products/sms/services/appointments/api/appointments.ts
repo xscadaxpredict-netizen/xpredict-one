@@ -45,7 +45,14 @@ export interface Appointment {
   owner?: { id: string; name: string } | null;
   id: string;
   sa_no: string;
-  work_order: { id: string; wo_no: string; summary: string; status: WorkOrderStatus };
+  /** `in_sight`: the person may open it (a cancelled visit's technician may not). */
+  work_order: {
+    id: string;
+    wo_no: string;
+    summary: string;
+    status: WorkOrderStatus;
+    in_sight: boolean;
+  };
   customer: Named;
   assets: RequestAssetSummary[];
   address: Address;
@@ -97,7 +104,7 @@ export interface AppointmentWorkOrderChoice {
   customer: Named;
 }
 
-/** Somebody who may go: DMS at the work order's territory or under it. */
+/** Somebody who may go: SMS at the work order's territory or under it. */
 export interface TechnicianChoice {
   user_id: string;
   name: string;

@@ -78,7 +78,7 @@ export function TerritoryTickList({
   value,
   onChange,
   label,
-  empty = "Place them at a territory first.",
+  empty = "Place them at a business first.",
 }: TerritoryTickListProps) {
   const ticked = new Set(value);
 
@@ -160,7 +160,7 @@ export function TerritoryTickList({
             ticked={ticked}
             onToggle={() => toggleSection(section)}
           />
-          <ul className={styles.sectionRows} aria-label={`Territories in ${section.name}`}>
+          <ul className={styles.sectionRows} aria-label={`Businesses in ${section.name}`}>
             {section.rows.map((row) => rowItem(row, false))}
           </ul>
         </section>

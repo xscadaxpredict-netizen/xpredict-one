@@ -182,7 +182,7 @@ class EcommercePurchaseOrderListView(EcommerceBaseView):
         po = po_services.create_purchase_order(
             territory_id=territory_id,
             actor_user_id=request.user.id,
-            data=with_checked_owner(self.organization, data, territory_id=territory_id),
+            data=with_checked_owner(self, data, territory_id=territory_id),
             send_now=send_now,
             files=files,
         )
@@ -208,7 +208,7 @@ class EcommercePurchaseOrderDetailView(EcommerceBaseView):
             po_id=po_id,
             actor_user_id=request.user.id,
             data=with_checked_owner(
-                self.organization, data, territory_id=territory_of(PurchaseOrder, po_id)
+                self, data, territory_id=territory_of(PurchaseOrder, po_id)
             ),
             files=files,
             remove_attachment_ids=remove,

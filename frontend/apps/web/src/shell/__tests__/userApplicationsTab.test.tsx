@@ -141,13 +141,13 @@ describe("there is no + any more", () => {
   it("says where apps are given instead", async () => {
     const panel = await openApplications("ravi", "Ravi Kumar");
 
-    expect(within(panel).getByText(/Territory Management → a territory → People → Assign users/))
+    expect(within(panel).getByText(/Business Management → a business → People → Assign users/))
       .toBeInTheDocument();
   });
 
   it("says nothing of the kind on the owner's panel: they hold every app by rule", async () => {
     const panel = await openApplications("owner", "Anita Rao");
 
-    expect(within(panel).queryByText(/Territory Management/)).toBeNull();
+    expect(within(panel).queryByText(/Business Management/)).toBeNull();
   });
 });

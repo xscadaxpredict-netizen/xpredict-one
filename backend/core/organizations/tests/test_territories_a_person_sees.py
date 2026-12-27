@@ -47,7 +47,7 @@ from core.organizations.models import (
     TerritoryKind,
 )
 from core.organizations.selectors import (
-    dms_people_seeing_territory,
+    people_seeing_territory,
     resolve_allowed_territories,
 )
 from core.organizations.services import (
@@ -598,8 +598,8 @@ class TestWhoSeesWhatIsFiled:
 
         people = {
             p.user_id
-            for p in dms_people_seeing_territory(
-                organization=result.organization, territory_id=delhi.pk
+            for p in people_seeing_territory(
+                organization=result.organization, app=AppCode.DMS, territory_id=delhi.pk
             )
         }
 

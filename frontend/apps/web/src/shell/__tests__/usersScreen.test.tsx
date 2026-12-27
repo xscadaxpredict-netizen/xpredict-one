@@ -224,7 +224,7 @@ describe("a territory admin's Users list (TB2)", () => {
     await screen.findByRole("link", { name: "Kumar R" });
 
     expect(
-      screen.getByText("You manage South Region and the territories ticked for you."),
+      screen.getByText("You manage South Region and the businesses ticked for you."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/You are acting as an organisation admin/)).toBeNull();
   });

@@ -260,7 +260,7 @@ describe("the ⋮ reaches only people under you (the owner, 2026-12-23)", () => 
   it.each([
     ["not_below", "Their role is not below your role."],
     ["more_than_you", "Their role is more than you hold."],
-    ["peer", "Only somebody above you can change another admin at your territory."],
+    ["peer", "Only somebody above you can change another admin at your business."],
   ] as const)("greys all three with why: %s", async (why, words) => {
     const menu = await menuFor(why);
 
@@ -432,7 +432,7 @@ describe("a person opened beside the list", () => {
     expect(fact(info, "Last name")).toBe("S");
     expect(fact(info, "Email")).toBe("nish@acme.test");
     // Where they work, in every app (2026-12-16): nowhere yet.
-    expect(fact(info, "Territory")).toBe("Not placed yet");
+    expect(fact(info, "Business")).toBe("Not placed yet");
     expect(term(info, "Dealer")).toBeNull();
   });
 
@@ -456,7 +456,7 @@ describe("a person opened beside the list", () => {
     ]);
     const panel = await openPanel("ravi", "Ravi S");
 
-    expect(fact(within(panel).getByRole("tabpanel"), "Role")).toBe("Territory admin");
+    expect(fact(within(panel).getByRole("tabpanel"), "Role")).toBe("Business admin");
   });
 
   it("shows a dash for a missing last name, and the territory they work at", async () => {
@@ -480,7 +480,7 @@ describe("a person opened beside the list", () => {
     const info = within(panel).getByRole("tabpanel");
     expect(fact(info, "Last name")).toBe("—");
     expect(fact(info, "Role")).toBe("Dealer admin");
-    expect(fact(info, "Territory")).toBe("Acme Kochi");
+    expect(fact(info, "Business")).toBe("Acme Kochi");
   });
 
   it("names a custom Admin panel role's holder by that role, not Organization Admin (C89)", async () => {

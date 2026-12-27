@@ -8,7 +8,8 @@
  * Offers the people of the app's module (`<module>/owner-choices/`): DMS Sales'
  * and Purchase's, or SMS's for Services (2026-12-16). On a NEW
  * record it starts on the person filling it in; on Edit, on the record's owner
- * -- who is kept, marked, even if they are no longer one of the DMS people.
+ * -- who is kept, marked, even if they are not one of the app's people (a
+ * customer is shown by DMS and SMS, and its owner may hold only the other).
  */
 
 import { useState } from "react";
@@ -69,7 +70,7 @@ interface OwnerFieldProps {
   /** The chosen owner's id; "" until one is chosen (the form saves its default). */
   value: string;
   onChange: (ownerId: string) => void;
-  /** The record's owner when editing, so a former DMS person still shows. */
+  /** The record's owner when editing, so somebody outside the app still shows. */
   current?: OwnerChoice | null;
   /** Where the record is filed (or its parent), so only who can see it is offered. */
   territoryId?: string | null;

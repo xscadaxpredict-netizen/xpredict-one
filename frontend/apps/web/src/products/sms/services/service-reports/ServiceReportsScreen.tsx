@@ -22,7 +22,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { formatDate } from "../../../../shared/format/date";
@@ -72,11 +72,11 @@ function notTheTechnician(r: ServiceReport): string {
 
 export function ServiceReportsScreen() {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
+  const access = useAccess();
   const can = {
-    update: access.can("dms.service_report.update"),
-    sign: access.can("dms.service_report.sign"),
-    reopen: access.can("dms.service_report.reopen"),
+    update: access.can("sms.service_report.update"),
+    sign: access.can("sms.service_report.sign"),
+    reopen: access.can("sms.service_report.reopen"),
   };
 
   const { data: reports, isPending, isError, error, refetch } = useServiceReports();

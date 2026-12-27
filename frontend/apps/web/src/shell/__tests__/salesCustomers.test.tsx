@@ -6,7 +6,7 @@
  * Quotations, Sales Orders -- and New / Edit in a white dialog. No delete.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { quotesOf } from "./salesQuotes";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
@@ -21,7 +21,7 @@ import {
   updateCustomer,
   type CustomerRecord,
 } from "../../products/dms/sales/api/customers";
-import { fetchEnquiries } from "../../products/dms/sales/api/enquiries";
+import { fetchEnquiries, fetchQuotations } from "../../products/dms/sales/api/enquiries";
 import { fetchSalesOrders } from "../../products/dms/sales/api/salesOrders";
 import { ApiError } from "@xpredict/api-client";
 import AccountsRoutes from "../../products/accounts/routes";
@@ -29,7 +29,16 @@ import DmsRoutes from "../../products/dms/routes";
 import SmsRoutes from "../../products/sms/routes";
 import { useUiStore } from "../../stores/uiStore";
 import { renderRoute } from "./harness";
-import { contactPerson, CUSTOMER_EXTRAS, me, ownerMembership, ownerWithApps } from "./factories";
+import {
+  appAccess,
+  contactPerson,
+  CUSTOMER_EXTRAS,
+  me,
+  ownerMembership,
+  ownerWithApps,
+  smsAccessWith,
+  smsOwnerMembership,
+} from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -218,7 +227,7 @@ describe("Sales -> Customers", () => {
     const table = await screen.findByRole("table");
     expect(within(table).getAllByRole("columnheader").map((th) => th.textContent)).toEqual([
       "Name",
-      "Territory",
+      "Business",
       "Contact",
       "Phone",
       "Email",
@@ -262,10 +271,24 @@ describe("Sales -> Customers", () => {
   });
 
   it.each([
+    ["enquiries", "dms.order.view", "Enquiries", "Sales orders"],
+    ["orders", "dms.enquiry.view", "Sales orders", "Enquiries"],
+  ])("leaves out how many %s for somebody who cannot see them: a 0 would say none", async (_what, may, hidden, shown) => {
+    signedInWith(["dms.customer.view", may]);
+    renderRoute({ path: `${BASE}/c1`, children: screens });
+
+    const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+    const details = within(within(panel).getByRole("tabpanel"));
+    expect(details.getByText(shown)).toBeInTheDocument();
+    expect(details.queryByText(hidden)).not.toBeInTheDocument();
+  });
+
+  it.each([
     ["sms", "/acme-motors/sms/customers/c1", ["Details", "Address", "Contacts"]],
     ["accounts", "/acme-motors/accounts/sales/customers/c1", ["Details", "Address", "Contacts", "Sales Orders"]],
   ] as const)("in %s shows only what that app keeps (2026-12-24)", async (app, path, tabs) => {
-    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [ownerWithApps(app)] }));
+    const owner = app === "sms" ? smsOwnerMembership() : ownerWithApps(app);
+    vi.mocked(fetchMe).mockResolvedValue(me({ memberships: [owner] }));
     window.history.pushState({}, "", path);
     const Screens = app === "sms" ? SmsRoutes : AccountsRoutes;
     renderRoute({ path, children: [{ path: `${app}/*`, element: <Screens /> }] });
@@ -332,6 +355,62 @@ describe("Sales -> Customers", () => {
     expect(within(panel).getByText("You cannot see sales orders.")).toBeInTheDocument();
     expect(fetchEnquiries).not.toHaveBeenCalled();
     expect(fetchSalesOrders).not.toHaveBeenCalled();
+  });
+
+  /*
+   * SMS AND ACCOUNTS SHOW THE SAME PANEL, to people who may hold no DMS: DMS
+   * refuses them (2026-12-24), so the panel must not ask it, and must say so.
+   */
+  describe("open in another app, for somebody without DMS", () => {
+    function holdingOnly(key: "sms" | "accounts") {
+      const owner = ownerMembership();
+      vi.mocked(fetchMe).mockResolvedValue(
+        me({
+          memberships: [
+            {
+              ...owner,
+              role: "member",
+              apps: [key === "sms" ? smsAccessWith("sms.customer.view") : appAccess(key)],
+            },
+          ],
+        }),
+      );
+    }
+    afterEach(() => window.history.replaceState({}, "", "/"));
+
+    it("asks DMS for nothing in SMS", async () => {
+      holdingOnly("sms");
+      window.history.replaceState({}, "", "/acme-motors/sms/customers/c1");
+      renderRoute({
+        path: "/acme-motors/sms/customers/c1",
+        children: [{ path: "sms/*", element: <SmsRoutes /> }],
+      });
+      const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+
+      expect(within(panel).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+        "Details",
+        "Address",
+        "Contacts",
+      ]);
+      expect(fetchEnquiries).not.toHaveBeenCalled();
+      expect(fetchQuotations).not.toHaveBeenCalled();
+      expect(fetchSalesOrders).not.toHaveBeenCalled();
+    });
+
+    it("still lists the sales orders in Accounts, which has its own list of them", async () => {
+      holdingOnly("accounts");
+      window.history.replaceState({}, "", "/acme-motors/accounts/sales/customers/c1");
+      renderRoute({
+        path: "/acme-motors/accounts/sales/customers/c1",
+        children: [{ path: "accounts/*", element: <AccountsRoutes /> }],
+      });
+      const panel = await screen.findByRole("complementary", { name: "Acme Foods" });
+
+      fireEvent.click(within(panel).getByRole("tab", { name: "Sales Orders" }));
+      expect(await within(panel).findByRole("link", { name: "OC/DLM/26-27/0001" })).toBeVisible();
+      expect(within(panel).queryByRole("tab", { name: "Enquiries" })).not.toBeInTheDocument();
+      expect(fetchEnquiries).not.toHaveBeenCalled();
+    });
   });
 
   it("has Edit and no Delete on a row", async () => {

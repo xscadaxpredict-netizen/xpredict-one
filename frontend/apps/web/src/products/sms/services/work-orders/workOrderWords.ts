@@ -37,6 +37,10 @@ export const WORK_ORDER_MOVES: Record<WorkOrderStatus, { to: WorkOrderStatus; la
     CANCELLED: [{ to: "NEW", label: "Restore" }],
   };
 
+/** Why a technician's ⋮ is greyed on the work order of their visit (2026-12-26). */
+export const WORK_ORDER_BY_VISIT =
+  "You see this work order because of a visit. You cannot change it.";
+
 export const isOpenWorkOrder = (status: WorkOrderStatus) =>
   status === "NEW" || status === "IN_PROGRESS";
 

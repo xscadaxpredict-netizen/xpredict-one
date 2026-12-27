@@ -1,29 +1,11 @@
-import { Route, Routes } from "react-router-dom";
-
-import { useAccess } from "../../../shell/access";
-import { useShellContext } from "../../../shell/context";
-import { canOpenAppSettings } from "../../../shell/navigation";
-import { NotFoundScreen } from "../../../shell/screens/NotFoundScreen";
-import ProductSettingsRoutes from "../../dms/app-settings/ProductSettingsRoutes";
+import { AppSettingsRoutes } from "../../../shared/app-settings/AppSettingsRoutes";
 import { AdjustmentReasonsScreen } from "./AdjustmentReasonsScreen";
 
 /**
- * INVENTORY SETTINGS, behind the gear (2026-12-22). Inventory's own page is
- * Stock -> Adjustment reasons; Users & Roles are the shared settings every app
- * has, handed to the shared router.
+ * INVENTORY SETTINGS, behind the gear (2026-12-22): Stock -> Adjustment reasons.
+ * No Users & Roles until Inventory has permissions of its own (the owner,
+ * 2026-12-24): the pages that stood here were DMS's.
  */
 export default function InventorySettingsRoutes() {
-  const { membership, app } = useShellContext();
-  const access = useAccess();
-
-  if (!app?.settings || !canOpenAppSettings(membership, app, access)) {
-    return <NotFoundScreen />;
-  }
-
-  return (
-    <Routes>
-      <Route path="adjustment-reasons" element={<AdjustmentReasonsScreen />} />
-      <Route path="*" element={<ProductSettingsRoutes />} />
-    </Routes>
-  );
+  return <AppSettingsRoutes built={{ "adjustment-reasons": <AdjustmentReasonsScreen /> }} />;
 }

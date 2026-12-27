@@ -87,7 +87,7 @@ function AssignTerritories({ location, onDone }: { location: Location; onDone: (
     <>
       <div className={styles.header}>
         <div className={styles.heading}>
-          <Dialog.Title className={dialog.title}>Assign territories</Dialog.Title>
+          <Dialog.Title className={dialog.title}>Assign businesses</Dialog.Title>
           <p className={dialog.description}>to {location.name}</p>
         </div>
         <Dialog.Close className={styles.iconButton} aria-label="Close">
@@ -99,22 +99,22 @@ function AssignTerritories({ location, onDone }: { location: Location; onDone: (
         {error && <FormBanner>{error}</FormBanner>}
         {loading ? (
           <p className={styles.hint} role="status">
-            Loading territories…
+            Loading businesses…
           </p>
         ) : (
           <>
             <label className={styles.search}>
               <SearchIcon size={16} aria-hidden="true" />
-              <span className={styles.visuallyHidden}>Search territories</span>
+              <span className={styles.visuallyHidden}>Search businesses</span>
               <input
                 type="search"
-                placeholder="Search territories"
+                placeholder="Search businesses"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
 
-            <ul className={styles.list} aria-label={`Territories that can be in ${location.name}`}>
+            <ul className={styles.list} aria-label={`Businesses that can be in ${location.name}`}>
               {shown.map((node) => {
                 const here = node.territory.location?.id === location.id;
                 const ticked = here || chosen.includes(node.territory.id);
@@ -151,7 +151,7 @@ function AssignTerritories({ location, onDone }: { location: Location; onDone: (
             </ul>
 
             <p className={styles.hint}>
-              A territory is in one location only: one that is somewhere else moves to{" "}
+              A business is in one location only: one that is somewhere else moves to{" "}
               {location.name}.
             </p>
           </>

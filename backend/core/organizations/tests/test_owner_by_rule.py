@@ -62,7 +62,7 @@ class TestTheOwnerHoldsEverythingWithNoRows:
         strip_rows(result.membership)
 
         assert permissions_for(result.membership) == frozenset(
-            codes(AppCode.DMS) | codes(AppCode.ADMIN)
+            codes(AppCode.DMS) | codes(AppCode.SMS) | codes(AppCode.ADMIN)
         )
 
     def test_the_launcher_opens_both(self):
@@ -118,6 +118,7 @@ class TestTheOwnerIsEverywhere:
     def test_even_when_their_grant_says_one_dealership(self):
         result = found()
         delhi = add_dealer(organization=result.organization, name="Delhi Motors")
+        strip_rows(result.membership)  # one place in every app they hold
         grant_app_access(
             membership=result.membership,
             app=AppCode.DMS,

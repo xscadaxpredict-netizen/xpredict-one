@@ -4,12 +4,12 @@ permissions.
 
 `sms/requests/` lists and raises, `requests/<id>/` reads, edits and
 deletes, `requests/<id>/status/` moves one along, `requests/choices/<asset|
-customer|contact>/` feeds the form. `dms.request.*` are held by NO built-in role
+customer|contact>/` feeds the form. `sms.request.*` are held by NO built-in role
 -- the owner alone at first -- so these tests give them through an
 organisation's own roles.
 
-Pinned: each method's permission (403) -- cancelling is `dms.request.cancel`,
-every other move `dms.request.update`; the territory wall and the people test
+Pinned: each method's permission (403) -- cancelling is `sms.request.cancel`,
+every other move `sms.request.update`; the territory wall and the people test
 (404, never 403); the services' refusals reaching the client as 422 / 409; the
 record's shape (number, assets, address, history with names, overdue).
 """
@@ -23,7 +23,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from config.routers import current_tenant_db
-from conftest import TEST_TENANT_ALIAS, add_dealer
+from conftest import TEST_TENANT_ALIAS, add_dealer, run_app_at, subscribe
 from core.accounts.models import User
 from core.billing.models import AppSubscription, SubscriptionStatus
 from core.organizations.models import (
@@ -42,11 +42,11 @@ from shared.base_models import people_scope, territory_scope
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 REQUEST_PERMISSIONS = [
-    "dms.request.view",
-    "dms.request.create",
-    "dms.request.update",
-    "dms.request.delete",
-    "dms.request.cancel",
+    "sms.request.view",
+    "sms.request.create",
+    "sms.request.update",
+    "sms.request.delete",
+    "sms.request.cancel",
 ]
 
 
@@ -62,15 +62,17 @@ def _org() -> Organization:
     AppSubscription.objects.create(
         organization=org, app_id=AppCode.DMS, status=SubscriptionStatus.ACTIVE
     )
+    subscribe(org, "sms")
     return org
 
 
 def _role(org, name, codes) -> Role:
+    """One of the organisation's own SMS roles, holding exactly `codes`."""
     role = Role.objects.create(
-        code=f"dms.custom_{name.lower().replace(' ', '_')}",
+        code=f"sms.custom_{name.lower().replace(' ', '_')}",
         name=name,
-        app_id=AppCode.DMS,
-        level=RoleLevel.UNIT,
+        app_id=AppCode.SMS,
+        level=RoleLevel.ORG,
         summary="",
         organization_id=org.id,
     )
@@ -84,8 +86,13 @@ def _person(org, territory, email, role, position, first_name=""):
     membership = Membership.objects.create(
         user=user, organization=org, status=MembershipStatus.ACTIVE
     )
+    # `role`'s app and no other: SMS needs no DMS (the owner, 2026-12-24).
+    run_app_at(role.app_id, territory)
     grant_app_access(
-        membership=membership, app=AppCode.DMS, role=role, territories=[territory],
+        membership=membership,
+        app=role.app_id,
+        role=role,
+        territories=[territory],
         position=position,
     )
     return user
@@ -108,8 +115,8 @@ def world():
     manager = add_position(organization=org, name="Service Manager")
     engineer = add_position(organization=org, name="Engineer", reports_to_id=manager.pk)
     desk = _role(org, "Service desk", REQUEST_PERMISSIONS)
-    no_cancel = _role(org, "Service helper", ["dms.request.view", "dms.request.update"])
-    viewer = _role(org, "Request viewer", ["dms.request.view"])
+    no_cancel = _role(org, "Service helper", ["sms.request.view", "sms.request.update"])
+    viewer = _role(org, "Request viewer", ["sms.request.view"])
 
     people = {
         "desk_a": _person(org, dealer_a, "desk.a@example.com", desk, engineer, "Meena"),
@@ -222,6 +229,10 @@ class TestRaiseARequest:
         again = _as(world["desk_a"]).get(f"{world['base']}/{body['id']}/").json()
         assert again["is_overdue"] is True
 
+    def test_needs_dms_request_create(self, world):
+        assert _raise(world, user=world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN
+
+
 class TestTheList:
     def test_filters_by_status_and_searches(self, world):
         first = _raise(world).json()
@@ -235,6 +246,12 @@ class TestTheList:
         assert [row["id"] for row in working] == [first["id"]]
         assert [row["id"] for row in by_serial] == [first["id"]]
         assert len(client.get(f"{world['base']}/").json()) == 2
+
+    def test_somebody_in_dms_alone_is_refused_the_app(self, world):
+        refused = _as(world["rep_a"]).get(f"{world['base']}/")
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "app_not_held"
+
 
 class TestOneRequest:
     def test_edit_changes_only_what_is_sent(self, world):
@@ -264,6 +281,17 @@ class TestOneRequest:
         assert refused.status_code == 409
         assert refused.json()["code"] == "request_not_new"
 
+    def test_a_viewer_may_read_but_not_change(self, world):
+        made = _raise(world).json()
+        client = _as(world["viewer_a"])
+        url = f"{world['base']}/{made['id']}/"
+
+        assert client.get(url).status_code == 200
+        assert client.patch(url, {"summary": "x"}, format="json").status_code == 403
+        assert client.delete(url).status_code == 403
+        assert _move(world, world["viewer_a"], made["id"], "COMPLETED").status_code == 403
+
+
 class TestTheStatus:
     def test_moves_along_and_records_who(self, world):
         made = _raise(world).json()
@@ -272,6 +300,15 @@ class TestTheStatus:
         assert body["status"] == "COMPLETED"
         assert body["completed_at"] is not None
         assert [entry["to"] for entry in body["history"]] == ["NEW", "COMPLETED"]
+
+    def test_cancelling_needs_its_own_permission(self, world):
+        made = _raise(world).json()
+
+        refused = _move(world, world["helper_a"], made["id"], "CANCELLED", "Not needed")
+        assert refused.status_code == status.HTTP_403_FORBIDDEN
+        # The same person may move it along.
+        moved = _move(world, world["helper_a"], made["id"], "COMPLETED")
+        assert moved.status_code == status.HTTP_200_OK
 
     def test_cancelling_needs_a_reason(self, world):
         made = _raise(world).json()
@@ -349,3 +386,7 @@ class TestThePickers:
 
     def test_another_dealerships_assets_are_not_offered(self, world):
         assert _as(world["desk_b"]).get(f"{world['base']}/choices/asset/").json() == []
+
+    def test_need_dms_request_view(self, world):
+        assert _as(world["rep_a"]).get(f"{world['base']}/choices/asset/").status_code == 403
+        assert _as(world["desk_a"]).get(f"{world['base']}/choices/x/").status_code == 404

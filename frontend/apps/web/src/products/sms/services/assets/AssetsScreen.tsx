@@ -19,7 +19,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { useListFilter } from "../../../../shared/useListFilter";
 import { usePageSearch } from "../../../../stores/pageSearchStore";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
@@ -27,7 +27,7 @@ import { formatDate } from "../../../../shared/format/date";
 import type { Asset } from "./api/assets";
 import { useAssets, useDeleteAsset } from "./hooks/useAssets";
 import { AssetPanel } from "./AssetPanel";
-import { ASSET_STATUS_LABEL, warrantyWord } from "./assetWords";
+import { ASSET_BY_VISIT, ASSET_STATUS_LABEL, warrantyWord } from "./assetWords";
 import { amcCoverLine } from "../amc-plans/amcPlanWords";
 import { assetFormPath, assetsPath } from "./assetFormPath";
 import styles from "./Assets.module.css";
@@ -74,10 +74,10 @@ function keeps(asset: Asset, filter: Filter): boolean {
 
 export function AssetsScreen() {
   const { membership } = useShellContext();
-  const access = useServiceAccess();
-  const canCreate = access.can("dms.asset.create");
-  const canUpdate = access.can("dms.asset.update");
-  const canDelete = access.can("dms.asset.delete");
+  const access = useAccess();
+  const canCreate = access.can("sms.asset.create");
+  const canUpdate = access.can("sms.asset.update");
+  const canDelete = access.can("sms.asset.delete");
 
   const { data: assets, isPending, isError, error, refetch } = useAssets();
   // The TOPBAR's box searches this page ("Search assets", `NavItem.search`).
@@ -119,10 +119,24 @@ export function AssetsScreen() {
     <RowMenu
       label={`More actions for ${asset.name}`}
       items={[
-        { label: "Edit", disabled: !canUpdate, onSelect: () => openForm(asset.id) },
-        { label: "Delete", disabled: !canDelete, onSelect: () => setDeleting(asset) },
+        {
+          label: "Edit",
+          disabled: asset.only_by_visit || !canUpdate,
+          onSelect: () => openForm(asset.id),
+        },
+        {
+          label: "Delete",
+          disabled: asset.only_by_visit || !canDelete,
+          onSelect: () => setDeleting(asset),
+        },
       ]}
-      note={canUpdate || canDelete ? undefined : "You can view assets but not change them."}
+      note={
+        !(canUpdate || canDelete)
+          ? "You can view assets but not change them."
+          : asset.only_by_visit
+            ? ASSET_BY_VISIT
+            : undefined
+      }
     />
   );
 

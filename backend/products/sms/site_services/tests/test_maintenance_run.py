@@ -29,7 +29,7 @@ import pytest
 from django.core.management import call_command
 from django.utils import timezone
 
-from conftest import TEST_TENANT_ALIAS
+from conftest import TEST_TENANT_ALIAS, run_app_at
 from core.accounts.models import User
 from core.organizations.models import (
     Membership,
@@ -71,10 +71,11 @@ def _person(org, email, place) -> User:
     membership = Membership.objects.create(
         user=user, organization=org, status=MembershipStatus.ACTIVE
     )
+    run_app_at(AppCode.SMS, place)
     grant_app_access(
         membership=membership,
-        app=AppCode.DMS,
-        role=Role.objects.get(code="dms.sales_representative"),
+        app=AppCode.SMS,
+        role=Role.objects.get(code="sms.admin"),
         territories=[place],
     )
     return user
@@ -257,6 +258,16 @@ class TestTheResponsiblePerson:
         for refused in (at_sibling, below):
             with pytest.raises(InvalidInputError, match="must be able to see"):
                 _schedule(sm, owner_user_id=refused.id)
+
+    def test_the_run_makes_it_for_somebody_who_holds_sms_alone(self, sm):  # noqa: F811
+        """Asked of SMS's people, not DMS's (2026-12-24): the owner, in both, would not tell."""
+        rahul = _person(sm["org"], "rahul@example.com", sm["here"])
+        schedule = _schedule(sm, first_visit_date=TODAY + DAY, owner_user_id=rahul.id)
+
+        assert _run(sm).skipped == []
+
+        [work_order] = _made(schedule)
+        assert work_order.created_by_user_id == rahul.id
 
     def test_the_run_makes_it_in_their_name_and_skips_when_they_left(self, sm):  # noqa: F811
         org = sm["org"]

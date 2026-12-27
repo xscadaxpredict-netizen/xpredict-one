@@ -293,7 +293,8 @@ class CalculatorSettingsView(TenantAPIView):
 class AssetChoiceListView(TenantAPIView):
     """
     The machine a calculation or proposal is for. DMS's OWN view (the owner, 2026-12-24:
-    an app's pages call only that app), so it works for somebody who has no SMS.
+    an app's pages call only that app), so it works for somebody who has no SMS --
+    SMS's own refuses them. Read only; machines are managed in SMS.
     """
 
     # Open to every DMS user, as the calculators it fills are.

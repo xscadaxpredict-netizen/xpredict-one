@@ -9,6 +9,7 @@ imports DRF. Named after the business situation rather than the HTTP shape:
 
 from __future__ import annotations
 
+from core.permissions.models import AppCode
 from shared.exceptions import AuthorizationError, ConflictError, FieldError, InvalidInputError
 
 
@@ -427,6 +428,21 @@ class AdminSitsAtTheRootError(ConflictError):
     message = "They hold an Admin panel role for the whole organisation. Unassign it first."
 
 
+class AppNotHeldError(AuthorizationError):
+    """
+    The caller has not been given the app this address belongs to (the owner,
+    2026-12-24): no active grant for it, or the organisation is not subscribed.
+
+    403 and named: they are a member here and know the app exists (the
+    organisation's apps are no secret), so the honest answer is which app.
+    """
+
+    code = "app_not_held"
+
+    def __init__(self, app: str) -> None:
+        super().__init__(f"You have not been given {AppCode(app).label}.", app=app)
+
+
 class UnitClosedError(AuthorizationError):
     """
     The caller works at a dealership that has been closed (C63).
@@ -552,7 +568,9 @@ class OwnerRoleNotGivenError(ConflictError):
     """
 
     code = "owner_role_not_given"
-    message = "That role is the owner's alone. Give DMS Admin or one of your own roles instead."
+    message = (
+        "That role is the owner's alone. Give the app's Admin role or one of your own instead."
+    )
 
 
 class AdministrationNotGrantableError(ConflictError):

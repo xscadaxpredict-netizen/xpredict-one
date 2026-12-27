@@ -815,7 +815,7 @@ export function QuoteForm({
                 {msg("selected_bank_id")}
                 {banks && banks.length === 0 && (
                   <p style={{ fontSize: "0.8rem", color: "var(--color-warning-text, #d97706)", marginTop: "4px" }}>
-                    This territory has no bank account yet. Add one in DMS settings &gt; Masters &gt; Bank Accounts.
+                    This business has no bank account yet. Add one in DMS settings &gt; Masters &gt; Bank Accounts.
                   </p>
                 )}
               </div>

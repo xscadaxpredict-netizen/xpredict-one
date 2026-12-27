@@ -76,7 +76,6 @@ describe("the source", () => {
     "%s shows no shared screen that names another app",
     (app) => {
       const SHARED_ON_PURPOSE = [
-        "products/dms/app-settings/", // Users & Roles: one set of screens for every app
         // DMS's own address helpers, used by the shared screens only where they run in DMS.
         "products/dms/items/itemFormPath.ts",
         "products/dms/sales/quoteFormPath.ts",

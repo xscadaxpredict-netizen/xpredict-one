@@ -26,7 +26,7 @@ import { useUiStore } from "../../stores/uiStore";
 import { createCustomer } from "../../products/dms/sales/api/customers";
 import type * as customersApi from "../../products/dms/sales/api/customers";
 import { renderRoute } from "./harness";
-import { me, smsOwnerMembership as ownerMembership } from "./factories";
+import { me, smsAccessWith, smsOwnerMembership as ownerMembership } from "./factories";
 
 vi.mock("../api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof authApi>()),
@@ -151,11 +151,11 @@ vi.mock("../hooks/useNotifications", () => ({
 const screens = [{ path: "sms/*", element: <SmsRoutes /> }];
 const BASE = "/acme-motors/sms/services/requests";
 const ALL = [
-  "dms.request.view",
-  "dms.request.create",
-  "dms.request.update",
-  "dms.request.delete",
-  "dms.request.cancel",
+  "sms.request.view",
+  "sms.request.create",
+  "sms.request.update",
+  "sms.request.delete",
+  "sms.request.cancel",
 ];
 
 function signedInWith(permissions: string[]) {
@@ -165,7 +165,7 @@ function signedInWith(permissions: string[]) {
       memberships: [
         {
           ...owner,
-          apps: owner.apps.map((app) => (app.key === "dms" ? { ...app, permissions } : app)),
+          apps: owner.apps.map((app) => (app.key === "sms" ? smsAccessWith(...permissions) : app)),
         },
       ],
     }),
@@ -201,6 +201,7 @@ async function openMenu(label: string) {
 
 describe("Requests in the sidebar", () => {
   it("comes after Assets under Services (Assets, Requests, Work Orders; 2026-12-03)", async () => {
+    signedInWith([...ALL, "sms.asset.view"]);
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
@@ -292,11 +293,16 @@ describe("moving a request along", () => {
     ]);
   });
 
-  it("greys Delete once work has started", async () => {
+  it("greys Cancel without sms.request.cancel, and Delete once work has started", async () => {
+    signedInWith(["sms.request.view", "sms.request.update"]);
     renderRoute({ path: BASE, children: screens });
     await screen.findByRole("table");
 
     const menu = await openMenu("REQ/HO/26-27/0002");
+    expect(within(menu).getByRole("menuitem", { name: "Cancel request" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(within(menu).getByRole("menuitem", { name: "Delete" })).toHaveAttribute(
       "aria-disabled",
       "true",
@@ -439,7 +445,7 @@ describe("+ Add new customer (the owner, 2026-12-03)", () => {
   };
 
   it("adds a customer in the New Customer dialog and picks them", async () => {
-    signedInWith([...ALL, "dms.customer.create"]);
+    signedInWith([...ALL, "sms.customer.create"]);
     vi.mocked(createCustomer).mockResolvedValue(SRI as never);
     renderRoute({ path: `${BASE}/new`, children: screens });
     await screen.findByRole("heading", { level: 1, name: "New Request" });
@@ -462,4 +468,14 @@ describe("+ Add new customer (the owner, 2026-12-03)", () => {
     expect(screen.getByLabelText("City")).toHaveValue("Hebbal");
   });
 
+  it("is not offered to somebody who may not add customers", async () => {
+    signedInWith(ALL);
+    renderRoute({ path: `${BASE}/new`, children: screens });
+    await screen.findByRole("heading", { level: 1, name: "New Request" });
+
+    const box = document.getElementById("request-customer")!;
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "Sri Water" } });
+    expect(screen.queryByRole("option", { name: /Add new customer/ })).not.toBeInTheDocument();
+  });
 });

@@ -19,7 +19,7 @@ import {
 } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { formatDate } from "../../../../shared/format/date";
 import { formatAddress } from "../../../dms/sales/components/salesWords";
 import { useAssetRequests } from "../requests/hooks/useRequests";
@@ -44,8 +44,8 @@ export function AssetPanel({ asset, menu, onClose }: AssetPanelProps) {
   const warranty = warrantyWord(asset);
   const [tab, setTab] = useState<Tab>("details");
   // THE MACHINE'S REQUESTS (the owner, 2026-12-01): read through the Requests
-  // list, so somebody without `dms.request.view` is told, not shown an error.
-  const canSeeRequests = useServiceAccess().canSee("request");
+  // list, so somebody without `sms.request.view` is told, not shown an error.
+  const canSeeRequests = useAccess().canSee("request");
   const requests = useAssetRequests(asset.id, canSeeRequests);
   const tabs: { id: Tab; label: string }[] = [
     { id: "details", label: "Details" },

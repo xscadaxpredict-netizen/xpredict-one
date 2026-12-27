@@ -165,7 +165,7 @@ export function AmcTypesPage() {
                 <thead>
                   <tr>
                     <th scope="col">AMC type</th>
-                    <th scope="col">Territory</th>
+                    <th scope="col">Business</th>
                     <th scope="col">Covers</th>
                     <th scope="col">Clauses</th>
                     <th scope="col">Documents</th>

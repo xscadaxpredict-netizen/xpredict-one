@@ -2,13 +2,13 @@
  * SERVICES -> REQUESTS (the owner, 2026-12-01): a customer's ask for service,
  * raised by staff for now (a customer portal later).
  *
- *   GET    site-services/requests/                     the list, newest first (dms.request.view)
- *   POST   site-services/requests/                     New Request (dms.request.create)
+ *   GET    site-services/requests/                     the list, newest first (sms.request.view)
+ *   POST   site-services/requests/                     New Request (sms.request.create)
  *   GET    site-services/requests/<id>/                one request
- *   PATCH  site-services/requests/<id>/                Edit (dms.request.update), open requests only
- *   DELETE site-services/requests/<id>/                Delete (dms.request.delete), New only
- *   POST   site-services/requests/<id>/status/         move it along: Cancel is dms.request.cancel,
- *                                                       every other move dms.request.update
+ *   PATCH  site-services/requests/<id>/                Edit (sms.request.update), open requests only
+ *   DELETE site-services/requests/<id>/                Delete (sms.request.delete), New only
+ *   POST   site-services/requests/<id>/status/         move it along: Cancel is sms.request.cancel,
+ *                                                       every other move sms.request.update
  *   GET    site-services/requests/choices/<kind>/      the form's pickers: asset | customer | contact
  */
 

@@ -34,7 +34,7 @@ export function administersLabel(administers: OrgUser["administers"]): string | 
   if (administers === "dealer") return "Dealer admin";
   // An Admin panel role below the organisation (TB1): their territory and what
   // is ticked for them. Named by the role they hold where that is known.
-  if (administers === "territory") return "Territory admin";
+  if (administers === "territory") return "Business admin";
   return null;
 }
 
@@ -54,7 +54,7 @@ export function adminRoleLabel(user: Pick<OrgUser, "admin_role" | "administers">
 
 const WHY_NOT: Record<WhyNot, string> = {
   self: "You cannot change your own access. Ask somebody above you.",
-  peer: "Only somebody above you can change another admin at your territory.",
+  peer: "Only somebody above you can change another admin at your business.",
   not_below: "Their role is not below your role.",
   more_than_you: "Their role is more than you hold.",
 };

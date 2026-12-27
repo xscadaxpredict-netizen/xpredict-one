@@ -55,9 +55,9 @@ class AppCode(models.TextChoices):
 
 #: THE ROLES ONLY THE ORGANISATION'S OWNER HOLDS (the owner, 2026-12-17): an
 #: app's built-in "Owner" role, given at sign-up (`OWNER_SEED_ROLE`). The
-#: services never give one to anybody else and no picker offers one. DMS's
-#: today; every app gains one as it gets its two built-ins (Owner, Admin).
-OWNER_ROLE_CODES: frozenset[str] = frozenset({"dms.owner"})
+#: services never give one to anybody else and no picker offers one. DMS's and
+#: SMS's (2026-12-24) today; every app gains one with its own permissions.
+OWNER_ROLE_CODES: frozenset[str] = frozenset({"dms.owner", "sms.owner"})
 
 #: THE APPS WHOSE CUSTOM ROLES BELONG TO A TERRITORY (R2): `Role.territory_id`
 #: set, shareable from the organisation. EVERY APP BUT THE ADMIN PANEL (the

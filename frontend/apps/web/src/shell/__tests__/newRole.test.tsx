@@ -159,6 +159,41 @@ describe("the grid", () => {
     expect(within(orgCard).getAllByText("Not available").length).toBeGreaterThan(0);
   });
 
+  it("names the territories page as the menu does, whatever the server calls it", async () => {
+    mockBuilder.mockResolvedValue({
+      ...BUILDER,
+      modules: [
+        ...BUILDER.modules,
+        {
+          code: "security_and_controls",
+          name: "Security & Controls",
+          rows: [
+            {
+              code: "territory",
+              name: "Territory Management",
+              actions: [
+                { code: "view", name: "View", kind: "basic", permission: "admin.territory.view" },
+                {
+                  code: "assign_territories",
+                  name: "Assign territories",
+                  kind: "special",
+                  permission: "admin.geography.assign_territories",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    await openNewRole();
+
+    expect(box("View Business Management")).toBeInTheDocument();
+    fireEvent.click(box("Full access to Business Management"));
+    fireEvent.click(screen.getAllByRole("button", { name: /More Permissions/ }).at(-1)!);
+    expect(box("Assign businesses")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/territor/i);
+  });
+
   it("tags what is only for the whole organisation (TB2)", async () => {
     await openNewRole();
 

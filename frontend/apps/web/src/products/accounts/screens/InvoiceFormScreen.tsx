@@ -23,6 +23,7 @@
  * (IN/DLM/2627/0001) and final; there is no draft.
  */
 
+import { TERRITORIES_PAGE } from "@xpredict/api-client";
 import { dmsAccess } from "../../../shared/appContext";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -346,7 +347,7 @@ export function InvoiceFormScreen({
             {missing.includes("territory_code") && (
               <p>
                 {shown?.seller_name}&apos;s code must be exactly 3 letters or digits to invoice
-                (IN/DLM/2627/0001). Change it in DMS settings → Territory Management.
+                (IN/DLM/2627/0001). Change it in DMS settings → {TERRITORIES_PAGE}.
               </p>
             )}
           </div>
@@ -466,7 +467,7 @@ export function InvoiceFormScreen({
                     className={styles.input}
                     maxLength={15}
                     value={sellerGstin}
-                    placeholder="Missing — saved on the territory"
+                    placeholder="Missing — saved on the business"
                     onChange={(e) => setSellerGstin(e.target.value.toUpperCase())}
                   />
                 ) : (

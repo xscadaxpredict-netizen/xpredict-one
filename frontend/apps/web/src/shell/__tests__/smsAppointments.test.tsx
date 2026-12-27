@@ -54,6 +54,7 @@ function sa(overrides: Partial<Appointment>): Appointment {
       wo_no: "WO/DLA/26-27/0001",
       summary: "Quarterly service",
       status: "NEW",
+      in_sight: true,
     },
     customer: { id: "c1", name: "Narang Plastics" },
     assets: [{ id: "a1", name: "Narang RO – Peenya", serial_number: "RO1K-0042", item_name: "RO Plant" }],

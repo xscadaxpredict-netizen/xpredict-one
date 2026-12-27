@@ -16,6 +16,8 @@ import { DetailPanel, recordPanelStyles as panel } from "@xpredict/ui";
 import { formatDate, formatDateTime } from "../../../../shared/format/date";
 import { formatAddress } from "../../../dms/sales/components/salesWords";
 import { useShellContext } from "../../../../shell/context";
+import { useAccess } from "../../../../shell/access";
+import { LinkIfSeen } from "../components/LinkIfSeen";
 import { workOrdersPath } from "../work-orders/workOrderWords";
 import { REPORT_STATUS_LABEL, serviceReportsPath } from "../service-reports/serviceReportWords";
 import type { Appointment } from "./api/appointments";
@@ -92,6 +94,7 @@ export function AppointmentPanel({ appointment: a, menu, onClose }: AppointmentP
 
 function DetailsTab({ a }: { a: Appointment }) {
   const { membership } = useShellContext();
+  const seesWorkOrders = useAccess().canSee("work_order");
   return (
     <>
       <dl className={styles.details}>
@@ -107,9 +110,12 @@ function DetailsTab({ a }: { a: Appointment }) {
           {a.technician ? a.technician.name : <span className={styles.overdue}>Unassigned</span>}
         </Fact>
         <Fact label="Work order">
-          <Link to={`${workOrdersPath(membership.org_slug)}/${a.work_order.id}`}>
+          <LinkIfSeen
+            seen={a.work_order.in_sight && seesWorkOrders}
+            to={`${workOrdersPath(membership.org_slug)}/${a.work_order.id}`}
+          >
             {a.work_order.wo_no}
-          </Link>
+          </LinkIfSeen>
         </Fact>
         <Fact label="Service report">
           {a.report ? (

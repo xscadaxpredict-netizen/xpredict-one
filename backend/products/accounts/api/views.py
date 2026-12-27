@@ -265,7 +265,7 @@ class AccountsCustomerDirectoryView(AccountsBaseView):
         customer = services.create_customer(
             territory_id=home,
             actor_user_id=request.user.id,
-            **with_checked_owner(self.organization, payload.validated_data, territory_id=home),
+            **with_checked_owner(self, payload.validated_data, territory_id=home),
         )
         record = selectors.get_customer_record(customer_id=customer.id)
         context = self.territory_context([record])
@@ -290,9 +290,9 @@ class AccountsCustomerDetailView(AccountsBaseView):
             customer_id=pk,
             actor_user_id=request.user.id,
             **with_checked_owner(
-                self.organization,
+                self,
                 payload.validated_data,
-                territory_id=territory_of(Customer, pk),
+                record=(Customer, pk),
             ),
         )
         record = selectors.get_customer_record(customer_id=pk)
@@ -496,7 +496,7 @@ class AccountsPurchaseOrderListView(AccountsBaseView):
         po = services.create_purchase_order(
             territory_id=territory_id,
             actor_user_id=request.user.id,
-            data=with_checked_owner(self.organization, data, territory_id=territory_id),
+            data=with_checked_owner(self, data, territory_id=territory_id),
             send_now=send_now,
             files=files,
         )
@@ -522,7 +522,7 @@ class AccountsPurchaseOrderDetailView(AccountsBaseView):
             po_id=po_id,
             actor_user_id=request.user.id,
             data=with_checked_owner(
-                self.organization, data, territory_id=territory_of(PurchaseOrder, po_id)
+                self, data, territory_id=territory_of(PurchaseOrder, po_id)
             ),
             files=files,
             remove_attachment_ids=remove,

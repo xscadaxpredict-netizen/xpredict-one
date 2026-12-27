@@ -10,6 +10,11 @@
  * and the canvas keeps its drawing when the page resizes. `value` is the
  * source of truth for "is there a signature": when the parent clears it (after
  * saving, or on Clear), the canvas is wiped too.
+ *
+ * MEASURED WHEN SOMEBODY STARTS TO SIGN, not only when it is mounted: inside the
+ * sign pop-up it is mounted while the pop-up is closed and has no size, and it
+ * kept the browser's default 300 x 150 drawing -- the rest of the signature was
+ * lost (found 2026-12-26).
  */
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -46,16 +51,20 @@ export function SignaturePad({ label, value, onChange, disabled = false }: Signa
   }, []);
 
   // Size the drawing surface to the element at the screen's density, keeping
-  // whatever was already drawn.
+  // whatever was already drawn. Nothing to do when it is that size already:
+  // giving a canvas a size empties it.
   const fit = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ratio = window.devicePixelRatio || 1;
     const { width, height } = canvas.getBoundingClientRect();
     if (!width || !height) return;
+    const wide = Math.round(width * ratio);
+    const high = Math.round(height * ratio);
+    if (canvas.width === wide && canvas.height === high) return;
     const kept = canvas.width && canvas.height ? canvas.toDataURL("image/png") : null;
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
+    canvas.width = wide;
+    canvas.height = high;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -98,6 +107,7 @@ export function SignaturePad({ label, value, onChange, disabled = false }: Signa
   function start(event: ReactPointerEvent<HTMLCanvasElement>) {
     if (disabled) return;
     event.preventDefault();
+    fit(); // On screen now for certain, whatever it was when it was mounted.
     event.currentTarget.setPointerCapture?.(event.pointerId);
     drawing.current = true;
     const at = point(event);

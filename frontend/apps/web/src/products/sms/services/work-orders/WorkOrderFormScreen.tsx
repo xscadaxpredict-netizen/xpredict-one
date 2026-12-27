@@ -30,7 +30,7 @@ import { useOrgQueryClient } from "@xpredict/api-client";
 import { formPageStyles as page, listPageStyles as listStyles } from "@xpredict/ui";
 
 import { useShellContext } from "../../../../shell/context";
-import { useServiceAccess } from "../../../../shared/appContext";
+import { useAccess } from "../../../../shell/access";
 import { apiErrorMessage } from "../../../../shared/api/errorMessage";
 import { CustomerFormDialog } from "../../../dms/sales/components/CustomerFormDialog";
 import { SearchPicker } from "../../../../shared/components/SearchPicker";
@@ -59,7 +59,12 @@ import {
   useWorkOrders,
 } from "./hooks/useWorkOrders";
 import { PREFERRED_TIME_LABEL, PRIORITY_LABEL, REQUEST_TYPE_LABEL } from "../requests/requestWords";
-import { isOpenWorkOrder, workOrderBack, workOrdersPath } from "./workOrderWords";
+import {
+  WORK_ORDER_BY_VISIT,
+  isOpenWorkOrder,
+  workOrderBack,
+  workOrdersPath,
+} from "./workOrderWords";
 import styles from "../requests/Requests.module.css";
 import { OwnerField, useOwnerPick } from "../../../../shared/components/OwnerField";
 
@@ -182,10 +187,10 @@ export function WorkOrderFormScreen() {
       </p>
     );
   }
-  if (workOrderId && !existing) {
+  if (workOrderId && (!existing || existing.only_by_visit)) {
     return (
       <p className={listStyles.missing} role="status">
-        That work order does not exist.{" "}
+        {existing ? WORK_ORDER_BY_VISIT : "That work order does not exist."}{" "}
         <Link to={back} className={listStyles.linkButton}>
           Go back
         </Link>
@@ -218,7 +223,7 @@ function WorkOrderForm({
   onSaved: (saved: WorkOrder) => void;
 }) {
   const owner = useOwnerPick("sms", existing?.owner, existing?.territory_id ?? source?.territory_id);
-  const access = useServiceAccess();
+  const access = useAccess();
   const { membership } = useShellContext();
   // + ADD NEW CUSTOMER (the owner, 2026-12-03): the New Customer dialog, as on
   // a quote; the saved customer is picked here.
@@ -226,7 +231,7 @@ function WorkOrderForm({
   const orgQuery = useOrgQueryClient();
   const closed = existing ? !isOpenWorkOrder(existing.status) : false;
   const allowed =
-    access.can(existing ? "dms.work_order.update" : "dms.work_order.create") && !closed;
+    access.can(existing ? "sms.work_order.update" : "sms.work_order.create") && !closed;
   // Made from a request, or being converted from one: its customer is the
   // request's (the server refuses a change).
   const fromRequest =
@@ -256,7 +261,13 @@ function WorkOrderForm({
     existing?.territory_id ?? source?.territory_id,
   );
   const [lines, setLines] = useState<QuotationItem[]>(() =>
-    (existing?.items ?? []).map((line) => ({ ...line })),
+    // The prices are always there: one without them (`only_by_visit`) never opens here.
+    (existing?.items ?? []).map((line) => ({
+      ...line,
+      base_price: line.base_price ?? 0,
+      margin: line.margin ?? 0,
+      gst_rate: line.gst_rate ?? 0,
+    })),
   );
 
   const create = useCreateWorkOrder();
@@ -535,7 +546,7 @@ function WorkOrderForm({
                 noun={{ one: "customer", many: "customers" }}
                 inputId="request-customer"
                 onAddNew={
-                  access.can("dms.customer.create") && fromRequest === null
+                  access.can("sms.customer.create") && fromRequest === null
                     ? (name) => setNewCustomerName(name)
                     : undefined
                 }

@@ -5,12 +5,13 @@ and their permissions.
 `sms/appointments/` lists and makes one, `appointments/<id>/` reads,
 edits and deletes, `appointments/<id>/status/` moves one along,
 `appointments/choices/<work_order|technician|service>/` feeds the form.
-`dms.service_appointment.*` are held by NO built-in role -- the owner alone at
+`sms.service_appointment.*` are held by NO built-in role -- the owner alone at
 first -- so these tests give them through an organisation's own roles. (NOT
 `dms.appointment.*`: those are the old Site Services visits'.)
 
-Pinned: each method's permission (403) -- cancelling is
-`dms.service_appointment.cancel`, every other move `...update`; a branch
+Pinned: each method's permission (403) -- starting a visit is
+`sms.service_appointment.start` (Q167, 2026-12-26), cancelling `...cancel`,
+every other move `...update`; a branch
 technician sees and starts a visit for their dealer's work order, another
 dealer gets 404; the services' refusals as 422 / 409; the record's shape; the
 pickers (technicians from the territory and below, services with what holds
@@ -26,6 +27,7 @@ from rest_framework import status
 
 from conftest import TEST_TENANT_ALIAS, add_dealer
 from core.organizations.services import add_position, add_territory
+from core.permissions.models import Permission, Role, RolePermission
 from products.shared.dates import quote_today
 from products.shared.models import Customer, ItemType, ProductCatalog
 from products.sms.site_services import services
@@ -41,11 +43,12 @@ from products.sms.site_services.tests.test_work_orders_api import WORK_ORDER_PER
 pytestmark = pytest.mark.django_db(databases=["default", TEST_TENANT_ALIAS])
 
 APPOINTMENT_PERMISSIONS = [
-    "dms.service_appointment.view",
-    "dms.service_appointment.create",
-    "dms.service_appointment.update",
-    "dms.service_appointment.delete",
-    "dms.service_appointment.cancel",
+    "sms.service_appointment.view",
+    "sms.service_appointment.create",
+    "sms.service_appointment.update",
+    "sms.service_appointment.start",
+    "sms.service_appointment.delete",
+    "sms.service_appointment.cancel",
 ]
 TOMORROW = (quote_today() + datetime.timedelta(days=1)).isoformat()
 
@@ -62,9 +65,9 @@ def world():
     engineer = add_position(organization=org, name="Engineer", reports_to_id=manager.pk)
     scheduler = _role(org, "Scheduler", APPOINTMENT_PERMISSIONS + WORK_ORDER_PERMISSIONS)
     technician = _role(
-        org, "Technician", ["dms.service_appointment.view", "dms.service_appointment.update"]
+        org, "Technician", ["sms.service_appointment.view", "sms.service_appointment.start"]
     )
-    viewer = _role(org, "Visit viewer", ["dms.service_appointment.view"])
+    viewer = _role(org, "Visit viewer", ["sms.service_appointment.view"])
 
     people = {
         "coord_a": _person(org, dealer_a, "coord.a@example.com", scheduler, engineer, "Meena"),
@@ -193,6 +196,53 @@ class TestMakingOne:
         assert refused.json()["errors"][0]["field"] == "technician_user_id"
         assert _make(world).status_code == status.HTTP_201_CREATED
         assert _make(world).status_code == status.HTTP_409_CONFLICT  # cleaning is booked
+
+
+class TestPermissions:
+    def test_making_one_needs_create(self, world):
+        assert _make(world, user=world["viewer_a"]).status_code == status.HTTP_403_FORBIDDEN
+
+    def _only(self, *actions):
+        """Tech A's role holds `view` and these alone."""
+        role = Role.objects.get(code="sms.custom_technician")
+        RolePermission.objects.filter(role=role).delete()
+        for action in ("view", *actions):
+            code = f"sms.service_appointment.{action}"
+            RolePermission.objects.create(role=role, permission=Permission.objects.get(code=code))
+
+    def test_starting_a_visit_needs_start_and_editing_does_not_give_it(self, world):
+        made = _make(world).json()
+        tech = world["tech_a"]
+        assert _move(world, world["viewer_a"], made["id"], "IN_PROGRESS").status_code == 403
+        self._only("update", "cancel", "delete", "create")
+        assert _move(world, tech, made["id"], "IN_PROGRESS").status_code == 403
+        self._only("start")
+        assert _move(world, tech, made["id"], "IN_PROGRESS").status_code == 200
+
+    def test_starting_a_visit_gives_nothing_else(self, world):
+        made = _make(world).json()
+        tech = world["tech_a"]  # view + start
+        url = f"{world['sa']}/{made['id']}/"
+        assert _as(tech).patch(url, {"notes": "Later"}, format="json").status_code == 403
+        assert _move(world, tech, made["id"], "CANCELLED", "Rain").status_code == 403
+        assert _move(world, tech, made["id"], "COMPLETED").status_code == 403
+        assert _move(world, world["coord_a"], made["id"], "CANCELLED", "Rain").status_code == 200
+        assert _move(world, tech, made["id"], "SCHEDULED").status_code == 403  # Restore is Edit's
+
+    def test_restoring_one_needs_update(self, world):
+        made = _make(world).json()
+        _move(world, world["coord_a"], made["id"], "CANCELLED", "Rain")
+        self._only("update")
+        assert _move(world, world["tech_a"], made["id"], "SCHEDULED").status_code == 200
+
+    def test_editing_and_deleting_need_their_own(self, world):
+        made = _make(world).json()
+        url = f"{world['sa']}/{made['id']}/"
+        viewer = _as(world["viewer_a"])
+        assert viewer.patch(url, {"notes": "x"}, format="json").status_code == 403
+        assert viewer.delete(url).status_code == 403
+        assert _as(world["tech_a"]).delete(url).status_code == 403
+        assert _as(world["coord_a"]).delete(url).status_code == status.HTTP_204_NO_CONTENT
 
 
 class TestWhoSeesIt:

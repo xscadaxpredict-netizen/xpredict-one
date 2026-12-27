@@ -25,7 +25,7 @@ interface AmcTypePanelProps {
   type: AmcTypeRecord;
   menu: ReactNode;
   /**
-   * May change it (documents included): SMS (no permissions yet), and the type
+   * May change it (documents included): `sms.amc_type.update`, and the type
    * is filed where this person works (not shared with them).
    */
   canUpdate: boolean;
@@ -64,7 +64,7 @@ export function AmcTypePanel({ type, menu, canUpdate, onClose }: AmcTypePanelPro
                   {type.is_active ? "Active" : "Inactive"}
                 </span>
               </Fact>
-              <Fact label="Territory">{type.territory_name}</Fact>
+              <Fact label="Business">{type.territory_name}</Fact>
               <Fact label="Covers">{coversPartsWord(type.covers_parts)}</Fact>
               <Fact label="AMC plans on it">{String(type.plan_count)}</Fact>
               <Fact label="Quotes and orders on it">{String(type.sales_count)}</Fact>

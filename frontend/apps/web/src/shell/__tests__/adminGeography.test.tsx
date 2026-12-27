@@ -189,8 +189,8 @@ describe("the map", () => {
     const map = screen.getByRole("region", { name: "Geography tree" });
     expect(within(map).getByRole("button", { name: /^All locations/ })).toBeInTheDocument();
     expect(within(map).queryByText(/Organisation|Acme Motors/)).not.toBeInTheDocument();
-    expect(boxNamed("Bangalore")).toHaveTextContent("1 territory");
-    expect(boxNamed("Delhi")).toHaveTextContent("0 territories");
+    expect(boxNamed("Bangalore")).toHaveTextContent("1 business");
+    expect(boxNamed("Delhi")).toHaveTextContent("0 businesses");
     // Not counting the top: the toolbar's count and the top's own box.
     expect(screen.getAllByText("5 locations")).toHaveLength(2);
   });
@@ -225,8 +225,8 @@ describe("a location's panel", () => {
     await showMap(`${PAGE}/goa`);
     const panel = await screen.findByRole("complementary", { name: "Goa" });
 
-    fireEvent.click(within(panel).getByRole("button", { name: "+ Assign territories" }));
-    const dialog = await screen.findByRole("dialog", { name: "Assign territories" });
+    fireEvent.click(within(panel).getByRole("button", { name: "+ Assign businesses" }));
+    const dialog = await screen.findByRole("dialog", { name: "Assign businesses" });
     await within(dialog).findByText("Dealer-1 (Dealer)");
 
     expect(within(dialog).getByText("In Bangalore — moves here")).toBeInTheDocument();
@@ -249,7 +249,7 @@ describe("a location's panel", () => {
     await showMap(`${PAGE}/goa`);
     const panel = await screen.findByRole("complementary", { name: "Goa" });
 
-    expect(within(panel).getByRole("button", { name: "+ Assign territories" })).toHaveAttribute(
+    expect(within(panel).getByRole("button", { name: "+ Assign businesses" })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
@@ -268,7 +268,7 @@ describe("a location's panel", () => {
       "aria-disabled",
       "true",
     );
-    expect(menu).toHaveTextContent("assign its territories to another location");
+    expect(menu).toHaveTextContent("assign its businesses to another location");
   });
 
   it("deletes an empty location after asking, then goes back to the map", async () => {

@@ -123,6 +123,7 @@ export function CustomerPanel({ customer, menu, onClose }: CustomerPanelProps) {
 
 function DetailsTab({ customer, tabs }: { customer: CustomerRecord; tabs: TabSpec<Tab>[] }) {
   const keeps = (id: Tab) => tabs.some((tab) => tab.id === id);
+  const access = useServiceAccess();
   return (
     <dl className={styles.details}>
       <Fact label="Display name" wide>
@@ -146,9 +147,14 @@ function DetailsTab({ customer, tabs }: { customer: CustomerRecord; tabs: TabSpe
         {customer.payment_terms ? PAYMENT_TERMS_LABEL[customer.payment_terms] : ""}
       </Fact>
       <Fact label="Website">{customer.website}</Fact>
-      {keeps("enquiries") && <Fact label="Enquiries">{customer.enquiry_count}</Fact>}
-      {keeps("orders") && <Fact label="Sales orders">{customer.order_count}</Fact>}
-      <Fact label="Territory">{customer.territory_name}</Fact>
+      {/* A 0 would read as "none" to somebody who just cannot see them. */}
+      {keeps("enquiries") && access.can("dms.enquiry.view") && (
+        <Fact label="Enquiries">{customer.enquiry_count}</Fact>
+      )}
+      {keeps("orders") && access.can("dms.order.view") && (
+        <Fact label="Sales orders">{customer.order_count}</Fact>
+      )}
+      <Fact label="Business">{customer.territory_name}</Fact>
       <Fact label="Created in">{appName(customer.source_app)}</Fact>
       <Fact label="Added">{formatDate(customer.created_at)}</Fact>
     </dl>

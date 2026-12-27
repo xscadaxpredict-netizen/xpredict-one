@@ -16,8 +16,9 @@ from django.db import connections
 from django.urls import get_resolver
 from rest_framework.test import APIClient
 
-from conftest import TEST_TENANT_ALIAS, a_customer
+from conftest import TEST_TENANT_ALIAS, a_customer, also_give
 from core.accounts.models import User
+from core.organizations.models import Membership
 from core.organizations.territory_records import apps_with_records_at, count_territory_records
 from core.permissions.models import AppCode
 from products.accounts.tests.test_bills import (  # noqa: F401 -- fixtures
@@ -171,6 +172,8 @@ class TestSeenIn:
 
     def test_another_apps_order_is_not_found_by_its_address(self, org, pune):
         client = person(org, pune)
+        for app in ("procurement", "ecommerce"):  # Accounts too, from `person()`
+            also_give(Membership.objects.get(user_id=client.user_id), app)
         with app_scope("procurement"):
             theirs = a_sent_order(pune, by=client.user_id)
         address = f"purchase-orders/{theirs.pk}/"

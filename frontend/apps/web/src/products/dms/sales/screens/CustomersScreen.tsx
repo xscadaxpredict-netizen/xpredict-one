@@ -129,7 +129,7 @@ export function CustomersScreen() {
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
-                    <th scope="col">Territory</th>
+                    <th scope="col">Business</th>
                     <th scope="col">Contact</th>
                     <th scope="col">Phone</th>
                     <th scope="col">Email</th>
