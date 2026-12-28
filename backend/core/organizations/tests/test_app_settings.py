@@ -336,8 +336,9 @@ class TestUsers:
         admin = Role.objects.get(code=f"{app}.admin")
         head = acme.person("head", **{app: admin})
         for role in (admin, Role.objects.get(code=f"{app}.owner")):
+            root = str(Territory.objects.root_for(acme.org).pk)
             asked = acme.as_(head).post(
-                acme.at(app, "users/"), acme.form("new", role), format="json"
+                acme.at(app, "users/"), acme.form("new", role, territory=root), format="json"
             )
             assert asked.status_code in (403, 409), role.code
         assert not Invitation.objects.filter(organization=acme.org).exists()
@@ -394,6 +395,95 @@ class TestHowFarAnAppsAdminReaches:
         client = acme.as_(manager)
         assert client.get(acme.at(app, f"users/{invited}/invite-link/")).status_code == 200
         assert client.delete(acme.at(app, f"users/{far.pk}/")).status_code == 204
+
+
+@pytest.mark.parametrize("app", BOTH)
+class TestAnAppsAdminAtTheOrganisation:
+    """
+    THE SAME RULE THERE (the owner, 2026-12-28): the organisation is a business
+    like any other, so its app admin reaches the people working AT it and at
+    what is ticked for them -- no longer everybody under it.
+    """
+
+    @pytest.fixture
+    def scene(self, acme, app):
+        head = acme.person("head", **{app: Role.objects.get(code=f"{app}.admin")})
+        junior = acme.role(app, "Junior")
+        acme.person("colleague", **{app: junior})
+        far = acme.person("far", place=acme.dealer, **{app: junior})
+        acme.person("further", place=acme.branch, **{app: junior})
+        # Holding the app and placed nowhere yet.
+        grant_app_access(
+            membership=joined(acme.org, "nowhere@acme.test"),
+            app=app,
+            role=junior,
+            territories=[],
+            position=acme.position,
+        )
+        return head, far, junior
+
+    def test_sees_their_colleagues_and_the_owner_and_nobody_below(self, acme, app, scene):
+        head, _far, _junior = scene
+        assert acme.emails(head, app) == {"owner", "head", "colleague"}
+        assert acme.emails(acme.owner, app) == {
+            "owner", "head", "colleague", "far", "further", "nowhere",
+        }
+
+    def test_and_changes_nobody_they_do_not_see(self, acme, app, scene):
+        head, far, junior = scene
+        client, one = acme.as_(head), acme.at(app, f"users/{far.pk}/")
+        assert client.put(one, acme.form("far", junior), format="json").status_code == 404
+        assert client.post(f"{one}deactivate/").status_code == 404
+        assert client.delete(one).status_code == 404
+        assert acme.held(far, app) == "Junior"
+
+        colleague = acme.fresh("colleague")
+        mine = acme.at(app, f"users/{colleague.pk}/")
+        assert client.put(mine, acme.form("colleague", junior), format="json").status_code == 200
+        assert client.post(f"{mine}deactivate/").status_code == 200
+
+    def test_a_tick_adds_that_business_exactly(self, acme, app, scene):
+        head, far, _junior = scene
+        acme.grant(head, app).view_territories.create(territory=acme.dealer)
+        head = acme.fresh("head")
+        # The dealer's, not its branch's.
+        assert acme.emails(head, app) == {"owner", "head", "colleague", "far"}
+        one = acme.at(app, f"users/{far.pk}/")
+        assert acme.as_(head).post(f"{one}deactivate/").status_code == 200
+
+    def test_adds_people_only_where_they_see_them(self, acme, app, scene):
+        head, _far, junior = scene
+        root = Territory.objects.root_for(acme.org)
+        client, users = acme.as_(head), acme.at(app, "users/")
+
+        places = client.get(acme.at(app, "invite-territories/")).json()
+        assert places["required"] is True
+        assert [t["id"] for t in places["territories"]] == [str(root.pk)]
+
+        def add(name, **where):
+            return client.post(users, acme.form(name, junior, **where), format="json")
+
+        assert add("lost").status_code == 422  # they would vanish from this list
+        assert add("lost", territory=str(acme.dealer.pk)).status_code == 404
+        assert add("new", territory=str(root.pk)).status_code == 201
+        assert "new" in acme.emails(head, app)
+
+    def test_nobody_below_reaches_the_organisations_people(self, acme, app, scene):
+        lead = acme.role(app, "Lead", *MANAGES)
+        acme.person("manager", place=acme.dealer, **{app: lead})
+        assert acme.emails(acme.fresh("manager"), app) == {"manager", "far"}
+
+    def test_an_admin_panel_role_there_still_reaches_everybody(self, acme, app, scene):
+        head, _far, _junior = scene
+        grant_app_access(
+            membership=head,
+            app="admin",
+            role=Role.objects.get(code="admin.org_admin"),
+            territories=[Territory.objects.root_for(acme.org)],
+        )
+        assert acme.emails(acme.fresh("head"), app) == {
+            "owner", "head", "colleague", "far", "further", "nowhere",
+        }
 
 
 @pytest.mark.parametrize("app", BOTH)

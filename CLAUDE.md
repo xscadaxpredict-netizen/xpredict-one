@@ -116,8 +116,8 @@ services (`_assert_organisation_wide`), not the database constraint it used to b
 **The frontend ships Administration; the backend runs on MySQL and signs people in.**
 Keep this section current — it is the first thing a new developer reads.
 
-**START HERE (2026-12-26): `main` (`a0da92e`) IS LIVE WITH EVERY APP, and `feat/app-access-gate` IS `main` PLUS WHO MAY USE WHAT:** an app refuses
-whoever does not hold it, SMS has its own permissions, place, ticks, Users and Roles. Not on `main` yet, so production has none of that.
+**START HERE (2026-12-28): `main` IS LIVE WITH EVERY APP AND WITH WHO MAY USE WHAT** (since 2026-12-27): an app refuses whoever does not hold it,
+SMS has its own permissions, place, ticks, Users and Roles.
 The notes further down are older: where they disagree with this block, this block is right.
 
 - **After pulling:** in `backend`, `pip install -r requirements.lock.txt` (reportlab makes the service report PDFs), then **`manage.py migrate`, then
@@ -134,6 +134,9 @@ The notes further down are older: where they disagree with this block, this bloc
   `assets_in_sight()` (`site_services/selectors.py`), to CHANGE them `WorkOrder.objects` / `Asset.objects`, never the other way round.
   SMS and DMS each have their own Users and Roles pages, one set of code (`core/organizations/api/app_settings_*.py`, `src/shared/app-settings`);
   no other app lists them until it has `<app>.user.*` / `<app>.role.*`.
+  WHOSE PEOPLE AN APP'S ADMIN REACHES = WHAT THEY SEE (2026-12-28): their own territory + its ticks IN THAT APP, at the organisation too
+  (`administers_within(membership, app)`), for the Users page, Add User and an appointment's technicians (`seen=`). Only the owner and an
+  organisation-wide Admin panel role reach everybody.
   An app needs BOTH `App.unit_aware` and `_APPS_WITH_A_PEOPLE_TEST` for that: either alone shows everybody everything.
   In every other app anybody who holds the app may do everything in it, until each gets its own codes. Each of those apps
   has ONE base view (`HrBaseView`, `InventoryBaseView`, `ProcurementBaseView`, `EcommerceBaseView`, `AccountsBaseView`, ...) and
@@ -661,6 +664,9 @@ Any work that touches tenancy, scoping, or permissions must ship with:
 - **Tenant isolation tests** — two orgs; no endpoint can read, update, or reference the other's data.
 - **Unit/dealer isolation tests** — two dealers in one org; dealer users get 404 on each
   other's records and users; org users see both.
+- **Who sees what, with the `exact_sight` fixture** — the test setup ticks everything under a place for
+  everybody (`conftest.places_see_below`); production does not. Without it a test passes on records nobody
+  in production sees (it hid a bug that reached production, 2026-12-28).
 - **Privilege tests** — a dealer admin cannot create dealers, assign org-level roles,
   or manage another dealer's users.
 - **Context tests** — contextvars reset after requests and tasks; missing context raises

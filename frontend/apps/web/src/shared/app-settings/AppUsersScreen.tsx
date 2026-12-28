@@ -10,7 +10,10 @@
  *
  * THE OWNER FIRST, AND ALWAYS: every app has the owner by default. Their role
  * reads "Owner" and their territory "All" -- they hold every app, everywhere,
- * by rule (C72), whatever grant they may also carry.
+ * by rule (C72), whatever grant they may also carry. WHO IS LISTED is the
+ * server's: the owner and organisation-wide admins see everybody, anybody else
+ * the people of their own business and of those ticked for them (2026-12-28) --
+ * the owner among them only at the organisation.
  *
  * ADD USER (2026-11-24): a person and their role (`AddAppUserDialog`).
  * EACH ROW'S ⋮ (2026-11-24): Edit, Deactivate / Activate, Delete -- all on the
@@ -168,8 +171,8 @@ export function AppUsersScreen() {
                 </tbody>
               </table>
 
-              {/* Never "nothing exists": the owner is always there, so an empty
-                  table means the filter or the search is too narrow. */}
+              {/* Never "nothing exists": you are always there, so an empty table
+                  means the filter or the search is too narrow. */}
               {shown.length === 0 && (
                 <p className={listStyles.empty}>
                   {query.trim()

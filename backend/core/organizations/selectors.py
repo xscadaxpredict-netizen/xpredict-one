@@ -341,12 +341,14 @@ def administers_within(
       territory can never make them organisation-wide.
 
     Without an Admin panel role -- somebody managing an app's people through
-    that app's role (DMS settings -> Users, `dms.user.*`): at the organisation
-    -> everybody; below it -> their territory + what is ticked for them,
-    exactly (the owner, 2026-12-16, Q140 item 6; was "and everything below").
+    that app's role (an app's settings -> Users, `sms.user.*`): THEIR TERRITORY +
+    WHAT IS TICKED FOR THEM, exactly, AT THE ORGANISATION TOO (the owner,
+    2026-12-28, Q170): the same rule as the records they see. (It was "at the
+    organisation -> everybody", Q140 item 6, 2026-12-16.)
     IN `app`, THAT APP'S TICKS ONLY (2026-12-24, when SMS got a Users page of its
     own): ticks are per app, so a branch ticked for somebody in DMS does not
-    let them manage its people in SMS. Without `app`, every app's.
+    let them manage its people in SMS. WITHOUT `app` IT IS THE ADMIN PANEL ASKING:
+    every app's ticks, and at the organisation everybody, as before.
 
     One query. Callers checking many people -- the users list -- ask this
     ONCE and compare each person against it, never once per person.
@@ -364,7 +366,7 @@ def administers_within(
             {place.pk for place in places}
             | {view.territory_id for view in admin.view_territories.all()}
         )
-    if reach(membership) is None:
+    if app is None and reach(membership) is None:
         return None
     return frozenset(
         {territory.pk for territory in _placements(membership)}
@@ -1249,11 +1251,15 @@ def can_manage(
 
 
 def _person_inside(scope: frozenset[uuid.UUID] | None, person: Membership) -> bool:
-    """Everywhere `person` sits is inside `scope` -- an actor's, already expanded."""
+    """
+    Everywhere `person` sits is inside `scope` -- an actor's, already worked out.
+    The organisation is a place like any other: somebody working there is inside
+    the scope of a colleague there, and of nobody below.
+    """
     if scope is None:
         return True
-    target = reach(person)
-    return target is not None and bool(target) and target <= scope
+    places = {territory.pk for territory in _placements(person)}
+    return bool(places) and places <= scope
 
 
 def can_manage_person(
@@ -1264,13 +1270,12 @@ def can_manage_person(
     2d) for a member: the person must sit somewhere, and everywhere they sit
     must be inside the actor's reach.
 
-    - Somebody who sits everywhere (the owner, anybody at the root) is
-      managed only by somebody who also sits everywhere.
+    - Somebody at the organisation (the owner too) is reached only by an actor
+      whose reach has the organisation in it: an admin there, never one below.
     - Somebody placed at Delhi AND Jaipur is managed only by somebody whose
       reach covers both -- a Delhi dealer admin does not get them.
-    - Somebody with no grants sits nowhere, and only organisation-wide admins
-      reach them. C73 requires an app for everybody new; this keeps any older
-      app-less member manageable from head office.
+    - Somebody with no grants, or placed nowhere yet, sits nowhere, and only
+      organisation-wide admins reach them.
 
     THE ACTOR'S PLACES COVER EVERYTHING BELOW THEM (piece 3 step 2): an admin
     at North manages somebody at Delhi. The PERSON's side stays where they are
@@ -2497,10 +2502,12 @@ def app_users(
     An app that is not subscribed opens for nobody (C16): an empty list.
     Administration, or a code that is not an app, is 404.
 
-    SCOPED TO THE VIEWER (TC1, the owner 2026-12-16): somebody narrower than
-    the organisation sees the people inside their reach (`administers_within()`)
-    and the invitations sent to work there -- never the owner, who sits
-    everywhere. Without `viewer`, the whole organisation.
+    SCOPED TO THE VIEWER (TC1, the owner 2026-12-16; at the organisation too
+    since 2026-12-28): the people inside their reach (`administers_within()`:
+    their own territory and what is ticked for them) and the invitations sent to
+    work there. The OWNER works at the organisation, so only somebody there (or
+    organisation-wide) sees them. Somebody placed nowhere yet is seen by the
+    owner and organisation-wide admins alone. Without `viewer`, everybody.
     """
     app = App.objects.exclude(code=AppCode.ADMIN).filter(code=app_code).first()
     if app is None:
@@ -2620,7 +2627,7 @@ def app_users(
     # share a timestamp) -- as `org_users()` does, and for the same reason.
     people.sort(key=lambda person: (person.created_at, str(person.id)))
 
-    if owner is None or scope is not None:
+    if owner is None or (scope is not None and root_id_of(organization) not in scope):
         return people
     owner_row = AppUserData(
         id=owner.pk,
@@ -2667,8 +2674,9 @@ def invite_territories(
     """
     The territories an app's Add User offers (TC1, the owner 2026-12-16): where
     `app_code` runs, inside the viewer's reach (`administers_within()`), in
-    tree order. The organisation-wide may leave it out; anybody narrower must
-    choose one -- the services' rule, said here so the form can say it too.
+    tree order -- the organisation itself among them for somebody working there.
+    Only the owner and organisation-wide admins may leave it out; anybody else
+    must choose one -- the services' rule, said here so the form can say it too.
     """
     scope = administers_within(viewer, app_code)
     places = territories_running(organization, app_code).order_by("path")
@@ -3439,7 +3447,12 @@ class UnitPerson:
 
 
 def place_within(
-    *, organization: Organization, app: str, territory_id: uuid.UUID, user_id: uuid.UUID
+    *,
+    organization: Organization,
+    app: str,
+    territory_id: uuid.UUID,
+    user_id: uuid.UUID,
+    seen: frozenset[uuid.UUID] | None = None,
 ) -> uuid.UUID | None:
     """
     WHERE A TECHNICIAN'S APPOINTMENT IS FILED (the owner, 2026-12-03): the
@@ -3447,7 +3460,7 @@ def place_within(
     territories only) -- the HIGHEST such place, so the most of the chain above
     them sees it. None when they are placed at none of them (the owner counts
     as placed at the root). The same people `people_for_territory(...,
-    include_below=True)` offers.
+    include_below=True)` offers, `seen` included.
     """
     territory = Territory.objects.of(organization).filter(id=territory_id).first()
     if territory is None:
@@ -3456,6 +3469,7 @@ def place_within(
         territory,
         *Territory.objects.get_descendants(territory).exclude(status=UnitStatus.DISABLED),
     ]
+    inside = [place for place in inside if seen is None or place.pk in seen]
     placed = [
         row.territory
         for row in MembershipAppTerritory.objects.filter(
@@ -3470,7 +3484,7 @@ def place_within(
     ]
     if placed:
         return min(placed, key=lambda t: (t.depth, t.path)).id
-    if territory.is_root and Membership.objects.filter(
+    if territory.is_root and territory in inside and Membership.objects.filter(
         organization=organization,
         user_id=user_id,
         is_owner=True,
@@ -3487,6 +3501,7 @@ def people_for_territory(
     app: str,
     territory_id: uuid.UUID | None,
     include_below: bool = False,
+    seen: frozenset[uuid.UUID] | None = None,
 ) -> list[UnitPerson]:
     """
     Who can be assigned work (a visit, a complaint) on a record filed at
@@ -3510,6 +3525,11 @@ def people_for_territory(
     branches' people, a region's to everybody in its dealers -- but never
     upward or sideways. A CLOSED territory below adds nobody (its records are
     read only, C63). The old visits keep "exactly there".
+
+    `seen` (the owner, 2026-12-28): only people working in these territories --
+    the ones the person choosing sees in this app, their own and what is ticked
+    for them. Work filed where its technician works would otherwise leave their
+    sight. None: everywhere.
     """
     if territory_id is None:
         return []
@@ -3526,6 +3546,7 @@ def people_for_territory(
         places += list(
             Territory.objects.get_descendants(territory).exclude(status=UnitStatus.DISABLED)
         )
+    places = [place for place in places if seen is None or place.pk in seen]
 
     members = [
         grant.membership
@@ -3540,7 +3561,7 @@ def people_for_territory(
         .distinct()
         .select_related("membership__user")
     ]
-    if territory.is_root:
+    if territory.is_root and territory in places:
         owner = (
             Membership.objects.filter(
                 organization=organization,

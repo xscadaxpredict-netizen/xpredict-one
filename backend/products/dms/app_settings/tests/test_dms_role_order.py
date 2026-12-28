@@ -114,7 +114,9 @@ class Acme:
         }
 
     def invite(self, name, role):
-        return self.client.post(self.dms("users/"), self.form(name, role), format="json")
+        """To work at the organisation: an app's admin must say where (2026-12-28)."""
+        body = self.form(name, role, territory=str(self.root.pk))
+        return self.client.post(self.dms("users/"), body, format="json")
 
     def edit(self, person, name, role, **more):
         return self.client.put(

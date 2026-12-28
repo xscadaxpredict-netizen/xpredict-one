@@ -4,7 +4,7 @@
  *   Work order   which job (open ones you may see); fixed once made. Its
  *                customer and address are the visit's, shown, not typed.
  *   Visit        the technician (people at the work order's territory or under
- *                it) -- OR NOBODY YET, assigned later (the owner, 2026-12-07,
+ *                it, in the territories you see: the owner, 2026-12-28) -- OR NOBODY YET, assigned later (the owner, 2026-12-07,
  *                as Zoho FSM) -- the date, start and end time, notes
  *   Services     the work order's services, picked Zoho's way (`MultiPicker`:
  *                chips in the box, the list under it): at least one; one already
@@ -334,8 +334,9 @@ function AppointmentForm({
                 ))}
               </select>
               <p className={page.hint}>
-                People placed at the work order's business or anywhere under it. Leave it
-                unassigned to choose later; it cannot be started until somebody is assigned.
+                People who work at the work order&apos;s business or under it, in the businesses
+                you can see. Leave it unassigned to choose later; it cannot be started until
+                somebody is assigned.
               </p>
             </div>
             <div className={page.field}>

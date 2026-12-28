@@ -207,7 +207,11 @@ function Permissions({ role }: { role: AppRole }) {
   );
 }
 
-/** Who holds it: the app's Users page, matched on each person's role. */
+/**
+ * Who holds it: the app's Users page, matched on each person's role. That page
+ * lists the businesses you see, while the role's count is everybody's: the
+ * difference is said, never "nobody has this role".
+ */
 function Holders({ role }: { role: AppRole }) {
   const { data: users, isPending, isError } = useAppUsers();
 
@@ -217,10 +221,19 @@ function Holders({ role }: { role: AppRole }) {
   const holders = users.filter((user) =>
     role.code === "owner" ? user.is_owner : user.role?.code === role.code,
   );
+  const elsewhere = Math.max(0, role.users - holders.length);
+  const unseen =
+    elsewhere === 1
+      ? "1 person with this role works in a business you do not see."
+      : `${String(elsewhere)} people with this role work in businesses you do not see.`;
   if (holders.length === 0) {
     return (
       <p className={panel.note}>
-        Nobody has this role yet. Give it in Users &rarr; Add User or Edit.
+        {elsewhere > 0 ? (
+          unseen
+        ) : (
+          <>Nobody has this role yet. Give it in Users &rarr; Add User or Edit.</>
+        )}
       </p>
     );
   }
@@ -246,6 +259,7 @@ function Holders({ role }: { role: AppRole }) {
           );
         })}
       </ul>
+      {elsewhere > 0 && <p className={panel.note}>{unseen}</p>}
     </div>
   );
 }

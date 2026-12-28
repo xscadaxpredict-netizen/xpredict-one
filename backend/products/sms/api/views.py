@@ -107,6 +107,7 @@ from products.sms.site_services.models import (
     WorkOrderStatus,
 )
 from shared.base_models import (
+    allowed_territories,
     closed_territories,
     people_scope,
     territory_scope,
@@ -1011,7 +1012,7 @@ class SmsAppointmentListView(SmsAPIView):
                 territory_id=territory_of(WorkOrder, payload.validated_data.get("work_order_id")),
             ),
         )
-        record = selectors.get_appointment(appointment_id=made.id) or made
+        record = selectors.saved_appointment(made)
         return Response(AppointmentRecordSerializer(record).data, status=status.HTTP_201_CREATED)
 
 
@@ -1049,7 +1050,7 @@ class SmsAppointmentDetailView(SmsAPIView):
         )
         # A new technician may move it out of this person's sight; they still
         # see what they just saved.
-        record = selectors.get_appointment(appointment_id=pk) or changed
+        record = selectors.saved_appointment(changed)
         return Response(AppointmentRecordSerializer(record).data)
 
     def delete(self, request: Request, org_slug: str, pk) -> Response:
@@ -1104,7 +1105,8 @@ class SmsAppointmentChoicesView(SmsAPIView):
     - `work_order`: open work orders the person may see (`search`; `id` for
       one, the work order panel's "Schedule appointment");
     - `technician`: who may go for the work order named -- SMS people at its
-      territory or under it (`work_order_id`, or `appointment_id` when editing);
+      territory or under it, in the territories the person choosing sees
+      (`work_order_id`, or `appointment_id` when editing);
     - `service`: that work order's SERVICE lines, each with the appointment that
       holds it (`booked_on`; the one being edited does not count).
 
@@ -1131,6 +1133,7 @@ class SmsAppointmentChoicesView(SmsAPIView):
                 app=self.app_code,
                 territory_id=work_order.territory_id,
                 include_below=True,
+                seen=allowed_territories.get(),
             )
             return Response(UnitPersonSerializer(people, many=True).data)
         return Response(

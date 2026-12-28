@@ -2516,9 +2516,9 @@ def invite_to_app(
 
     WITH A TERRITORY (TC1, the owner 2026-12-16): where they will work --
     inside the inviter's reach (404 otherwise) and running the app (refused,
-    naming it). Required of anybody narrower than the organisation, so nobody
-    they invite vanishes from their sight; an organisation-wide inviter may
-    leave it for later. Accepting places them there.
+    naming it). Required of everybody but the owner and organisation-wide
+    admins, so nobody they invite vanishes from their sight; those may leave
+    it for later. Accepting places them there.
     "Since the user is getting created in the app they will get the app in
     which they are created."
 

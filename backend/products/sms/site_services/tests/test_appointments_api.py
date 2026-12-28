@@ -26,6 +26,16 @@ import pytest
 from rest_framework import status
 
 from conftest import TEST_TENANT_ALIAS, add_dealer
+from core.accounts.models import User
+from core.organizations.models import (
+    Membership,
+    MembershipAppAccess,
+    MembershipAppTerritory,
+    MembershipStatus,
+    Organization,
+    Position,
+    Territory,
+)
 from core.organizations.services import add_position, add_territory
 from core.permissions.models import Permission, Role, RolePermission
 from products.shared.dates import quote_today
@@ -326,3 +336,177 @@ class TestPickers:
         # Another dealer's, or no id at all: nothing, never an error.
         assert self._choices(world, "work_order", user=world["coord_b"], id=mine).json() == []
         assert self._choices(world, "work_order", id="not-an-id").json() == []
+
+
+class TestWhoMayBeSent:
+    """
+    OWN BUSINESS + TICKS (the owner, 2026-12-28): a visit is filed where its
+    technician works, so whoever books one is offered only technicians of the
+    businesses they see. A desk at the organisation was offered everybody's, and
+    lost sight of the visit they had just booked.
+    """
+
+    @pytest.fixture
+    def desk(self, world, exact_sight):
+        """At the organisation, seeing its own records alone, with a work order of theirs."""
+        org = Organization.objects.get(slug="requests-api-org")
+        root = Territory.objects.root_for(org)
+        manager = Position.objects.get(organization=org, name="Service Manager")
+        engineer = Position.objects.get(organization=org, name="Engineer")
+        scheduler = Role.objects.get(code="sms.custom_scheduler")
+        user = _person(org, root, "desk@example.com", scheduler, manager, "Gajanan")
+        near = _person(
+            org, root, "near@example.com", Role.objects.get(code="sms.custom_technician"),
+            engineer, "Nila",
+        )
+
+        def rows():
+            customer = Customer.all_territories.create(
+                territory_id=root.id, created_by_user_id=user.id, name="Bhanvani Industries"
+            )
+            order = services.create_work_order(
+                territory_id=root.id,
+                actor_user_id=user.id,
+                summary="Pump not working",
+                customer_id=customer.id,
+                items=[
+                    {"product_id": item.id, "quantity": 1}
+                    for item in ProductCatalog.all_territories.filter(item_type=ItemType.SERVICE)
+                ],
+            )
+            return str(order.id), [str(line.id) for line in order.items.all()]
+
+        order_id, lines = _tenant_rows(rows)
+        return {"user": user, "near": near, "order": order_id, "lines": lines, "org": org}
+
+    def _offered(self, world, desk) -> set[str]:
+        rows = _as(desk["user"]).get(
+            f"{world['sa']}/choices/technician/", {"work_order_id": desk["order"]}
+        )
+        assert rows.status_code == status.HTTP_200_OK, rows.content
+        return {row["name"] for row in rows.json()}
+
+    def _book(self, world, desk, technician):
+        return _make(
+            world,
+            user=desk["user"],
+            work_order_id=desk["order"],
+            technician_user_id=str(technician.id) if technician else None,
+            line_ids=desk["lines"][:1],
+        )
+
+    def _tick(self, desk, name):
+        grant = MembershipAppAccess.objects.get(membership__user=desk["user"], app_id="sms")
+        place = Territory.objects.get(organization=desk["org"], name=name)
+        grant.view_territories.create(territory=place)
+
+    def test_offers_their_own_businesss_technicians_alone(self, world, desk):
+        assert self._offered(world, desk) == {"Gajanan", "Nila"}
+
+    def test_and_a_ticked_businesss_not_what_is_under_it(self, world, desk):
+        self._tick(desk, "Dealer A")
+        offered = self._offered(world, desk)
+        assert "Ravi" in offered  # works at Dealer A
+        assert "Kiru" not in offered  # works at its branch, not ticked
+
+    def test_one_elsewhere_is_refused_and_nothing_is_saved(self, world, desk):
+        refused = self._book(world, desk, world["tech_a"])
+        assert refused.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert refused.json()["errors"][0]["field"] == "technician_user_id"
+        assert _as(desk["user"]).get(f"{world['sa']}/").json() == []
+
+        waiting = self._book(world, desk, None).json()
+        given = _as(desk["user"]).patch(
+            f"{world['sa']}/{waiting['id']}/",
+            {"technician_user_id": str(world["tech_a"].id)},
+            format="json",
+        )
+        assert given.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    def test_whoever_is_sent_the_booker_still_sees_the_visit(self, world, desk):
+        self._tick(desk, "Dealer A")
+        booked = [self._book(world, desk, desk["near"])]
+        assert booked[0].status_code == status.HTTP_201_CREATED, booked[0].content
+        moved = _as(desk["user"]).patch(
+            f"{world['sa']}/{booked[0].json()['id']}/",
+            {"technician_user_id": str(world["tech_a"].id)},
+            format="json",
+        )
+        assert moved.status_code == status.HTTP_200_OK, moved.content
+        rows = _as(desk["user"]).get(f"{world['sa']}/").json()
+        assert [row["technician"]["name"] for row in rows] == ["Ravi"]
+
+    def test_an_edit_that_keeps_the_technician_asks_nothing(self, world, desk):
+        """They may work elsewhere by now: the visit's notes still save."""
+        made = _make(world, technician="tech_branch").json()  # by Meena, who sees the branch
+        MembershipAppTerritory.objects.filter(
+            app_access__membership__user=world["tech_branch"]
+        ).update(territory=Territory.objects.get(organization=desk["org"], name="Dealer B"))
+        kept = _as(world["coord_a"]).patch(
+            f"{world['sa']}/{made['id']}/",
+            {"notes": "Ring first", "technician_user_id": str(world["tech_branch"].id)},
+            format="json",
+        )
+        assert kept.status_code == status.HTTP_200_OK, kept.content
+
+    def test_from_a_dealer_the_organisations_people_are_not_offered(self, world, desk):
+        """The dealer's manager opens the visit his technician got: his own people, no others."""
+        owner = User.objects.create_user(
+            email="boss@example.com", password="password123", first_name="Boss"
+        )
+        Membership.objects.create(
+            user=owner, organization=desk["org"], status=MembershipStatus.ACTIVE, is_owner=True
+        )
+        RolePermission.objects.create(
+            role=Role.objects.get(code="sms.custom_visit_viewer"),
+            permission=Permission.objects.get(code="sms.service_appointment.update"),
+        )
+        assert "Boss" in self._offered(world, desk)  # at the organisation, the owner may go
+        self._tick(desk, "Dealer A")
+        visit = self._book(world, desk, world["tech_a"]).json()
+
+        manager = _as(world["viewer_a"])
+        rows = manager.get(f"{world['sa']}/choices/technician/", {"appointment_id": visit["id"]})
+        # His dealer's, and its branch's Kiru, ticked for him.
+        offered = {row["name"] for row in rows.json()}
+        assert offered == {"Meena", "Ravi", "Kiru", "viewer.a@example.com"}
+        for person in (owner, desk["near"]):
+            sent = manager.patch(
+                f"{world['sa']}/{visit['id']}/",
+                {"technician_user_id": str(person.id)},
+                format="json",
+            )
+            assert sent.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, sent.content
+
+
+class TestTheAnswerToASave:
+    def test_giving_your_own_visit_to_a_colleague_says_it_was_saved(self, world):
+        """
+        It leaves the giver's sight, since it is the colleague's now. It was
+        saved and answered 500, so the form said "not saved" (production,
+        2026-12-28).
+        """
+        role = Role.objects.get(code="sms.custom_technician")
+        RolePermission.objects.create(
+            role=role, permission=Permission.objects.get(code="sms.service_appointment.update")
+        )
+        org = Organization.objects.get(slug="requests-api-org")
+        colleague = _person(
+            org,
+            Territory.objects.get(organization=org, name="Dealer A"),
+            "mate@example.com",
+            role,
+            Position.objects.get(organization=org, name="Engineer"),
+            "Mate",
+        )
+        made = _make(world, technician="tech_a").json()
+        url = f"{world['sa']}/{made['id']}/"
+
+        given = _as(world["tech_a"]).patch(
+            url, {"technician_user_id": str(colleague.id)}, format="json"
+        )
+
+        assert given.status_code == status.HTTP_200_OK, given.content
+        assert given.json()["technician"]["name"] == "Mate"
+        assert given.json()["work_order"]["in_sight"] is False
+        assert _as(world["tech_a"]).get(url).status_code == status.HTTP_404_NOT_FOUND
