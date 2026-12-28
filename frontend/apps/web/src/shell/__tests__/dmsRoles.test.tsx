@@ -22,7 +22,11 @@ import {
   type AppRoleBuilder,
 } from "../../shared/app-settings/roles";
 import type * as rolesApi from "../../shared/app-settings/roles";
-import { fetchAppUsers, fetchInviteTerritories } from "../../shared/app-settings/api";
+import {
+  fetchAppUsers,
+  fetchInviteTerritories,
+  type AppUser,
+} from "../../shared/app-settings/api";
 import type * as settingsApi from "../../shared/app-settings/api";
 import DmsSettingsRoutes from "../../products/dms/app-settings/routes";
 import { useUiStore } from "../../stores/uiStore";
@@ -494,5 +498,51 @@ describe("the order (the owner, 2026-12-23)", () => {
 
     expect(await screen.findByText("This role is not yours to change.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+});
+
+describe("who holds a role, when some work where you do not see", () => {
+  // Own business + ticks (the owner, 2026-12-28): the role counts everybody
+  // holding it, the Users page lists only the people of the businesses you see.
+  const ASHA = {
+    id: "u1",
+    first_name: "Asha",
+    last_name: "Rao",
+    email: "asha@acme.test",
+    is_owner: false,
+    role: { code: "dms.manager", name: "Manager" },
+  } as AppUser;
+
+  async function usersOf(code: string) {
+    renderRoute({ path: `${PAGE}/${code}`, children: screens });
+    fireEvent.click(await screen.findByRole("tab", { name: "Users" }));
+    return screen.findByRole("tabpanel");
+  }
+
+  it("names those you see and says how many you do not", async () => {
+    vi.mocked(fetchAppUsers).mockResolvedValue([ASHA]);
+    const tab = await usersOf("dms.manager"); // two hold it
+    expect(await within(tab).findByText("Asha Rao")).toBeInTheDocument();
+    expect(
+      within(tab).getByText("1 person with this role works in a business you do not see."),
+    ).toBeInTheDocument();
+  });
+
+  it("never says nobody holds it when somebody does", async () => {
+    const tab = await usersOf("dms.manager");
+    expect(
+      await within(tab).findByText("2 people with this role work in businesses you do not see."),
+    ).toBeInTheDocument();
+    expect(within(tab).queryByText(/Nobody has this role yet/)).not.toBeInTheDocument();
+  });
+
+  it("adds nothing when you see them all", async () => {
+    vi.mocked(fetchAppUsers).mockResolvedValue([
+      ASHA,
+      { ...ASHA, id: "u2", first_name: "Ravi", email: "ravi@acme.test" },
+    ]);
+    const tab = await usersOf("dms.manager");
+    expect(await within(tab).findByText("2 users")).toBeInTheDocument();
+    expect(within(tab).queryByText(/you do not see/)).not.toBeInTheDocument();
   });
 });

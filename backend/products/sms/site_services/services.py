@@ -78,6 +78,7 @@ from products.sms.site_services.models import (
 from products.sms.site_services.selectors import assets_in_sight, work_orders_in_sight
 from shared.base_models import (
     NOT_SET,
+    allowed_territories,
     closed_territories,
     people_scope,
     territory_scope,
@@ -1283,7 +1284,9 @@ def _technician_home(*, organization, work_order: WorkOrder, technician_user_id)
     """
     WHO MAY GO (the owner, 2026-12-03): somebody with SMS placed at the work
     order's territory OR ANYWHERE UNDER IT -- never above, never another
-    branch of the tree. Their place there is where the appointment is filed.
+    branch of the tree. Their place there is where the appointment is filed,
+    SO IT IS ONE THE PERSON BOOKING SEES (the owner, 2026-12-28): their own
+    territory or one ticked for them. A visit sent elsewhere left their sight.
     """
     home = None
     if technician_user_id:
@@ -1297,6 +1300,7 @@ def _technician_home(*, organization, work_order: WorkOrder, technician_user_id)
                 app=AppCode.SMS,
                 territory_id=work_order.territory_id,
                 user_id=user_id,
+                seen=allowed_territories.get(),
             )
     if home is None:
         raise InvalidInputError(
@@ -1305,8 +1309,8 @@ def _technician_home(*, organization, work_order: WorkOrder, technician_user_id)
                 FieldError(
                     field="technician_user_id",
                     code="not_assignable",
-                    detail="Choose someone with SMS who is placed at the work order's "
-                    "territory or under it.",
+                    detail="Choose someone with SMS who works at the work order's "
+                    "territory or under it, in a territory you can see.",
                 )
             ],
         )

@@ -469,29 +469,18 @@ _OPEN_APPOINTMENT = (AppointmentStatus.SCHEDULED, AppointmentStatus.IN_PROGRESS)
 _HOLDING_APPOINTMENT = (*_OPEN_APPOINTMENT, AppointmentStatus.COMPLETED)
 
 
-def list_appointments(
-    *,
-    search: str = "",
-    status: str = "",
-    when: str = "",
-    work_order_id: uuid.UUID | str | None = None,
-    technician_user_id: uuid.UUID | str | None = None,
-) -> QuerySet[ServiceAppointment]:
+def _appointment_rows(appointments: QuerySet[ServiceAppointment]) -> QuerySet[ServiceAppointment]:
     """
-    Services -> Service Appointments (2026-12-03): every appointment the person
-    may see (both walls are the manager's: theirs, their technician's, below
-    them), in date and time order. `when`: "today", "upcoming" (after today,
-    still open) or "overdue" (before today, still open); `status` narrows it.
-    `search` matches the number, the work order's number or summary, the
-    customer, or the city.
+    These appointments with all that `AppointmentRecordSerializer` reads. Every
+    appointment that is sent to a screen comes through here.
 
     The work order's lines and assets are read with `all_territories`: the
     appointment is filed at its technician's place, which may sit BELOW the
     work order's, and a branch technician still sees what the visit is for.
     `work_order_in_sight`: whether they may open the work order itself.
     """
-    qs = (
-        ServiceAppointment.objects.annotate(work_order_in_sight=_work_order_seen("work_order_id"))
+    return (
+        appointments.annotate(work_order_in_sight=_work_order_seen("work_order_id"))
         .select_related("work_order__customer", "report")
         .prefetch_related(
             Prefetch(
@@ -507,6 +496,25 @@ def list_appointments(
         )
         .order_by("scheduled_date", "start_time", "sa_no")
     )
+
+
+def list_appointments(
+    *,
+    search: str = "",
+    status: str = "",
+    when: str = "",
+    work_order_id: uuid.UUID | str | None = None,
+    technician_user_id: uuid.UUID | str | None = None,
+) -> QuerySet[ServiceAppointment]:
+    """
+    Services -> Service Appointments (2026-12-03): every appointment the person
+    may see (both walls are the manager's: theirs, their technician's, below
+    them), in date and time order. `when`: "today", "upcoming" (after today,
+    still open) or "overdue" (before today, still open); `status` narrows it.
+    `search` matches the number, the work order's number or summary, the
+    customer, or the city.
+    """
+    qs = _appointment_rows(ServiceAppointment.objects.all())
     today = quote_today()
     if when == "today":
         qs = qs.filter(scheduled_date=today)
@@ -533,6 +541,15 @@ def list_appointments(
 
 def get_appointment(*, appointment_id: uuid.UUID | str) -> ServiceAppointment | None:
     return list_appointments().filter(id=appointment_id).first()
+
+
+def saved_appointment(appointment: ServiceAppointment) -> ServiceAppointment:
+    """
+    THE ONE SOMEBODY HAS JUST SAVED, to answer them with -- even when it is now
+    out of their sight, filed at the place of a technician working elsewhere.
+    Only for that answer: it reads past both walls.
+    """
+    return _appointment_rows(ServiceAppointment.all_territories.filter(id=appointment.id)).get()
 
 
 def appointment_work_order_choices(

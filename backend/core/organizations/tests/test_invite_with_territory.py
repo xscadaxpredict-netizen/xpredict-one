@@ -23,7 +23,7 @@ import pytest
 from config.routers import current_tenant_db
 from conftest import TEST_TENANT_ALIAS, a_dms_position
 from core.organizations.exceptions import InvitationTerritoryGoneError
-from core.organizations.models import Invitation, Membership
+from core.organizations.models import Invitation, Membership, MembershipAppAccess
 from core.organizations.services import (
     accept_invitation,
     close_territory,
@@ -255,10 +255,18 @@ class TestADmsOnlyInviter:
 
         assert invite(acme, kumar, territory=branch).status_code == 404
 
-    def test_a_dms_only_inviter_at_the_organisation_reaches_everybody(self, acme):
+    def test_a_dms_only_inviter_at_the_organisation_adds_there_and_where_ticked(self, acme):
+        """The organisation is a business like any other (the owner, 2026-12-28)."""
         boss = may_add_users(acme, at(acme.org, "boss@acme.test", acme.root), acme.root)
 
-        assert invite(acme, boss, territory=acme.dealer2).status_code == 201
+        assert invite(acme, boss, territory=acme.dealer2).status_code == 404
+        assert invite(acme, boss, territory=acme.root).status_code == 201
+
+        MembershipAppAccess.objects.get(membership=boss, app_id="dms").view_territories.create(
+            territory=acme.dealer2
+        )
+        boss = Membership.objects.get(pk=boss.pk)
+        assert invite(acme, boss, territory=acme.dealer2, email="two@acme.test").status_code == 201
 
 
 class TestWhereAddUserOffers:
