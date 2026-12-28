@@ -2,7 +2,6 @@ import { ModuleRoutes, type ModuleRoute } from "../../shell/routing";
 import { HomeScreen } from "./screens/HomeScreen";
 import SalesRoutes from "./sales/routes";
 import PurchaseRoutes from "./purchase/routes";
-import InstallationRoutes from "./installation/routes";
 import ItemsRoutes from "./items/routes";
 import TechSupportRoutes from "./tech-support/routes";
 import ToolsRoutes from "./tools/routes";
@@ -58,9 +57,8 @@ const routes: ModuleRoute[] = [
   { path: "items/*", section: "item", element: <ItemsRoutes /> },
   { path: "sales/*", module: "sales", element: <SalesRoutes /> },
   { path: "purchase/*", section: "purchase_order", element: <PurchaseRoutes /> },
-  // Nothing is stored here yet, so whoever holds DMS may open it. It borrowed
-  // Assets' section, which went to SMS (2026-12-24) and hid it from everybody.
-  { path: "installation/*", module: null, element: <InstallationRoutes /> },
+  // `installation/*` is hidden until built (the owner, 2026-12-27); its page is in
+  // `./installation/`. Nothing is stored there, so it had `module: null`.
   // Services lives in SMS only (the owner, 2026-12-16): an old DMS link lands there.
   { path: "services/*", module: null, element: <ToSmsServices /> },
   { path: "tech-support/*", module: "tech-support", element: <TechSupportRoutes /> },

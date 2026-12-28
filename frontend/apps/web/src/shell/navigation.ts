@@ -261,19 +261,9 @@ export const APP_CATALOG: AppDefinition[] = [
       // SERVICES LIVES IN SMS ONLY (the owner, 2026-12-16): Assets, Requests, Work
       // Orders, Appointments, Service Reports, AMC Plans and Scheduled Maintenance
       // were taken out of DMS. Old `/dms/services/...` links land on SMS.
-      {
-        label: "Installation & Commissioning",
-        icon: "wrench",
-        items: [
-          {
-            label: "Documents",
-            path: "installation/commissioning-documents",
-            icon: "file-text",
-            module: null,
-            search: "documents",
-          },
-        ],
-      },
+      // Installation & Commissioning hidden until built (the owner, 2026-12-27):
+      // its menu entry and its route in `products/dms/routes.tsx`. The page is
+      // still in `products/dms/installation/`.
 
       {
         label: "Tech Support",
